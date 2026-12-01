@@ -118,7 +118,7 @@ async fn main() {
             let _ = io::stdout().flush();
         }
 
-        if let Err(error) = guard.terminal.draw(|frame| ui::render(frame, &app)) {
+        if let Err(error) = guard.terminal.draw(|frame| ui::render(frame, &mut app)) {
             eprintln!("render error: {error}");
             break;
         }

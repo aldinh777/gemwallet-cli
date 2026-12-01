@@ -17,11 +17,15 @@ struct DerivedPrivateKey {
 }
 
 pub fn derive_accounts_from_mnemonic(phrase: &str, chains: Vec<Chain>) -> Result<Vec<Account>, AccountDerivationError> {
+    derive_accounts_from_mnemonic_with_passphrase(phrase, "", chains)
+}
+
+pub fn derive_accounts_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, chains: Vec<Chain>) -> Result<Vec<Account>, AccountDerivationError> {
     if chains.is_empty() {
         return Err(AccountDerivationError::invalid_input("mnemonic derivation requires at least one chain"));
     }
 
-    let seed = Mnemonic::seed(phrase)?;
+    let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
     let entropy = Mnemonic::entropy(phrase)?;
     let chains = unique_chains(chains);
     let mut accounts = Vec::with_capacity(chains.len());
@@ -37,7 +41,11 @@ pub fn derive_accounts_from_mnemonic(phrase: &str, chains: Vec<Chain>) -> Result
 }
 
 pub fn derive_private_key_from_mnemonic(phrase: &str, chain: Chain) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
-    let seed = Mnemonic::seed(phrase)?;
+    derive_private_key_from_mnemonic_with_passphrase(phrase, "", chain)
+}
+
+pub fn derive_private_key_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, chain: Chain) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
+    let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
     let entropy = Mnemonic::entropy(phrase)?;
     derive_private_key_by_chain(&seed, entropy.as_slice(), chain).map(|derived| derived.private_key)
 }

@@ -22,9 +22,14 @@ zeroize = { workspace = true }
 
 block_explorers = { path = "../../crates/block_explorers" }
 chain_traits = { path = "../../crates/chain_traits" }
+coingecko = { path = "../../crates/coingecko" }
+gem_api = { path = "../../crates/gem_api" }
+gem_client = { path = "../../crates/gem_client" }
+gem_derivation = { path = "../../crates/gem_derivation" }
 gem_encoding = { path = "../../crates/gem_encoding" }
 gem_jsonrpc = { path = "../../crates/gem_jsonrpc" }
 gem_keystore = { path = "../../crates/gem_keystore", features = ["mnemonic", "storage"] }
+gem_near = { path = "../../crates/gem_near", features = ["rpc"] }
 gem_reqwest = { path = "../../crates/gem_reqwest" }
 gemstone = { path = "../../gemstone" }
 number_formatter = { path = "../../crates/number_formatter" }

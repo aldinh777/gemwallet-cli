@@ -97,8 +97,13 @@ pub fn calculate_fee(input: &TransactionLoadInput, calls: &TransactionCalls, gas
     let fee_gas_limit = gas_limit + calls.approved_call_gas_limit();
     let fee = input.gas_price.total_fee() * fee_gas_limit;
 
+    let gas_price_type = match &input.gas_price {
+        GasPriceType::Regular { gas_price } => GasPriceType::regular(gas_price.clone()),
+        _ => GasPriceType::eip1559(input.gas_price.total_fee(), input.gas_price.priority_fee()),
+    };
+
     Ok(TransactionFee::new_gas_price_type(
-        GasPriceType::eip1559(input.gas_price.total_fee(), input.gas_price.priority_fee()),
+        gas_price_type,
         fee,
         gas_limit.clone(),
         HashMap::new(),

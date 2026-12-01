@@ -9,11 +9,12 @@ use gemstone::services::error::GemServiceError;
 use gemstone::services::node::GemNodeStore;
 use gemstone::services::preferences::{GemPreferencesStore, GemSecureStore};
 use primitives::node::Node;
-use primitives::{Asset, AssetBalance, Chain, Transaction, Wallet, WalletId};
+use primitives::{Asset, AssetBalance, AssetId, Chain, Price, Transaction, Wallet, WalletId};
 use serde::{Deserialize, Serialize};
 
 const STATE_FILE_NAME: &str = "state.json";
 const KEYSTORE_DIR_NAME: &str = "keystore";
+const BIP39_KEYSTORE_DIR_NAME: &str = "bip39_keystore";
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -27,17 +28,22 @@ pub struct LocalState {
     #[serde(default)]
     pub balances: HashMap<String, HashMap<String, AssetBalance>>,
     #[serde(default)]
+    pub account_balances: HashMap<String, HashMap<String, HashMap<String, AssetBalance>>>,
+    #[serde(default)]
     pub transactions: HashMap<String, Vec<Transaction>>,
     #[serde(default)]
     pub preferences: HashMap<String, String>,
     #[serde(default)]
     pub custom_nodes: HashMap<String, Vec<Node>>,
+    #[serde(default)]
+    pub prices: HashMap<String, Price>,
 }
 
 #[derive(Debug)]
 pub struct LocalStore {
     data_dir: PathBuf,
     keystore_dir: PathBuf,
+    bip39_keystore_dir: PathBuf,
     state_path: PathBuf,
     state: Mutex<LocalState>,
 }
@@ -48,6 +54,8 @@ impl LocalStore {
         ensure_private_dir(&data_dir)?;
         let keystore_dir = data_dir.join(KEYSTORE_DIR_NAME);
         ensure_private_dir(&keystore_dir)?;
+        let bip39_keystore_dir = data_dir.join(BIP39_KEYSTORE_DIR_NAME);
+        ensure_private_dir(&bip39_keystore_dir)?;
 
         let state_path = data_dir.join(STATE_FILE_NAME);
         let state = if state_path.exists() {
@@ -60,6 +68,7 @@ impl LocalStore {
         Ok(Self {
             data_dir,
             keystore_dir,
+            bip39_keystore_dir,
             state_path,
             state: Mutex::new(state),
         })
@@ -71,6 +80,10 @@ impl LocalStore {
 
     pub fn keystore_dir(&self) -> &Path {
         &self.keystore_dir
+    }
+
+    pub fn bip39_keystore_dir(&self) -> &Path {
+        &self.bip39_keystore_dir
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, LocalState> {
@@ -134,10 +147,22 @@ impl LocalStore {
         let key = wallet_id.id();
         state.assets.remove(&key);
         state.balances.remove(&key);
+        state.account_balances.remove(&key);
         state.transactions.remove(&key);
         if state.current_wallet_id.as_ref() == Some(wallet_id) {
             state.current_wallet_id = state.wallets.first().map(|wallet| wallet.id.clone());
         }
+        self.persist_locked(&state)
+    }
+
+    pub fn clear_wallets(&self) -> Result<(), String> {
+        let mut state = self.lock_state();
+        state.wallets.clear();
+        state.current_wallet_id = None;
+        state.assets.clear();
+        state.balances.clear();
+        state.account_balances.clear();
+        state.transactions.clear();
         self.persist_locked(&state)
     }
 
@@ -164,12 +189,62 @@ impl LocalStore {
         self.persist_locked(&state)
     }
 
+    pub fn remove_asset(&self, wallet_id: &WalletId, asset_id: &AssetId) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let key = wallet_id.id();
+        let id_str = asset_id.to_string();
+        if let Some(assets) = state.assets.get_mut(&key) {
+            assets.retain(|asset| &asset.id != asset_id);
+        }
+        if let Some(balances) = state.balances.get_mut(&key) {
+            balances.remove(&id_str);
+        }
+        if let Some(per_address) = state.account_balances.get_mut(&key) {
+            for map in per_address.values_mut() {
+                map.remove(&id_str);
+            }
+        }
+        self.persist_locked(&state)
+    }
+
     pub fn remove_chain_assets(&self, wallet_id: &WalletId, chain: Chain) -> Result<(), String> {
         let mut state = self.lock_state();
         let key = wallet_id.id();
+        let mut removed_ids = Vec::new();
         if let Some(assets) = state.assets.get_mut(&key) {
-            assets.retain(|asset| asset.chain() != chain);
+            assets.retain(|asset| {
+                let keep = asset.chain() != chain;
+                if !keep {
+                    removed_ids.push(asset.id.to_string());
+                }
+                keep
+            });
         }
+        if let Some(balances) = state.balances.get_mut(&key) {
+            for asset_id in &removed_ids {
+                balances.remove(asset_id);
+            }
+        }
+        if let Some(per_address) = state.account_balances.get_mut(&key) {
+            for map in per_address.values_mut() {
+                for asset_id in &removed_ids {
+                    map.remove(asset_id);
+                }
+            }
+        }
+        self.persist_locked(&state)
+    }
+
+    pub fn remove_address_balances(&self, wallet_id: &WalletId, address: &str) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let key = wallet_id.id();
+        let removed_assets: Vec<AssetId> = state
+            .account_balances
+            .get_mut(&key)
+            .and_then(|map| map.remove(address))
+            .map(|entries| entries.into_values().map(|b| b.asset_id).collect())
+            .unwrap_or_default();
+        Self::recompute_aggregate_balances(&mut state, &key, &removed_assets);
         self.persist_locked(&state)
     }
 
@@ -177,12 +252,72 @@ impl LocalStore {
         self.lock_state().balances.get(&wallet_id.id()).cloned().unwrap_or_default()
     }
 
+    pub fn wallet_account_balances(&self, wallet_id: &WalletId) -> HashMap<String, HashMap<String, AssetBalance>> {
+        self.lock_state().account_balances.get(&wallet_id.id()).cloned().unwrap_or_default()
+    }
+
+    #[cfg(test)]
     pub fn save_balances(&self, wallet_id: &WalletId, updates: Vec<AssetBalance>) -> Result<(), String> {
         let mut state = self.lock_state();
         let entry = state.balances.entry(wallet_id.id()).or_default();
         for balance in updates {
             entry.insert(balance.asset_id.to_string(), balance);
         }
+        self.persist_locked(&state)
+    }
+
+    pub fn save_account_balances(&self, wallet_id: &WalletId, updates: Vec<(String, AssetBalance)>) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let key = wallet_id.id();
+        let mut touched_assets = Vec::new();
+        {
+            let per_address = state.account_balances.entry(key.clone()).or_default();
+            for (address, balance) in updates {
+                if !touched_assets.contains(&balance.asset_id) {
+                    touched_assets.push(balance.asset_id.clone());
+                }
+                per_address.entry(address).or_default().insert(balance.asset_id.to_string(), balance);
+            }
+        }
+        Self::recompute_aggregate_balances(&mut state, &key, &touched_assets);
+        self.persist_locked(&state)
+    }
+
+    fn recompute_aggregate_balances(state: &mut LocalState, wallet_key: &str, asset_ids: &[AssetId]) {
+        let Some(per_address) = state.account_balances.get(wallet_key) else {
+            return;
+        };
+        let aggregate = state.balances.entry(wallet_key.to_string()).or_default();
+        for asset_id in asset_ids {
+            let asset_key = asset_id.to_string();
+            let mut sum_available = num_bigint::BigUint::from(0u32);
+            let mut sum_reserved = num_bigint::BigUint::from(0u32);
+            let mut found = false;
+            for address_map in per_address.values() {
+                if let Some(bal) = address_map.get(&asset_key) {
+                    found = true;
+                    sum_available += &bal.balance.available;
+                    sum_reserved += &bal.balance.reserved;
+                }
+            }
+            if found {
+                aggregate.insert(asset_key, AssetBalance::new_balance(asset_id.clone(), primitives::Balance::with_reserved(sum_available, sum_reserved)));
+            } else {
+                aggregate.remove(&asset_key);
+            }
+        }
+    }
+
+    pub fn prices(&self) -> HashMap<String, Price> {
+        self.lock_state().prices.clone()
+    }
+
+    pub fn save_prices(&self, updates: HashMap<String, Price>) -> Result<(), String> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let mut state = self.lock_state();
+        state.prices.extend(updates);
         self.persist_locked(&state)
     }
 

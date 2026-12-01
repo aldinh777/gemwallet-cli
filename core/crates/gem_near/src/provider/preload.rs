@@ -28,7 +28,7 @@ impl<C: Client + Clone> ChainTransactionLoad for NearProvider<C> {
     }
 
     async fn get_transaction_preload(&self, input: TransactionPreloadInput) -> Result<TransactionLoadMetadata, Box<dyn Error + Sync + Send>> {
-        let public_key = address_to_public_key(&input.sender_address)?;
+        let public_key = resolve_sender_public_key(&input)?;
         let (access_key, block) = try_join!(self.get_account_access_key(&input.sender_address, &public_key), self.get_latest_block(),)?;
         Ok(map_transaction_preload(&access_key, &block))
     }
@@ -49,6 +49,16 @@ impl<C: Client + Clone> ChainTransactionLoad for NearProvider<C> {
         let gas_price = self.get_gas_price().await?;
         map_gas_price_to_priorities(&gas_price)
     }
+}
+
+fn resolve_sender_public_key(input: &TransactionPreloadInput) -> Result<String, Box<dyn Error + Sync + Send>> {
+    if let Ok(public_key) = address_to_public_key(&input.sender_address) {
+        return Ok(public_key);
+    }
+    if let Some(public_key) = input.references.iter().find(|reference| reference.starts_with("ed25519:")) {
+        return Ok(public_key.clone());
+    }
+    Ok(address_to_public_key(&input.sender_address)?)
 }
 
 impl<C: Client + Clone> NearProvider<C> {
@@ -105,5 +115,41 @@ mod chain_integration_tests {
 
         assert!(load.fee.options.get(&FeeOption::TokenAccountCreation).is_some_and(|deposit| deposit > &BigInt::ZERO));
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "rpc"))]
+mod tests {
+    use super::*;
+    use crate::provider::testkit::TEST_EXTERNALLY_CONTROLLED_ADDRESS;
+    use primitives::Asset;
+
+    #[test]
+    fn test_resolve_sender_public_key_for_implicit_and_named_accounts() {
+        let asset = Asset::from_chain(primitives::Chain::Near);
+
+        let implicit = TransactionPreloadInput {
+            input_type: TransactionInputType::Transfer { asset: asset.clone() },
+            sender_address: TEST_EXTERNALLY_CONTROLLED_ADDRESS.to_string(),
+            destination_address: "receiver.near".to_string(),
+            references: Vec::new(),
+        };
+        assert_eq!(resolve_sender_public_key(&implicit).unwrap(), "ed25519:6j4b6zUaty6fD1awqcGCCU9JYGCWYUgdJhQrzfZhqE25");
+
+        let named_with_ref = TransactionPreloadInput {
+            input_type: TransactionInputType::Transfer { asset: asset.clone() },
+            sender_address: "aldinh777.near".to_string(),
+            destination_address: "receiver.near".to_string(),
+            references: vec!["ed25519:6j4b6zUaty6fD1awqcGCCU9JYGCWYUgdJhQrzfZhqE25".to_string()],
+        };
+        assert_eq!(resolve_sender_public_key(&named_with_ref).unwrap(), "ed25519:6j4b6zUaty6fD1awqcGCCU9JYGCWYUgdJhQrzfZhqE25");
+
+        let named_without_ref = TransactionPreloadInput {
+            input_type: TransactionInputType::Transfer { asset },
+            sender_address: "aldinh777.near".to_string(),
+            destination_address: "receiver.near".to_string(),
+            references: Vec::new(),
+        };
+        assert!(resolve_sender_public_key(&named_without_ref).is_err());
     }
 }

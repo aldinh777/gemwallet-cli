@@ -1,7 +1,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use gem_keystore::Mnemonic;
+use gem_derivation::{derive_accounts_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase, derive_wallet_id_from_account};
+use gem_keystore::{FileKeystore, Keystore, Mnemonic};
 use gemstone::keystore::{GemImportType, GemKeystore, GemKeystoreAccount};
+use gemstone::signer::ChainTransactionSigner;
 use primitives::{Account, Asset, Chain, SignerInput, Wallet, WalletId, WalletSource, WalletType};
 use zeroize::Zeroizing;
 
@@ -28,13 +30,21 @@ pub const DEFAULT_MULTICOIN_CHAINS: &[Chain] = &[
 
 #[derive(Clone, Debug)]
 pub enum WalletImportKind {
-    MulticoinPhrase { words: Zeroizing<Vec<String>> },
-    SinglePhrase { words: Zeroizing<Vec<String>>, chain: Chain },
+    MulticoinPhrase { words: Zeroizing<Vec<String>>, bip39_passphrase: Zeroizing<String> },
+    SinglePhrase { words: Zeroizing<Vec<String>>, chain: Chain, bip39_passphrase: Zeroizing<String> },
     PrivateKey { value: Zeroizing<String>, chain: Chain },
+}
+
+#[derive(Debug)]
+pub struct ExportedSecret {
+    pub secret: Zeroizing<String>,
+    pub bip39_passphrase: Option<Zeroizing<String>>,
 }
 
 pub struct WalletService {
     keystore: Arc<GemKeystore>,
+    raw_keystore: FileKeystore,
+    bip39_keystore: FileKeystore,
     store: Arc<LocalStore>,
     session_passphrase: Mutex<Option<Zeroizing<Vec<u8>>>>,
 }
@@ -47,10 +57,14 @@ impl Drop for WalletService {
 
 impl WalletService {
     pub fn new(store: Arc<LocalStore>) -> Result<Self, String> {
-        let keystore_dir = store.keystore_dir().to_string_lossy().to_string();
-        let keystore = GemKeystore::new(keystore_dir).map_err(|error| format!("failed to open keystore: {error}"))?;
+        let keystore_dir = store.keystore_dir().to_path_buf();
+        let keystore = GemKeystore::new(keystore_dir.to_string_lossy().to_string()).map_err(|error| format!("failed to open keystore: {error}"))?;
+        let raw_keystore = FileKeystore::open(keystore_dir).map_err(|error| format!("failed to open raw keystore: {error}"))?;
+        let bip39_keystore = FileKeystore::open(store.bip39_keystore_dir().to_path_buf()).map_err(|error| format!("failed to open bip39 keystore: {error}"))?;
         Ok(Self {
             keystore,
+            raw_keystore,
+            bip39_keystore,
             store,
             session_passphrase: Mutex::new(None),
         })
@@ -102,45 +116,59 @@ impl WalletService {
         Mnemonic::generate(word_count).map_err(|error| format!("failed to generate mnemonic: {error}"))
     }
 
-    pub fn create_wallet(&self, name: String, words: Zeroizing<Vec<String>>, passphrase: Zeroizing<String>) -> Result<Wallet, String> {
-        self.import_wallet_inner(name, WalletImportKind::MulticoinPhrase { words }, passphrase, WalletSource::Create)
+    pub fn create_wallet(&self, name: String, words: Zeroizing<Vec<String>>, bip39_passphrase: Zeroizing<String>, lock_password: Option<Zeroizing<String>>) -> Result<Wallet, String> {
+        self.import_wallet_inner(name, WalletImportKind::MulticoinPhrase { words, bip39_passphrase }, lock_password, WalletSource::Create)
     }
 
-    pub fn import_wallet(&self, name: String, import: WalletImportKind, passphrase: Zeroizing<String>) -> Result<Wallet, String> {
-        self.import_wallet_inner(name, import, passphrase, WalletSource::Import)
+    pub fn import_wallet(&self, name: String, import: WalletImportKind, lock_password: Option<Zeroizing<String>>) -> Result<Wallet, String> {
+        self.import_wallet_inner(name, import, lock_password, WalletSource::Import)
     }
 
-    fn import_wallet_inner(&self, name: String, import: WalletImportKind, passphrase: Zeroizing<String>, source: WalletSource) -> Result<Wallet, String> {
-        if passphrase.is_empty() {
-            return Err("lock password cannot be empty".to_string());
+    fn resolve_global_password(&self, existing_wallets: &[Wallet], lock_password: Option<Zeroizing<String>>) -> Result<Zeroizing<Vec<u8>>, String> {
+        if existing_wallets.is_empty() {
+            let pw = lock_password.ok_or_else(|| "lock password cannot be empty".to_string())?;
+            if pw.is_empty() {
+                return Err("lock password cannot be empty".to_string());
+            }
+            return Ok(Zeroizing::new(pw.as_bytes().to_vec()));
         }
-        let password = Zeroizing::new(passphrase.as_bytes().to_vec());
-        let name = if name.trim().is_empty() { "Wallet".to_string() } else { name.trim().to_string() };
 
-        let gem_import = match &import {
-            WalletImportKind::MulticoinPhrase { words } => GemImportType::MulticoinPhrase {
-                words: words.to_vec(),
-                chains: DEFAULT_MULTICOIN_CHAINS.to_vec(),
-            },
-            WalletImportKind::SinglePhrase { words, chain } => GemImportType::SinglePhrase { words: words.to_vec(), chain: *chain },
-            WalletImportKind::PrivateKey { value, chain } => GemImportType::PrivateKey {
-                value: value.as_str().to_string(),
-                chain: *chain,
-            },
+        if let Some(active) = self.current_passphrase() {
+            return Ok(active);
+        }
+
+        let pw = lock_password.ok_or_else(|| "enter your existing lock password".to_string())?;
+        let candidate = self.verify_passphrase(&existing_wallets[0], pw)?;
+        Ok(candidate)
+    }
+
+    fn import_wallet_inner(&self, name: String, import: WalletImportKind, lock_password: Option<Zeroizing<String>>, source: WalletSource) -> Result<Wallet, String> {
+        let existing_wallets = self.store.wallets();
+        let password = self.resolve_global_password(&existing_wallets, lock_password)?;
+        let name = if name.trim().is_empty() { next_default_wallet_name(&existing_wallets) } else { name.trim().to_string() };
+
+        let (wallet_id, wallet_type, accounts) = match import {
+            WalletImportKind::MulticoinPhrase { words, bip39_passphrase } => self.import_mnemonic_wallet(words, DEFAULT_MULTICOIN_CHAINS.to_vec(), WalletType::Multicoin, Chain::Ethereum, &bip39_passphrase, &password)?,
+            WalletImportKind::SinglePhrase { words, chain, bip39_passphrase } => self.import_mnemonic_wallet(words, vec![chain], WalletType::Single, chain, &bip39_passphrase, &password)?,
+            WalletImportKind::PrivateKey { value, chain } => {
+                let stored = self
+                    .keystore
+                    .create_store(GemImportType::PrivateKey { value: value.as_str().to_string(), chain }, password.to_vec())
+                    .map_err(|error| error.to_string())?;
+                let wallet_id = WalletId::from_id(&stored.wallet_id).ok_or_else(|| "invalid derived wallet id".to_string())?;
+                let accounts: Vec<Account> = stored.accounts.into_iter().map(account_from_gem).collect();
+                (wallet_id, stored.wallet_type, accounts)
+            }
         };
 
-        let stored = self.keystore.create_store(gem_import, password.to_vec()).map_err(|error| error.to_string())?;
-        let wallet_id = WalletId::from_id(&stored.wallet_id).ok_or_else(|| "invalid derived wallet id".to_string())?;
-        let accounts: Vec<Account> = stored.accounts.into_iter().map(account_from_gem).collect();
         let default_assets = accounts.iter().map(|account| Asset::from_chain(account.chain)).collect();
-
-        let index = self.store.wallets().len() as i32;
+        let index = existing_wallets.len() as i32;
         let wallet = Wallet {
             id: wallet_id,
             external_id: None,
             name,
             index,
-            wallet_type: stored.wallet_type,
+            wallet_type,
             accounts,
             is_pinned: false,
             image_url: None,
@@ -153,6 +181,50 @@ impl WalletService {
         Ok(wallet)
     }
 
+    fn import_mnemonic_wallet(
+        &self,
+        words: Zeroizing<Vec<String>>,
+        requested_chains: Vec<Chain>,
+        wallet_type: WalletType,
+        wallet_id_chain: Chain,
+        bip39_passphrase: &Zeroizing<String>,
+        password: &[u8],
+    ) -> Result<(WalletId, WalletType, Vec<Account>), String> {
+        let phrase = Zeroizing::new(words.join(" "));
+        let mut chains = requested_chains.clone();
+        if !chains.contains(&wallet_id_chain) {
+            chains.push(wallet_id_chain);
+        }
+
+        let derived_accounts = derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39_passphrase.as_str(), chains).map_err(|error| error.to_string())?;
+        let wallet_id_account = derived_accounts
+            .iter()
+            .find(|account| account.chain == wallet_id_chain)
+            .ok_or_else(|| "wallet id account derivation returned no account".to_string())?;
+        let wallet_id = derive_wallet_id_from_account(wallet_id_account, wallet_type).map_err(|error| error.to_string())?;
+        let accounts: Vec<Account> = derived_accounts.into_iter().filter(|account| requested_chains.contains(&account.chain)).collect();
+        let keystore_id = self.keystore.keystore_id(wallet_id.id());
+
+        self.raw_keystore.import_mnemonic(&phrase, password, Some(keystore_id.clone())).map_err(|error| error.to_string())?;
+        if !bip39_passphrase.is_empty()
+            && let Err(error) = self.bip39_keystore.import_private_key(bip39_passphrase.as_bytes(), password, Some(keystore_id.clone()))
+        {
+            let _ = self.raw_keystore.delete(&keystore_id);
+            return Err(error.to_string());
+        }
+
+        Ok((wallet_id, wallet_type, accounts))
+    }
+
+    fn load_bip39_passphrase(&self, keystore_id: &str, password: &[u8]) -> Result<Option<Zeroizing<String>>, String> {
+        if self.bip39_keystore.get_meta(keystore_id).map_err(|error| error.to_string())?.is_none() {
+            return Ok(None);
+        }
+        let bytes = self.bip39_keystore.decrypt_private_key(keystore_id, password).map_err(|error| error.to_string())?;
+        let text = String::from_utf8(bytes.to_vec()).map_err(|_| "stored BIP-39 passphrase is not valid UTF-8".to_string())?;
+        Ok(Some(Zeroizing::new(text)))
+    }
+
     pub fn enable_chain(&self, wallet: &Wallet, chain: Chain) -> Result<Wallet, String> {
         if wallet.account(chain).is_some() {
             return Ok(wallet.clone());
@@ -162,10 +234,22 @@ impl WalletService {
         }
         let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock first".to_string())?;
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
-        let derived = self.keystore.add_accounts(keystore_id, password.to_vec(), vec![chain]).map_err(|error| error.to_string())?;
+        let derived = match self.load_bip39_passphrase(&keystore_id, &password)? {
+            Some(bip39) => {
+                let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
+                derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), vec![chain]).map_err(|error| error.to_string())?
+            }
+            None => self
+                .keystore
+                .add_accounts(keystore_id, password.to_vec(), vec![chain])
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .map(account_from_gem)
+                .collect(),
+        };
+
         let mut updated = wallet.clone();
-        for item in derived {
-            let account = account_from_gem(item);
+        for account in derived {
             if updated.account(account.chain).is_none() {
                 updated.accounts.push(account);
             }
@@ -175,7 +259,7 @@ impl WalletService {
     }
 
     pub fn disable_chain(&self, wallet: &Wallet, chain: Chain) -> Result<Wallet, String> {
-        if wallet.accounts.len() <= 1 {
+        if !wallet.accounts.iter().any(|account| account.chain != chain) {
             return Err("cannot remove the last remaining chain".to_string());
         }
         let mut updated = wallet.clone();
@@ -185,18 +269,64 @@ impl WalletService {
         Ok(updated)
     }
 
-    pub fn export_secret(&self, wallet: &Wallet, passphrase: Zeroizing<String>) -> Result<Zeroizing<String>, String> {
-        let password = self.verify_passphrase(wallet, passphrase)?;
+    pub fn add_accounts(&self, wallet: &Wallet, accounts: Vec<Account>) -> Result<Wallet, String> {
+        if accounts.is_empty() {
+            return Ok(wallet.clone());
+        }
+        let mut updated = wallet.clone();
+        let mut changed = false;
+        for account in accounts {
+            if let Some(existing) = updated.accounts.iter_mut().find(|item| item.chain == account.chain && item.address == account.address) {
+                if existing.extended_public_key.is_none() && account.extended_public_key.is_some() {
+                    existing.extended_public_key = account.extended_public_key;
+                    changed = true;
+                }
+            } else {
+                updated.accounts.push(account);
+                changed = true;
+            }
+        }
+        if changed {
+            self.store.upsert_wallet(updated.clone(), Vec::new())?;
+        }
+        Ok(updated)
+    }
+
+    pub fn remove_holding(&self, wallet: &Wallet, asset: &Asset, address: &str) -> Result<(), String> {
+        if asset.id.is_native() {
+            let chain_account_count = wallet.accounts.iter().filter(|account| account.chain == asset.chain()).count();
+            if chain_account_count > 1 {
+                let mut updated = wallet.clone();
+                updated.accounts.retain(|account| !(account.chain == asset.chain() && account.address == address));
+                self.store.remove_address_balances(&wallet.id, address)?;
+                self.store.upsert_wallet(updated, Vec::new())?;
+                return Ok(());
+            }
+            self.disable_chain(wallet, asset.chain()).map(|_| ())
+        } else {
+            self.store.remove_asset(&wallet.id, &asset.id)
+        }
+    }
+
+    pub fn export_secret(&self, wallet: &Wallet, lock_password: Zeroizing<String>) -> Result<ExportedSecret, String> {
+        let password = self.verify_passphrase(wallet, lock_password)?;
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
         match wallet.wallet_type {
             WalletType::Multicoin | WalletType::Single => {
-                let words = self.keystore.export_recovery_phrase(keystore_id, password.to_vec()).map_err(|error| error.to_string())?;
-                Ok(Zeroizing::new(words.join(" ")))
+                let words = self.keystore.export_recovery_phrase(keystore_id.clone(), password.to_vec()).map_err(|error| error.to_string())?;
+                let bip39_passphrase = self.load_bip39_passphrase(&keystore_id, &password)?;
+                Ok(ExportedSecret {
+                    secret: Zeroizing::new(words.join(" ")),
+                    bip39_passphrase,
+                })
             }
             WalletType::PrivateKey => {
                 let chain = wallet.accounts.first().map(|account| account.chain).ok_or_else(|| "missing account chain".to_string())?;
                 let key = self.keystore.export_private_key(keystore_id, chain, password.to_vec()).map_err(|error| error.to_string())?;
-                Ok(Zeroizing::new(key))
+                Ok(ExportedSecret {
+                    secret: Zeroizing::new(key),
+                    bip39_passphrase: None,
+                })
             }
             WalletType::View => Err("view wallets do not hold secret keys".to_string()),
         }
@@ -204,7 +334,8 @@ impl WalletService {
 
     pub fn delete_wallet(&self, wallet: &Wallet) -> Result<(), String> {
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
-        self.keystore.delete(keystore_id).map_err(|error| error.to_string())?;
+        self.keystore.delete(keystore_id.clone()).map_err(|error| error.to_string())?;
+        let _ = self.bip39_keystore.delete(&keystore_id);
         self.store.delete_wallet(&wallet.id)?;
         if self.store.wallets().is_empty() {
             self.lock();
@@ -212,11 +343,94 @@ impl WalletService {
         Ok(())
     }
 
+    pub fn change_lock_password(&self, current: Zeroizing<String>, new_password: Zeroizing<String>) -> Result<(), String> {
+        if new_password.len() < 6 {
+            return Err("Lock password must be at least 6 characters".to_string());
+        }
+        let wallets = self.store.wallets();
+        if wallets.is_empty() {
+            return Err("no wallets to update".to_string());
+        }
+        let old_bytes = Zeroizing::new(current.as_bytes().to_vec());
+        let new_bytes = Zeroizing::new(new_password.as_bytes().to_vec());
+
+        for wallet in &wallets {
+            let keystore_id = self.keystore.keystore_id(wallet.id.id());
+            if !self.keystore.opens_with(keystore_id, old_bytes.to_vec()) {
+                return Err("current lock password is incorrect".to_string());
+            }
+        }
+
+        let mut rekeyed_main: Vec<String> = Vec::new();
+        let mut rekeyed_bip39: Vec<String> = Vec::new();
+        for wallet in &wallets {
+            let keystore_id = self.keystore.keystore_id(wallet.id.id());
+            if let Err(error) = self.raw_keystore.change_password(&keystore_id, &old_bytes, &new_bytes) {
+                for done_id in rekeyed_main {
+                    let _ = self.raw_keystore.change_password(&done_id, &new_bytes, &old_bytes);
+                }
+                for done_id in rekeyed_bip39 {
+                    let _ = self.bip39_keystore.change_password(&done_id, &new_bytes, &old_bytes);
+                }
+                return Err(format!("failed to re-key wallet '{}': {error}", wallet.name));
+            }
+            rekeyed_main.push(keystore_id.clone());
+
+            if self.bip39_keystore.get_meta(&keystore_id).map_err(|error| error.to_string())?.is_some()
+                && let Err(error) = self.bip39_keystore.change_password(&keystore_id, &old_bytes, &new_bytes)
+            {
+                for done_id in rekeyed_main {
+                    let _ = self.raw_keystore.change_password(&done_id, &new_bytes, &old_bytes);
+                }
+                for done_id in rekeyed_bip39 {
+                    let _ = self.bip39_keystore.change_password(&done_id, &new_bytes, &old_bytes);
+                }
+                return Err(format!("failed to re-key BIP-39 passphrase for '{}': {error}", wallet.name));
+            } else if self.bip39_keystore.get_meta(&keystore_id).ok().flatten().is_some() {
+                rekeyed_bip39.push(keystore_id);
+            }
+        }
+
+        let mut guard = self.session_passphrase.lock().unwrap_or_else(PoisonError::into_inner);
+        *guard = Some(new_bytes);
+        Ok(())
+    }
+
+    pub fn reset_all_data(&self) -> Result<(), String> {
+        for entry in self.raw_keystore.list().map_err(|error| error.to_string())?.into_iter().flatten() {
+            let _ = self.raw_keystore.delete(&entry.keystore_id);
+        }
+        for entry in self.bip39_keystore.list().map_err(|error| error.to_string())?.into_iter().flatten() {
+            let _ = self.bip39_keystore.delete(&entry.keystore_id);
+        }
+        self.store.clear_wallets()?;
+        self.lock();
+        Ok(())
+    }
+
     pub fn sign_transaction(&self, wallet: &Wallet, chain: Chain, input: SignerInput) -> Result<Vec<String>, String> {
         let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock before signing".to_string())?;
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
-        let signed = self.keystore.sign(keystore_id, chain, input, password.to_vec()).map_err(|error| format!("signing failed: {error}"))?;
+        let signed = match self.load_bip39_passphrase(&keystore_id, &password)? {
+            Some(bip39) if wallet.wallet_type != WalletType::PrivateKey => {
+                let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
+                let private_key = derive_private_key_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), chain).map_err(|error| format!("key derivation failed: {error}"))?;
+                ChainTransactionSigner::new(chain).sign_input(input, private_key).map_err(|error| format!("signing failed: {error}"))?
+            }
+            _ => self.keystore.sign(keystore_id, chain, input, password.to_vec()).map_err(|error| format!("signing failed: {error}"))?,
+        };
         Ok(signed.into_iter().map(|tx| tx.data).collect())
+    }
+}
+
+pub fn next_default_wallet_name(wallets: &[Wallet]) -> String {
+    let mut n = wallets.len() + 1;
+    loop {
+        let candidate = format!("Wallet{n}");
+        if !wallets.iter().any(|wallet| wallet.name == candidate) {
+            return candidate;
+        }
+        n += 1;
     }
 }
 
@@ -248,7 +462,7 @@ mod tests {
         let words = service.generate_mnemonic(12).unwrap();
         let passphrase = Zeroizing::new("hunter2-passphrase".to_string());
 
-        let wallet = service.create_wallet("Primary".to_string(), words.clone(), passphrase.clone()).unwrap();
+        let wallet = service.create_wallet("Primary".to_string(), words.clone(), Zeroizing::new(String::new()), Some(passphrase.clone())).unwrap();
         assert!(service.is_unlocked());
         assert_eq!(wallet.wallet_type, WalletType::Multicoin);
         assert_eq!(wallet.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len());
@@ -259,8 +473,89 @@ mod tests {
         service.unlock(passphrase.clone()).unwrap();
         assert!(service.is_unlocked());
 
-        let exported = service.export_secret(&wallet, passphrase).unwrap();
-        assert_eq!(exported.as_str(), words.join(" "));
+        let exported = service.export_secret(&wallet, passphrase.clone()).unwrap();
+        assert_eq!(exported.secret.as_str(), words.join(" "));
+        assert!(exported.bip39_passphrase.is_none());
+
+        // Second wallet created while unlocked needs no password argument
+        let second = service.create_wallet(String::new(), service.generate_mnemonic(12).unwrap(), Zeroizing::new(String::new()), None).unwrap();
+        assert_eq!(second.name, "Wallet2");
+
+        // Change global lock password updates all wallets atomically
+        let new_pass = Zeroizing::new("new-global-pass".to_string());
+        service.change_lock_password(passphrase, new_pass.clone()).unwrap();
+        service.lock();
+        service.unlock(new_pass).unwrap();
+
+        // Explicit reset clears wallets and locks session
+        service.reset_all_data().unwrap();
+        assert!(!service.is_unlocked());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_bip39_passphrase_derives_distinct_wallet_and_persists_encrypted() {
+        let dir = temp_dir("bip39");
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let service = WalletService::new(store).unwrap();
+        let words = Zeroizing::new(
+            "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<String>>(),
+        );
+        let lock_pw = Zeroizing::new("lockpw123".to_string());
+
+        let wallet_plain = service
+            .import_wallet(
+                "Plain".to_string(),
+                WalletImportKind::MulticoinPhrase {
+                    words: words.clone(),
+                    bip39_passphrase: Zeroizing::new(String::new()),
+                },
+                Some(lock_pw.clone()),
+            )
+            .unwrap();
+
+        let bip39 = Zeroizing::new("TREZOR".to_string());
+        let wallet_pass = service
+            .import_wallet(
+                "Hidden".to_string(),
+                WalletImportKind::MulticoinPhrase {
+                    words: words.clone(),
+                    bip39_passphrase: bip39,
+                },
+                None,
+            )
+            .unwrap();
+
+        assert_ne!(wallet_plain.id, wallet_pass.id);
+        assert_ne!(wallet_plain.account(Chain::Ethereum).unwrap().address, wallet_pass.account(Chain::Ethereum).unwrap().address);
+
+        let updated = service.enable_chain(&wallet_pass, Chain::Optimism).unwrap();
+        assert!(updated.account(Chain::Optimism).is_some());
+
+        let exported = service.export_secret(&wallet_pass, lock_pw).unwrap();
+        assert_eq!(exported.secret.as_str(), words.join(" "));
+        assert_eq!(exported.bip39_passphrase.unwrap().as_str(), "TREZOR");
+
+        service.delete_wallet(&wallet_pass).unwrap();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_incremental_default_wallet_names() {
+        let dir = temp_dir("names");
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let service = WalletService::new(store).unwrap();
+        let lock_pw = Zeroizing::new("lockpw123".to_string());
+
+        let w1 = service.create_wallet(String::new(), service.generate_mnemonic(12).unwrap(), Zeroizing::new(String::new()), Some(lock_pw)).unwrap();
+        let w2 = service.create_wallet(String::new(), service.generate_mnemonic(12).unwrap(), Zeroizing::new(String::new()), None).unwrap();
+
+        assert_eq!(w1.name, "Wallet1");
+        assert_eq!(w2.name, "Wallet2");
 
         let _ = fs::remove_dir_all(dir);
     }

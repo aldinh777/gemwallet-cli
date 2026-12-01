@@ -36,8 +36,12 @@ impl Mnemonic {
     }
 
     pub fn seed(phrase: &str) -> Result<Zeroizing<MnemonicSeed>, KeystoreError> {
+        Self::seed_with_passphrase(phrase, "")
+    }
+
+    pub fn seed_with_passphrase(phrase: &str, passphrase: &str) -> Result<Zeroizing<MnemonicSeed>, KeystoreError> {
         let (_, mnemonic) = Self::parse(phrase)?;
-        Ok(Zeroizing::new(mnemonic.to_seed_normalized("")))
+        Ok(Zeroizing::new(mnemonic.to_seed_normalized(passphrase)))
     }
 
     pub fn is_valid_entropy_len(len: usize) -> bool {
@@ -169,6 +173,8 @@ mod tests {
             gem_encoding::encode_hex(seed.as_slice()),
             "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4"
         );
+        assert_eq!(seed.as_slice(), Mnemonic::seed_with_passphrase(ABANDON_PHRASE, "").unwrap().as_slice());
+        assert_ne!(seed.as_slice(), Mnemonic::seed_with_passphrase(ABANDON_PHRASE, "TREZOR").unwrap().as_slice());
     }
 
     #[test]

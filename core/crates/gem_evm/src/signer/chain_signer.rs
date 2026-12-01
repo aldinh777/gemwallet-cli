@@ -1,10 +1,10 @@
 use primitives::hex;
 
 use num_bigint::BigInt;
-use primitives::{ChainSigner, SignerError, SignerInput, StakeType, TransactionFee, TransactionLoadInput, decode_hex, swap::SwapQuoteDataType};
+use primitives::{ChainSigner, GasPriceType, SignerError, SignerInput, StakeType, TransactionFee, TransactionLoadInput, decode_hex, swap::SwapQuoteDataType};
 use signer::Signer;
 
-use super::Eip1559Transaction;
+use super::{Eip1559Transaction, LegacyTransaction};
 use crate::eip712::hash_typed_data;
 use crate::transaction_params::{TransactionCalls, TransactionParams, transaction_call, transaction_calls};
 
@@ -79,7 +79,12 @@ impl ChainSigner for EvmChainSigner {
 }
 
 fn sign_transaction(input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
-    sign_and_encode(&Eip1559Transaction::new(input, &input.fee, &transaction_call(input)?)?, private_key)
+    let call = transaction_call(input)?;
+    let signed = match input.fee.gas_price_type {
+        GasPriceType::Regular { .. } => LegacyTransaction::new(input, &input.fee, &call)?.sign(private_key)?,
+        _ => Eip1559Transaction::new(input, &input.fee, &call)?.sign(private_key)?,
+    };
+    Ok(hex::encode(signed))
 }
 
 fn sign_calls(input: &TransactionLoadInput, fee: &TransactionFee, calls: &TransactionCalls, private_key: &[u8]) -> Result<Vec<String>, SignerError> {
@@ -362,6 +367,23 @@ mod tests {
             result[1],
             "02f86e0101843b9aca008504a817c80083030d40942b5ad5c4795c026514f8317c7a215e218dccd6cf8082abcdc080a02ecc5acc573cb465ae28b24756c384a5dfd5eb4ced9479d73d93e50dea7f30fba01cbb3e7bc343e8294ed26a005b001408498ed364402b5a37830be9b8d850bda4"
         );
+    }
+
+    #[test]
+    fn test_sign_legacy_transfer_for_gas_price_regular() {
+        let signer = EvmChainSigner;
+        let mut input = SignerInput::mock_evm_with_metadata(
+            TransactionInputType::Transfer { asset: Asset::from_chain(Chain::Ethereum) },
+            "999790000000000000",
+            21_000,
+            TransactionLoadMetadata::mock_evm(0, 1),
+        );
+        input.fee.gas_price_type = GasPriceType::regular(BigInt::from(10_000_000_000u64));
+
+        let signed_hex = signer.sign_transfer(&input, &TEST_PRIVATE_KEY).unwrap();
+        let bytes = decode_hex(&signed_hex).unwrap();
+        // Type 0 Legacy RLP starts with a list prefix (>= 0xc0), never typed prefix 0x02
+        assert!(bytes[0] >= 0xc0, "expected legacy RLP list prefix, got 0x{:02x}", bytes[0]);
     }
 
     #[test]
