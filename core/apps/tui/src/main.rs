@@ -1,0 +1,146 @@
+mod app;
+mod network;
+mod qr;
+mod storage;
+mod ui;
+mod wallet_service;
+
+use std::io::{self, Stdout, Write};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream};
+use crossterm::execute;
+use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};
+use futures::StreamExt;
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+use tokio::sync::mpsc;
+
+use crate::app::App;
+use crate::network::WalletNetwork;
+use crate::storage::LocalStore;
+use crate::wallet_service::WalletService;
+
+struct TerminalGuard {
+    terminal: Terminal<CrosstermBackend<Stdout>>,
+}
+
+impl TerminalGuard {
+    fn enter() -> io::Result<Self> {
+        enable_raw_mode()?;
+        let mut stdout = io::stdout();
+        execute!(stdout, EnterAlternateScreen, EnableBracketedPaste)?;
+        let backend = CrosstermBackend::new(stdout);
+        let terminal = Terminal::new(backend)?;
+        Ok(Self { terminal })
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = execute!(self.terminal.backend_mut(), DisableBracketedPaste, LeaveAlternateScreen);
+        let _ = self.terminal.show_cursor();
+    }
+}
+
+fn parse_data_dir_arg() -> Result<Option<PathBuf>, String> {
+    let mut args = std::env::args().skip(1);
+    let mut data_dir = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--data-dir" => {
+                let value = args.next().ok_or_else(|| "--data-dir requires a path".to_string())?;
+                data_dir = Some(PathBuf::from(value));
+            }
+            "--help" | "-h" => {
+                println!("Gem Wallet TUI\n\nUsage: gemwallet-tui [--data-dir <PATH>]");
+                std::process::exit(0);
+            }
+            other => return Err(format!("unknown argument: {other}")),
+        }
+    }
+    Ok(data_dir)
+}
+
+#[tokio::main]
+async fn main() {
+    let data_dir = match parse_data_dir_arg() {
+        Ok(dir) => dir,
+        Err(error) => {
+            eprintln!("error: {error}");
+            std::process::exit(2);
+        }
+    };
+
+    let store = match LocalStore::open(data_dir) {
+        Ok(store) => Arc::new(store),
+        Err(error) => {
+            eprintln!("failed to initialize local store: {error}");
+            std::process::exit(1);
+        }
+    };
+    let wallet_service = match WalletService::new(store.clone()) {
+        Ok(service) => Arc::new(service),
+        Err(error) => {
+            eprintln!("failed to initialize keystore: {error}");
+            std::process::exit(1);
+        }
+    };
+    let network = Arc::new(WalletNetwork::new(store.clone()));
+    network.seed_default_public_nodes().await;
+
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = disable_raw_mode();
+        let _ = execute!(io::stdout(), DisableBracketedPaste, LeaveAlternateScreen);
+        default_hook(info);
+    }));
+
+    let mut guard = match TerminalGuard::enter() {
+        Ok(guard) => guard,
+        Err(error) => {
+            eprintln!("failed to initialize terminal: {error}");
+            std::process::exit(1);
+        }
+    };
+
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let mut app = App::new(store, wallet_service, network, event_tx);
+    let mut reader = EventStream::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+
+    loop {
+        if let Some(osc52) = app.pending_osc52.take() {
+            let _ = write!(io::stdout(), "{osc52}");
+            let _ = io::stdout().flush();
+        }
+
+        if let Err(error) = guard.terminal.draw(|frame| ui::render(frame, &app)) {
+            eprintln!("render error: {error}");
+            break;
+        }
+
+        if app.should_quit {
+            break;
+        }
+
+        tokio::select! {
+            maybe_event = reader.next() => {
+                match maybe_event {
+                    Some(Ok(Event::Key(key))) => app.handle_key(key),
+                    Some(Ok(Event::Paste(text))) => app.handle_paste(&text),
+                    Some(Ok(Event::Resize(_, _))) => {}
+                    Some(Err(_)) | None => break,
+                    _ => {}
+                }
+            }
+            Some(bg) = event_rx.recv() => {
+                app.handle_background(bg);
+            }
+            _ = tick.tick() => {}
+        }
+    }
+}

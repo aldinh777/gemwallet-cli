@@ -9,9 +9,8 @@ members = [
     "apps/api",
     "apps/daemon",
     "apps/dynode",
+    "apps/tui",
 
-    "bin/generate",
-    "bin/uniffi-*",
     "bin/gas-bench",
     "bin/nodecheck",
 
@@ -136,6 +135,10 @@ num-traits = { version = "0.2.19" }
 
 # Configuration and utilities
 config = { version = "0.15.25", default-features = false, features = ["yaml"] }
+crossterm = { version = "0.28.1", features = ["event-stream"] }
+dirs = { version = "6.0.0" }
+qrcode = { version = "0.14.1", default-features = false }
+ratatui = { version = "0.29.0" }
 strum = { version = "0.28.0", features = ["derive"] }
 tokio-tungstenite = { version = "0.29.0" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path", "original-uri", "ws"] }
@@ -149,10 +152,7 @@ tower-http = { version = "0.6.11", features = ["timeout", "catch-panic", "set-he
 # Logging and metrics
 
 # Code generation and bindings
-quote = { version = "1.0.47" }
-syn = { version = "3.0.6" }
 uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
-uniffi_bindgen = { version = "0.33.0" }
 
 [profile.dev]
 debug = "line-tables-only"

@@ -1,8 +1,0 @@
-appId: ${APP_ID}
----
-- runFlow: launch.yaml
-- tapOn:
-    id: "activitiesTab"
-- assertNotVisible:
-    id: "transaction"
-- takeScreenshot: ${output.journey}_activity

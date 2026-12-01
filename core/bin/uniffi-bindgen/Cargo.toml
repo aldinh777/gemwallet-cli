@@ -1,8 +1,0 @@
-[package]
-name = "uniffi-bindgen"
-version = { workspace = true }
-edition = { workspace = true }
-
-[dependencies]
-gem_args = { path = "../../crates/gem_args" }
-uniffi_bindgen = { workspace = true }

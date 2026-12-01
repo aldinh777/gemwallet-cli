@@ -1,0 +1,351 @@
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use async_trait::async_trait;
+use gemstone::services::error::GemServiceError;
+use gemstone::services::node::GemNodeStore;
+use gemstone::services::preferences::{GemPreferencesStore, GemSecureStore};
+use primitives::node::Node;
+use primitives::{Asset, AssetBalance, Chain, Transaction, Wallet, WalletId};
+use serde::{Deserialize, Serialize};
+
+const STATE_FILE_NAME: &str = "state.json";
+const KEYSTORE_DIR_NAME: &str = "keystore";
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalState {
+    #[serde(default)]
+    pub wallets: Vec<Wallet>,
+    #[serde(default)]
+    pub current_wallet_id: Option<WalletId>,
+    #[serde(default)]
+    pub assets: HashMap<String, Vec<Asset>>,
+    #[serde(default)]
+    pub balances: HashMap<String, HashMap<String, AssetBalance>>,
+    #[serde(default)]
+    pub transactions: HashMap<String, Vec<Transaction>>,
+    #[serde(default)]
+    pub preferences: HashMap<String, String>,
+    #[serde(default)]
+    pub custom_nodes: HashMap<String, Vec<Node>>,
+}
+
+#[derive(Debug)]
+pub struct LocalStore {
+    data_dir: PathBuf,
+    keystore_dir: PathBuf,
+    state_path: PathBuf,
+    state: Mutex<LocalState>,
+}
+
+impl LocalStore {
+    pub fn open(data_dir: Option<PathBuf>) -> Result<Self, String> {
+        let data_dir = resolve_data_dir(data_dir);
+        ensure_private_dir(&data_dir)?;
+        let keystore_dir = data_dir.join(KEYSTORE_DIR_NAME);
+        ensure_private_dir(&keystore_dir)?;
+
+        let state_path = data_dir.join(STATE_FILE_NAME);
+        let state = if state_path.exists() {
+            let bytes = fs::read(&state_path).map_err(|error| format!("failed to read {}: {error}", state_path.display()))?;
+            serde_json::from_slice::<LocalState>(&bytes).map_err(|error| format!("failed to parse {}: {error}", state_path.display()))?
+        } else {
+            LocalState::default()
+        };
+
+        Ok(Self {
+            data_dir,
+            keystore_dir,
+            state_path,
+            state: Mutex::new(state),
+        })
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub fn keystore_dir(&self) -> &Path {
+        &self.keystore_dir
+    }
+
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, LocalState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn persist_locked(&self, state: &LocalState) -> Result<(), String> {
+        let json = serde_json::to_vec_pretty(state).map_err(|error| format!("failed to serialize state: {error}"))?;
+        let tmp_path = self.data_dir.join(format!("{STATE_FILE_NAME}.tmp"));
+
+        {
+            let mut file = create_private_file(&tmp_path)?;
+            file.write_all(&json).map_err(|error| format!("failed to write state temp file: {error}"))?;
+            file.sync_all().map_err(|error| format!("failed to sync state temp file: {error}"))?;
+        }
+
+        fs::rename(&tmp_path, &self.state_path).map_err(|error| format!("failed to replace {}: {error}", self.state_path.display()))?;
+        Ok(())
+    }
+
+    pub fn wallets(&self) -> Vec<Wallet> {
+        self.lock_state().wallets.clone()
+    }
+
+    pub fn current_wallet(&self) -> Option<Wallet> {
+        let state = self.lock_state();
+        let current_id = state.current_wallet_id.as_ref();
+        current_id.and_then(|id| state.wallets.iter().find(|wallet| &wallet.id == id)).or_else(|| state.wallets.first()).cloned()
+    }
+
+    pub fn set_current_wallet_id(&self, wallet_id: WalletId) -> Result<(), String> {
+        let mut state = self.lock_state();
+        if !state.wallets.iter().any(|wallet| wallet.id == wallet_id) {
+            return Err(format!("unknown wallet id: {wallet_id}"));
+        }
+        state.current_wallet_id = Some(wallet_id);
+        self.persist_locked(&state)
+    }
+
+    pub fn upsert_wallet(&self, wallet: Wallet, default_assets: Vec<Asset>) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let key = wallet.id.id();
+        if let Some(existing) = state.wallets.iter_mut().find(|item| item.id == wallet.id) {
+            *existing = wallet.clone();
+        } else {
+            state.wallets.push(wallet.clone());
+        }
+        let assets = state.assets.entry(key).or_default();
+        for asset in default_assets {
+            if !assets.iter().any(|existing| existing.id == asset.id) {
+                assets.push(asset);
+            }
+        }
+        state.current_wallet_id = Some(wallet.id);
+        self.persist_locked(&state)
+    }
+
+    pub fn delete_wallet(&self, wallet_id: &WalletId) -> Result<(), String> {
+        let mut state = self.lock_state();
+        state.wallets.retain(|wallet| &wallet.id != wallet_id);
+        let key = wallet_id.id();
+        state.assets.remove(&key);
+        state.balances.remove(&key);
+        state.transactions.remove(&key);
+        if state.current_wallet_id.as_ref() == Some(wallet_id) {
+            state.current_wallet_id = state.wallets.first().map(|wallet| wallet.id.clone());
+        }
+        self.persist_locked(&state)
+    }
+
+    pub fn wallet_assets(&self, wallet_id: &WalletId) -> Vec<Asset> {
+        let state = self.lock_state();
+        let key = wallet_id.id();
+        if let Some(assets) = state.assets.get(&key) {
+            return assets.clone();
+        }
+        state
+            .wallets
+            .iter()
+            .find(|wallet| &wallet.id == wallet_id)
+            .map(|wallet| wallet.chains().into_iter().map(Asset::from_chain).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn add_asset(&self, wallet_id: &WalletId, asset: Asset) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let assets = state.assets.entry(wallet_id.id()).or_default();
+        if !assets.iter().any(|existing| existing.id == asset.id) {
+            assets.push(asset);
+        }
+        self.persist_locked(&state)
+    }
+
+    pub fn remove_chain_assets(&self, wallet_id: &WalletId, chain: Chain) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let key = wallet_id.id();
+        if let Some(assets) = state.assets.get_mut(&key) {
+            assets.retain(|asset| asset.chain() != chain);
+        }
+        self.persist_locked(&state)
+    }
+
+    pub fn wallet_balances(&self, wallet_id: &WalletId) -> HashMap<String, AssetBalance> {
+        self.lock_state().balances.get(&wallet_id.id()).cloned().unwrap_or_default()
+    }
+
+    pub fn save_balances(&self, wallet_id: &WalletId, updates: Vec<AssetBalance>) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let entry = state.balances.entry(wallet_id.id()).or_default();
+        for balance in updates {
+            entry.insert(balance.asset_id.to_string(), balance);
+        }
+        self.persist_locked(&state)
+    }
+
+    pub fn wallet_transactions(&self, wallet_id: &WalletId) -> Vec<Transaction> {
+        let mut txs = self.lock_state().transactions.get(&wallet_id.id()).cloned().unwrap_or_default();
+        txs.sort_by_key(|tx| std::cmp::Reverse(tx.created_at));
+        txs
+    }
+
+    pub fn upsert_transactions(&self, wallet_id: &WalletId, incoming: Vec<Transaction>) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let entry = state.transactions.entry(wallet_id.id()).or_default();
+        for tx in incoming {
+            if let Some(existing) = entry.iter_mut().find(|item| item.id == tx.id) {
+                *existing = tx;
+            } else {
+                entry.push(tx);
+            }
+        }
+        entry.sort_by_key(|tx| std::cmp::Reverse(tx.created_at));
+        self.persist_locked(&state)
+    }
+}
+
+impl GemPreferencesStore for LocalStore {
+    fn get(&self, key: String) -> Option<String> {
+        self.lock_state().preferences.get(&key).cloned()
+    }
+
+    fn set(&self, key: String, value: String) -> Result<(), GemServiceError> {
+        let mut state = self.lock_state();
+        state.preferences.insert(key, value);
+        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+    }
+
+    fn remove(&self, key: String) -> Result<(), GemServiceError> {
+        let mut state = self.lock_state();
+        state.preferences.remove(&key);
+        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+    }
+
+    fn clear(&self) -> Result<(), GemServiceError> {
+        let mut state = self.lock_state();
+        state.preferences.clear();
+        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+    }
+}
+
+impl GemSecureStore for LocalStore {
+    fn get(&self, key: String) -> Result<Option<String>, GemServiceError> {
+        Ok(self.lock_state().preferences.get(&format!("secure:{key}")).cloned())
+    }
+
+    fn set(&self, key: String, value: String) -> Result<(), GemServiceError> {
+        let mut state = self.lock_state();
+        state.preferences.insert(format!("secure:{key}"), value);
+        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+    }
+
+    fn remove(&self, key: String) -> Result<(), GemServiceError> {
+        let mut state = self.lock_state();
+        state.preferences.remove(&format!("secure:{key}"));
+        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+    }
+}
+
+#[async_trait]
+impl GemNodeStore for LocalStore {
+    async fn get_nodes(&self, chain: Chain) -> Result<Vec<Node>, GemServiceError> {
+        Ok(self.lock_state().custom_nodes.get(chain.as_ref()).cloned().unwrap_or_default())
+    }
+
+    async fn add_node(&self, chain: Chain, node: Node) -> Result<(), GemServiceError> {
+        let mut state = self.lock_state();
+        let nodes = state.custom_nodes.entry(chain.as_ref().to_string()).or_default();
+        if !nodes.iter().any(|existing| existing.url == node.url) {
+            nodes.push(node);
+        }
+        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+    }
+
+    async fn delete_node(&self, chain: Chain, url: String) -> Result<(), GemServiceError> {
+        let mut state = self.lock_state();
+        if let Some(nodes) = state.custom_nodes.get_mut(chain.as_ref()) {
+            nodes.retain(|node| node.url != url);
+        }
+        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+    }
+}
+
+pub fn resolve_data_dir(explicit: Option<PathBuf>) -> PathBuf {
+    if let Some(path) = explicit {
+        return path;
+    }
+    if let Ok(env_dir) = std::env::var("GEMWALLET_DATA_DIR") {
+        let trimmed = env_dir.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("gemwallet")
+}
+
+fn ensure_private_dir(path: &Path) -> Result<(), String> {
+    fs::create_dir_all(path).map_err(|error| format!("failed to create {}: {error}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|error| format!("failed to set permissions on {}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn create_private_file(path: &Path) -> Result<File, String> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map_err(|error| format!("failed to open {}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use primitives::{Account, WalletSource, WalletType};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("gemwallet_tui_test_{name}_{nanos}"))
+    }
+
+    #[test]
+    fn test_local_store_persists_wallets_balances_and_nodes() {
+        let dir = temp_dir("persist");
+        let store = LocalStore::open(Some(dir.clone())).unwrap();
+        let wallet = Wallet {
+            id: WalletId::Multicoin("0x0000000000000000000000000000000000000001".to_string()),
+            external_id: None,
+            name: "Main".to_string(),
+            index: 0,
+            wallet_type: WalletType::Multicoin,
+            accounts: vec![Account {
+                chain: Chain::Ethereum,
+                address: "0x0000000000000000000000000000000000000001".to_string(),
+                derivation_path: "m/44'/60'/0'/0/0".to_string(),
+                extended_public_key: None,
+            }],
+            is_pinned: false,
+            image_url: None,
+            source: WalletSource::Create,
+        };
+        store.upsert_wallet(wallet.clone(), vec![Asset::from_chain(Chain::Ethereum)]).unwrap();
+        store.save_balances(&wallet.id, vec![AssetBalance::new(Chain::Ethereum.as_asset_id(), 42u32.into())]).unwrap();
+
+        let reopened = LocalStore::open(Some(dir.clone())).unwrap();
+        assert_eq!(reopened.wallets().len(), 1);
+        assert_eq!(reopened.current_wallet().unwrap().name, "Main");
+        assert_eq!(reopened.wallet_balances(&wallet.id).get(&Chain::Ethereum.as_asset_id().to_string()).unwrap().balance.available, 42u32.into());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+}
