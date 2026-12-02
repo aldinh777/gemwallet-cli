@@ -20,7 +20,7 @@ pub(crate) use zcash::TRANSPARENT_P2PKH_PREFIX as ZCASH_TRANSPARENT_P2PKH_PREFIX
 
 pub(crate) fn script_for_address(chain: BitcoinChain, address: &str) -> Result<AddressScript, SignerError> {
     match chain {
-        BitcoinChain::Bitcoin => bitcoin::script(address),
+        BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b => bitcoin::script(address),
         BitcoinChain::Litecoin => litecoin::script(address),
         BitcoinChain::Doge => doge::script(address),
         BitcoinChain::Dash => dash::script(address),

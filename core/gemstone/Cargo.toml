@@ -42,7 +42,11 @@ gem_hash = { path = "../crates/gem_hash" }
 gem_jsonrpc = { path = "../crates/gem_jsonrpc", features = ["uniffi"] }
 gem_client = { path = "../crates/gem_client" }
 gem_hypercore = { path = "../crates/gem_hypercore", features = ["signer"] }
+gem_icp = { path = "../crates/gem_icp", features = ["rpc", "signer"] }
+gem_kaspa = { path = "../crates/gem_kaspa", features = ["rpc", "signer"] }
+gem_starknet = { path = "../crates/gem_starknet", features = ["rpc", "signer"] }
 gem_bitcoin = { path = "../crates/gem_bitcoin", features = ["rpc", "signer"] }
+gem_bitcoin_blake2b = { path = "../crates/gem_bitcoin_blake2b", features = ["rpc"] }
 gem_zcash = { path = "../crates/gem_zcash", features = ["rpc", "signer"] }
 gem_cardano = { path = "../crates/gem_cardano", features = ["rpc", "signer"] }
 gem_algorand = { path = "../crates/gem_algorand", features = ["rpc", "signer"] }

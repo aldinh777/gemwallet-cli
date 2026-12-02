@@ -53,6 +53,7 @@ pub fn get_block_explorer(chain: Chain, name: &str) -> Box<dyn BlockExplorer> {
 pub fn get_block_explorers(chain: Chain) -> Vec<Box<dyn BlockExplorer>> {
     match chain {
         Chain::Bitcoin => vec![blockchair::new_bitcoin(), mempool::new(), threexpl::new_bitcoin()],
+        Chain::BitcoinBlake2b => vec![mempool::new_bitcoin_blake2b()],
         Chain::BitcoinCash => vec![blockchair::new_bitcoin_cash(), threexpl::new_bitcoin_cash()],
         Chain::Litecoin => vec![blockchair::new_litecoin(), threexpl::new_litecoin()],
         Chain::Doge => vec![blockchair::new_doge(), threexpl::new_doge()],
@@ -112,6 +113,35 @@ pub fn get_block_explorers(chain: Chain) -> Vec<Box<dyn BlockExplorer>> {
         Chain::Stable => vec![EtherScan::boxed(EVMChain::Stable)],
         Chain::Tempo => vec![TempoExplorer::boxed()],
         Chain::Arc => vec![BlockScout::new_arc(), EtherScan::boxed(EVMChain::Arc)],
+        Chain::Zetachain => vec![EtherScan::boxed(EVMChain::Zetachain)],
+        Chain::Axelar => vec![mintscan::new_axelar()],
+        Chain::Kaspa => vec![Explorer::boxed(Metadata {
+            name: "Kaspa Explorer",
+            base_url: "https://explorer.kaspa.org",
+            tx_path: "/txs",
+            address_path: "/addresses",
+            token_path: None,
+            nft_path: None,
+            validator_path: None,
+        })],
+        Chain::Starknet => vec![Explorer::boxed(Metadata {
+            name: "Voyager",
+            base_url: "https://voyager.online",
+            tx_path: "/tx",
+            address_path: "/contract",
+            token_path: Some("/token"),
+            nft_path: None,
+            validator_path: None,
+        })],
+        Chain::InternetComputer => vec![Explorer::boxed(Metadata {
+            name: "Internet Computer Dashboard",
+            base_url: "https://dashboard.internetcomputer.org",
+            tx_path: "/transaction",
+            address_path: "/account",
+            token_path: None,
+            nft_path: None,
+            validator_path: None,
+        })],
     }
 }
 

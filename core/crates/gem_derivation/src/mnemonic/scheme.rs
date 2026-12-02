@@ -12,7 +12,7 @@ pub(super) enum DerivationScheme {
 
 pub(super) fn derivation_scheme(chain: Chain) -> Result<DerivationScheme, AccountDerivationError> {
     match chain {
-        Chain::Bitcoin | Chain::Litecoin => Ok(DerivationScheme::Bip84),
+        Chain::Bitcoin | Chain::BitcoinBlake2b | Chain::Litecoin => Ok(DerivationScheme::Bip84),
         Chain::Ethereum
         | Chain::SmartChain
         | Chain::Polygon
@@ -45,6 +45,11 @@ pub(super) fn derivation_scheme(chain: Chain) -> Result<DerivationScheme, Accoun
         | Chain::Stable
         | Chain::Tempo
         | Chain::Arc
+        | Chain::Zetachain
+        | Chain::Axelar
+        | Chain::Kaspa
+        | Chain::Starknet
+        | Chain::InternetComputer
         | Chain::BitcoinCash
         | Chain::Thorchain
         | Chain::Mayachain

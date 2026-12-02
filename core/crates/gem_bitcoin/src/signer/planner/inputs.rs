@@ -18,7 +18,7 @@ pub(super) fn spendable_inputs(chain: BitcoinChain, sender_address: &str, utxos:
     let sender_hash = sender.public_key_hash();
     // Dash Core uses the highest non-final sequence for standard payments; it does not signal RBF.
     let sequence = match chain {
-        BitcoinChain::Bitcoin | BitcoinChain::BitcoinCash | BitcoinChain::Litecoin | BitcoinChain::Doge => RBF_SEQUENCE,
+        BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b | BitcoinChain::BitcoinCash | BitcoinChain::Litecoin | BitcoinChain::Doge => RBF_SEQUENCE,
         BitcoinChain::Dash => NON_RBF_SEQUENCE,
         BitcoinChain::Zcash => FINAL_SEQUENCE,
     };

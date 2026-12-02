@@ -1,4 +1,4 @@
-use crate::{Client, ClientError, Response, deserialize_response, encode_request_body};
+use crate::{Client, ClientError, Response, decode_bytes_response, decode_text_response, deserialize_response, encode_request_body};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
@@ -101,5 +101,33 @@ impl Client for MockClient {
         R: DeserializeOwned,
     {
         self.post_with(path, body, headers).await
+    }
+
+    async fn post_text<T>(&self, path: &str, body: &T, headers: HashMap<String, String>) -> Result<String, ClientError>
+    where
+        T: Serialize + Send + Sync,
+    {
+        let handler = self.post_handler.as_ref().ok_or(ClientError::Http { status: 404, body: vec![] })?;
+        let body_bytes = encode_request_body(&headers, body)?;
+        let data = handler(path, &body_bytes, &headers)?;
+        decode_text_response(&Response {
+            status: Some(200),
+            headers: HashMap::new(),
+            data,
+        })
+    }
+
+    async fn post_bytes<T>(&self, path: &str, body: &T, headers: HashMap<String, String>) -> Result<Vec<u8>, ClientError>
+    where
+        T: Serialize + Send + Sync,
+    {
+        let handler = self.post_handler.as_ref().ok_or(ClientError::Http { status: 404, body: vec![] })?;
+        let body_bytes = encode_request_body(&headers, body)?;
+        let data = handler(path, &body_bytes, &headers)?;
+        decode_bytes_response(&Response {
+            status: Some(200),
+            headers: HashMap::new(),
+            data,
+        })
     }
 }

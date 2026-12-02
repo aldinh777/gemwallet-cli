@@ -20,4 +20,7 @@ pub enum ChainType {
     Polkadot,
     Cardano,
     HyperCore,
+    Kaspa,
+    Starknet,
+    InternetComputer,
 }

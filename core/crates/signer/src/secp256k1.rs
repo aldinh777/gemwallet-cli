@@ -2,7 +2,7 @@ use alloy_primitives::{Address, Signature as EthereumSignature};
 use gem_crypto::random;
 use primitives::SignerError;
 use secp256k1::ecdsa::{RecoverableSignature, RecoveryId, Signature};
-use secp256k1::{Message, PublicKey, SECP256K1, SecretKey};
+use secp256k1::{Keypair, Message, PublicKey, SECP256K1, SecretKey, XOnlyPublicKey};
 use zeroize::Zeroizing;
 
 const ETHEREUM_RECOVERY_ID_OFFSET: u8 = 27;
@@ -52,6 +52,22 @@ pub(crate) fn recover_ethereum_address(digest: &[u8; 32], signature: &[u8]) -> R
 
 pub fn public_key_from_private(private_key: &[u8]) -> Result<Vec<u8>, SignerError> {
     with_secret_key(private_key, invalid_private_key, |secret_key| PublicKey::from_secret_key(SECP256K1, secret_key).serialize().to_vec())
+}
+
+pub fn xonly_public_key_from_private(private_key: &[u8]) -> Result<[u8; 32], SignerError> {
+    with_secret_key(private_key, invalid_private_key, |secret_key| {
+        let keypair = Keypair::from_secret_key(SECP256K1, secret_key);
+        let (xonly, _parity) = XOnlyPublicKey::from_keypair(&keypair);
+        xonly.serialize()
+    })
+}
+
+pub fn sign_schnorr_digest(digest: &[u8], private_key: &[u8]) -> Result<[u8; 64], SignerError> {
+    let message = Message::from_digest_slice(digest).map_err(|_| SignerError::signing_error("Schnorr digest must be 32 bytes"))?;
+    with_secret_key(private_key, invalid_private_key, |secret_key| {
+        let keypair = Keypair::from_secret_key(SECP256K1, secret_key);
+        SECP256K1.sign_schnorr_no_aux_rand(&message, &keypair).serialize()
+    })
 }
 
 pub fn uncompressed_public_key_from_private(private_key: &[u8]) -> Result<Vec<u8>, SignerError> {

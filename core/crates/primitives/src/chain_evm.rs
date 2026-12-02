@@ -51,6 +51,7 @@ pub enum EVMChain {
     Stable,
     Tempo,
     Arc,
+    Zetachain,
 }
 
 impl EVMChain {

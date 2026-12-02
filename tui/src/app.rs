@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use crate::network::{BalanceFetchUpdate, ChainScanStatus, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, WalletNetwork};
 use crate::qr::{osc52_sequence, render_qr_lines};
 use crate::storage::LocalStore;
-use crate::wallet_service::{WalletImportKind, WalletService, next_default_wallet_name};
+use crate::wallet_service::{WalletImportKind, WalletService, is_bitcoin_address_chain, next_default_wallet_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -760,8 +760,30 @@ impl App {
     }
 
     fn sort_nodes_by_usd_balance(&mut self) {
+        let active_chains = self.active_wallet_chains();
         let chain_usd: HashMap<Chain, Option<f64>> = self.nodes.iter().map(|overview| (overview.chain, self.chain_usd_value(overview.chain))).collect();
-        self.nodes.sort_by(|a, b| compare_usd_desc(chain_usd.get(&a.chain).copied().flatten(), chain_usd.get(&b.chain).copied().flatten()));
+        self.nodes.sort_by(|a, b| {
+            let a_active = active_chains.contains(&a.chain);
+            let b_active = active_chains.contains(&b.chain);
+            b_active.cmp(&a_active).then_with(|| compare_usd_desc(chain_usd.get(&a.chain).copied().flatten(), chain_usd.get(&b.chain).copied().flatten()))
+        });
+    }
+
+    pub fn active_wallet_chains(&self) -> HashSet<Chain> {
+        let mut chains: HashSet<Chain> = self.active_wallet.as_ref().map(|w| w.accounts.iter().map(|account| account.chain).collect()).unwrap_or_default();
+        chains.extend(self.assets.iter().map(Asset::chain));
+        chains
+    }
+
+    pub fn ordered_node_chains(&self) -> Vec<Chain> {
+        let mut chains = self.ordered_wallet_chains();
+        let seen: HashSet<Chain> = chains.iter().copied().collect();
+        for chain in Chain::all() {
+            if !seen.contains(&chain) {
+                chains.push(chain);
+            }
+        }
+        chains
     }
 
     pub fn chain_usd_value(&self, chain: Chain) -> Option<f64> {
@@ -1624,7 +1646,7 @@ impl App {
                     return_chain_index: current_index,
                 };
             }
-            KeyCode::Char('h') => {
+            KeyCode::Char('H') => {
                 let chain = holdings[current_index].asset.chain();
                 let address = holdings[current_index].address.clone();
                 self.history_selected = 0;
@@ -1637,7 +1659,7 @@ impl App {
                 self.spawn_refresh_history_for(chain, address);
             }
             KeyCode::Char('r') => self.spawn_refresh_balances(),
-            KeyCode::Char('a') if holdings.iter().any(|h| h.asset.chain() == Chain::Bitcoin) => {
+            KeyCode::Char('a') if holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain())) => {
                 if !self.wallet_service.is_unlocked() {
                     self.modal = Some(Modal::Unlock {
                         passphrase: Zeroizing::new(String::new()),
@@ -1645,7 +1667,13 @@ impl App {
                         pending_sign: None,
                     });
                 } else if let Some(wallet) = self.active_wallet.clone() {
-                    match self.wallet_service.add_missing_bitcoin_addresses(&wallet) {
+                    let target_chain = holdings
+                        .get(current_index)
+                        .map(|h| h.asset.chain())
+                        .filter(|c| is_bitcoin_address_chain(*c))
+                        .or_else(|| holdings.iter().find(|h| is_bitcoin_address_chain(h.asset.chain())).map(|h| h.asset.chain()))
+                        .unwrap_or(Chain::Bitcoin);
+                    match self.wallet_service.add_missing_bitcoin_addresses_for_chain(&wallet, target_chain) {
                         Ok((_, 0)) => self.set_status("All Bitcoin address types are already enabled", false),
                         Ok((_, added)) => {
                             self.reload_active_wallet_data();
@@ -2945,8 +2973,7 @@ impl App {
     }
 
     pub fn spawn_refresh_nodes(&self) {
-        let ordered = self.ordered_wallet_chains();
-        let chains: Vec<Chain> = if ordered.is_empty() { vec![Chain::Bitcoin, Chain::Ethereum, Chain::Solana] } else { ordered };
+        let chains = self.ordered_node_chains();
         let network = self.network.clone();
         let tx = self.event_tx.clone();
 
@@ -3417,9 +3444,11 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         assert_eq!(app.receive_selected_holding().unwrap().asset.chain(), Chain::Ethereum);
 
-        // Press 'h' -> opens History for Ethereum; Esc returns to Receive on Ethereum
+        // Lowercase 'h' does not open History; Shift+H ('H') opens History for Ethereum; Esc returns to Receive on Ethereum
         let eth_addr = app.receive_selected_holding().unwrap().address;
         app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.portfolio_screen, PortfolioScreen::AssetReceive { symbol: "ETH".to_string(), chain_index: 1 });
+        app.handle_key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
         assert_eq!(
             app.portfolio_screen,
             PortfolioScreen::History {
@@ -3554,8 +3583,8 @@ mod tests {
         let top_holding = app.receive_selected_holding().unwrap();
         assert_eq!(top_holding.address, "aldinh777.near");
 
-        // Pressing 'h' on aldinh777.near targets aldinh777.near history
-        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        // Pressing 'H' on aldinh777.near targets aldinh777.near history
+        app.handle_key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
         assert_eq!(
             app.portfolio_screen,
             PortfolioScreen::History {
@@ -3895,6 +3924,38 @@ mod tests {
         });
         let groups = app.portfolio_groups();
         assert_eq!(app.group_fetch_status(groups.iter().find(|g| g.symbol == "BTC").unwrap()), FetchStatus::Failed("bitcoin rpc timeout".to_string()));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_nodes_show_all_chains_with_active_first_and_global_selection() {
+        let (mut app, dir) = test_app("nodes_global");
+        let words1 = app.wallet_service.generate_mnemonic(12).unwrap();
+        let wallet1 = app
+            .wallet_service
+            .create_wallet("W1".to_string(), words1, Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
+            .unwrap();
+        let words2 = app.wallet_service.generate_mnemonic(12).unwrap();
+        let _wallet2 = app.wallet_service.create_wallet("W2".to_string(), words2, Zeroizing::new(String::new()), None).unwrap();
+        app.onboarding = None;
+
+        // Global RPC selection on Robinhood applies regardless of active wallet
+        app.network.select_node(Chain::Robinhood, "https://robinhood.drpc.org".to_string()).await.unwrap();
+        let list_w2 = app.network.list_nodes(&[Chain::Robinhood]).await;
+        assert_eq!(list_w2[0].active_url, "https://robinhood.drpc.org");
+
+        app.store.set_current_wallet_id(wallet1.id.clone()).unwrap();
+        app.reload_active_wallet_data();
+        let list_w1 = app.network.list_nodes(&[Chain::Robinhood]).await;
+        assert_eq!(list_w1[0].active_url, "https://robinhood.drpc.org");
+
+        // ordered_node_chains includes every chain with active wallet chains at the top
+        let ordered = app.ordered_node_chains();
+        assert_eq!(ordered.len(), Chain::all().len());
+        let active_count = app.active_wallet_chains().len();
+        assert!(ordered[..active_count].iter().all(|c| app.active_wallet_chains().contains(c)));
+        assert!(ordered[active_count..].iter().all(|c| !app.active_wallet_chains().contains(c)));
 
         let _ = fs::remove_dir_all(dir);
     }

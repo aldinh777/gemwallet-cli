@@ -1,0 +1,33 @@
+[package]
+name = "gem_icp"
+version = { workspace = true }
+edition = { workspace = true }
+publish = false
+
+[features]
+default = []
+signer = ["dep:num-bigint", "dep:num-traits", "dep:serde", "dep:serde_json", "dep:signer"]
+rpc = ["dep:async-trait", "dep:chain_traits", "dep:gem_client", "dep:num-bigint", "dep:serde", "dep:serde_json", "dep:tokio"]
+chain_integration_tests = ["rpc"]
+
+[dependencies]
+primitives = { path = "../primitives" }
+gem_hash = { path = "../gem_hash" }
+signer = { path = "../signer", optional = true }
+chain_traits = { path = "../chain_traits", optional = true }
+gem_client = { path = "../gem_client", optional = true }
+
+async-trait = { workspace = true, optional = true }
+num-bigint = { workspace = true, optional = true }
+num-traits = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive"] }
+serde_json = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["time"] }
+
+[dev-dependencies]
+gem_icp = { path = ".", features = ["rpc", "signer"] }
+gem_client = { path = "../gem_client" }
+gem_reqwest = { path = "../gem_reqwest" }
+primitives = { path = "../primitives" }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }

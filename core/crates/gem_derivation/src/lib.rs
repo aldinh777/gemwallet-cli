@@ -7,8 +7,8 @@ mod wallet_id;
 pub use error::AccountDerivationError;
 pub use gem_bitcoin::BitcoinAddressType;
 pub use mnemonic::{
-    derive_accounts_from_mnemonic, derive_accounts_from_mnemonic_with_passphrase, derive_bitcoin_account_from_mnemonic_with_passphrase, derive_bitcoin_accounts_from_mnemonic_with_passphrase,
-    derive_bitcoin_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic, derive_private_key_from_mnemonic_with_passphrase,
+    derive_accounts_from_mnemonic, derive_accounts_from_mnemonic_with_passphrase, derive_bitcoin_account_from_mnemonic_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase,
+    derive_bitcoin_accounts_from_mnemonic_with_passphrase, derive_bitcoin_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic, derive_private_key_from_mnemonic_with_passphrase,
 };
 pub use private_key::{ImportedPrivateKeyAccount, default_derivation_path, derive_account_from_private_key, derive_account_from_private_key_value, import_account_from_private_key};
 pub use wallet_id::derive_wallet_id_from_account;

@@ -44,8 +44,8 @@ impl AddressScript {
         match (self.locking_script, chain) {
             (LockingScript::P2pkh, _) if self.public_key_hash().is_some() => Some(UnlockingScript::P2pkh),
             (LockingScript::P2wpkh, _) if self.public_key_hash().is_some() => Some(UnlockingScript::P2wpkh),
-            (LockingScript::P2sh, BitcoinChain::Bitcoin) => Some(UnlockingScript::P2shP2wpkh),
-            (LockingScript::P2tr, BitcoinChain::Bitcoin) => Some(UnlockingScript::P2tr),
+            (LockingScript::P2sh, BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b) => Some(UnlockingScript::P2shP2wpkh),
+            (LockingScript::P2tr, BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b) => Some(UnlockingScript::P2tr),
             _ => None,
         }
     }

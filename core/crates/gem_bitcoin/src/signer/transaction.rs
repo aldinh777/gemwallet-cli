@@ -56,7 +56,7 @@ pub(crate) fn sign_plan(chain: BitcoinChain, plan: &SpendPlan, private_key: &[u8
 
     let transaction = match chain {
         BitcoinChain::BitcoinCash => sign_bitcoin_cash(plan, key.secret_key(), key.public_key(), &secp)?,
-        BitcoinChain::Bitcoin | BitcoinChain::Litecoin | BitcoinChain::Doge | BitcoinChain::Dash => sign_standard(plan, key.secret_key(), key.public_key(), &secp)?,
+        BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b | BitcoinChain::Litecoin | BitcoinChain::Doge | BitcoinChain::Dash => sign_standard(plan, key.secret_key(), key.public_key(), &secp)?,
         BitcoinChain::Zcash => return SignerError::invalid_input_err("Zcash transactions are signed by gem_zcash"),
     };
 
@@ -167,7 +167,7 @@ fn sign_standard<C: Signing + Verification>(plan: &SpendPlan, secret_key: &Secre
 fn validate_chain_input_types(chain: BitcoinChain, plan: &SpendPlan) -> Result<(), SignerError> {
     for input in &plan.inputs {
         match chain {
-            BitcoinChain::Bitcoin | BitcoinChain::Litecoin | BitcoinChain::Doge => {}
+            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b | BitcoinChain::Litecoin | BitcoinChain::Doge => {}
             BitcoinChain::BitcoinCash | BitcoinChain::Dash | BitcoinChain::Zcash => {
                 (input.unlocking_script == UnlockingScript::P2pkh)
                     .then_some(())

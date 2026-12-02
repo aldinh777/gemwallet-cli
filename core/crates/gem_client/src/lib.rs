@@ -22,7 +22,7 @@ use request::BodyMethod;
 pub use request::{GetRequest, PostRequest};
 pub use target::Target;
 use target::body_headers;
-pub use types::{ClientError, Response, decode_json_byte_array, deserialize_response, encode_request_body, validate_response};
+pub use types::{ClientError, Response, decode_bytes_response, decode_json_byte_array, decode_text_response, deserialize_response, encode_request_body, validate_response};
 
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -44,6 +44,20 @@ pub trait Client: Send + Sync + Debug {
     where
         T: Serialize + Send + Sync,
         R: DeserializeOwned;
+
+    fn post_text<T>(&self, path: &str, body: &T, headers: HashMap<String, String>) -> impl Future<Output = Result<String, ClientError>> + Send
+    where
+        T: Serialize + Send + Sync,
+    {
+        async move { self.post_with(path, body, headers).await }
+    }
+
+    fn post_bytes<T>(&self, _path: &str, _body: &T, _headers: HashMap<String, String>) -> impl Future<Output = Result<Vec<u8>, ClientError>> + Send
+    where
+        T: Serialize + Send + Sync,
+    {
+        async { Err(ClientError::Network("Binary response not supported by this client".to_string())) }
+    }
 }
 
 pub trait ClientExt: Client {
@@ -56,6 +70,15 @@ pub trait ClientExt: Client {
         T: Serialize + Send + Sync,
     {
         PostRequest::new(self, BodyMethod::Post, target.path(), body_headers(&target), body)
+    }
+
+    fn post_plain<'a, T>(&'a self, target: impl Target, body: &'a T) -> impl Future<Output = Result<String, ClientError>> + Send + 'a
+    where
+        T: Serialize + Send + Sync,
+    {
+        let path = target.path();
+        let headers = body_headers(&target);
+        async move { self.post_text(&path, body, headers).await }
     }
 
     fn patch<'a, T, R>(&'a self, target: impl Target, body: &'a T) -> PostRequest<'a, Self, T, R>

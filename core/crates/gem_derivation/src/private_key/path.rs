@@ -34,12 +34,13 @@ pub fn default_derivation_path(chain: Chain) -> &'static str {
         | Chain::Stable
         | Chain::Tempo
         | Chain::Arc
+        | Chain::Zetachain
         | Chain::Injective => "m/44'/60'/0'/0/0",
-        Chain::Bitcoin => "m/84'/0'/0'/0/0",
+        Chain::Bitcoin | Chain::BitcoinBlake2b => "m/84'/0'/0'/0/0",
         Chain::BitcoinCash => "m/44'/145'/0'/0/0",
         Chain::Litecoin => "m/84'/2'/0'/0/0",
         Chain::Thorchain | Chain::Mayachain => "m/44'/931'/0'/0/0",
-        Chain::Cosmos | Chain::Osmosis | Chain::Celestia | Chain::Noble | Chain::Sei => "m/44'/118'/0'/0/0",
+        Chain::Cosmos | Chain::Osmosis | Chain::Celestia | Chain::Noble | Chain::Sei | Chain::Axelar => "m/44'/118'/0'/0/0",
         Chain::Solana => "m/44'/501'/0'/0'",
         Chain::Ton => "m/44'/607'/0'",
         Chain::Tron => "m/44'/195'/0'/0/0",
@@ -54,5 +55,8 @@ pub fn default_derivation_path(chain: Chain) -> &'static str {
         Chain::Algorand => "m/44'/283'/0'/0'/0'",
         Chain::Polkadot => "m/44'/354'/0'/0'/0'",
         Chain::Cardano => "m/1852'/1815'/0'/0/0",
+        Chain::Kaspa => "m/44'/111111'/0'/0/0",
+        Chain::Starknet => "m/44'/9004'/0'/0/0",
+        Chain::InternetComputer => "m/44'/223'/0'/0/0",
     }
 }

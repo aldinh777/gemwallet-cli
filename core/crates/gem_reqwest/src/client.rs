@@ -4,7 +4,7 @@ use reqwest::header::{HeaderMap, USER_AGENT};
 use reqwest::{Method, RequestBuilder};
 use serde::{Serialize, de::DeserializeOwned};
 
-use gem_client::{Client, ClientError, Response, build_request_url, deserialize_response, encode_request_body};
+use gem_client::{Client, ClientError, Response, build_request_url, decode_bytes_response, decode_text_response, deserialize_response, encode_request_body};
 
 use crate::{builder, retry_policy};
 
@@ -124,6 +124,26 @@ impl Client for ReqwestClient {
         R: DeserializeOwned,
     {
         self.send_body(Method::PATCH, path, body, headers).await
+    }
+
+    async fn post_text<T>(&self, path: &str, body: &T, headers: HashMap<String, String>) -> Result<String, ClientError>
+    where
+        T: Serialize + Send + Sync,
+    {
+        let url = build_request_url(&self.base_url, path);
+        let request_body = encode_request_body(&headers, body)?;
+        let request = self.build_request(self.client.request(Method::POST, &url).body(request_body), headers);
+        decode_text_response(&self.send(request).await?)
+    }
+
+    async fn post_bytes<T>(&self, path: &str, body: &T, headers: HashMap<String, String>) -> Result<Vec<u8>, ClientError>
+    where
+        T: Serialize + Send + Sync,
+    {
+        let url = build_request_url(&self.base_url, path);
+        let request_body = encode_request_body(&headers, body)?;
+        let request = self.build_request(self.client.request(Method::POST, &url).body(request_body), headers);
+        decode_bytes_response(&self.send(request).await?)
     }
 }
 

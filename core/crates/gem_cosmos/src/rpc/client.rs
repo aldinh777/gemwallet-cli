@@ -54,7 +54,7 @@ impl<C: Client> CosmosClient<C> {
 
     pub async fn get_transactions_by_address_with_limit(&self, address: &str, limit: usize) -> Result<Vec<TransactionResponse>, Box<dyn Error + Send + Sync>> {
         let key = match self.chain {
-            CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Noble => "query",
+            CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Noble | CosmosChain::Axelar => "query",
             CosmosChain::Sei => "events",
             CosmosChain::Thorchain | CosmosChain::Mayachain => return Ok(vec![]),
         };
@@ -144,7 +144,7 @@ impl<C: Client> CosmosClient<C> {
                 let response: InjectiveBaseFeeResponse = self.client.get(CosmosTarget::GetBaseFee { chain: self.chain }).await?;
                 map_transfer_fee(&response.base_fee.base_fee)?
             }
-            CosmosChain::Celestia | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Thorchain | CosmosChain::Mayachain => BigInt::from(get_base_fee(self.chain)),
+            CosmosChain::Celestia | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Thorchain | CosmosChain::Mayachain | CosmosChain::Axelar => BigInt::from(get_base_fee(self.chain)),
         })
     }
 

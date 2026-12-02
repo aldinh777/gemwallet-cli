@@ -15,6 +15,7 @@ use crate::app::{
     asset_usd_value, enabled_chain_set, portfolio_totals,
 };
 use crate::network::ChainScanStatus;
+use crate::wallet_service::is_bitcoin_address_chain;
 
 const ACCENT: Color = Color::Cyan;
 const SUCCESS: Color = Color::Green;
@@ -78,9 +79,9 @@ fn unique_wallet_chain_count(wallet: &primitives::Wallet) -> usize {
     chains.len()
 }
 
-fn bitcoin_address_type_for_account(wallet: Option<&primitives::Wallet>, address: &str) -> Option<BitcoinAddressType> {
+fn bitcoin_address_type_for_account(wallet: Option<&primitives::Wallet>, chain: Chain, address: &str) -> Option<BitcoinAddressType> {
     wallet
-        .and_then(|w| w.accounts.iter().find(|acc| acc.chain == Chain::Bitcoin && acc.address == address))
+        .and_then(|w| w.accounts.iter().find(|acc| acc.chain == chain && acc.address == address))
         .and_then(|acc| BitcoinAddressType::from_derivation_path(&acc.derivation_path))
         .or_else(|| BitcoinAddressType::from_address(address))
 }
@@ -340,11 +341,11 @@ fn portfolio_title(groups: &[PortfolioGroup], prices: &std::collections::HashMap
 
 fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, chain_index: usize) {
     let holdings = app.group_holdings(symbol);
-    let has_bitcoin = holdings.iter().any(|h| h.asset.chain() == Chain::Bitcoin);
+    let has_bitcoin = holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain()));
     let action_hint = if has_bitcoin {
-        "[j/k] Select Chain  [Enter] Send  [h] Fetch History  [r] Refresh  [a] Add BTC Types  [y] Copy Address  [x] Remove  [Esc] Back"
+        "[j/k] Select Chain  [Enter] Send  [H] Fetch History  [r] Refresh  [a] Add BTC Types  [y] Copy Address  [x] Remove  [Esc] Back"
     } else {
-        "[j/k] Select Chain  [Enter] Send  [h] Fetch History  [r] Refresh  [y] Copy Address  [x] Remove  [Esc] Back"
+        "[j/k] Select Chain  [Enter] Send  [H] Fetch History  [r] Refresh  [y] Copy Address  [x] Remove  [Esc] Back"
     };
 
     let outer = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
@@ -363,7 +364,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         .map(|(idx, holding)| {
             let chain = holding.asset.chain();
             let network = ChainAsset::from_chain(chain).network_name;
-            let btc_type = (chain == Chain::Bitcoin).then(|| bitcoin_address_type_for_account(app.active_wallet.as_ref(), &holding.address)).flatten();
+            let btc_type = is_bitcoin_address_chain(chain).then(|| bitcoin_address_type_for_account(app.active_wallet.as_ref(), chain, &holding.address)).flatten();
             let label = match btc_type {
                 Some(kind) => format!("{} ({})", kind.label(), shorten_mid(&holding.address, 4, 4)),
                 None if multi_same_chain => format!("{network} ({})", shorten_mid(&holding.address, 6, 4)),
@@ -409,7 +410,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         let balance_status = app.holding_balance_status(asset, &holding.address);
         let price_status = app.asset_price_status(&asset.id);
 
-        let btc_type = (chain == Chain::Bitcoin).then(|| bitcoin_address_type_for_account(app.active_wallet.as_ref(), &holding.address)).flatten();
+        let btc_type = is_bitcoin_address_chain(chain).then(|| bitcoin_address_type_for_account(app.active_wallet.as_ref(), chain, &holding.address)).flatten();
         let header = match btc_type {
             Some(kind) => format!("Receive {} on {network_name} — {}", asset.symbol, kind.label()),
             None => format!("Receive {} on {network_name} ({chain})", asset.symbol),
@@ -440,7 +441,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         if let Some(url) = app.network.explorer_address_url(chain, &holding.address) {
             lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
         }
-        lines.push(Line::from(Span::styled("[y] Copy Address   [Enter] Send   [h] Fetch History", Style::default().fg(SUCCESS))));
+        lines.push(Line::from(Span::styled("[y] Copy Address   [Enter] Send   [H] Fetch History", Style::default().fg(SUCCESS))));
         lines.push(Line::from(""));
         for qr_line in app.receive_qr_lines() {
             lines.push(Line::from(qr_line));
@@ -479,8 +480,8 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
 
     let from_label = if app.send.from_address.is_empty() {
         String::new()
-    } else if chain == Chain::Bitcoin
-        && let Some(kind) = bitcoin_address_type_for_account(app.active_wallet.as_ref(), &app.send.from_address)
+    } else if is_bitcoin_address_chain(chain)
+        && let Some(kind) = bitcoin_address_type_for_account(app.active_wallet.as_ref(), chain, &app.send.from_address)
     {
         format!("  |  From: {} ({})", shorten_mid(&app.send.from_address, 6, 4), kind.label())
     } else {
@@ -615,8 +616,9 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
 }
 
 fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
-    let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(35), Constraint::Percentage(65)]).split(area);
+    let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(40), Constraint::Percentage(60)]).split(area);
 
+    let active_chains = app.active_wallet_chains();
     let chain_len = app.nodes.len();
     let chain_items: Vec<ListItem> = app
         .nodes
@@ -624,10 +626,13 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
         .enumerate()
         .map(|(index, overview)| {
             let selected = index == app.node_chain_index;
+            let in_portfolio = active_chains.contains(&overview.chain);
             let style = if selected && !app.node_focus_urls {
                 Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
             } else if selected {
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+            } else if !in_portfolio {
+                Style::default().fg(MUTED)
             } else {
                 Style::default()
             };
@@ -666,7 +671,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     render_stateful_list(
         frame,
         chunks[1],
-        List::new(url_items).block(Block::default().borders(Borders::ALL).title("RPC Endpoints ([Enter] select, [t] test, [a] add, [d] delete)")),
+        List::new(url_items).block(Block::default().borders(Borders::ALL).title("Global RPC Endpoints ([Enter] select, [t] test, [a] add, [d] delete)")),
         app.node_url_index,
         url_len,
         &mut app.scroll.node_urls,
@@ -1114,7 +1119,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from("1-3       Switch tabs (Portfolio, Nodes, Wallets)"),
                 Line::from("j/k, ↑/↓  Move selection"),
                 Line::from("Enter     Open asset Receive/Chains -> Enter chain to Send"),
-                Line::from("h         Fetch transaction history (from Receive page)"),
+                Line::from("H         Fetch transaction history (from Receive page)"),
                 Line::from("Esc       Go back to previous view"),
                 Line::from("r         Refresh balances or transaction history"),
                 Line::from("/         Filter assets (Portfolio) or chains (Manage Chains)"),
@@ -1516,7 +1521,7 @@ mod tests {
         // Left chain list remains trimmed to 4 decimals while right balance pane shows full unit precision
         assert!(receive_text.contains("Arbitrum  0.5 ETH"));
         assert!(receive_text.contains("0.500000123456789012 ETH  |  $1,000.00"));
-        assert!(receive_text.contains("[h] Fetch History"));
+        assert!(receive_text.contains("[H] Fetch History"));
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -1783,6 +1788,52 @@ mod tests {
         assert!(btc_receive_text.contains("Legacy ("), "expected Legacy in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Taproot"), "expected Taproot in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("[a] Add BTC Types"), "expected [a] Add BTC Types action in:\n{btc_receive_text}");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_nodes_tab_dims_unused_chains_below_active_portfolio_chains() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("gemwallet_tui_nodes_dim_{nanos}"));
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let wallet_service = Arc::new(WalletService::new(store.clone()).unwrap());
+        let words = wallet_service.generate_mnemonic(12).unwrap();
+        wallet_service
+            .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("passphrase123".to_string())))
+            .unwrap();
+        let network = Arc::new(WalletNetwork::new(store.clone()));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut app = App::new(store, wallet_service, network, tx);
+
+        app.tab = Tab::Nodes;
+        app.nodes = vec![
+            crate::network::NodeOverview {
+                chain: Chain::Ethereum,
+                active_url: "https://eth.example".to_string(),
+                available_nodes: Vec::new(),
+            },
+            crate::network::NodeOverview {
+                chain: Chain::Robinhood,
+                active_url: "https://robinhood.drpc.org".to_string(),
+                available_nodes: Vec::new(),
+            },
+        ];
+        app.node_chain_index = 0;
+
+        let backend = TestBackend::new(120, 20);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let robinhood_y = (0..buffer.area.height)
+            .find(|&y| {
+                let row: String = (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect();
+                row.contains("Robinhood (robinhood)")
+            })
+            .expect("expected Robinhood row in Nodes tab");
+        let label_x = (0..buffer.area.width).find(|&x| buffer[(x, robinhood_y)].symbol() == "R").expect("expected 'R' cell");
+        assert_eq!(buffer[(label_x, robinhood_y)].fg, MUTED);
 
         let _ = fs::remove_dir_all(dir);
     }

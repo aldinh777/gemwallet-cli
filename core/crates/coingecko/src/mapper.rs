@@ -46,6 +46,9 @@ const COINGECKO_CHAIN_PLATFORMS: &[(Chain, &str)] = &[
     (Chain::XLayer, "x-layer"),
     (Chain::Tempo, "tempo"),
     (Chain::Arc, "arc"),
+    (Chain::Zetachain, "zetachain"),
+    (Chain::Starknet, "starknet"),
+    (Chain::InternetComputer, "internet-computer"),
 ];
 
 const COINGECKO_HYPERCORE_PLATFORM: &str = "hyperliquid";
@@ -119,8 +122,13 @@ pub fn get_coingecko_market_id_for_chain(chain: Chain) -> Option<&'static str> {
         Chain::Plasma => "plasma",
         Chain::XLayer => "okb",
         Chain::Stable => "tether",
-        Chain::Tempo => return None,
+        Chain::Tempo | Chain::BitcoinBlake2b => return None,
         Chain::Arc => "usd-coin",
+        Chain::Zetachain => "zetachain",
+        Chain::Axelar => "axelar",
+        Chain::Kaspa => "kaspa",
+        Chain::Starknet => "starknet",
+        Chain::InternetComputer => "internet-computer",
     };
     Some(id)
 }

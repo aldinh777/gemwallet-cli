@@ -6,7 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use gem_client::{Client, ClientError, Response, build_request_url, deserialize_response, encode_request_body};
+use gem_client::{Client, ClientError, Response, build_request_url, decode_bytes_response, decode_text_response, deserialize_response, encode_request_body};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub type RpcResponse = Response;
@@ -121,6 +121,38 @@ where
         R: DeserializeOwned,
     {
         self.send_body(HttpMethod::Patch, path, body, headers).await
+    }
+
+    async fn post_text<T>(&self, path: &str, body: &T, headers: HashMap<String, String>) -> Result<String, ClientError>
+    where
+        T: Serialize + Send + Sync,
+    {
+        let url = build_request_url(&self.base_url, path);
+        let data = encode_request_body(&headers, body)?;
+        let target = Target {
+            url,
+            method: HttpMethod::Post,
+            headers: Some(headers),
+            body: Some(data),
+        };
+        let response = self.provider.request(target).await.map_err(RpcClientError::into_client_error)?;
+        decode_text_response(&response)
+    }
+
+    async fn post_bytes<T>(&self, path: &str, body: &T, headers: HashMap<String, String>) -> Result<Vec<u8>, ClientError>
+    where
+        T: Serialize + Send + Sync,
+    {
+        let url = build_request_url(&self.base_url, path);
+        let data = encode_request_body(&headers, body)?;
+        let target = Target {
+            url,
+            method: HttpMethod::Post,
+            headers: Some(headers),
+            body: Some(data),
+        };
+        let response = self.provider.request(target).await.map_err(RpcClientError::into_client_error)?;
+        decode_bytes_response(&response)
     }
 }
 

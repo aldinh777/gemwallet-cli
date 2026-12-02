@@ -23,7 +23,7 @@ impl BitcoinAddress {
 
     pub fn mock_address_with_chain(chain: BitcoinChain) -> String {
         match chain {
-            BitcoinChain::Bitcoin => TEST_BITCOIN_P2WPKH_ADDRESS.to_string(),
+            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b => TEST_BITCOIN_P2WPKH_ADDRESS.to_string(),
             BitcoinChain::BitcoinCash => mock_addr_by_hash(chain, [2u8; 20]),
             BitcoinChain::Litecoin => mock_addr_by_hash(chain, [3u8; 20]),
             BitcoinChain::Doge => mock_addr_by_hash(chain, [4u8; 20]),
@@ -35,7 +35,7 @@ impl BitcoinAddress {
 
 pub fn mock_addr_by_hash(chain: BitcoinChain, hash: [u8; 20]) -> String {
     match chain {
-        BitcoinChain::Bitcoin => prefixed_base58_address(&[0], &hash),
+        BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b => prefixed_base58_address(&[0], &hash),
         BitcoinChain::BitcoinCash => format!("{BITCOINCASH_PREFIX}{}", bitcoin_cash_address(hash)),
         BitcoinChain::Litecoin => prefixed_base58_address(&[48], &hash),
         BitcoinChain::Doge => prefixed_base58_address(&DOGE_P2PKH_PREFIX, &hash),
@@ -57,7 +57,7 @@ pub fn mock_sender_address(chain: BitcoinChain) -> String {
 
 pub fn mock_destination_address(chain: BitcoinChain) -> String {
     let hash = match chain {
-        BitcoinChain::Bitcoin => public_key_hash(&mock_public_key().to_bytes()),
+        BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b => public_key_hash(&mock_public_key().to_bytes()),
         BitcoinChain::BitcoinCash | BitcoinChain::Litecoin | BitcoinChain::Doge | BitcoinChain::Dash => [2u8; 20],
         BitcoinChain::Zcash => [3u8; 20],
     };

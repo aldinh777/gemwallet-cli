@@ -53,12 +53,16 @@ pub fn derive_private_key_from_mnemonic_with_passphrase(phrase: &str, passphrase
 
 pub fn derive_bitcoin_account_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, address_type: BitcoinAddressType) -> Result<Account, AccountDerivationError> {
     let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
-    derive_bitcoin_account_from_seed(&seed, address_type)
+    derive_bitcoin_account_from_seed(&seed, Chain::Bitcoin, address_type)
 }
 
 pub fn derive_bitcoin_accounts_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str) -> Result<Vec<Account>, AccountDerivationError> {
+    derive_bitcoin_accounts_for_chain_with_passphrase(phrase, passphrase, Chain::Bitcoin)
+}
+
+pub fn derive_bitcoin_accounts_for_chain_with_passphrase(phrase: &str, passphrase: &str, chain: Chain) -> Result<Vec<Account>, AccountDerivationError> {
     let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
-    BitcoinAddressType::ALL.into_iter().map(|address_type| derive_bitcoin_account_from_seed(&seed, address_type)).collect()
+    BitcoinAddressType::ALL.into_iter().map(|address_type| derive_bitcoin_account_from_seed(&seed, chain, address_type)).collect()
 }
 
 pub fn derive_bitcoin_private_key_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, address_type: BitcoinAddressType) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
@@ -66,13 +70,13 @@ pub fn derive_bitcoin_private_key_from_mnemonic_with_passphrase(phrase: &str, pa
     bip32::derive_secp256k1_private_key(&seed, address_type.derivation_path())
 }
 
-fn derive_bitcoin_account_from_seed(seed: &MnemonicSeed, address_type: BitcoinAddressType) -> Result<Account, AccountDerivationError> {
+fn derive_bitcoin_account_from_seed(seed: &MnemonicSeed, chain: Chain, address_type: BitcoinAddressType) -> Result<Account, AccountDerivationError> {
     let path = address_type.derivation_path();
     let private_key = bip32::derive_secp256k1_private_key(seed, path)?;
     let address = bitcoin_address_from_private_key_by_type(&private_key, address_type)?;
     let extended_public_key = bitcoin::derive_bitcoin_extended_public_key(seed, address_type)?;
     Ok(Account {
-        chain: Chain::Bitcoin,
+        chain,
         address,
         derivation_path: path.to_string(),
         extended_public_key: Some(extended_public_key),
@@ -92,7 +96,12 @@ fn unique_chains(chains: Vec<Chain>) -> Vec<Chain> {
 fn derive_private_key_by_chain(seed: &MnemonicSeed, entropy: &[u8], chain: Chain) -> Result<DerivedPrivateKey, AccountDerivationError> {
     let (private_key, extended_public_key) = match derivation_scheme(chain)? {
         DerivationScheme::Bip44 | DerivationScheme::Bip84 => {
-            let private_key = bip32::derive_secp256k1_private_key(seed, default_derivation_path(chain))?;
+            let derived = bip32::derive_secp256k1_private_key(seed, default_derivation_path(chain))?;
+            let private_key = if chain == Chain::Starknet {
+                gem_starknet::grind_key(&derived).map_err(|e| AccountDerivationError::invalid_input(e.as_str()))?
+            } else {
+                derived
+            };
             let extended_public_key = BitcoinChain::from_chain(chain).map(|bitcoin_chain| bitcoin::derive_extended_public_key(seed, bitcoin_chain)).transpose()?;
             (private_key, extended_public_key)
         }

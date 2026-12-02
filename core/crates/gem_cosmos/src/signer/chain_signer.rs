@@ -58,7 +58,7 @@ impl CosmosChainSigner {
         let public_key = signer::secp256k1_public_key(private_key)?;
         match chain {
             CosmosChain::Injective => signer::secp256k1_uncompress_public_key(&public_key),
-            CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Mayachain | CosmosChain::Sei | CosmosChain::Noble => Ok(public_key),
+            CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Mayachain | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Axelar => Ok(public_key),
         }
     }
 
@@ -72,7 +72,7 @@ impl CosmosChainSigner {
     fn fee_coins(chain: CosmosChain, fee_amount: BigUint) -> Vec<Coin> {
         match chain {
             CosmosChain::Thorchain | CosmosChain::Mayachain => vec![],
-            CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Sei | CosmosChain::Noble => vec![Coin {
+            CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Axelar => vec![Coin {
                 denom: chain.denom().as_ref().to_string(),
                 amount: fee_amount,
             }],

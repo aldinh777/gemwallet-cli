@@ -18,7 +18,7 @@ pub use planner::{PlanInput, PlanOutput, SpendFee, SpendPlan, SpendRequest, Utxo
 pub use transaction::{PlanSigningKey, der_signature, signature_push_bytes};
 
 #[cfg(feature = "rpc")]
-pub(crate) fn estimate_transaction_fee(chain: BitcoinChain, input: &TransactionLoadInput) -> Result<TransactionFee, SignerError> {
+pub fn estimate_transaction_fee(chain: BitcoinChain, input: &TransactionLoadInput) -> Result<TransactionFee, SignerError> {
     load_fee(input, |signer_input| {
         let request = match &signer_input.input_type {
             TransactionInputType::Transfer { .. } | TransactionInputType::Withdrawal { .. } => SpendRequest::transfer(chain, signer_input)?,

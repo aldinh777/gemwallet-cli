@@ -23,6 +23,7 @@ The user's task defines scope and authorization. Shared rules apply to both agen
 - [Maestro UI Testing](skills/testing-maestro.md) — When to use Maestro flows vs unit or native UI tests, and cross-platform authoring rules
 - [Commits and Pull Requests](skills/commits-and-pull-requests.md) — Commit messages, PR titles and bodies, and which publish actions a request covers
 - [Release Process](skills/release-process.md) — Branching, versioning, store builds, and removing or disabling support
+- [Chain Lifecycle](.agents/skills/chain-lifecycle/SKILL.md) — Preflight, Core/TUI touchpoints, RPC updates, and verification order for adding, updating, or removing chains
 - [Guidance Refresh](.agents/skills/guidance-refresh/SKILL.md) — How lessons become shared guidance, budgets, skill format, and the local sweep each teammate runs
 
 ## Platform Guides

@@ -5,18 +5,22 @@ use everstake::EverstakeStakingClient;
 use gem_algorand::rpc::{AlgorandClient, AlgorandProvider};
 use gem_aptos::rpc::client::AptosClient;
 use gem_bitcoin::rpc::client::BitcoinClient;
+use gem_bitcoin_blake2b::BitcoinBlake2bClient;
 use gem_bsc::BscStakingClient;
 use gem_cardano::rpc::client::CardanoClient;
 use gem_cosmos::rpc::client::CosmosClient;
 use gem_evm::rpc::{EthereumClient, EthereumProvider};
 use gem_hypercore::rpc::client::HyperCoreClient;
+use gem_icp::IcpClient;
 use gem_jsonrpc::grpc::AlienGrpcTransport;
+use gem_kaspa::KaspaClient;
 use gem_mantle::MantleFeeCalculator;
 use gem_monad::MonadStakingClient;
 use gem_near::rpc::{NearClient, NearProvider};
 use gem_optimism::OptimismGasOracle;
 use gem_polkadot::rpc::{PolkadotClient, PolkadotProvider};
 use gem_solana::rpc::{SolanaClient, SolanaProvider};
+use gem_starknet::StarknetClient;
 use gem_stellar::rpc::client::StellarClient;
 use gem_sui::rpc::{SuiClient, SuiProvider};
 use gem_tempo::TempoProvider;
@@ -61,8 +65,14 @@ impl ChainClientFactory {
                 let secure_preferences = Arc::new(SecureStoreWrapper { store: self.secure_preferences.clone() });
                 Ok(Arc::new(HyperCoreClient::new_with_preferences(alien_client, preferences, secure_preferences)))
             }
-            ChainType::Bitcoin => Ok(Arc::from(ZcashProvider::new_or_else(BitcoinClient::new(alien_client, BitcoinChain::from_chain(chain).unwrap()), |client| Box::new(client)))),
+            ChainType::Bitcoin => match chain {
+                Chain::BitcoinBlake2b => Ok(Arc::new(BitcoinBlake2bClient::new(alien_client))),
+                _ => Ok(Arc::from(ZcashProvider::new_or_else(BitcoinClient::new(alien_client, BitcoinChain::from_chain(chain).unwrap()), |client| Box::new(client)))),
+            },
             ChainType::Cardano => Ok(Arc::new(CardanoClient::new(alien_client))),
+            ChainType::Kaspa => Ok(Arc::new(KaspaClient::new(alien_client))),
+            ChainType::Starknet => Ok(Arc::new(StarknetClient::new(JsonRpcClient::new(alien_client)))),
+            ChainType::InternetComputer => Ok(Arc::new(IcpClient::new(alien_client, new_alien_client("https://ic0.app".to_string(), self.alien.clone())))),
             ChainType::Stellar => Ok(Arc::new(StellarClient::new(alien_client))),
             ChainType::Sui => Ok(Arc::new(SuiProvider::new_rpc_only(SuiClient::new_with_transport(
                 url,
@@ -111,7 +121,8 @@ impl ChainClientFactory {
                         | EVMChain::Robinhood
                         | EVMChain::Stable
                         | EVMChain::Tempo
-                        | EVMChain::Arc => EthereumProvider::new_rpc_only(client),
+                        | EVMChain::Arc
+                        | EVMChain::Zetachain => EthereumProvider::new_rpc_only(client),
                     })
                 });
                 Ok(Arc::from(provider))

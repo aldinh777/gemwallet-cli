@@ -1,0 +1,39 @@
+[package]
+name = "gem_bitcoin_blake2b"
+version = { workspace = true }
+edition = { workspace = true }
+publish = false
+
+[features]
+default = []
+rpc = [
+    "gem_bitcoin/rpc",
+    "gem_bitcoin/signer",
+    "dep:async-trait",
+    "dep:chain_traits",
+    "dep:gem_client",
+    "dep:num-bigint",
+    "dep:primitives",
+    "dep:serde",
+    "dep:serde_json",
+]
+chain_integration_tests = ["rpc"]
+
+[dependencies]
+primitives = { path = "../primitives", optional = true }
+gem_bitcoin = { path = "../gem_bitcoin", optional = true }
+chain_traits = { path = "../chain_traits", optional = true }
+gem_client = { path = "../gem_client", optional = true }
+
+async-trait = { workspace = true, optional = true }
+num-bigint = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive"] }
+serde_json = { workspace = true, optional = true }
+
+[dev-dependencies]
+gem_bitcoin_blake2b = { path = ".", features = ["rpc"] }
+gem_client = { path = "../gem_client" }
+gem_reqwest = { path = "../gem_reqwest" }
+primitives = { path = "../primitives" }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }

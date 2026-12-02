@@ -13,6 +13,7 @@ use crate::{AssetId, AssetType, ChainType, FeeUnitType};
 #[strum(serialize_all = "lowercase")]
 pub enum Chain {
     Bitcoin,
+    BitcoinBlake2b,
     BitcoinCash,
     Litecoin,
     Ethereum,
@@ -69,6 +70,11 @@ pub enum Chain {
     Stable,
     Tempo,
     Arc,
+    Zetachain,
+    Axelar,
+    Kaspa,
+    Starknet,
+    InternetComputer,
 }
 
 impl fmt::Debug for Chain {

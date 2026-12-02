@@ -30,6 +30,7 @@ impl ChainAsset {
         match chain {
             Chain::Ethereum => ChainAsset::new(chain, "Ethereum", "ETH", 18),
             Chain::Bitcoin => ChainAsset::new(chain, "Bitcoin", "BTC", 8),
+            Chain::BitcoinBlake2b => ChainAsset::new(chain, "Bitcoin BLAKE2b", "XBT", 8),
             Chain::BitcoinCash => ChainAsset::new(chain, "Bitcoin Cash", "BCH", 8),
             Chain::Litecoin => ChainAsset::new(chain, "Litecoin", "LTC", 8),
             Chain::SmartChain => ChainAsset::new(chain, "BNB Chain", "BNB", 18),
@@ -85,6 +86,11 @@ impl ChainAsset {
             Chain::Stable => ChainAsset::new(chain, "Stable", "USDT0", 18),
             Chain::Tempo => ChainAsset::new(chain, "Tempo", "USD", 6),
             Chain::Arc => ChainAsset::with_network_name(chain, "Arc", "USDC", "USDC", 18),
+            Chain::Zetachain => ChainAsset::new(chain, "ZetaChain", "ZETA", 18),
+            Chain::Axelar => ChainAsset::new(chain, "Axelar", "AXL", 6),
+            Chain::Kaspa => ChainAsset::new(chain, "Kaspa", "KAS", 8),
+            Chain::Starknet => ChainAsset::new(chain, "Starknet", "STRK", 18),
+            Chain::InternetComputer => ChainAsset::new(chain, "Internet Computer", "ICP", 8),
         }
     }
 

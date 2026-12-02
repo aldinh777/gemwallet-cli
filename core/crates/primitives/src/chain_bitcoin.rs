@@ -11,6 +11,7 @@ pub const BITCOINCASH_PREFIX: &str = "bitcoincash:";
 #[strum(serialize_all = "lowercase")]
 pub enum BitcoinChain {
     Bitcoin,
+    BitcoinBlake2b,
     BitcoinCash,
     Litecoin,
     Doge,
@@ -25,6 +26,7 @@ impl BitcoinChain {
     pub fn get_chain(&self) -> Chain {
         match self {
             BitcoinChain::Bitcoin => Chain::Bitcoin,
+            BitcoinChain::BitcoinBlake2b => Chain::BitcoinBlake2b,
             BitcoinChain::BitcoinCash => Chain::BitcoinCash,
             BitcoinChain::Litecoin => Chain::Litecoin,
             BitcoinChain::Doge => Chain::Doge,
@@ -35,7 +37,7 @@ impl BitcoinChain {
 
     pub fn minimum_byte_fee(&self) -> i32 {
         match self {
-            BitcoinChain::Bitcoin => 1,
+            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b => 1,
             BitcoinChain::BitcoinCash => 5,
             BitcoinChain::Litecoin => 5,
             BitcoinChain::Doge => 1000,
@@ -48,13 +50,13 @@ impl BitcoinChain {
         match self {
             BitcoinChain::Doge => 1000,
             BitcoinChain::Litecoin => 10,
-            BitcoinChain::Bitcoin | BitcoinChain::BitcoinCash | BitcoinChain::Dash | BitcoinChain::Zcash => 1,
+            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b | BitcoinChain::BitcoinCash | BitcoinChain::Dash | BitcoinChain::Zcash => 1,
         }
     }
 
     pub fn minimum_custom_fee_rate(&self) -> u32 {
         match self {
-            BitcoinChain::Bitcoin => 1,
+            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b => 1,
             BitcoinChain::BitcoinCash => 50,
             BitcoinChain::Litecoin => 50,
             BitcoinChain::Doge => 10_000,
@@ -65,7 +67,7 @@ impl BitcoinChain {
 
     pub fn get_blocks_fee_priority(&self) -> BlocksFeePriority {
         match self {
-            BitcoinChain::Bitcoin => BlocksFeePriority { slow: 6, normal: 3, fast: 1 },
+            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b => BlocksFeePriority { slow: 6, normal: 3, fast: 1 },
             BitcoinChain::BitcoinCash => BlocksFeePriority { slow: 6, normal: 3, fast: 1 },
             BitcoinChain::Litecoin => BlocksFeePriority { slow: 6, normal: 3, fast: 1 },
             BitcoinChain::Doge => BlocksFeePriority { slow: 8, normal: 4, fast: 2 },

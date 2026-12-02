@@ -37,7 +37,10 @@ pub fn chain_id(chain: Chain) -> Option<&'static str> {
         Chain::Robinhood => Some("robinhood"),
         Chain::Stable => Some("stable"),
         Chain::Tempo => Some("tempo"),
+        Chain::Zetachain => Some("zetachain"),
+        Chain::Starknet => Some("starknet"),
         Chain::Bitcoin
+        | Chain::BitcoinBlake2b
         | Chain::BitcoinCash
         | Chain::Litecoin
         | Chain::Thorchain
@@ -53,6 +56,9 @@ pub fn chain_id(chain: Chain) -> Option<&'static str> {
         | Chain::Injective
         | Chain::Sei
         | Chain::Noble
+        | Chain::Axelar
+        | Chain::Kaspa
+        | Chain::InternetComputer
         | Chain::Stellar
         | Chain::Algorand
         | Chain::Polkadot

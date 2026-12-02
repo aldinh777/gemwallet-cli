@@ -8,7 +8,7 @@ trait BlockbookChain {
 impl BlockbookChain for BitcoinChain {
     fn blockbook_coin(self) -> &'static str {
         match self {
-            BitcoinChain::Bitcoin => "Bitcoin",
+            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b => "Bitcoin",
             BitcoinChain::BitcoinCash => "Bcash",
             BitcoinChain::Litecoin => "Litecoin",
             BitcoinChain::Doge => "Dogecoin",

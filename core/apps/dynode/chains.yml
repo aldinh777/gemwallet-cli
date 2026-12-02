@@ -209,7 +209,7 @@ chains:
   # Robinhood
   - chain: robinhood
     urls:
-      - url: https://rpc.mainnet.chain.robinhood.com
+      - url: https://robinhood.drpc.org
 
   # Tempo
   - chain: tempo
@@ -220,3 +220,31 @@ chains:
   - chain: arc
     urls:
       - url: https://rpc.mainnet.arc.io
+
+  # ZetaChain
+  - chain: zetachain
+    urls:
+      - url: https://zetachain-evm.blockpi.network/v1/rpc/public
+      - url: https://7000.rpc.thirdweb.com
+
+  # Axelar
+  - chain: axelar
+    urls:
+      - url: https://axelar-rest.publicnode.com
+      - url: https://lcd-axelar.keplr.app
+
+  # Kaspa
+  - chain: kaspa
+    urls:
+      - url: https://api.kaspa.org
+
+  # Starknet
+  - chain: starknet
+    urls:
+      - url: https://starknet-rpc.publicnode.com
+      - url: https://starknet.api.onfinality.io/public
+
+  # Internet Computer
+  - chain: internetcomputer
+    urls:
+      - url: https://rosetta-api.internetcomputer.org

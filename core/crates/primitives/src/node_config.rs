@@ -73,6 +73,7 @@ impl Node {
 pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
     match chain {
         Chain::Bitcoin | Chain::Litecoin | Chain::BitcoinCash => vec![],
+        Chain::BitcoinBlake2b => vec![Node::new("https://mempool.guide", NodePriority::High)],
         Chain::Ethereum => vec![
             Node::new("https://ethereum.publicnode.com", NodePriority::High),
             Node::new("https://ethereum-rpc.polkachu.com", NodePriority::High),
@@ -113,7 +114,7 @@ pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
             Node::new("https://s2.ripple.com:51234", NodePriority::High),
             Node::new("https://xrplcluster.com", NodePriority::High),
         ],
-        Chain::OpBNB => vec![Node::new("https://opbnb.drpc.org", NodePriority::High), Node::new("https://opbnb-mainnet-rpc.bnbchain.org", NodePriority::High)],
+        Chain::OpBNB => vec![Node::new("https://opbnb-mainnet-rpc.bnbchain.org", NodePriority::High), Node::new("https://opbnb-rpc.publicnode.com", NodePriority::High)],
         Chain::Fantom => vec![Node::new("https://fantom.drpc.org", NodePriority::High), Node::new("https://rpc.fantom.network", NodePriority::High)],
         Chain::Gnosis => vec![Node::new("https://gnosis.drpc.org", NodePriority::High), Node::new("https://rpc.gnosischain.com", NodePriority::High)],
         Chain::Celestia => vec![Node::new("https://celestia-rest.publicnode.com", NodePriority::High), Node::new("https://celestia-api.polkachu.com", NodePriority::High)],
@@ -136,7 +137,7 @@ pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
         Chain::Mantle => vec![Node::new("https://rpc.mantle.xyz", NodePriority::High)],
         Chain::Celo => vec![],
         Chain::Near => vec![Node::new("https://rpc.mainnet.near.org", NodePriority::High)],
-        Chain::World => vec![Node::new("https://worldchain-mainnet.gateway.tenderly.co", NodePriority::High)],
+        Chain::World => vec![Node::new("https://worldchain-mainnet.g.alchemy.com/public", NodePriority::High), Node::new("https://worldchain.drpc.org", NodePriority::High)],
         Chain::Stellar => vec![Node::new("https://horizon.stellar.org", NodePriority::High)],
         Chain::Sonic => vec![Node::new("https://rpc.soniclabs.com", NodePriority::High)],
         Chain::Algorand => vec![Node::new("https://mainnet-api.algonode.cloud", NodePriority::High)],
@@ -156,9 +157,17 @@ pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
         Chain::HyperCore => vec![Node::new("https://api.hyperliquid.xyz", NodePriority::High)],
         Chain::Monad => vec![Node::new("https://rpc.monad.xyz", NodePriority::High), Node::new("https://rpc1.monad.xyz", NodePriority::Medium)],
         Chain::XLayer => vec![Node::new("https://rpc.xlayer.tech", NodePriority::High), Node::new("https://xlayerrpc.okx.com", NodePriority::High)],
-        Chain::Robinhood => vec![Node::new("https://rpc.mainnet.chain.robinhood.com", NodePriority::High)],
+        Chain::Robinhood => vec![Node::new("https://robinhood.drpc.org", NodePriority::High)],
         Chain::Stable => vec![Node::new("https://rpc.stable.xyz", NodePriority::High)],
         Chain::Tempo => vec![Node::new("https://rpc.tempo.xyz", NodePriority::High)],
         Chain::Arc => vec![Node::new("https://rpc.mainnet.arc.io", NodePriority::High), Node::new("https://rpc.blockdaemon.mainnet.arc.io", NodePriority::Low)],
+        Chain::Zetachain => vec![
+            Node::new("https://zetachain-evm.blockpi.network/v1/rpc/public", NodePriority::High),
+            Node::new("https://7000.rpc.thirdweb.com", NodePriority::High),
+        ],
+        Chain::Axelar => vec![Node::new("https://axelar-rest.publicnode.com", NodePriority::High), Node::new("https://lcd-axelar.keplr.app", NodePriority::High)],
+        Chain::Kaspa => vec![Node::new("https://api.kaspa.org", NodePriority::High)],
+        Chain::Starknet => vec![Node::new("https://starknet-rpc.publicnode.com", NodePriority::High), Node::new("https://starknet.api.onfinality.io/public", NodePriority::High)],
+        Chain::InternetComputer => vec![Node::new("https://rosetta-api.internetcomputer.org", NodePriority::High)],
     }
 }

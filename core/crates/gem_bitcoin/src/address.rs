@@ -95,7 +95,7 @@ impl BitcoinAddress {
         let public_key = CompressedPublicKey::from_slice(public_key).map_err(|_| SignerError::invalid_input("invalid Bitcoin public key"))?;
         let public_key_hash = hash160(&public_key.to_bytes());
         let address = match chain {
-            BitcoinChain::Bitcoin => BitcoinNativeAddress::p2wpkh(&public_key, Network::Bitcoin).to_string(),
+            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b => BitcoinNativeAddress::p2wpkh(&public_key, Network::Bitcoin).to_string(),
             BitcoinChain::BitcoinCash => bitcoin_cash_address(public_key_hash),
             BitcoinChain::Litecoin => segwit_address(LITECOIN_HRP, &public_key_hash)?,
             BitcoinChain::Doge => prefixed_base58_address(&DOGE_P2PKH_PREFIX, &public_key_hash),

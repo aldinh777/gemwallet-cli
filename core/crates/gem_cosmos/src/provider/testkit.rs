@@ -78,6 +78,7 @@ pub fn create_test_client(chain: CosmosChain) -> CosmosClient<ReqwestClient> {
         CosmosChain::Injective => chains.injective.url,
         CosmosChain::Sei => chains.sei.url,
         CosmosChain::Noble => chains.noble.url,
+        CosmosChain::Axelar => chains.axelar.url,
     };
     CosmosClient::new(chain, ReqwestClient::new(url, gem_reqwest::reqwest_client()))
 }

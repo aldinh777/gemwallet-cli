@@ -27,7 +27,10 @@ pub fn chain_transaction_timeout(chain: Chain) -> Duration {
         | ChainType::Algorand
         | ChainType::Polkadot
         | ChainType::Cardano
-        | ChainType::HyperCore => (block_time * 600).max(MIN_TRANSACTION_TIMEOUT),
+        | ChainType::HyperCore
+        | ChainType::Kaspa
+        | ChainType::Starknet
+        | ChainType::InternetComputer => (block_time * 600).max(MIN_TRANSACTION_TIMEOUT),
     }
 }
 

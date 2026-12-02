@@ -27,6 +27,10 @@ pub fn new_noble() -> Box<dyn BlockExplorer> {
     Metadata::mintscan(NAME, "https://www.mintscan.io/noble").explorer()
 }
 
+pub fn new_axelar() -> Box<dyn BlockExplorer> {
+    Metadata::mintscan(NAME, "https://www.mintscan.io/axelar").explorer()
+}
+
 #[cfg(test)]
 mod tests {
     use primitives::{AssetId, Chain};

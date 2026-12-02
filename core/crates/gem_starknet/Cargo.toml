@@ -1,0 +1,34 @@
+[package]
+name = "gem_starknet"
+version = { workspace = true }
+edition = { workspace = true }
+publish = false
+
+[features]
+default = []
+signer = ["dep:num-bigint", "dep:num-traits", "dep:primitives", "dep:serde", "dep:serde_json", "dep:sha2", "dep:zeroize"]
+rpc = ["dep:async-trait", "dep:chain_traits", "dep:gem_client", "dep:gem_jsonrpc", "dep:num-bigint", "dep:num-traits", "dep:primitives", "dep:serde", "dep:serde_json", "dep:tokio"]
+chain_integration_tests = ["rpc"]
+
+[dependencies]
+starknet-crypto = { workspace = true }
+sha2 = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
+primitives = { path = "../primitives", optional = true }
+chain_traits = { path = "../chain_traits", optional = true }
+gem_client = { path = "../gem_client", optional = true }
+gem_jsonrpc = { path = "../gem_jsonrpc", features = ["client"], optional = true }
+
+async-trait = { workspace = true, optional = true }
+num-bigint = { workspace = true, optional = true }
+num-traits = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive"] }
+serde_json = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["time"] }
+
+[dev-dependencies]
+gem_starknet = { path = ".", features = ["rpc", "signer"] }
+gem_client = { path = "../gem_client" }
+primitives = { path = "../primitives" }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }

@@ -91,7 +91,10 @@ where
             | ChainType::Algorand
             | ChainType::Polkadot
             | ChainType::Cardano
-            | ChainType::HyperCore => false,
+            | ChainType::HyperCore
+            | ChainType::Kaspa
+            | ChainType::Starknet
+            | ChainType::InternetComputer => false,
         }
     }
 
@@ -192,7 +195,10 @@ where
                 | ChainType::Algorand
                 | ChainType::Polkadot
                 | ChainType::Cardano
-                | ChainType::HyperCore,
+                | ChainType::HyperCore
+                | ChainType::Kaspa
+                | ChainType::Starknet
+                | ChainType::InternetComputer,
                 _,
             ) => Err(SwapperError::NotSupportedChain),
         }

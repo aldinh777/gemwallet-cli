@@ -36,7 +36,35 @@ use crate::storage::LocalStore;
 const FASTNEAR_API_URL: &str = "https://api.fastnear.com";
 const FASTNEAR_TRANSFERS_URL: &str = "https://transfers.main.fastnear.com";
 const FASTNEAR_TX_URL: &str = "https://tx.main.fastnear.com";
+const XBT_LIVE_API_URL: &str = "https://xbt.live";
 const CHAIN_SCAN_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct XbtLiveWidgetResponse {
+    price: Option<f64>,
+    change_pct: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct XbtLiveSeriesResponse {
+    #[serde(default)]
+    points: Vec<[f64; 2]>,
+}
+
+fn compute_xbt_24h_change_pct(current_price: f64, points: &[[f64; 2]]) -> Option<f64> {
+    if !current_price.is_finite() || current_price <= 0.0 {
+        return None;
+    }
+    let latest_ts = points.iter().filter(|p| p[0].is_finite() && p[1].is_finite() && p[1] > 0.0).map(|p| p[0]).reduce(f64::max)?;
+    let target_ts = latest_ts - 86_400_000.0;
+    let base_price = points
+        .iter()
+        .filter(|p| p[0].is_finite() && p[1].is_finite() && p[1] > 0.0)
+        .min_by(|a, b| (a[0] - target_ts).abs().total_cmp(&(b[0] - target_ts).abs()))
+        .map(|p| p[1])?;
+    Some(((current_price - base_price) / base_price) * 100.0)
+}
 
 #[derive(Debug, Deserialize)]
 struct FastNearPublicKeyResponse {
@@ -146,7 +174,12 @@ impl WalletNetwork {
     pub async fn seed_default_public_nodes(&self) {
         for chain in Chain::all() {
             let key = format!("node_{}", chain.as_ref());
-            if gemstone::services::preferences::GemPreferencesStore::get(self.store.as_ref(), key).is_none()
+            let current = gemstone::services::preferences::GemPreferencesStore::get(self.store.as_ref(), key);
+            let is_retired_default = matches!(
+                (chain, current.as_deref()),
+                (Chain::World, Some("https://worldchain-mainnet.gateway.tenderly.co")) | (Chain::Robinhood, Some("https://rpc.mainnet.chain.robinhood.com")) | (Chain::OpBNB, Some("https://opbnb.drpc.org"))
+            );
+            if (current.is_none() || is_retired_default)
                 && let Some(public_node) = get_nodes_for_chain(chain).into_iter().next()
             {
                 let _ = self.nodes.select_node(chain, public_node.url).await;
@@ -491,10 +524,40 @@ impl WalletNetwork {
             }
         }
 
+        let mut xbt_error: Option<String> = None;
+        let missing_xbt: Vec<&Asset> = assets
+            .iter()
+            .filter(|asset| asset.chain() == Chain::BitcoinBlake2b && !asset.id.is_token() && !outcome.prices.contains_key(&asset.id.to_string()))
+            .collect();
+        if !missing_xbt.is_empty() {
+            let xbt_client = ReqwestClient::new(XBT_LIVE_API_URL.to_string(), reqwest_client());
+            match xbt_client.get::<XbtLiveWidgetResponse>("/api/widget").await {
+                Ok(widget) => {
+                    if let Some(price) = widget.price.filter(|value| value.is_finite() && *value > 0.0) {
+                        let change_24h = match widget.change_pct.filter(|value| value.is_finite()) {
+                            Some(pct) => pct,
+                            None => match xbt_client.get::<XbtLiveSeriesResponse>("/api/series?m=price&p=24h").await {
+                                Ok(series) => compute_xbt_24h_change_pct(price, &series.points).unwrap_or(0.0),
+                                Err(_) => 0.0,
+                            },
+                        };
+                        for asset in missing_xbt {
+                            outcome.prices.insert(asset.id.to_string(), Price::new(price, change_24h, DateTime::now(), PriceProvider::Coingecko));
+                        }
+                    }
+                }
+                Err(error) => {
+                    xbt_error = Some(error.to_string());
+                }
+            }
+        }
+
         for asset in assets {
             let key = asset.id.to_string();
             if !outcome.prices.contains_key(&key) {
-                let reason = if !asset.id.is_token() && get_coingecko_market_id_for_chain(asset.chain()).is_some() {
+                let reason = if !asset.id.is_token() && asset.chain() == Chain::BitcoinBlake2b {
+                    xbt_error.clone().or_else(|| api_error.clone())
+                } else if !asset.id.is_token() && get_coingecko_market_id_for_chain(asset.chain()).is_some() {
                     cg_error.clone().or_else(|| api_error.clone())
                 } else {
                     api_error.clone()
@@ -872,5 +935,62 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].extended_public_key.as_deref(), Some("ed25519:6j4b6zUaty6fD1awqcGCCU9JYGCWYUgdJhQrzfZhqE25"));
         assert_eq!(merged[1].address, "aldinh777.near");
+    }
+
+    #[test]
+    fn test_xbt_live_widget_response_deserializes() {
+        let parsed: XbtLiveWidgetResponse = serde_json::from_str(r#"{"price":165.34,"changePct":-13.62}"#).unwrap();
+        assert_eq!(parsed.price, Some(165.34));
+        assert_eq!(parsed.change_pct, Some(-13.62));
+
+        let null_change: XbtLiveWidgetResponse = serde_json::from_str(r#"{"price":165.11,"changePct":null}"#).unwrap();
+        assert_eq!(null_change.price, Some(165.11));
+        assert_eq!(null_change.change_pct, None);
+
+        let series: XbtLiveSeriesResponse = serde_json::from_str(r#"{"m":"price","unit":"usd","points":[[1796122845134,182.07],[1796209244570,165.61]]}"#).unwrap();
+        let pct = compute_xbt_24h_change_pct(165.11, &series.points).unwrap();
+        assert!((pct - (-9.31509858845499)).abs() < 1e-6);
+
+        assert_eq!(get_nodes_for_chain(Chain::BitcoinBlake2b).first().map(|n| n.url.as_str()), Some("https://mempool.guide"));
+        assert_eq!(get_nodes_for_chain(Chain::Robinhood).first().map(|n| n.url.as_str()), Some("https://robinhood.drpc.org"));
+        assert_eq!(get_nodes_for_chain(Chain::OpBNB).first().map(|n| n.url.as_str()), Some("https://opbnb-mainnet-rpc.bnbchain.org"));
+        assert_eq!(
+            get_block_explorers(Chain::BitcoinBlake2b).first().map(|e| e.get_address_url("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa")),
+            Some("https://mempool.guide/address/1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa".to_string())
+        );
+
+        for (chain, cg_id, node_prefix) in [
+            (Chain::Zetachain, "zetachain", "https://zetachain-evm.blockpi.network"),
+            (Chain::Axelar, "axelar", "https://axelar-rest.publicnode.com"),
+            (Chain::Kaspa, "kaspa", "https://api.kaspa.org"),
+            (Chain::Starknet, "starknet", "https://starknet-rpc.publicnode.com"),
+            (Chain::InternetComputer, "internet-computer", "https://rosetta-api.internetcomputer.org"),
+        ] {
+            assert_eq!(get_coingecko_market_id_for_chain(chain), Some(cg_id));
+            assert!(get_nodes_for_chain(chain).first().is_some_and(|n| n.url.starts_with(node_prefix)), "unexpected default node for {chain:?}");
+            assert!(!get_block_explorers(chain).is_empty(), "missing block explorer for {chain:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_seed_default_public_nodes_migrates_retired_defaults() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("gemwallet_tui_nodes_{nanos}"));
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+
+        gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_world".to_string(), "https://worldchain-mainnet.gateway.tenderly.co".to_string()).unwrap();
+        gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_robinhood".to_string(), "https://rpc.mainnet.chain.robinhood.com".to_string()).unwrap();
+        gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_opbnb".to_string(), "https://opbnb.drpc.org".to_string()).unwrap();
+        gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_ethereum".to_string(), "https://custom.eth.rpc.example".to_string()).unwrap();
+
+        let network = WalletNetwork::new(store.clone());
+        network.seed_default_public_nodes().await;
+
+        assert_eq!(network.active_url(Chain::World), "https://worldchain-mainnet.g.alchemy.com/public");
+        assert_eq!(network.active_url(Chain::Robinhood), "https://robinhood.drpc.org");
+        assert_eq!(network.active_url(Chain::OpBNB), "https://opbnb-mainnet-rpc.bnbchain.org");
+        assert_eq!(network.active_url(Chain::Ethereum), "https://custom.eth.rpc.example");
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

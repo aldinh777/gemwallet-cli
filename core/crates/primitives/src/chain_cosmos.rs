@@ -17,6 +17,7 @@ pub enum CosmosChain {
     Injective,
     Sei,
     Noble,
+    Axelar,
 }
 
 impl CosmosChain {
@@ -42,6 +43,7 @@ impl CosmosChain {
             Self::Injective => "inj",
             Self::Sei => "sei",
             Self::Noble => "noble",
+            Self::Axelar => "axelar",
         }
     }
 
@@ -55,6 +57,7 @@ impl CosmosChain {
             Self::Injective => CosmosDenom::Inj,
             Self::Sei => CosmosDenom::Usei,
             Self::Noble => CosmosDenom::Uusdc,
+            Self::Axelar => CosmosDenom::Uaxl,
         }
     }
 }
@@ -71,4 +74,5 @@ pub enum CosmosDenom {
     Inj,
     Usei,
     Uusdc,
+    Uaxl,
 }

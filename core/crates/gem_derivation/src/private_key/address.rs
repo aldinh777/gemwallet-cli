@@ -6,7 +6,7 @@ use gem_hash::sha2::hash160;
 use gem_hash::sha3::sha3_256;
 use primitives::chain_cosmos::CosmosChain;
 use primitives::{Address, BitcoinChain, Chain, ChainType, hex};
-use signer::{Ed25519KeyPair, secp256k1_public_key, secp256k1_uncompressed_public_key};
+use signer::{Ed25519KeyPair, secp256k1_public_key, secp256k1_uncompressed_public_key, secp256k1_xonly_public_key};
 
 use crate::AccountDerivationError;
 
@@ -30,7 +30,9 @@ pub(super) fn address_from_public_key(public_key: &[u8], chain: Chain) -> Result
         ChainType::Ton => Ok(gem_ton::signer::WalletV4R2::new(ed25519_public_key(public_key)?)?.address.encode_non_bounceable()),
         ChainType::Xrp => Ok(gem_xrp::XrpAddress::from_public_key_hash(hash160(compressed_public_key(public_key)?)).encode()),
         ChainType::Polkadot => Ok(gem_polkadot::PolkadotAddress::from_public_key(ed25519_public_key(public_key)?).encode()),
-        ChainType::Bitcoin | ChainType::Cardano => Err(AccountDerivationError::unsupported_chain(chain)),
+        ChainType::Kaspa => kaspa_address_from_public_key(public_key),
+        ChainType::InternetComputer => gem_icp::account_id_from_uncompressed_secp256k1(public_key).map_err(AccountDerivationError::invalid_input),
+        ChainType::Bitcoin | ChainType::Cardano | ChainType::Starknet => Err(AccountDerivationError::unsupported_chain(chain)),
     }
 }
 
@@ -38,23 +40,25 @@ pub(super) fn address_from_private_key(private_key: &[u8], chain: Chain) -> Resu
     match chain.chain_type() {
         ChainType::Bitcoin => bitcoin_address_from_private_key(private_key, chain),
         ChainType::Cardano => crate::cardano::address_from_extended_private_key(private_key),
+        ChainType::Starknet => gem_starknet::argent_v040_address(private_key).map_err(|e| AccountDerivationError::invalid_input(e.as_str())),
         _ => Err(AccountDerivationError::unsupported_chain(chain)),
     }
 }
 
 pub(super) fn public_key_from_private_key(private_key: &[u8], chain: Chain) -> Result<Option<Vec<u8>>, AccountDerivationError> {
     let public_key = match chain.chain_type() {
-        ChainType::Ethereum | ChainType::HyperCore | ChainType::Tron => uncompressed_secp256k1_public_key(private_key)?,
+        ChainType::Ethereum | ChainType::HyperCore | ChainType::Tron | ChainType::InternetComputer => uncompressed_secp256k1_public_key(private_key)?,
         ChainType::Xrp => compressed_secp256k1_public_key(private_key)?,
+        ChainType::Kaspa => secp256k1_xonly_public_key(private_key).map_err(|_| AccountDerivationError::InvalidPrivateKey)?.to_vec(),
         ChainType::Cosmos => match CosmosChain::from_chain(chain).ok_or_else(|| AccountDerivationError::unsupported_chain(chain))? {
             CosmosChain::Injective => uncompressed_secp256k1_public_key(private_key)?,
-            CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Mayachain | CosmosChain::Sei | CosmosChain::Noble => compressed_secp256k1_public_key(private_key)?,
+            CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Mayachain | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Axelar => compressed_secp256k1_public_key(private_key)?,
         },
         ChainType::Solana | ChainType::Aptos | ChainType::Sui | ChainType::Near | ChainType::Stellar | ChainType::Algorand | ChainType::Ton | ChainType::Polkadot => {
             Ed25519KeyPair::from_private_key(private_key).map_err(|_| AccountDerivationError::InvalidPrivateKey)?.public_key_bytes.to_vec()
         }
         // Bitcoin (account stores an xpub) and Cardano (extended key with separate payment/stake keys) have no single reusable public key.
-        ChainType::Bitcoin | ChainType::Cardano => return Ok(None),
+        ChainType::Bitcoin | ChainType::Cardano | ChainType::Starknet => return Ok(None),
     };
     Ok(Some(public_key))
 }
@@ -81,9 +85,18 @@ fn cosmos_address_from_public_key(public_key: &[u8], chain: Chain) -> Result<Str
     let cosmos_chain = CosmosChain::from_chain(chain).ok_or_else(|| AccountDerivationError::unsupported_chain(chain))?;
     let public_key_hash = match cosmos_chain {
         CosmosChain::Injective => secp256k1_keccak_address_hash(public_key)?,
-        CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Mayachain | CosmosChain::Sei | CosmosChain::Noble => hash160(compressed_public_key(public_key)?),
+        CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Mayachain | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Axelar => hash160(compressed_public_key(public_key)?),
     };
     Ok(CosmosAddress::from_public_key_hash(chain, public_key_hash).ok_or_else(|| AccountDerivationError::unsupported_chain(chain))?.encode())
+}
+
+fn kaspa_address_from_public_key(public_key: &[u8]) -> Result<String, AccountDerivationError> {
+    let xonly: [u8; 32] = match public_key.len() {
+        32 => public_key.try_into().map_err(|_| AccountDerivationError::InvalidPrivateKey)?,
+        SECP256K1_COMPRESSED_PUBLIC_KEY_LEN => public_key[1..33].try_into().map_err(|_| AccountDerivationError::InvalidPrivateKey)?,
+        _ => return Err(AccountDerivationError::invalid_input("invalid Kaspa public key length")),
+    };
+    Ok(gem_kaspa::KaspaAddress::from_xonly_public_key(&xonly).encode())
 }
 
 fn bitcoin_address_from_private_key(private_key: &[u8], chain: Chain) -> Result<String, AccountDerivationError> {

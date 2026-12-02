@@ -127,6 +127,18 @@ pub enum TransactionLoadMetadata {
     Hyperliquid {
         order: Option<HyperliquidOrder>,
     },
+    Starknet {
+        nonce: u64,
+        chain_id: String,
+        is_deployed: bool,
+        class_hash: String,
+        l1_gas_price: String,
+        l2_gas_price: String,
+        l1_data_gas_price: String,
+    },
+    InternetComputer {
+        created_at_nanos: u64,
+    },
 }
 
 impl TransactionLoadMetadata {
@@ -141,6 +153,7 @@ impl TransactionLoadMetadata {
             TransactionLoadMetadata::Aptos { sequence, .. } => Ok(*sequence),
             TransactionLoadMetadata::Polkadot { sequence, .. } => Ok(*sequence),
             TransactionLoadMetadata::Evm { nonce, .. } => Ok(*nonce),
+            TransactionLoadMetadata::Starknet { nonce, .. } => Ok(*nonce),
             _ => Err("Sequence not available for this metadata type".into()),
         }
     }
@@ -203,6 +216,7 @@ impl TransactionLoadMetadata {
             TransactionLoadMetadata::Cosmos { chain_id, .. } => Ok(chain_id.clone()),
             TransactionLoadMetadata::Algorand { chain_id, .. } => Ok(chain_id.clone()),
             TransactionLoadMetadata::Evm { chain_id, .. } => Ok(chain_id.to_string()),
+            TransactionLoadMetadata::Starknet { chain_id, .. } => Ok(chain_id.clone()),
             _ => Err("Chain ID not available for this metadata type".into()),
         }
     }
@@ -232,7 +246,9 @@ impl TransactionLoadMetadata {
             | TransactionLoadMetadata::Polkadot { .. }
             | TransactionLoadMetadata::Tron { .. }
             | TransactionLoadMetadata::Sui { .. }
-            | TransactionLoadMetadata::Hyperliquid { .. } => None,
+            | TransactionLoadMetadata::Hyperliquid { .. }
+            | TransactionLoadMetadata::Starknet { .. }
+            | TransactionLoadMetadata::InternetComputer { .. } => None,
         }
     }
 
@@ -254,7 +270,9 @@ impl TransactionLoadMetadata {
             | TransactionLoadMetadata::Polkadot { .. }
             | TransactionLoadMetadata::Tron { .. }
             | TransactionLoadMetadata::Sui { .. }
-            | TransactionLoadMetadata::Hyperliquid { .. } => false,
+            | TransactionLoadMetadata::Hyperliquid { .. }
+            | TransactionLoadMetadata::Starknet { .. }
+            | TransactionLoadMetadata::InternetComputer { .. } => false,
         }
     }
 

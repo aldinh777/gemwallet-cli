@@ -10,18 +10,22 @@ use everstake::{EverstakeClient, EverstakeStakingClient};
 use gem_algorand::rpc::{AlgorandClient, AlgorandIndexer, AlgorandProvider};
 use gem_aptos::rpc::AptosClient;
 use gem_bitcoin::rpc::client::BitcoinClient;
+use gem_bitcoin_blake2b::BitcoinBlake2bClient;
 use gem_bsc::BscStakingClient;
 use gem_cardano::rpc::CardanoClient;
 use gem_cosmos::rpc::client::CosmosClient;
 use gem_evm::rpc::{EVMAssetBalanceProvider, EVMIndexer, EVMTransactionsByAddressProvider, EthereumClient, EthereumProvider, EtherscanClients};
 use gem_hypercore::rpc::client::HyperCoreClient;
+use gem_icp::IcpClient;
 use gem_jsonrpc::client::JsonRpcClient;
+use gem_kaspa::KaspaClient;
 use gem_monad::MonadStakingClient;
 use gem_near::rpc::{NearClient, NearIndexer, NearProvider};
 use gem_polkadot::rpc::{PolkadotClient, PolkadotIndexer, PolkadotProvider};
 use gem_reqwest::ReqwestGrpcTransport;
 use gem_reqwest::{ReqwestClient, retry_policy};
 use gem_solana::rpc::{SolanaClient, SolanaProvider};
+use gem_starknet::StarknetClient;
 use gem_stellar::rpc::client::StellarClient;
 use gem_sui::rpc::{SuiClient, SuiIndexer, SuiProvider};
 use gem_tempo::TempoProvider;
@@ -67,7 +71,10 @@ impl ProviderFactory {
         let chain = config.chain;
 
         match chain.chain_type() {
-            ChainType::Bitcoin => ZcashProvider::new_or_else(BitcoinClient::new(gem_client, BitcoinChain::from_chain(chain).unwrap()), |client| Box::new(client)),
+            ChainType::Bitcoin => match chain {
+                Chain::BitcoinBlake2b => Box::new(BitcoinBlake2bClient::new(gem_client)),
+                _ => ZcashProvider::new_or_else(BitcoinClient::new(gem_client, BitcoinChain::from_chain(chain).unwrap()), |client| Box::new(client)),
+            },
             ChainType::Ethereum => {
                 let evm_chain = EVMChain::from_chain(chain).unwrap();
                 let rpc_client = JsonRpcClient::new(gem_client.clone());
@@ -147,12 +154,19 @@ impl ProviderFactory {
                 Box::new(TronProvider::new(TronClient::new(gem_client), Box::new(trongrid.clone()), Box::new(trongrid)))
             }
             ChainType::HyperCore => Box::new(HyperCoreClient::new(gem_client)),
+            ChainType::Kaspa => Box::new(KaspaClient::new(gem_client)),
+            ChainType::Starknet => Box::new(StarknetClient::new(JsonRpcClient::new(gem_client))),
+            ChainType::InternetComputer => {
+                let ic0_client = gem_client.clone().with_base_url("https://ic0.app".to_string());
+                Box::new(IcpClient::new(gem_client, ic0_client))
+            }
         }
     }
 
     pub fn get_chain_config(chain: Chain, settings: &Settings) -> &settings::Chain {
         match chain {
             Chain::Bitcoin => &settings.chains.bitcoin,
+            Chain::BitcoinBlake2b => &settings.chains.bitcoinblake2b,
             Chain::BitcoinCash => &settings.chains.bitcoincash,
             Chain::Litecoin => &settings.chains.litecoin,
             Chain::Ethereum => &settings.chains.ethereum,
@@ -209,6 +223,11 @@ impl ProviderFactory {
             Chain::Stable => &settings.chains.stable,
             Chain::Tempo => &settings.chains.tempo,
             Chain::Arc => &settings.chains.arc,
+            Chain::Zetachain => &settings.chains.zetachain,
+            Chain::Axelar => &settings.chains.axelar,
+            Chain::Kaspa => &settings.chains.kaspa,
+            Chain::Starknet => &settings.chains.starknet,
+            Chain::InternetComputer => &settings.chains.internetcomputer,
         }
     }
 

@@ -6,6 +6,7 @@ const TEXT_PLAIN: &str = "text/plain";
 const APPLICATION_FORM_URL_ENCODED: &str = "application/x-www-form-urlencoded";
 const APPLICATION_X_BINARY: &str = "application/x-binary";
 const APPLICATION_APTOS_BCS: &str = "application/x.aptos.signed_transaction+bcs";
+const APPLICATION_CBOR: &str = "application/cbor";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContentType {
@@ -14,6 +15,7 @@ pub enum ContentType {
     ApplicationFormUrlEncoded,
     ApplicationXBinary,
     ApplicationAptosBcs,
+    ApplicationCbor,
 }
 
 impl ContentType {
@@ -24,6 +26,7 @@ impl ContentType {
             ContentType::ApplicationFormUrlEncoded => APPLICATION_FORM_URL_ENCODED,
             ContentType::ApplicationXBinary => APPLICATION_X_BINARY,
             ContentType::ApplicationAptosBcs => APPLICATION_APTOS_BCS,
+            ContentType::ApplicationCbor => APPLICATION_CBOR,
         }
     }
 }
@@ -38,6 +41,7 @@ impl FromStr for ContentType {
             APPLICATION_FORM_URL_ENCODED => Ok(ContentType::ApplicationFormUrlEncoded),
             APPLICATION_X_BINARY => Ok(ContentType::ApplicationXBinary),
             APPLICATION_APTOS_BCS => Ok(ContentType::ApplicationAptosBcs),
+            APPLICATION_CBOR => Ok(ContentType::ApplicationCbor),
             _ => Err("Unknown content type"),
         }
     }

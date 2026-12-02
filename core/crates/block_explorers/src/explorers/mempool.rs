@@ -5,6 +5,10 @@ pub fn new() -> Box<dyn BlockExplorer> {
     Explorer::boxed(Metadata::new("Mempool", "https://mempool.space"))
 }
 
+pub fn new_bitcoin_blake2b() -> Box<dyn BlockExplorer> {
+    Explorer::boxed(Metadata::new("Mempool", "https://mempool.guide"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

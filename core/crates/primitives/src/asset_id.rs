@@ -134,7 +134,10 @@ impl AssetId {
             | ChainType::Near
             | ChainType::Algorand
             | ChainType::Polkadot
-            | ChainType::Cardano => self.token_id.clone(),
+            | ChainType::Cardano
+            | ChainType::Kaspa
+            | ChainType::Starknet
+            | ChainType::InternetComputer => self.token_id.clone(),
         }
     }
 

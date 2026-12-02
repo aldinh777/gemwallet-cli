@@ -1,6 +1,6 @@
 use bitcoin_hashes::{Hash, hash160::Hash as Hash160};
 use hmac::{Hmac, KeyInit, Mac};
-use sha2::{Digest as Sha2Digest, Sha256, Sha512, Sha512_256};
+use sha2::{Digest as Sha2Digest, Sha224, Sha256, Sha512, Sha512_256};
 use zeroize::{Zeroize, Zeroizing};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -8,6 +8,10 @@ type HmacSha512 = Hmac<Sha512>;
 
 fn hmac<M: Mac + KeyInit>(key: &[u8]) -> M {
     <M as KeyInit>::new_from_slice(key).expect("HMAC accepts any key length")
+}
+
+pub fn sha224(bytes: &[u8]) -> [u8; 28] {
+    Sha224::digest(bytes).into()
 }
 
 pub fn sha256(bytes: &[u8]) -> [u8; 32] {

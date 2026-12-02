@@ -1,5 +1,6 @@
 {
   "bitcoin": { "address": "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu", "path": "m/84'/0'/0'/0/0" },
+  "bitcoinblake2b": { "address": "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu", "path": "m/84'/0'/0'/0/0" },
   "bitcoincash": { "address": "qqyx49mu0kkn9ftfj6hje6g2wfer34yfnq5tahq3q6", "path": "m/44'/145'/0'/0/0" },
   "litecoin": { "address": "ltc1qjmxnz78nmc8nq77wuxh25n2es7rzm5c2rkk4wh", "path": "m/84'/2'/0'/0/0" },
   "ethereum": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },
@@ -55,5 +56,10 @@
   "robinhood": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },
   "stable": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },
   "tempo": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },
-  "arc": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" }
+  "arc": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },
+  "zetachain": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },
+  "axelar": { "address": "axelar19rl4cm2hmr8afy4kldpxz3fka4jguq0acwm455", "path": "m/44'/118'/0'/0/0" },
+  "kaspa": { "address": "kaspa:qqd6e65yefepe9wk0m9vuxdufxd80sphy67gwwd0vdaumzdt4tc9s3qt0lqeh", "path": "m/44'/111111'/0'/0/0" },
+  "starknet": { "address": "0x013c12418f1c9f3a0ffe29c749636e589ed8019ceb2b2a6556f668bcf847e509", "path": "m/44'/9004'/0'/0/0" },
+  "internetcomputer": { "address": "f24b889e8efba3d8008512e5f928af25be0fea33c9a44e161649f12912907cbd", "path": "m/44'/223'/0'/0/0" }
 }

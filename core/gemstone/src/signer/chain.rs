@@ -6,9 +6,12 @@ use gem_cardano::signer::CardanoChainSigner;
 use gem_cosmos::signer::CosmosChainSigner;
 use gem_evm::signer::EvmChainSigner;
 use gem_hypercore::signer::HyperCoreSigner;
+use gem_icp::IcpChainSigner;
+use gem_kaspa::KaspaChainSigner;
 use gem_near::NearChainSigner;
 use gem_polkadot::signer::PolkadotChainSigner;
 use gem_solana::signer::SolanaChainSigner;
+use gem_starknet::StarknetChainSigner;
 use gem_stellar::StellarChainSigner;
 use gem_sui::signer::SuiChainSigner;
 use gem_tempo::TempoSigner;
@@ -45,6 +48,9 @@ impl ChainTransactionSigner {
             ChainType::Xrp => Box::new(XrpChainSigner),
             ChainType::Polkadot => Box::new(PolkadotChainSigner),
             ChainType::Cardano => Box::new(CardanoChainSigner),
+            ChainType::Kaspa => Box::new(KaspaChainSigner),
+            ChainType::Starknet => Box::new(StarknetChainSigner),
+            ChainType::InternetComputer => Box::new(IcpChainSigner),
             ChainType::Bitcoin => match chain {
                 Chain::Zcash => Box::new(ZcashChainSigner),
                 _ => Box::new(BitcoinChainSigner::new(BitcoinChain::from_chain(chain).unwrap())),

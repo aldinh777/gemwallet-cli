@@ -38,6 +38,7 @@ impl EtherScan {
             EVMChain::Tempo => TempoExplorer::boxed(),
             EVMChain::Ink => RouteScan::new_ink(),
             EVMChain::Arc => Explorer::boxed(Metadata::with_token("ArcScan", "https://arc.etherscan.io")),
+            EVMChain::Zetachain => Explorer::boxed(Metadata::with_token("ZetaScan", "https://zetascan.com")),
             EVMChain::XLayer => OkxExplorer::new_xlayer(),
         }
     }

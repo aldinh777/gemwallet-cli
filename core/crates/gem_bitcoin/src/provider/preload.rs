@@ -17,7 +17,7 @@ use crate::signer::estimate_transaction_fee;
 impl<C: Client> ChainTransactionLoad for BitcoinClient<C> {
     fn transaction_fee_estimate_units(&self, _operation: TransactionFeeOperation) -> Option<u64> {
         match self.chain {
-            BitcoinChain::Bitcoin | BitcoinChain::Litecoin => Some(SEGWIT_TRANSACTION_VBYTES),
+            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b | BitcoinChain::Litecoin => Some(SEGWIT_TRANSACTION_VBYTES),
             BitcoinChain::BitcoinCash | BitcoinChain::Doge | BitcoinChain::Dash => Some(LEGACY_TRANSACTION_VBYTES),
             BitcoinChain::Zcash => None,
         }

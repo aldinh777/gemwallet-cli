@@ -103,7 +103,7 @@ pub fn encode_request_body<T: Serialize>(headers: &HashMap<String, String>, body
             Value::String(text) => Ok(text.into_bytes()),
             _ => Err(ClientError::Serialization("Expected string body for text content-type".to_string())),
         },
-        Some(ContentType::ApplicationXBinary) | Some(ContentType::ApplicationAptosBcs) => decode_binary_body(serde_json::to_value(body)?),
+        Some(ContentType::ApplicationXBinary) | Some(ContentType::ApplicationAptosBcs) | Some(ContentType::ApplicationCbor) => decode_binary_body(serde_json::to_value(body)?),
         _ if is_multipart => decode_binary_body(serde_json::to_value(body)?),
         _ => Ok(serde_json::to_vec(body)?),
     }
@@ -131,6 +131,20 @@ where
             Err(ClientError::Serialization(error.to_string()))
         }
     }
+}
+
+pub fn decode_text_response(response: &Response) -> Result<String, ClientError> {
+    if http_error_status(response).is_some() {
+        validate_response(response)?;
+    }
+    String::from_utf8(response.data.clone()).map_err(|error| ClientError::Serialization(error.to_string()))
+}
+
+pub fn decode_bytes_response(response: &Response) -> Result<Vec<u8>, ClientError> {
+    if http_error_status(response).is_some() {
+        validate_response(response)?;
+    }
+    Ok(response.data.clone())
 }
 
 pub fn validate_response(response: &Response) -> Result<(), ClientError> {

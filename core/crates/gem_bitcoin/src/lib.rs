@@ -21,6 +21,9 @@ pub mod signer;
 pub mod testkit;
 
 #[cfg(feature = "rpc")]
+pub use constants::SEGWIT_TRANSACTION_VBYTES;
+
+#[cfg(feature = "rpc")]
 pub use provider::map_transaction;
 
 #[cfg(feature = "signer")]

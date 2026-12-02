@@ -1,0 +1,34 @@
+[package]
+name = "gem_kaspa"
+version = { workspace = true }
+edition = { workspace = true }
+publish = false
+
+[features]
+default = []
+signer = ["dep:gem_hash", "dep:num-bigint", "dep:num-traits", "dep:primitives", "dep:serde", "dep:serde_json", "dep:signer"]
+rpc = ["dep:async-trait", "dep:chain_traits", "dep:gem_client", "dep:num-bigint", "dep:num-traits", "dep:primitives", "dep:serde", "dep:serde_json"]
+chain_integration_tests = ["rpc"]
+
+[dependencies]
+bech32 = { workspace = true }
+primitives = { path = "../primitives", optional = true }
+gem_hash = { path = "../gem_hash", optional = true }
+signer = { path = "../signer", optional = true }
+chain_traits = { path = "../chain_traits", optional = true }
+gem_client = { path = "../gem_client", optional = true }
+
+async-trait = { workspace = true, optional = true }
+num-bigint = { workspace = true, optional = true }
+num-traits = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive"] }
+serde_json = { workspace = true, optional = true }
+
+[dev-dependencies]
+gem_kaspa = { path = ".", features = ["rpc", "signer"] }
+gem_client = { path = "../gem_client" }
+gem_reqwest = { path = "../gem_reqwest" }
+primitives = { path = "../primitives" }
+secp256k1 = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }

@@ -293,6 +293,8 @@ chains:
     url: https://rpc.mainnet.fastnear.com
   bitcoin:
     url: https://blockbook.btc.zelcore.io
+  bitcoinblake2b:
+    url: https://mempool.guide
   bitcoincash:
     url: https://blockbook.bch.zelcore.io
   litecoin:
@@ -304,7 +306,7 @@ chains:
   zcash:
     url: https://blockbook.zec.zelcore.io
   world:
-    url: https://worldchain-mainnet.gateway.tenderly.co
+    url: https://worldchain-mainnet.g.alchemy.com/public
   plasma:
     url: https://rpc.plasma.to
   stellar:
@@ -334,13 +336,23 @@ chains:
   xlayer:
     url: https://rpc.xlayer.tech
   robinhood:
-    url: https://rpc.mainnet.chain.robinhood.com
+    url: https://robinhood.drpc.org
   stable:
     url: https://rpc.stable.xyz
   tempo:
     url: https://rpc.tempo.xyz
   arc:
     url: https://rpc.mainnet.arc.io
+  zetachain:
+    url: https://zetachain-evm.blockpi.network/v1/rpc/public
+  axelar:
+    url: https://axelar-rest.publicnode.com
+  kaspa:
+    url: https://api.kaspa.org
+  starknet:
+    url: https://starknet-rpc.publicnode.com
+  internetcomputer:
+    url: https://rosetta-api.internetcomputer.org
 
 pusher:
   url: "http://localhost:8088"

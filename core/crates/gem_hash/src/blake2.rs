@@ -1,6 +1,6 @@
-use blake2::digest::CustomizedInit;
 use blake2::digest::consts::{U28, U32, U64};
-use blake2::{Blake2b, Digest};
+use blake2::digest::{CustomizedInit, KeyInit, Mac};
+use blake2::{Blake2b, Blake2bMac, Digest};
 
 pub fn blake2b_224(bytes: &[u8]) -> [u8; 28] {
     Blake2b::<U28>::digest(bytes).into()
@@ -14,6 +14,12 @@ pub fn blake2b_256_personal(bytes: &[u8], personal: &[u8; 16]) -> [u8; 32] {
     let mut hasher = Blake2b::<U32>::new_customized(personal);
     hasher.update(bytes);
     hasher.finalize().into()
+}
+
+pub fn blake2b_256_keyed(bytes: &[u8], key: &[u8]) -> [u8; 32] {
+    let mut mac = Blake2bMac::<U32>::new_from_slice(key).expect("blake2b key <= 64 bytes");
+    Mac::update(&mut mac, bytes);
+    mac.finalize().into_bytes().into()
 }
 
 pub fn blake2b_512(bytes: &[u8]) -> [u8; 64] {

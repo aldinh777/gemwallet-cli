@@ -62,7 +62,7 @@ pub fn calculate_transaction_fee(input_type: &TransactionInputType, chain: Cosmo
     let gas_limit = get_gas_limit(input_type)?;
     let fee = match chain {
         CosmosChain::Thorchain | CosmosChain::Mayachain => gas_price_type.gas_price(),
-        CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Sei | CosmosChain::Noble => {
+        CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Axelar => {
             let transfer_gas_limit = BigInt::from(TRANSFER_GAS_LIMIT);
             (gas_price_type.gas_price() * gas_limit + &transfer_gas_limit - 1) / transfer_gas_limit
         }

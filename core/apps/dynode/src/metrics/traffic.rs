@@ -168,6 +168,9 @@ pub(super) fn chain_group(chain: Chain) -> &'static str {
         ChainType::Polkadot => "polkadot",
         ChainType::Cardano => "cardano",
         ChainType::HyperCore => "hypercore",
+        ChainType::Kaspa => "kaspa",
+        ChainType::Starknet => "starknet",
+        ChainType::InternetComputer => "icp",
     }
 }
 

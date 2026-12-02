@@ -34,7 +34,8 @@ pub fn format_token_id(chain: Chain, token_id: String) -> Option<String> {
         | Chain::Robinhood
         | Chain::Stable
         | Chain::Tempo
-        | Chain::Arc => Address::from_str(&token_id).ok().map(|address| address.to_checksum(None)),
+        | Chain::Arc
+        | Chain::Zetachain => Address::from_str(&token_id).ok().map(|address| address.to_checksum(None)),
         Chain::Solana | Chain::Ton | Chain::Near | Chain::HyperCore => Some(token_id),
         Chain::Tron => (token_id.len() == 34 && token_id.starts_with('T')).then_some(token_id),
         Chain::Xrp => {
@@ -58,7 +59,9 @@ pub fn format_token_id(chain: Chain, token_id: String) -> Option<String> {
             (issuer.len() == 56 && issuer.starts_with('G') && !code.is_empty()).then(|| AssetId::sub_token_id(&[issuer.to_string(), code.to_string()]))
         }
         Chain::Aptos => is_fungible_asset_token_id(&token_id).then_some(token_id),
+        Chain::Starknet => (token_id.starts_with("0x") && (3..=66).contains(&token_id.len()) && token_id[2..].bytes().all(|b| b.is_ascii_hexdigit())).then(|| token_id.to_ascii_lowercase()),
         Chain::Bitcoin
+        | Chain::BitcoinBlake2b
         | Chain::BitcoinCash
         | Chain::Litecoin
         | Chain::Thorchain
@@ -72,6 +75,9 @@ pub fn format_token_id(chain: Chain, token_id: String) -> Option<String> {
         | Chain::Injective
         | Chain::Noble
         | Chain::Sei
+        | Chain::Axelar
+        | Chain::Kaspa
+        | Chain::InternetComputer
         | Chain::Polkadot
         | Chain::Cardano => None,
     }

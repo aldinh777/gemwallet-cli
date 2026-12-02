@@ -12,10 +12,13 @@ gem_cosmos = { path = "../gem_cosmos", default-features = false }
 gem_crypto = { path = "../gem_crypto", features = ["pbkdf"] }
 gem_encoding = { path = "../gem_encoding", default-features = false, features = ["base58"] }
 gem_evm = { path = "../gem_evm", default-features = false }
+gem_kaspa = { path = "../gem_kaspa", default-features = false }
 gem_hash = { path = "../gem_hash" }
 gem_keystore = { path = "../gem_keystore" }
 gem_polkadot = { path = "../gem_polkadot", default-features = false }
 gem_solana = { path = "../gem_solana", default-features = false }
+gem_icp = { path = "../gem_icp", default-features = false }
+gem_starknet = { path = "../gem_starknet", default-features = false, features = ["signer"] }
 gem_stellar = { path = "../gem_stellar", default-features = false, features = ["signer"] }
 gem_sui = { path = "../gem_sui", default-features = false }
 gem_ton = { path = "../gem_ton", default-features = false, features = ["signer"] }

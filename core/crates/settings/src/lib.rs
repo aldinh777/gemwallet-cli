@@ -310,6 +310,7 @@ pub struct Chains {
     pub aptos: Chain,
     pub sui: Chain,
     pub bitcoin: Chain,
+    pub bitcoinblake2b: Chain,
     pub bitcoincash: Chain,
     pub litecoin: Chain,
     pub doge: Chain,
@@ -348,6 +349,11 @@ pub struct Chains {
     pub stable: Chain,
     pub tempo: Chain,
     pub arc: Chain,
+    pub zetachain: Chain,
+    pub axelar: Chain,
+    pub kaspa: Chain,
+    pub starknet: Chain,
+    pub internetcomputer: Chain,
 }
 
 #[derive(Debug, Deserialize, Clone)]

@@ -50,5 +50,8 @@ fn new_provider(chain: Chain) -> Box<dyn BroadcastProvider> {
         ChainType::Polkadot => Box::new(gem_polkadot::provider::BroadcastProvider),
         ChainType::Cardano => Box::new(gem_cardano::provider::BroadcastProvider),
         ChainType::HyperCore => Box::new(gem_hypercore::provider::BroadcastProvider),
+        ChainType::Kaspa => Box::new(gem_kaspa::provider::BroadcastProvider),
+        ChainType::Starknet => Box::new(gem_starknet::provider::BroadcastProvider),
+        ChainType::InternetComputer => Box::new(gem_icp::provider::BroadcastProvider),
     }
 }
