@@ -8,27 +8,37 @@ install:
 
 build:
     @echo "==> Building Gem Wallet TUI"
-    @cd core && cargo build -p gemwallet-tui
+    @cd tui && cargo build
 
-run:
-    @cd core && cargo run -p gemwallet-tui
+check:
+    @echo "==> Checking Gem Wallet TUI"
+    @cd tui && cargo check
+
+run *ARGS:
+    @cargo run --manifest-path tui/Cargo.toml -- {{ARGS}}
 
 clean:
     @echo "==> Cleaning Rust build folders"
+    @rm -rf tui/target
     @just core clean
 
-test:
+test FILTER="":
     @echo "==> Testing Gem Wallet TUI"
-    @just core test gemwallet-tui
+    @cd tui && cargo test {{FILTER}}
 
 test-core:
     @echo "==> Testing Core workspace"
     @just core test
 
 lint:
+    @echo "==> Linting Gem Wallet TUI"
+    @cd tui && cargo clippy -- -D warnings -W clippy::redundant_clone -W clippy::implicit_clone -W clippy::redundant_closure_for_method_calls
+
+lint-core:
     @just core lint
 
 format:
+    @cd tui && cargo fmt -q --all
     @just core format
 
 check-docs:

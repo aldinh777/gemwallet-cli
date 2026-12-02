@@ -141,6 +141,41 @@ impl LocalStore {
         self.persist_locked(&state)
     }
 
+    pub fn rename_wallet(&self, wallet_id: &WalletId, new_name: &str) -> Result<Wallet, String> {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return Err("Wallet name cannot be empty".to_string());
+        }
+        let mut state = self.lock_state();
+        let Some(wallet) = state.wallets.iter_mut().find(|item| &item.id == wallet_id) else {
+            return Err(format!("unknown wallet id: {wallet_id}"));
+        };
+        wallet.name = trimmed.to_string();
+        let updated = wallet.clone();
+        self.persist_locked(&state)?;
+        Ok(updated)
+    }
+
+    pub fn replace_wallet_accounts(&self, wallet: Wallet) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let key = wallet.id.id();
+        let active_chains: std::collections::HashSet<Chain> = wallet.accounts.iter().map(|acc| acc.chain).collect();
+        if let Some(existing) = state.wallets.iter_mut().find(|item| item.id == wallet.id) {
+            *existing = wallet.clone();
+        } else {
+            state.wallets.push(wallet.clone());
+        }
+        let assets = state.assets.entry(key).or_default();
+        assets.retain(|asset| active_chains.contains(&asset.chain()));
+        for account in &wallet.accounts {
+            let native = Asset::from_chain(account.chain);
+            if !assets.iter().any(|existing| existing.id == native.id) {
+                assets.push(native);
+            }
+        }
+        self.persist_locked(&state)
+    }
+
     pub fn delete_wallet(&self, wallet_id: &WalletId) -> Result<(), String> {
         let mut state = self.lock_state();
         state.wallets.retain(|wallet| &wallet.id != wallet_id);
@@ -480,6 +515,12 @@ mod tests {
         assert_eq!(reopened.wallets().len(), 1);
         assert_eq!(reopened.current_wallet().unwrap().name, "Main");
         assert_eq!(reopened.wallet_balances(&wallet.id).get(&Chain::Ethereum.as_asset_id().to_string()).unwrap().balance.available, 42u32.into());
+
+        assert!(reopened.rename_wallet(&wallet.id, "   ").is_err());
+        let renamed = reopened.rename_wallet(&wallet.id, "  Cold Vault  ").unwrap();
+        assert_eq!(renamed.name, "Cold Vault");
+        let reopened_again = LocalStore::open(Some(dir.clone())).unwrap();
+        assert_eq!(reopened_again.current_wallet().unwrap().name, "Cold Vault");
 
         let _ = fs::remove_dir_all(dir);
     }

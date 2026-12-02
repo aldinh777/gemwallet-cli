@@ -211,7 +211,10 @@ mod tests {
 
     #[test]
     fn test_prepare_paths() {
-        assert_eq!(ProxyRequest::prepare_paths("/bitcoin/api/v2/address/../block/900000"), Ok(("/api/v2/block/900000".to_string(), "/api/v2/block/900000".to_string())));
+        assert_eq!(
+            ProxyRequest::prepare_paths("/bitcoin/api/v2/address/../block/900000"),
+            Ok(("/api/v2/block/900000".to_string(), "/api/v2/block/900000".to_string()))
+        );
         assert_eq!(ProxyRequest::prepare_paths("/bitcoin/api/v2/address/%2e%2e/block"), Ok(("/api/v2/block".to_string(), "/api/v2/block".to_string())));
         assert_eq!(ProxyRequest::prepare_paths("/ethereum/../secret"), Ok(("/secret".to_string(), "/secret".to_string())));
         assert_eq!(

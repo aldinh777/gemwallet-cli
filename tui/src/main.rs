@@ -140,7 +140,9 @@ async fn main() {
             Some(bg) = event_rx.recv() => {
                 app.handle_background(bg);
             }
-            _ = tick.tick() => {}
+            _ = tick.tick() => {
+                app.on_tick();
+            }
         }
     }
 }

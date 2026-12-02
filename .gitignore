@@ -3,6 +3,7 @@
 android/gradle/gradle-daemon-jvm.properties
 
 core/target/
+tui/target/
 core/.env
 core/.vscode/
 core/gemstone/src/.build/

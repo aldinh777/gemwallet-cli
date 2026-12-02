@@ -2,14 +2,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use gem_keystore::Mnemonic;
 use gemstone::address::validate_address;
 use number_formatter::BigNumberFormatter;
-use primitives::{Account, Asset, AssetBalance, Chain, ChainAsset, FeePriority, Price, Transaction, Wallet, WalletId, WalletType};
+use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, FeePriority, Price, Transaction, Wallet, WalletId, WalletSource, WalletType};
 use ratatui::widgets::{ListState, TableState};
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
-use crate::network::{NodeCheckSummary, NodeOverview, PreparedTransfer, WalletNetwork};
+use crate::network::{BalanceFetchUpdate, ChainScanStatus, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, WalletNetwork};
 use crate::qr::{osc52_sequence, render_qr_lines};
 use crate::storage::LocalStore;
 use crate::wallet_service::{WalletImportKind, WalletService, next_default_wallet_name};
@@ -69,11 +70,49 @@ pub struct PortfolioGroup {
     pub representative_price: Option<Price>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FetchStatus {
+    #[default]
+    Idle,
+    Pending,
+    Success,
+    Failed(String),
+}
+
+pub fn combine_fetch_statuses<'a>(statuses: impl IntoIterator<Item = &'a FetchStatus>) -> FetchStatus {
+    let mut has_success = false;
+    let mut first_failure: Option<&str> = None;
+    for status in statuses {
+        match status {
+            FetchStatus::Pending => return FetchStatus::Pending,
+            FetchStatus::Failed(err) if first_failure.is_none() => first_failure = Some(err.as_str()),
+            FetchStatus::Success => has_success = true,
+            FetchStatus::Idle | FetchStatus::Failed(_) => {}
+        }
+    }
+    if let Some(err) = first_failure {
+        FetchStatus::Failed(err.to_string())
+    } else if has_success {
+        FetchStatus::Success
+    } else {
+        FetchStatus::Idle
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnboardingMode {
     Menu,
     CreateShowPhrase,
     CreateConfirmPassphrase,
+    ImportMnemonic,
+    ImportPrivateKey,
+    LockPassword,
+    ScanningChains,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingOnboardingAction {
+    CreateWallet,
     ImportMnemonic,
     ImportPrivateKey,
 }
@@ -93,21 +132,13 @@ pub enum ChangePasswordField {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CreateSecretField {
-    Bip39Passphrase,
-    LockPassword,
-    ConfirmLockPassword,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportMnemonicField {
     Name,
     Kind,
     Chain,
-    Phrase,
+    WordCount,
+    PhraseGrid,
     Bip39Passphrase,
-    Passphrase,
-    ConfirmPassphrase,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,26 +146,67 @@ pub enum ImportKeyField {
     Name,
     Chain,
     PrivateKey,
-    Passphrase,
-    ConfirmPassphrase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockPasswordField {
+    Password,
+    ConfirmPassword,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportScanState {
+    pub wallet_id: WalletId,
+    pub wallet_name: String,
+    pub statuses: Vec<(Chain, ChainScanStatus)>,
+}
+
+impl ImportScanState {
+    pub fn new(wallet: &Wallet) -> Self {
+        Self {
+            wallet_id: wallet.id.clone(),
+            wallet_name: wallet.name.clone(),
+            statuses: Chain::all().into_iter().map(|chain| (chain, ChainScanStatus::Scanning)).collect(),
+        }
+    }
+
+    pub fn update_chain(&mut self, chain: Chain, status: ChainScanStatus) {
+        if let Some((_, existing)) = self.statuses.iter_mut().find(|(item, _)| *item == chain) {
+            if matches!(existing, ChainScanStatus::Found { .. }) && !matches!(status, ChainScanStatus::Found { .. }) {
+                return;
+            }
+            *existing = status;
+        }
+    }
+
+    pub fn counts(&self) -> (usize, usize, usize, usize) {
+        let total = self.statuses.len();
+        let done = self.statuses.iter().filter(|(_, s)| !matches!(s, ChainScanStatus::Scanning)).count();
+        let found = self.statuses.iter().filter(|(_, s)| matches!(s, ChainScanStatus::Found { .. })).count();
+        let failed = self.statuses.iter().filter(|(_, s)| matches!(s, ChainScanStatus::Failed(_))).count();
+        (done, total, found, failed)
+    }
 }
 
 pub struct OnboardingState {
     pub mode: OnboardingMode,
+    pub pending_action: Option<PendingOnboardingAction>,
     pub menu_index: usize,
     pub word_count_24: bool,
     pub generated_words: Option<Zeroizing<Vec<String>>>,
     pub name: String,
     pub multicoin: bool,
     pub chain_index: usize,
-    pub phrase_input: Zeroizing<String>,
+    pub phrase_words: Vec<Zeroizing<String>>,
+    pub phrase_cell: usize,
     pub key_input: Zeroizing<String>,
     pub bip39_passphrase: Zeroizing<String>,
     pub passphrase: Zeroizing<String>,
     pub confirm_passphrase: Zeroizing<String>,
-    pub create_field: CreateSecretField,
     pub mnemonic_field: ImportMnemonicField,
     pub key_field: ImportKeyField,
+    pub lock_field: LockPasswordField,
+    pub scan: Option<ImportScanState>,
     pub error: Option<String>,
 }
 
@@ -142,20 +214,23 @@ impl Default for OnboardingState {
     fn default() -> Self {
         Self {
             mode: OnboardingMode::Menu,
+            pending_action: None,
             menu_index: 0,
             word_count_24: false,
             generated_words: None,
             name: "Wallet1".to_string(),
             multicoin: true,
             chain_index: 0,
-            phrase_input: Zeroizing::new(String::new()),
+            phrase_words: (0..24).map(|_| Zeroizing::new(String::new())).collect(),
+            phrase_cell: 0,
             key_input: Zeroizing::new(String::new()),
             bip39_passphrase: Zeroizing::new(String::new()),
             passphrase: Zeroizing::new(String::new()),
             confirm_passphrase: Zeroizing::new(String::new()),
-            create_field: CreateSecretField::Bip39Passphrase,
-            mnemonic_field: ImportMnemonicField::Name,
+            mnemonic_field: ImportMnemonicField::PhraseGrid,
             key_field: ImportKeyField::Name,
+            lock_field: LockPasswordField::Password,
+            scan: None,
             error: None,
         }
     }
@@ -170,13 +245,68 @@ impl OnboardingState {
         }
     }
 
+    pub fn active_word_count(&self) -> usize {
+        if self.word_count_24 { 24 } else { 12 }
+    }
+
+    pub fn grid_columns(&self) -> usize {
+        4
+    }
+
+    pub fn active_phrase_words(&self) -> Vec<String> {
+        self.phrase_words.iter().take(self.active_word_count()).map(|word| word.trim().to_string()).collect()
+    }
+
+    pub fn filled_word_count(&self) -> usize {
+        self.phrase_words.iter().take(self.active_word_count()).filter(|word| !word.trim().is_empty()).count()
+    }
+
+    pub fn valid_word_count(&self) -> usize {
+        self.phrase_words.iter().take(self.active_word_count()).filter(|word| !word.trim().is_empty() && Mnemonic::is_valid_word(word.trim())).count()
+    }
+
+    pub fn joined_phrase(&self) -> Zeroizing<String> {
+        Zeroizing::new(self.active_phrase_words().join(" "))
+    }
+
+    pub fn paste_into_grid(&mut self, text: &str) {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        if words.is_empty() {
+            return;
+        }
+        if words.len() == 1 && !text.chars().any(char::is_whitespace) {
+            self.phrase_words[self.phrase_cell].push_str(&words[0].to_ascii_lowercase());
+            return;
+        }
+        if words.len() > 12 {
+            self.word_count_24 = true;
+        }
+        let max_count = self.active_word_count();
+        let start = if words.len() >= 12 { 0 } else { self.phrase_cell };
+        let mut last_idx = self.phrase_cell;
+        for (offset, word) in words.into_iter().enumerate() {
+            let idx = start + offset;
+            if idx >= max_count {
+                break;
+            }
+            self.phrase_words[idx] = Zeroizing::new(word.to_ascii_lowercase());
+            last_idx = idx;
+        }
+        self.phrase_cell = (last_idx + 1).min(max_count.saturating_sub(1));
+    }
+
     pub fn clear_secrets(&mut self) {
+        self.pending_action = None;
         self.generated_words = None;
-        self.phrase_input = Zeroizing::new(String::new());
+        for word in &mut self.phrase_words {
+            *word = Zeroizing::new(String::new());
+        }
+        self.phrase_cell = 0;
         self.key_input = Zeroizing::new(String::new());
         self.bip39_passphrase = Zeroizing::new(String::new());
         self.passphrase = Zeroizing::new(String::new());
         self.confirm_passphrase = Zeroizing::new(String::new());
+        self.scan = None;
         self.error = None;
     }
 }
@@ -280,6 +410,11 @@ pub enum Modal {
         secret: Zeroizing<String>,
         bip39_passphrase: Option<Zeroizing<String>>,
     },
+    RenameWallet {
+        wallet: Wallet,
+        name: String,
+        error: Option<String>,
+    },
     ConfirmDeleteWallet {
         wallet: Wallet,
     },
@@ -298,14 +433,37 @@ pub enum Modal {
 
 #[derive(Debug)]
 pub enum BackgroundEvent {
+    BalanceFetchProgress {
+        wallet_id: WalletId,
+        refresh_id: u64,
+        updates: Vec<BalanceFetchUpdate>,
+    },
     BalancesLoaded {
         wallet_id: WalletId,
+        refresh_id: u64,
         balances: Vec<(String, AssetBalance)>,
         discovered_accounts: Vec<Account>,
         prices: HashMap<String, Price>,
         errors: Vec<String>,
     },
-    PricesLoaded(HashMap<String, Price>),
+    ImportChainProgress {
+        wallet_id: WalletId,
+        chain: Chain,
+        status: ChainScanStatus,
+    },
+    ImportedChainsScanned {
+        wallet_id: WalletId,
+        accounts: Vec<Account>,
+        balances: Vec<(String, AssetBalance)>,
+        prices: HashMap<String, Price>,
+        price_errors: HashMap<String, String>,
+        errors: Vec<String>,
+    },
+    PricesLoaded {
+        wallet_id: Option<WalletId>,
+        refresh_id: u64,
+        outcome: PriceFetchOutcome,
+    },
     TokenAdded {
         wallet_id: WalletId,
         result: Result<Asset, String>,
@@ -376,7 +534,13 @@ pub struct App {
     pub busy_label: Option<String>,
     pub status_message: Option<(String, bool)>,
     pub pending_osc52: Option<String>,
+    pub spinner_tick: usize,
     pub scroll: UiScrollState,
+    pub balance_statuses: HashMap<(String, String), FetchStatus>,
+    pub price_statuses: HashMap<String, FetchStatus>,
+    pub balance_refresh_id: u64,
+    pub price_refresh_id: u64,
+    pub last_price_errors: HashMap<String, String>,
 }
 
 impl App {
@@ -427,7 +591,13 @@ impl App {
             busy_label: None,
             status_message: None,
             pending_osc52: None,
+            spinner_tick: 0,
             scroll: UiScrollState::default(),
+            balance_statuses: HashMap::new(),
+            price_statuses: HashMap::new(),
+            balance_refresh_id: 0,
+            price_refresh_id: 0,
+            last_price_errors: HashMap::new(),
         };
         app.reload_active_wallet_data();
         app.spawn_refresh_nodes();
@@ -443,6 +613,9 @@ impl App {
         self.active_wallet = self.store.current_wallet();
         if self.active_wallet.as_ref().map(|w| &w.id) != prev_wallet_id.as_ref() {
             self.portfolio_screen = PortfolioScreen::Overview;
+            self.balance_statuses.clear();
+            self.price_statuses.clear();
+            self.last_price_errors.clear();
         }
         self.prices = self.store.prices();
         if let Some(wallet) = &self.active_wallet {
@@ -450,14 +623,112 @@ impl App {
             self.balances = self.store.wallet_balances(&wallet.id);
             self.account_balances = self.store.wallet_account_balances(&wallet.id);
             self.transactions = self.store.wallet_transactions(&wallet.id);
+            let active_asset_keys: HashSet<String> = self.assets.iter().map(|a| a.id.to_string()).collect();
+            self.price_statuses.retain(|asset_key, _| active_asset_keys.contains(asset_key));
+            self.balance_statuses.retain(|(asset_key, _), _| active_asset_keys.contains(asset_key));
         } else {
             self.assets.clear();
             self.balances.clear();
             self.account_balances.clear();
             self.transactions.clear();
+            self.balance_statuses.clear();
+            self.price_statuses.clear();
         }
         self.sort_by_usd_balance();
         self.clamp_selections();
+    }
+
+    pub fn holding_balance_status(&self, asset: &Asset, address: &str) -> FetchStatus {
+        self.balance_statuses.get(&(asset.id.to_string(), address.to_string())).cloned().unwrap_or(FetchStatus::Idle)
+    }
+
+    pub fn asset_price_status(&self, asset_id: &AssetId) -> FetchStatus {
+        self.price_statuses.get(&asset_id.to_string()).cloned().unwrap_or(FetchStatus::Idle)
+    }
+
+    pub fn group_balance_status(&self, group: &PortfolioGroup) -> FetchStatus {
+        let statuses: Vec<FetchStatus> = group.holdings.iter().map(|h| self.holding_balance_status(&h.asset, &h.address)).collect();
+        combine_fetch_statuses(&statuses)
+    }
+
+    pub fn group_price_status(&self, group: &PortfolioGroup) -> FetchStatus {
+        let statuses: Vec<FetchStatus> = group.holdings.iter().map(|h| self.asset_price_status(&h.asset.id)).collect();
+        combine_fetch_statuses(&statuses)
+    }
+
+    pub fn group_fetch_status(&self, group: &PortfolioGroup) -> FetchStatus {
+        let balance = self.group_balance_status(group);
+        let price = self.group_price_status(group);
+        combine_fetch_statuses([&balance, &price])
+    }
+
+    pub fn holding_fetch_status(&self, holding: &ChainHolding) -> FetchStatus {
+        let balance = self.holding_balance_status(&holding.asset, &holding.address);
+        let price = self.asset_price_status(&holding.asset.id);
+        combine_fetch_statuses([&balance, &price])
+    }
+
+    fn mark_active_balances_pending(&mut self) {
+        self.balance_statuses.clear();
+        let Some(wallet) = &self.active_wallet else {
+            return;
+        };
+        for asset in &self.assets {
+            let asset_key = asset.id.to_string();
+            for account in wallet.accounts.iter().filter(|acc| acc.chain == asset.chain()) {
+                self.balance_statuses.insert((asset_key.clone(), account.address.clone()), FetchStatus::Pending);
+            }
+        }
+    }
+
+    fn mark_active_prices_pending(&mut self) {
+        self.price_statuses.clear();
+        for asset in &self.assets {
+            self.price_statuses.insert(asset.id.to_string(), FetchStatus::Pending);
+        }
+    }
+
+    fn apply_price_outcome(&mut self, outcome: &PriceFetchOutcome) {
+        self.last_price_errors = outcome.errors.clone();
+        for asset in &self.assets {
+            let key = asset.id.to_string();
+            if let Some(err) = outcome.errors.get(&key) {
+                self.price_statuses.insert(key, FetchStatus::Failed(err.clone()));
+            } else if outcome.prices.get(&key).is_some_and(|p| p.price.is_finite() && p.price > 0.0) {
+                self.price_statuses.insert(key, FetchStatus::Success);
+            } else if self.price_statuses.get(&key) == Some(&FetchStatus::Pending) {
+                self.price_statuses.insert(key, FetchStatus::Failed("Price unavailable".to_string()));
+            }
+        }
+    }
+
+    fn reconcile_balance_statuses(&mut self, balances: &[(String, AssetBalance)], errors: &[String]) {
+        for (address, balance) in balances {
+            self.balance_statuses.insert((balance.asset_id.to_string(), address.clone()), FetchStatus::Success);
+        }
+        let Some(wallet) = &self.active_wallet else {
+            return;
+        };
+        for asset in &self.assets {
+            let asset_key = asset.id.to_string();
+            let chain_name = asset.chain().to_string();
+            for account in wallet.accounts.iter().filter(|acc| acc.chain == asset.chain()) {
+                let key = (asset_key.clone(), account.address.clone());
+                if self.balance_statuses.get(&key) == Some(&FetchStatus::Pending) {
+                    if errors.is_empty() {
+                        self.balance_statuses.insert(key, FetchStatus::Success);
+                    } else {
+                        let matched_error = errors
+                            .iter()
+                            .find(|err| err.contains(&account.address) || err.contains(&chain_name))
+                            .or_else(|| errors.first())
+                            .cloned()
+                            .unwrap_or_else(|| "Balance fetch failed".to_string());
+                        self.balance_statuses.insert(key, FetchStatus::Failed(matched_error));
+                    }
+                }
+            }
+        }
     }
 
     pub fn holding_balance(&self, asset: &Asset, address: &str) -> Option<&AssetBalance> {
@@ -743,39 +1014,180 @@ impl App {
         render_qr_lines(&holding.address).unwrap_or_default()
     }
 
+    pub fn on_tick(&mut self) {
+        self.spinner_tick = self.spinner_tick.wrapping_add(1);
+    }
+
     pub fn set_status(&mut self, msg: impl Into<String>, is_error: bool) {
         self.status_message = Some((msg.into(), is_error));
     }
 
     pub fn handle_background(&mut self, event: BackgroundEvent) {
         match event {
+            BackgroundEvent::BalanceFetchProgress { wallet_id, refresh_id, updates } => {
+                let mut updated_balances = Vec::new();
+                let is_active = self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) && (refresh_id == 0 || refresh_id == self.balance_refresh_id);
+                for update in updates {
+                    let key = (update.asset_id.to_string(), update.address.clone());
+                    match update.result {
+                        Ok(maybe_balance) => {
+                            if is_active {
+                                self.balance_statuses.insert(key, FetchStatus::Success);
+                            }
+                            if let Some(balance) = maybe_balance {
+                                updated_balances.push((update.address, balance));
+                            }
+                        }
+                        Err(err) => {
+                            if is_active {
+                                self.balance_statuses.insert(key, FetchStatus::Failed(err));
+                            }
+                        }
+                    }
+                }
+                if !updated_balances.is_empty() {
+                    let _ = self.store.save_account_balances(&wallet_id, updated_balances);
+                    if is_active {
+                        self.balances = self.store.wallet_balances(&wallet_id);
+                        self.account_balances = self.store.wallet_account_balances(&wallet_id);
+                    }
+                }
+            }
             BackgroundEvent::BalancesLoaded {
                 wallet_id,
+                refresh_id,
                 balances,
                 discovered_accounts,
                 prices,
                 errors,
             } => {
-                self.busy_label = None;
+                let is_current_refresh = refresh_id == 0 || refresh_id == self.balance_refresh_id;
+                if is_current_refresh {
+                    self.busy_label = None;
+                }
                 if !discovered_accounts.is_empty()
                     && let Some(wallet) = self.active_wallet.clone().filter(|w| w.id == wallet_id).or_else(|| self.store.wallets().into_iter().find(|w| w.id == wallet_id))
                 {
                     let _ = self.wallet_service.add_accounts(&wallet, discovered_accounts);
                 }
-                let _ = self.store.save_account_balances(&wallet_id, balances);
-                let _ = self.store.save_prices(prices);
+                let _ = self.store.save_account_balances(&wallet_id, balances.clone());
+                let has_inline_prices = !prices.is_empty();
+                if has_inline_prices {
+                    let _ = self.store.save_prices(prices.clone());
+                }
                 self.reload_active_wallet_data();
-                if errors.is_empty() {
-                    self.set_status("Balances & prices refreshed", false);
-                } else {
-                    self.set_status(format!("Refreshed with {} chain warning(s): {}", errors.len(), errors[0]), true);
+                if self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) && is_current_refresh {
+                    self.reconcile_balance_statuses(&balances, &errors);
+                    if has_inline_prices {
+                        self.apply_price_outcome(&PriceFetchOutcome { prices, errors: HashMap::new() });
+                    }
+                    let price_error_count = self.last_price_errors.len();
+                    if !errors.is_empty() && price_error_count > 0 {
+                        self.set_status(format!("Refreshed with {} balance warning(s) and {} price error(s): {}", errors.len(), price_error_count, errors[0]), true);
+                    } else if !errors.is_empty() {
+                        self.set_status(format!("Refreshed with {} chain warning(s): {}", errors.len(), errors[0]), true);
+                    } else if let Some(first_price_err) = self.last_price_errors.values().next() {
+                        self.set_status(format!("Balances refreshed; {} price error(s): {}", price_error_count, first_price_err), true);
+                    } else {
+                        self.set_status("Balances & prices refreshed", false);
+                    }
                 }
             }
-            BackgroundEvent::PricesLoaded(prices) => {
-                let _ = self.store.save_prices(prices);
-                self.prices = self.store.prices();
-                self.sort_by_usd_balance();
-                self.clamp_selections();
+            BackgroundEvent::ImportChainProgress { wallet_id, chain, status } => {
+                if self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) {
+                    let next_status = match &status {
+                        ChainScanStatus::Scanning => FetchStatus::Pending,
+                        ChainScanStatus::Empty | ChainScanStatus::Found { .. } => FetchStatus::Success,
+                        ChainScanStatus::Failed(err) => FetchStatus::Failed(err.clone()),
+                    };
+                    if let Some(wallet) = &self.active_wallet {
+                        for asset in self.assets.iter().filter(|a| a.chain() == chain) {
+                            let asset_key = asset.id.to_string();
+                            for account in wallet.accounts.iter().filter(|acc| acc.chain == chain) {
+                                self.balance_statuses.insert((asset_key.clone(), account.address.clone()), next_status.clone());
+                            }
+                        }
+                    }
+                }
+                if let Some(state) = &mut self.onboarding
+                    && state.mode == OnboardingMode::ScanningChains
+                    && let Some(scan) = &mut state.scan
+                    && scan.wallet_id == wallet_id
+                {
+                    scan.update_chain(chain, status);
+                }
+            }
+            BackgroundEvent::ImportedChainsScanned {
+                wallet_id,
+                accounts,
+                balances,
+                prices,
+                price_errors,
+                errors,
+            } => {
+                self.busy_label = None;
+                let found_any = !accounts.is_empty();
+                match self.wallet_service.apply_discovered_accounts(&wallet_id, accounts) {
+                    Ok(Some(updated_wallet)) => {
+                        let kept_accounts: HashSet<(Chain, &str)> = updated_wallet.accounts.iter().map(|acc| (acc.chain, acc.address.as_str())).collect();
+                        let filtered_balances: Vec<(String, AssetBalance)> = balances.into_iter().filter(|(addr, bal)| kept_accounts.contains(&(bal.asset_id.chain, addr.as_str()))).collect();
+                        let _ = self.store.save_account_balances(&wallet_id, filtered_balances.clone());
+                        let _ = self.store.save_prices(prices.clone());
+                        self.reload_active_wallet_data();
+                        if self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) {
+                            self.reconcile_balance_statuses(&filtered_balances, &errors);
+                            self.apply_price_outcome(&PriceFetchOutcome { prices, errors: price_errors });
+                        }
+                        self.spawn_refresh_nodes();
+                        if let Some(state) = &self.onboarding
+                            && state.mode == OnboardingMode::ScanningChains
+                            && state.scan.as_ref().is_some_and(|scan| scan.wallet_id == wallet_id)
+                        {
+                            self.onboarding = None;
+                        }
+
+                        let active_chains = updated_wallet.accounts.iter().map(|acc| acc.chain).collect::<HashSet<_>>().len();
+                        if found_any {
+                            if errors.is_empty() {
+                                self.set_status(format!("Imported wallet: found balances on {active_chains} chain(s)"), false);
+                            } else {
+                                self.set_status(format!("Imported wallet: {active_chains} active chain(s), {} chain warning(s)", errors.len()), true);
+                            }
+                        } else if errors.is_empty() {
+                            self.set_status("No non-zero chain balances found; kept default chains", false);
+                        } else {
+                            self.set_status(format!("Chain scan had {} warning(s); kept default chains", errors.len()), true);
+                        }
+                    }
+                    Ok(None) => self.reload_active_wallet_data(),
+                    Err(error) => {
+                        if let Some(state) = &self.onboarding
+                            && state.mode == OnboardingMode::ScanningChains
+                            && state.scan.as_ref().is_some_and(|scan| scan.wallet_id == wallet_id)
+                        {
+                            self.onboarding = None;
+                        }
+                        self.set_status(error, true);
+                    }
+                }
+            }
+            BackgroundEvent::PricesLoaded { wallet_id, refresh_id, outcome } => {
+                let _ = self.store.save_prices(outcome.prices.clone());
+                let matches_wallet = wallet_id.is_none() || wallet_id.as_ref() == self.active_wallet.as_ref().map(|w| &w.id);
+                let is_current_refresh = refresh_id == 0 || refresh_id == self.price_refresh_id;
+                if matches_wallet && is_current_refresh {
+                    self.prices = self.store.prices();
+                    self.apply_price_outcome(&outcome);
+                    self.sort_by_usd_balance();
+                    self.clamp_selections();
+                    if self.busy_label.is_none()
+                        && self.status_message.is_none()
+                        && outcome.prices.is_empty()
+                        && let Some(first_err) = outcome.errors.values().next()
+                    {
+                        self.set_status(format!("Price fetch failed: {first_err}"), true);
+                    }
+                }
             }
             BackgroundEvent::TokenAdded { wallet_id, result } => {
                 self.busy_label = None;
@@ -888,33 +1300,26 @@ impl App {
         let pw_req = self.lock_password_requirement();
         if let Some(state) = &mut self.onboarding {
             match state.mode {
-                OnboardingMode::CreateConfirmPassphrase => match state.create_field {
-                    CreateSecretField::Bip39Passphrase => state.bip39_passphrase.push_str(&sanitized),
-                    CreateSecretField::LockPassword if pw_req != LockPasswordRequirement::AlreadyUnlocked => state.passphrase.push_str(&sanitized),
-                    CreateSecretField::ConfirmLockPassword if pw_req == LockPasswordRequirement::CreateNew => state.confirm_passphrase.push_str(&sanitized),
-                    _ => {}
-                },
+                OnboardingMode::CreateConfirmPassphrase => {
+                    state.bip39_passphrase.push_str(&sanitized);
+                }
                 OnboardingMode::ImportMnemonic => match state.mnemonic_field {
                     ImportMnemonicField::Name => state.name.push_str(&sanitized),
-                    ImportMnemonicField::Phrase => {
-                        if !state.phrase_input.is_empty() && !state.phrase_input.ends_with(' ') {
-                            state.phrase_input.push(' ');
-                        }
-                        state.phrase_input.push_str(sanitized.trim());
-                    }
+                    ImportMnemonicField::PhraseGrid => state.paste_into_grid(&sanitized),
                     ImportMnemonicField::Bip39Passphrase => state.bip39_passphrase.push_str(&sanitized),
-                    ImportMnemonicField::Passphrase if pw_req != LockPasswordRequirement::AlreadyUnlocked => state.passphrase.push_str(&sanitized),
-                    ImportMnemonicField::ConfirmPassphrase if pw_req == LockPasswordRequirement::CreateNew => state.confirm_passphrase.push_str(&sanitized),
-                    _ => {}
+                    ImportMnemonicField::Kind | ImportMnemonicField::Chain | ImportMnemonicField::WordCount => {}
                 },
                 OnboardingMode::ImportPrivateKey => match state.key_field {
                     ImportKeyField::Name => state.name.push_str(&sanitized),
                     ImportKeyField::PrivateKey => state.key_input.push_str(sanitized.trim()),
-                    ImportKeyField::Passphrase if pw_req != LockPasswordRequirement::AlreadyUnlocked => state.passphrase.push_str(&sanitized),
-                    ImportKeyField::ConfirmPassphrase if pw_req == LockPasswordRequirement::CreateNew => state.confirm_passphrase.push_str(&sanitized),
+                    ImportKeyField::Chain => {}
+                },
+                OnboardingMode::LockPassword => match state.lock_field {
+                    LockPasswordField::Password if pw_req != LockPasswordRequirement::AlreadyUnlocked => state.passphrase.push_str(&sanitized),
+                    LockPasswordField::ConfirmPassword if pw_req == LockPasswordRequirement::CreateNew => state.confirm_passphrase.push_str(&sanitized),
                     _ => {}
                 },
-                OnboardingMode::Menu | OnboardingMode::CreateShowPhrase => {}
+                OnboardingMode::Menu | OnboardingMode::CreateShowPhrase | OnboardingMode::ScanningChains => {}
             }
             return;
         }
@@ -935,6 +1340,10 @@ impl App {
                     ChangePasswordField::New => new_password.push_str(&sanitized),
                     ChangePasswordField::Confirm => confirm_password.push_str(&sanitized),
                 },
+                Modal::RenameWallet { name, error, .. } => {
+                    name.push_str(&sanitized);
+                    *error = None;
+                }
                 Modal::ConfirmResetApp { confirmation, .. } => {
                     confirmation.push_str(sanitized.trim());
                 }
@@ -1508,6 +1917,12 @@ impl App {
             KeyCode::Char('i') => {
                 self.onboarding = Some(OnboardingState::for_wallets(&self.wallets, OnboardingMode::ImportMnemonic));
             }
+            KeyCode::Char('r') => {
+                if let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() {
+                    let name = wallet.name.clone();
+                    self.modal = Some(Modal::RenameWallet { wallet, name, error: None });
+                }
+            }
             KeyCode::Char('p') => {
                 if !self.wallets.is_empty() {
                     self.modal = Some(Modal::ChangeLockPassword {
@@ -1537,14 +1952,80 @@ impl App {
         }
     }
 
-    fn finish_onboarding_success(&mut self, state: &mut OnboardingState, status: String) {
+    fn finish_onboarding_success(&mut self, state: &mut OnboardingState, status: String) -> bool {
         state.clear_secrets();
         self.tab = Tab::Portfolio;
         self.portfolio_screen = PortfolioScreen::Overview;
         self.reload_active_wallet_data();
         self.spawn_refresh_nodes();
-        self.spawn_refresh_balances();
         self.set_status(status, false);
+
+        let is_import = self.active_wallet.as_ref().is_some_and(|w| w.source == WalletSource::Import);
+        let is_multicoin = self.active_wallet.as_ref().is_some_and(|w| w.wallet_type == WalletType::Multicoin);
+
+        if is_import
+            && is_multicoin
+            && let Some(scan_state) = self.spawn_scan_imported_wallet()
+        {
+            state.mode = OnboardingMode::ScanningChains;
+            state.scan = Some(scan_state);
+            return true;
+        }
+        self.spawn_refresh_balances_inner(is_import);
+        false
+    }
+
+    fn submit_onboarding(&mut self, state: &mut OnboardingState, action: PendingOnboardingAction, lock_pw: Option<Zeroizing<String>>) -> bool {
+        match action {
+            PendingOnboardingAction::CreateWallet => {
+                let Some(words) = state.generated_words.clone() else {
+                    state.error = Some("Missing generated phrase".to_string());
+                    return false;
+                };
+                let name = state.name.clone();
+                let bip39 = state.bip39_passphrase.clone();
+                match self.wallet_service.create_wallet(name, words, bip39, lock_pw) {
+                    Ok(wallet) => self.finish_onboarding_success(state, format!("Created wallet '{}'", wallet.name)),
+                    Err(error) => {
+                        state.error = Some(error);
+                        false
+                    }
+                }
+            }
+            PendingOnboardingAction::ImportMnemonic => {
+                let words = Zeroizing::new(state.active_phrase_words());
+                let bip39_passphrase = state.bip39_passphrase.clone();
+                let import = if state.multicoin {
+                    WalletImportKind::MulticoinPhrase { words, bip39_passphrase }
+                } else {
+                    let chain = Chain::all()[state.chain_index];
+                    WalletImportKind::SinglePhrase { words, chain, bip39_passphrase }
+                };
+                match self.wallet_service.import_wallet(state.name.clone(), import, lock_pw) {
+                    Ok(wallet) => self.finish_onboarding_success(state, format!("Imported wallet '{}'", wallet.name)),
+                    Err(error) => {
+                        state.error = Some(error);
+                        false
+                    }
+                }
+            }
+            PendingOnboardingAction::ImportPrivateKey => {
+                let chain = Chain::all()[state.chain_index];
+                let key_value = state.key_input.clone();
+                let import = WalletImportKind::PrivateKey { value: key_value, chain };
+                match self.wallet_service.import_wallet(state.name.clone(), import, lock_pw) {
+                    Ok(wallet) => self.finish_onboarding_success(state, format!("Imported '{}' ({})", wallet.name, chain)),
+                    Err(error) => {
+                        if !error.contains("lock password") {
+                            state.mode = OnboardingMode::ImportPrivateKey;
+                            state.key_field = ImportKeyField::PrivateKey;
+                        }
+                        state.error = Some(error);
+                        false
+                    }
+                }
+            }
+        }
     }
 
     fn handle_onboarding_key(&mut self, key: KeyEvent) {
@@ -1577,10 +2058,13 @@ impl App {
                     }
                     1 => {
                         state.mode = OnboardingMode::ImportMnemonic;
+                        state.mnemonic_field = ImportMnemonicField::PhraseGrid;
+                        state.phrase_cell = 0;
                         state.error = None;
                     }
                     _ => {
                         state.mode = OnboardingMode::ImportPrivateKey;
+                        state.key_field = ImportKeyField::Name;
                         state.error = None;
                     }
                 },
@@ -1598,7 +2082,6 @@ impl App {
                 }
                 KeyCode::Enter | KeyCode::Char(' ') => {
                     state.mode = OnboardingMode::CreateConfirmPassphrase;
-                    state.create_field = CreateSecretField::Bip39Passphrase;
                     state.error = None;
                 }
                 _ => {}
@@ -1606,74 +2089,28 @@ impl App {
             OnboardingMode::CreateConfirmPassphrase => match key.code {
                 KeyCode::Esc => {
                     state.bip39_passphrase = Zeroizing::new(String::new());
-                    state.passphrase = Zeroizing::new(String::new());
-                    state.confirm_passphrase = Zeroizing::new(String::new());
                     state.mode = OnboardingMode::CreateShowPhrase;
                     state.error = None;
                 }
-                KeyCode::Tab | KeyCode::Down => {
-                    state.create_field = match (pw_req, state.create_field) {
-                        (LockPasswordRequirement::AlreadyUnlocked, _) => CreateSecretField::Bip39Passphrase,
-                        (LockPasswordRequirement::VerifyExisting, CreateSecretField::Bip39Passphrase) => CreateSecretField::LockPassword,
-                        (LockPasswordRequirement::VerifyExisting, _) => CreateSecretField::Bip39Passphrase,
-                        (LockPasswordRequirement::CreateNew, CreateSecretField::Bip39Passphrase) => CreateSecretField::LockPassword,
-                        (LockPasswordRequirement::CreateNew, CreateSecretField::LockPassword) => CreateSecretField::ConfirmLockPassword,
-                        (LockPasswordRequirement::CreateNew, CreateSecretField::ConfirmLockPassword) => CreateSecretField::Bip39Passphrase,
-                    };
+                KeyCode::Backspace => {
+                    state.bip39_passphrase.pop();
                 }
-                KeyCode::BackTab | KeyCode::Up => {
-                    state.create_field = match (pw_req, state.create_field) {
-                        (LockPasswordRequirement::AlreadyUnlocked, _) => CreateSecretField::Bip39Passphrase,
-                        (LockPasswordRequirement::VerifyExisting, CreateSecretField::Bip39Passphrase) => CreateSecretField::LockPassword,
-                        (LockPasswordRequirement::VerifyExisting, _) => CreateSecretField::Bip39Passphrase,
-                        (LockPasswordRequirement::CreateNew, CreateSecretField::Bip39Passphrase) => CreateSecretField::ConfirmLockPassword,
-                        (LockPasswordRequirement::CreateNew, CreateSecretField::LockPassword) => CreateSecretField::Bip39Passphrase,
-                        (LockPasswordRequirement::CreateNew, CreateSecretField::ConfirmLockPassword) => CreateSecretField::LockPassword,
-                    };
+                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
+                    state.bip39_passphrase.push(ch);
                 }
-                KeyCode::Backspace => match state.create_field {
-                    CreateSecretField::Bip39Passphrase => {
-                        state.bip39_passphrase.pop();
-                    }
-                    CreateSecretField::LockPassword if pw_req != LockPasswordRequirement::AlreadyUnlocked => {
-                        state.passphrase.pop();
-                    }
-                    CreateSecretField::ConfirmLockPassword if pw_req == LockPasswordRequirement::CreateNew => {
-                        state.confirm_passphrase.pop();
-                    }
-                    _ => {}
-                },
-                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => match state.create_field {
-                    CreateSecretField::Bip39Passphrase => state.bip39_passphrase.push(ch),
-                    CreateSecretField::LockPassword if pw_req != LockPasswordRequirement::AlreadyUnlocked => state.passphrase.push(ch),
-                    CreateSecretField::ConfirmLockPassword if pw_req == LockPasswordRequirement::CreateNew => state.confirm_passphrase.push(ch),
-                    _ => {}
-                },
                 KeyCode::Enter => {
-                    let ready = match pw_req {
-                        LockPasswordRequirement::AlreadyUnlocked => true,
-                        LockPasswordRequirement::VerifyExisting => state.create_field == CreateSecretField::LockPassword,
-                        LockPasswordRequirement::CreateNew => state.create_field == CreateSecretField::ConfirmLockPassword,
-                    };
-                    if !ready {
-                        state.create_field = match (pw_req, state.create_field) {
-                            (LockPasswordRequirement::VerifyExisting, _) => CreateSecretField::LockPassword,
-                            (LockPasswordRequirement::CreateNew, CreateSecretField::Bip39Passphrase) => CreateSecretField::LockPassword,
-                            _ => CreateSecretField::ConfirmLockPassword,
-                        };
-                    } else if let Err(error) = validate_onboarding_lock_password(pw_req, &state.passphrase, &state.confirm_passphrase) {
-                        state.error = Some(error);
-                    } else if let Some(words) = state.generated_words.take() {
-                        let name = state.name.clone();
-                        let bip39 = std::mem::replace(&mut state.bip39_passphrase, Zeroizing::new(String::new()));
-                        let lock_pw = take_onboarding_lock_password(pw_req, &mut state.passphrase);
-                        match self.wallet_service.create_wallet(name, words, bip39, lock_pw) {
-                            Ok(wallet) => {
-                                self.finish_onboarding_success(&mut state, format!("Created wallet '{}'", wallet.name));
-                                return;
-                            }
-                            Err(error) => state.error = Some(error),
+                    if pw_req == LockPasswordRequirement::AlreadyUnlocked {
+                        let stay = self.submit_onboarding(&mut state, PendingOnboardingAction::CreateWallet, None);
+                        if !stay && state.error.is_none() {
+                            return;
                         }
+                    } else {
+                        state.pending_action = Some(PendingOnboardingAction::CreateWallet);
+                        state.mode = OnboardingMode::LockPassword;
+                        state.lock_field = LockPasswordField::Password;
+                        state.passphrase = Zeroizing::new(String::new());
+                        state.confirm_passphrase = Zeroizing::new(String::new());
+                        state.error = None;
                     }
                 }
                 _ => {}
@@ -1686,11 +2123,17 @@ impl App {
                     }
                     state.mode = OnboardingMode::Menu;
                 }
-                KeyCode::Tab | KeyCode::Down => {
-                    state.mnemonic_field = next_mnemonic_field(state.mnemonic_field, state.multicoin, pw_req);
+                KeyCode::Tab => {
+                    state.mnemonic_field = next_mnemonic_field(state.mnemonic_field, state.multicoin);
                 }
-                KeyCode::BackTab | KeyCode::Up => {
-                    state.mnemonic_field = prev_mnemonic_field(state.mnemonic_field, state.multicoin, pw_req);
+                KeyCode::BackTab => {
+                    state.mnemonic_field = prev_mnemonic_field(state.mnemonic_field, state.multicoin);
+                }
+                KeyCode::Down if state.mnemonic_field != ImportMnemonicField::PhraseGrid => {
+                    state.mnemonic_field = next_mnemonic_field(state.mnemonic_field, state.multicoin);
+                }
+                KeyCode::Up if state.mnemonic_field != ImportMnemonicField::PhraseGrid => {
+                    state.mnemonic_field = prev_mnemonic_field(state.mnemonic_field, state.multicoin);
                 }
                 KeyCode::Left if state.mnemonic_field == ImportMnemonicField::Kind => state.multicoin = !state.multicoin,
                 KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Kind => state.multicoin = !state.multicoin,
@@ -1702,59 +2145,98 @@ impl App {
                     let all = Chain::all();
                     state.chain_index = (state.chain_index + 1) % all.len();
                 }
+                KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::WordCount => {
+                    state.word_count_24 = !state.word_count_24;
+                    state.phrase_cell = state.phrase_cell.min(state.active_word_count().saturating_sub(1));
+                }
+                KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::PhraseGrid => {
+                    let max_idx = state.active_word_count().saturating_sub(1);
+                    if !state.phrase_words[state.phrase_cell].is_empty() && state.phrase_cell < max_idx {
+                        state.phrase_cell += 1;
+                    }
+                    state.error = None;
+                }
+                KeyCode::Right if state.mnemonic_field == ImportMnemonicField::PhraseGrid => {
+                    let max_idx = state.active_word_count().saturating_sub(1);
+                    if state.phrase_cell < max_idx {
+                        state.phrase_cell += 1;
+                    }
+                }
+                KeyCode::Left if state.mnemonic_field == ImportMnemonicField::PhraseGrid => {
+                    state.phrase_cell = state.phrase_cell.saturating_sub(1);
+                }
+                KeyCode::Down if state.mnemonic_field == ImportMnemonicField::PhraseGrid => {
+                    let cols = state.grid_columns();
+                    if state.phrase_cell + cols < state.active_word_count() {
+                        state.phrase_cell += cols;
+                    } else {
+                        state.mnemonic_field = ImportMnemonicField::Bip39Passphrase;
+                    }
+                }
+                KeyCode::Up if state.mnemonic_field == ImportMnemonicField::PhraseGrid => {
+                    let cols = state.grid_columns();
+                    if state.phrase_cell >= cols {
+                        state.phrase_cell -= cols;
+                    } else {
+                        state.mnemonic_field = ImportMnemonicField::WordCount;
+                    }
+                }
                 KeyCode::Backspace => match state.mnemonic_field {
                     ImportMnemonicField::Name => {
                         state.name.pop();
                     }
-                    ImportMnemonicField::Phrase => {
-                        state.phrase_input.pop();
+                    ImportMnemonicField::PhraseGrid => {
+                        if state.phrase_words[state.phrase_cell].is_empty() {
+                            if state.phrase_cell > 0 {
+                                state.phrase_cell -= 1;
+                            }
+                        } else {
+                            state.phrase_words[state.phrase_cell].pop();
+                        }
+                        state.error = None;
                     }
                     ImportMnemonicField::Bip39Passphrase => {
                         state.bip39_passphrase.pop();
-                    }
-                    ImportMnemonicField::Passphrase if pw_req != LockPasswordRequirement::AlreadyUnlocked => {
-                        state.passphrase.pop();
-                    }
-                    ImportMnemonicField::ConfirmPassphrase if pw_req == LockPasswordRequirement::CreateNew => {
-                        state.confirm_passphrase.pop();
                     }
                     _ => {}
                 },
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => match state.mnemonic_field {
                     ImportMnemonicField::Name => state.name.push(ch),
-                    ImportMnemonicField::Phrase => state.phrase_input.push(ch),
+                    ImportMnemonicField::PhraseGrid => {
+                        if !ch.is_whitespace() {
+                            state.phrase_words[state.phrase_cell].push(ch.to_ascii_lowercase());
+                            state.error = None;
+                        }
+                    }
                     ImportMnemonicField::Bip39Passphrase => state.bip39_passphrase.push(ch),
-                    ImportMnemonicField::Passphrase if pw_req != LockPasswordRequirement::AlreadyUnlocked => state.passphrase.push(ch),
-                    ImportMnemonicField::ConfirmPassphrase if pw_req == LockPasswordRequirement::CreateNew => state.confirm_passphrase.push(ch),
                     _ => {}
                 },
                 KeyCode::Enter => {
-                    let submit_field = match pw_req {
-                        LockPasswordRequirement::AlreadyUnlocked => ImportMnemonicField::Bip39Passphrase,
-                        LockPasswordRequirement::VerifyExisting => ImportMnemonicField::Passphrase,
-                        LockPasswordRequirement::CreateNew => ImportMnemonicField::ConfirmPassphrase,
-                    };
-                    let ready = state.mnemonic_field == submit_field || (pw_req == LockPasswordRequirement::AlreadyUnlocked && state.mnemonic_field == ImportMnemonicField::Phrase);
-                    if !ready {
-                        state.mnemonic_field = submit_field;
-                    } else if let Err(error) = validate_onboarding_lock_password(pw_req, &state.passphrase, &state.confirm_passphrase) {
-                        state.error = Some(error);
-                    } else {
-                        let words = Zeroizing::new(state.phrase_input.split_whitespace().map(str::to_string).collect::<Vec<_>>());
-                        let bip39_passphrase = std::mem::replace(&mut state.bip39_passphrase, Zeroizing::new(String::new()));
-                        let import = if state.multicoin {
-                            WalletImportKind::MulticoinPhrase { words, bip39_passphrase }
+                    let active_count = state.active_word_count();
+                    let filled = state.filled_word_count();
+                    if filled < active_count {
+                        if matches!(state.mnemonic_field, ImportMnemonicField::Name | ImportMnemonicField::Kind | ImportMnemonicField::Chain | ImportMnemonicField::WordCount) {
+                            state.mnemonic_field = ImportMnemonicField::PhraseGrid;
+                            state.error = None;
                         } else {
-                            let chain = Chain::all()[state.chain_index];
-                            WalletImportKind::SinglePhrase { words, chain, bip39_passphrase }
-                        };
-                        let lock_pw = take_onboarding_lock_password(pw_req, &mut state.passphrase);
-                        match self.wallet_service.import_wallet(state.name.clone(), import, lock_pw) {
-                            Ok(wallet) => {
-                                self.finish_onboarding_success(&mut state, format!("Imported wallet '{}'", wallet.name));
+                            state.error = Some(format!("Enter all {active_count} words ({filled}/{active_count} filled)"));
+                        }
+                    } else {
+                        let phrase = state.joined_phrase();
+                        if !Mnemonic::is_valid(phrase.as_str()) {
+                            state.error = Some("Invalid recovery phrase word or checksum".to_string());
+                        } else if pw_req == LockPasswordRequirement::AlreadyUnlocked {
+                            let stay = self.submit_onboarding(&mut state, PendingOnboardingAction::ImportMnemonic, None);
+                            if !stay && state.error.is_none() {
                                 return;
                             }
-                            Err(error) => state.error = Some(error),
+                        } else {
+                            state.pending_action = Some(PendingOnboardingAction::ImportMnemonic);
+                            state.mode = OnboardingMode::LockPassword;
+                            state.lock_field = LockPasswordField::Password;
+                            state.passphrase = Zeroizing::new(String::new());
+                            state.confirm_passphrase = Zeroizing::new(String::new());
+                            state.error = None;
                         }
                     }
                 }
@@ -1769,10 +2251,10 @@ impl App {
                     state.mode = OnboardingMode::Menu;
                 }
                 KeyCode::Tab | KeyCode::Down => {
-                    state.key_field = next_key_field(state.key_field, pw_req);
+                    state.key_field = next_key_field(state.key_field);
                 }
                 KeyCode::BackTab | KeyCode::Up => {
-                    state.key_field = prev_key_field(state.key_field, pw_req);
+                    state.key_field = prev_key_field(state.key_field);
                 }
                 KeyCode::Left if state.key_field == ImportKeyField::Chain => {
                     let all = Chain::all();
@@ -1789,44 +2271,89 @@ impl App {
                     ImportKeyField::PrivateKey => {
                         state.key_input.pop();
                     }
-                    ImportKeyField::Passphrase if pw_req != LockPasswordRequirement::AlreadyUnlocked => {
-                        state.passphrase.pop();
-                    }
-                    ImportKeyField::ConfirmPassphrase if pw_req == LockPasswordRequirement::CreateNew => {
-                        state.confirm_passphrase.pop();
-                    }
-                    _ => {}
+                    ImportKeyField::Chain => {}
                 },
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => match state.key_field {
                     ImportKeyField::Name => state.name.push(ch),
                     ImportKeyField::PrivateKey => state.key_input.push(ch),
-                    ImportKeyField::Passphrase if pw_req != LockPasswordRequirement::AlreadyUnlocked => state.passphrase.push(ch),
-                    ImportKeyField::ConfirmPassphrase if pw_req == LockPasswordRequirement::CreateNew => state.confirm_passphrase.push(ch),
+                    ImportKeyField::Chain => {}
+                },
+                KeyCode::Enter => {
+                    if state.key_field != ImportKeyField::PrivateKey && state.key_input.trim().is_empty() {
+                        state.key_field = ImportKeyField::PrivateKey;
+                    } else if state.key_input.trim().is_empty() {
+                        state.error = Some("Private key cannot be empty".to_string());
+                    } else if pw_req == LockPasswordRequirement::AlreadyUnlocked {
+                        let stay = self.submit_onboarding(&mut state, PendingOnboardingAction::ImportPrivateKey, None);
+                        if !stay && state.error.is_none() {
+                            return;
+                        }
+                    } else {
+                        state.pending_action = Some(PendingOnboardingAction::ImportPrivateKey);
+                        state.mode = OnboardingMode::LockPassword;
+                        state.lock_field = LockPasswordField::Password;
+                        state.passphrase = Zeroizing::new(String::new());
+                        state.confirm_passphrase = Zeroizing::new(String::new());
+                        state.error = None;
+                    }
+                }
+                _ => {}
+            },
+            OnboardingMode::LockPassword => match key.code {
+                KeyCode::Esc => {
+                    state.passphrase = Zeroizing::new(String::new());
+                    state.confirm_passphrase = Zeroizing::new(String::new());
+                    state.error = None;
+                    state.mode = match state.pending_action {
+                        Some(PendingOnboardingAction::CreateWallet) => OnboardingMode::CreateConfirmPassphrase,
+                        Some(PendingOnboardingAction::ImportPrivateKey) => OnboardingMode::ImportPrivateKey,
+                        Some(PendingOnboardingAction::ImportMnemonic) | None => OnboardingMode::ImportMnemonic,
+                    };
+                }
+                KeyCode::Tab | KeyCode::Down | KeyCode::BackTab | KeyCode::Up if pw_req == LockPasswordRequirement::CreateNew => {
+                    state.lock_field = match state.lock_field {
+                        LockPasswordField::Password => LockPasswordField::ConfirmPassword,
+                        LockPasswordField::ConfirmPassword => LockPasswordField::Password,
+                    };
+                }
+                KeyCode::Backspace => match state.lock_field {
+                    LockPasswordField::Password => {
+                        state.passphrase.pop();
+                    }
+                    LockPasswordField::ConfirmPassword if pw_req == LockPasswordRequirement::CreateNew => {
+                        state.confirm_passphrase.pop();
+                    }
+                    _ => {}
+                },
+                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => match state.lock_field {
+                    LockPasswordField::Password => state.passphrase.push(ch),
+                    LockPasswordField::ConfirmPassword if pw_req == LockPasswordRequirement::CreateNew => state.confirm_passphrase.push(ch),
                     _ => {}
                 },
                 KeyCode::Enter => {
-                    let submit_field = match pw_req {
-                        LockPasswordRequirement::AlreadyUnlocked => ImportKeyField::PrivateKey,
-                        LockPasswordRequirement::VerifyExisting => ImportKeyField::Passphrase,
-                        LockPasswordRequirement::CreateNew => ImportKeyField::ConfirmPassphrase,
+                    let ready = match pw_req {
+                        LockPasswordRequirement::AlreadyUnlocked => true,
+                        LockPasswordRequirement::VerifyExisting => true,
+                        LockPasswordRequirement::CreateNew => state.lock_field == LockPasswordField::ConfirmPassword,
                     };
-                    if state.key_field != submit_field {
-                        state.key_field = submit_field;
+                    if !ready {
+                        state.lock_field = LockPasswordField::ConfirmPassword;
                     } else if let Err(error) = validate_onboarding_lock_password(pw_req, &state.passphrase, &state.confirm_passphrase) {
                         state.error = Some(error);
-                    } else {
-                        let chain = Chain::all()[state.chain_index];
-                        let key_value = std::mem::replace(&mut state.key_input, Zeroizing::new(String::new()));
+                    } else if let Some(action) = state.pending_action {
                         let lock_pw = take_onboarding_lock_password(pw_req, &mut state.passphrase);
-                        let import = WalletImportKind::PrivateKey { value: key_value, chain };
-                        match self.wallet_service.import_wallet(state.name.clone(), import, lock_pw) {
-                            Ok(wallet) => {
-                                self.finish_onboarding_success(&mut state, format!("Imported '{}' ({})", wallet.name, chain));
-                                return;
-                            }
-                            Err(error) => state.error = Some(error),
+                        let stay = self.submit_onboarding(&mut state, action, lock_pw);
+                        if !stay && state.error.is_none() {
+                            return;
                         }
                     }
+                }
+                _ => {}
+            },
+            OnboardingMode::ScanningChains => match key.code {
+                KeyCode::Esc | KeyCode::Enter => {
+                    state.clear_secrets();
+                    return;
                 }
                 _ => {}
             },
@@ -1950,7 +2477,7 @@ impl App {
                                         self.reload_active_wallet_data();
                                         self.spawn_refresh_nodes();
                                         if enabling {
-                                            self.spawn_refresh_balances();
+                                            self.spawn_refresh_balances_inner(chain == Chain::Near);
                                         }
                                     }
                                     Err(err) => self.set_status(err, true),
@@ -2069,6 +2596,26 @@ impl App {
                     *bip39_passphrase = None;
                     return;
                 }
+                _ => {}
+            },
+            Modal::RenameWallet { wallet, name, error } => match key.code {
+                KeyCode::Esc => return,
+                KeyCode::Backspace => {
+                    name.pop();
+                    *error = None;
+                }
+                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
+                    name.push(ch);
+                    *error = None;
+                }
+                KeyCode::Enter => match self.store.rename_wallet(&wallet.id, name) {
+                    Ok(updated) => {
+                        self.reload_active_wallet_data();
+                        self.set_status(format!("Renamed wallet to '{}'", updated.name), false);
+                        return;
+                    }
+                    Err(err) => *error = Some(err),
+                },
                 _ => {}
             },
             Modal::ConfirmDeleteWallet { wallet } => match key.code {
@@ -2214,36 +2761,138 @@ impl App {
     }
 
     pub fn spawn_refresh_balances(&mut self) {
+        self.spawn_refresh_balances_inner(false);
+    }
+
+    fn spawn_refresh_balances_inner(&mut self, discover_near: bool) {
         let Some(wallet) = self.active_wallet.clone() else {
             return;
         };
         let assets = self.assets.clone();
         let network = self.network.clone();
         let tx = self.event_tx.clone();
+        self.balance_refresh_id = self.balance_refresh_id.wrapping_add(1);
+        self.price_refresh_id = self.price_refresh_id.wrapping_add(1);
+        let balance_refresh_id = self.balance_refresh_id;
+        let price_refresh_id = self.price_refresh_id;
+        self.mark_active_balances_pending();
+        self.mark_active_prices_pending();
+        self.last_price_errors.clear();
         self.busy_label = Some("Refreshing balances & prices...".to_string());
 
         tokio::spawn(async move {
-            let ((balances, discovered_accounts, errors), prices) = tokio::join!(network.fetch_balances(&wallet, &assets), network.fetch_prices(&assets));
+            let (progress_tx, mut progress_rx) = mpsc::unbounded_channel();
+            let tx_progress = tx.clone();
+            let wid = wallet.id.clone();
+            let forward_handle = tokio::spawn(async move {
+                while let Some(updates) = progress_rx.recv().await {
+                    let _ = tx_progress.send(BackgroundEvent::BalanceFetchProgress {
+                        wallet_id: wid.clone(),
+                        refresh_id: balance_refresh_id,
+                        updates,
+                    });
+                }
+            });
+
+            let network_prices = network.clone();
+            let assets_prices = assets.clone();
+            let tx_prices = tx.clone();
+            let price_wallet_id = wallet.id.clone();
+            let price_fut = async move {
+                let outcome = network_prices.fetch_prices(&assets_prices).await;
+                let _ = tx_prices.send(BackgroundEvent::PricesLoaded {
+                    wallet_id: Some(price_wallet_id),
+                    refresh_id: price_refresh_id,
+                    outcome,
+                });
+            };
+
+            let balance_fut = async {
+                if discover_near {
+                    network.fetch_balances_with_near_discovery(&wallet, &assets, Some(progress_tx)).await
+                } else {
+                    let (balances, errors) = network.fetch_balances(&wallet, &assets, Some(progress_tx)).await;
+                    (balances, Vec::new(), errors)
+                }
+            };
+
+            let ((balances, discovered_accounts, errors), ()) = tokio::join!(balance_fut, price_fut);
+            let _ = forward_handle.await;
+
             let _ = tx.send(BackgroundEvent::BalancesLoaded {
                 wallet_id: wallet.id,
+                refresh_id: balance_refresh_id,
                 balances,
                 discovered_accounts,
-                prices,
+                prices: HashMap::new(),
                 errors,
             });
         });
     }
 
-    pub fn spawn_refresh_prices(&self) {
+    pub fn spawn_scan_imported_wallet(&mut self) -> Option<ImportScanState> {
+        let wallet = self.active_wallet.clone()?;
+        let Ok(candidate_accounts) = self.wallet_service.derive_all_chain_accounts(&wallet) else {
+            self.spawn_refresh_balances();
+            return None;
+        };
+        let scan_state = ImportScanState::new(&wallet);
+        let fallback_assets = self.assets.clone();
+        let network = self.network.clone();
+        let tx = self.event_tx.clone();
+        self.balance_refresh_id = self.balance_refresh_id.wrapping_add(1);
+        self.price_refresh_id = self.price_refresh_id.wrapping_add(1);
+        self.mark_active_balances_pending();
+        self.mark_active_prices_pending();
+        self.last_price_errors.clear();
+        self.busy_label = Some("Scanning all chains for balances...".to_string());
+
+        tokio::spawn(async move {
+            let (progress_tx, mut progress_rx) = mpsc::unbounded_channel();
+            let tx_progress = tx.clone();
+            let wid = wallet.id.clone();
+            let forward_handle = tokio::spawn(async move {
+                while let Some((chain, status)) = progress_rx.recv().await {
+                    let _ = tx_progress.send(BackgroundEvent::ImportChainProgress { wallet_id: wid.clone(), chain, status });
+                }
+            });
+            let (active_accounts, balances, errors) = network.scan_chain_balances(candidate_accounts, Some(progress_tx)).await;
+            let _ = forward_handle.await;
+
+            let price_assets: Vec<Asset> = if active_accounts.is_empty() {
+                fallback_assets
+            } else {
+                let mut seen = HashSet::new();
+                active_accounts.iter().filter(|acc| seen.insert(acc.chain)).map(|acc| Asset::from_chain(acc.chain)).collect()
+            };
+            let price_outcome = network.fetch_prices(&price_assets).await;
+            let _ = tx.send(BackgroundEvent::ImportedChainsScanned {
+                wallet_id: wallet.id,
+                accounts: active_accounts,
+                balances,
+                prices: price_outcome.prices,
+                price_errors: price_outcome.errors,
+                errors,
+            });
+        });
+        Some(scan_state)
+    }
+
+    pub fn spawn_refresh_prices(&mut self) {
         let assets = self.assets.clone();
         if assets.is_empty() {
             return;
         }
+        self.price_refresh_id = self.price_refresh_id.wrapping_add(1);
+        let refresh_id = self.price_refresh_id;
+        let wallet_id = self.active_wallet.as_ref().map(|w| w.id.clone());
+        self.mark_active_prices_pending();
+        self.last_price_errors.clear();
         let network = self.network.clone();
         let tx = self.event_tx.clone();
         tokio::spawn(async move {
-            let prices = network.fetch_prices(&assets).await;
-            let _ = tx.send(BackgroundEvent::PricesLoaded(prices));
+            let outcome = network.fetch_prices(&assets).await;
+            let _ = tx.send(BackgroundEvent::PricesLoaded { wallet_id, refresh_id, outcome });
         });
     }
 
@@ -2294,79 +2943,53 @@ fn take_onboarding_lock_password(req: LockPasswordRequirement, passphrase: &mut 
     }
 }
 
-fn next_mnemonic_field(field: ImportMnemonicField, multicoin: bool, pw_req: LockPasswordRequirement) -> ImportMnemonicField {
+fn next_mnemonic_field(field: ImportMnemonicField, multicoin: bool) -> ImportMnemonicField {
     match field {
         ImportMnemonicField::Name => ImportMnemonicField::Kind,
         ImportMnemonicField::Kind => {
             if multicoin {
-                ImportMnemonicField::Phrase
+                ImportMnemonicField::WordCount
             } else {
                 ImportMnemonicField::Chain
             }
         }
-        ImportMnemonicField::Chain => ImportMnemonicField::Phrase,
-        ImportMnemonicField::Phrase => ImportMnemonicField::Bip39Passphrase,
-        ImportMnemonicField::Bip39Passphrase => match pw_req {
-            LockPasswordRequirement::AlreadyUnlocked => ImportMnemonicField::Name,
-            LockPasswordRequirement::VerifyExisting | LockPasswordRequirement::CreateNew => ImportMnemonicField::Passphrase,
-        },
-        ImportMnemonicField::Passphrase => match pw_req {
-            LockPasswordRequirement::CreateNew => ImportMnemonicField::ConfirmPassphrase,
-            LockPasswordRequirement::VerifyExisting | LockPasswordRequirement::AlreadyUnlocked => ImportMnemonicField::Name,
-        },
-        ImportMnemonicField::ConfirmPassphrase => ImportMnemonicField::Name,
+        ImportMnemonicField::Chain => ImportMnemonicField::WordCount,
+        ImportMnemonicField::WordCount => ImportMnemonicField::PhraseGrid,
+        ImportMnemonicField::PhraseGrid => ImportMnemonicField::Bip39Passphrase,
+        ImportMnemonicField::Bip39Passphrase => ImportMnemonicField::Name,
     }
 }
 
-fn prev_mnemonic_field(field: ImportMnemonicField, multicoin: bool, pw_req: LockPasswordRequirement) -> ImportMnemonicField {
+fn prev_mnemonic_field(field: ImportMnemonicField, multicoin: bool) -> ImportMnemonicField {
     match field {
-        ImportMnemonicField::Name => match pw_req {
-            LockPasswordRequirement::AlreadyUnlocked => ImportMnemonicField::Bip39Passphrase,
-            LockPasswordRequirement::VerifyExisting => ImportMnemonicField::Passphrase,
-            LockPasswordRequirement::CreateNew => ImportMnemonicField::ConfirmPassphrase,
-        },
+        ImportMnemonicField::Name => ImportMnemonicField::Bip39Passphrase,
         ImportMnemonicField::Kind => ImportMnemonicField::Name,
         ImportMnemonicField::Chain => ImportMnemonicField::Kind,
-        ImportMnemonicField::Phrase => {
+        ImportMnemonicField::WordCount => {
             if multicoin {
                 ImportMnemonicField::Kind
             } else {
                 ImportMnemonicField::Chain
             }
         }
-        ImportMnemonicField::Bip39Passphrase => ImportMnemonicField::Phrase,
-        ImportMnemonicField::Passphrase => ImportMnemonicField::Bip39Passphrase,
-        ImportMnemonicField::ConfirmPassphrase => ImportMnemonicField::Passphrase,
+        ImportMnemonicField::PhraseGrid => ImportMnemonicField::WordCount,
+        ImportMnemonicField::Bip39Passphrase => ImportMnemonicField::PhraseGrid,
     }
 }
 
-fn next_key_field(field: ImportKeyField, pw_req: LockPasswordRequirement) -> ImportKeyField {
+fn next_key_field(field: ImportKeyField) -> ImportKeyField {
     match field {
         ImportKeyField::Name => ImportKeyField::Chain,
         ImportKeyField::Chain => ImportKeyField::PrivateKey,
-        ImportKeyField::PrivateKey => match pw_req {
-            LockPasswordRequirement::AlreadyUnlocked => ImportKeyField::Name,
-            LockPasswordRequirement::VerifyExisting | LockPasswordRequirement::CreateNew => ImportKeyField::Passphrase,
-        },
-        ImportKeyField::Passphrase => match pw_req {
-            LockPasswordRequirement::CreateNew => ImportKeyField::ConfirmPassphrase,
-            LockPasswordRequirement::VerifyExisting | LockPasswordRequirement::AlreadyUnlocked => ImportKeyField::Name,
-        },
-        ImportKeyField::ConfirmPassphrase => ImportKeyField::Name,
+        ImportKeyField::PrivateKey => ImportKeyField::Name,
     }
 }
 
-fn prev_key_field(field: ImportKeyField, pw_req: LockPasswordRequirement) -> ImportKeyField {
+fn prev_key_field(field: ImportKeyField) -> ImportKeyField {
     match field {
-        ImportKeyField::Name => match pw_req {
-            LockPasswordRequirement::AlreadyUnlocked => ImportKeyField::PrivateKey,
-            LockPasswordRequirement::VerifyExisting => ImportKeyField::Passphrase,
-            LockPasswordRequirement::CreateNew => ImportKeyField::ConfirmPassphrase,
-        },
+        ImportKeyField::Name => ImportKeyField::PrivateKey,
         ImportKeyField::Chain => ImportKeyField::Name,
         ImportKeyField::PrivateKey => ImportKeyField::Chain,
-        ImportKeyField::Passphrase => ImportKeyField::PrivateKey,
-        ImportKeyField::ConfirmPassphrase => ImportKeyField::Passphrase,
     }
 }
 
@@ -2486,22 +3109,24 @@ mod tests {
         let (mut app, dir) = test_app("flow");
         assert!(app.onboarding.is_some());
 
-        // Enter Create Show Phrase -> Enter Confirm Passphrase
+        // Enter Create Show Phrase -> Enter BIP-39 Passphrase -> Enter Lock Password screen
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::CreateShowPhrase);
 
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::CreateConfirmPassphrase);
+        app.handle_paste("my-25th-word");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword);
 
-        // Tab past optional BIP-39 Passphrase to Lock Password, test short password rejection
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        // Short lock password is rejected on the dedicated LockPassword screen
         app.handle_paste("abc");
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         app.handle_paste("abc");
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(app.onboarding.as_ref().unwrap().error.is_some());
 
-        // Clear and set valid matching lock password (plus optional BIP-39 passphrase)
+        // Clear and set valid matching lock password
         for _ in 0..3 {
             app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         }
@@ -2509,9 +3134,6 @@ mod tests {
         for _ in 0..3 {
             app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         }
-        app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE));
-        app.handle_paste("my-25th-word");
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         app.handle_paste("secret123");
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         app.handle_paste("secret123");
@@ -2563,16 +3185,18 @@ mod tests {
         assert_eq!(app.tab, Tab::Portfolio);
         assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
 
-        // Switching to Wallets tab and importing a third wallet also returns automatically to Portfolio
+        // Switching to Wallets tab and importing a third wallet enters ScanningChains, then returns to Portfolio
         app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
         app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::ImportMnemonic);
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::PhraseGrid);
         let imported_words = app.wallet_service.generate_mnemonic(12).unwrap().join(" ");
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         app.handle_paste(&imported_words);
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::ScanningChains);
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(app.onboarding.is_none());
         assert_eq!(app.wallets.len(), 3);
@@ -2878,6 +3502,7 @@ mod tests {
 
         app.handle_background(BackgroundEvent::BalancesLoaded {
             wallet_id: wallet.id,
+            refresh_id: 0,
             balances: vec![(hex_addr.clone(), near_hex_bal), ("aldinh777.near".to_string(), near_named_bal)],
             discovered_accounts: vec![named_account],
             prices,
@@ -2914,6 +3539,320 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.send.from_address, hex_addr);
         assert_eq!(app.format_send_balance(&Asset::from_chain(Chain::Near)), "1");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_imported_wallet_uses_scanned_nonzero_chains_while_create_uses_default() {
+        let (mut app, dir) = test_app("import_scan_chains");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+
+        // Create wallet via onboarding flow -> keeps default chains and runs normal balance refresh
+        app.onboarding.as_mut().unwrap().generated_words = Some(words.clone());
+        let mut create_state = app.onboarding.take().unwrap();
+        let created = app
+            .wallet_service
+            .create_wallet("Created".to_string(), words.clone(), Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
+            .unwrap();
+        app.finish_onboarding_success(&mut create_state, format!("Created wallet '{}'", created.name));
+        assert_eq!(app.active_wallet.as_ref().unwrap().accounts.len(), crate::wallet_service::DEFAULT_MULTICOIN_CHAINS.len());
+        assert_eq!(app.busy_label.as_deref(), Some("Refreshing balances & prices..."));
+
+        // Import multicoin wallet -> triggers full-chain scan, then keeps only non-zero balance chains
+        let imported = app
+            .wallet_service
+            .import_wallet(
+                "Imported".to_string(),
+                WalletImportKind::MulticoinPhrase {
+                    words,
+                    bip39_passphrase: Zeroizing::new(String::new()),
+                },
+                None,
+            )
+            .unwrap();
+        let mut import_state = OnboardingState::for_wallets(&[], OnboardingMode::ImportMnemonic);
+        app.finish_onboarding_success(&mut import_state, format!("Imported wallet '{}'", imported.name));
+        assert_eq!(app.busy_label.as_deref(), Some("Scanning all chains for balances..."));
+
+        let all_accounts = app.wallet_service.derive_all_chain_accounts(&imported).unwrap();
+        let monad = all_accounts.iter().find(|acc| acc.chain == Chain::Monad).unwrap().clone();
+        let solana = all_accounts.iter().find(|acc| acc.chain == Chain::Solana).unwrap().clone();
+        let eth = all_accounts.iter().find(|acc| acc.chain == Chain::Ethereum).unwrap().clone();
+
+        let monad_bal = AssetBalance::new(Chain::Monad.as_asset_id(), 1_000_000_000_000_000_000u128.into());
+        let solana_bal = AssetBalance::new(Chain::Solana.as_asset_id(), 500_000_000u128.into());
+        let zero_eth_bal = AssetBalance::new(Chain::Ethereum.as_asset_id(), 0u32.into());
+
+        app.handle_background(BackgroundEvent::ImportedChainsScanned {
+            wallet_id: imported.id.clone(),
+            accounts: vec![solana.clone(), monad.clone()],
+            balances: vec![(solana.address.clone(), solana_bal), (monad.address.clone(), monad_bal), (eth.address.clone(), zero_eth_bal)],
+            prices: HashMap::new(),
+            price_errors: HashMap::new(),
+            errors: Vec::new(),
+        });
+
+        let active = app.active_wallet.as_ref().unwrap();
+        let active_chains: Vec<Chain> = active.accounts.iter().map(|acc| acc.chain).collect();
+        assert_eq!(active_chains, vec![Chain::Solana, Chain::Monad]);
+        let active_assets: Vec<Chain> = app.assets.iter().map(|asset| asset.chain()).collect();
+        assert_eq!(active_assets, vec![Chain::Solana, Chain::Monad]);
+        assert!(app.balances.contains_key(&Chain::Monad.as_asset_id().to_string()));
+        assert!(!app.balances.contains_key(&Chain::Ethereum.as_asset_id().to_string()));
+
+        // Empty scan result keeps default chains
+        let empty_import = app
+            .wallet_service
+            .import_wallet(
+                "EmptyImport".to_string(),
+                WalletImportKind::MulticoinPhrase {
+                    words: app.wallet_service.generate_mnemonic(12).unwrap(),
+                    bip39_passphrase: Zeroizing::new(String::new()),
+                },
+                None,
+            )
+            .unwrap();
+        app.reload_active_wallet_data();
+        app.handle_background(BackgroundEvent::ImportedChainsScanned {
+            wallet_id: empty_import.id,
+            accounts: Vec::new(),
+            balances: Vec::new(),
+            prices: HashMap::new(),
+            price_errors: HashMap::new(),
+            errors: Vec::new(),
+        });
+        assert_eq!(app.active_wallet.as_ref().unwrap().accounts.len(), crate::wallet_service::DEFAULT_MULTICOIN_CHAINS.len());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_import_mnemonic_word_grid_space_navigation_and_scanning_screen() {
+        let (mut app, dir) = test_app("grid_scan");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+
+        // Menu -> Import Recovery Phrase
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::ImportMnemonic);
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::PhraseGrid);
+        assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, 0);
+
+        assert_eq!(app.onboarding.as_ref().unwrap().grid_columns(), 4);
+
+        // Type words separated by Space -> each Space advances to the next cell
+        for (idx, word) in words.iter().enumerate() {
+            for ch in word.chars() {
+                app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            }
+            if idx + 1 < words.len() {
+                app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+                assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, idx + 1);
+            }
+        }
+        assert_eq!(app.onboarding.as_ref().unwrap().filled_word_count(), 12);
+
+        // Left arrow moves back one cell, Right arrow returns to last cell
+        app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, 10);
+        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, 11);
+
+        // Submit from grid -> goes to dedicated LockPassword screen (not mixed with import screen)
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword);
+
+        // Enter LockPassword -> enters ScanningChains loading screen before Portfolio
+        app.handle_paste("secret123");
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.handle_paste("secret123");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        let ob = app.onboarding.as_ref().unwrap();
+        assert_eq!(ob.mode, OnboardingMode::ScanningChains);
+        let imported_id = ob.scan.as_ref().unwrap().wallet_id.clone();
+
+        // Live per-chain progress updates the scan grid
+        app.handle_background(BackgroundEvent::ImportChainProgress {
+            wallet_id: imported_id.clone(),
+            chain: Chain::Solana,
+            status: ChainScanStatus::Found { formatted_balance: "1.5 SOL".to_string() },
+        });
+        let scan = app.onboarding.as_ref().unwrap().scan.as_ref().unwrap();
+        assert!(scan.statuses.iter().any(|(c, s)| *c == Chain::Solana && matches!(s, ChainScanStatus::Found { .. })));
+
+        // Completing scan dismisses ScanningChains loading screen and opens Portfolio
+        let all_accounts = app.wallet_service.derive_all_chain_accounts(app.active_wallet.as_ref().unwrap()).unwrap();
+        let solana = all_accounts.into_iter().find(|acc| acc.chain == Chain::Solana).unwrap();
+        let sol_bal = AssetBalance::new(Chain::Solana.as_asset_id(), 1_500_000_000u64.into());
+        app.handle_background(BackgroundEvent::ImportedChainsScanned {
+            wallet_id: imported_id,
+            accounts: vec![solana.clone()],
+            balances: vec![(solana.address, sol_bal)],
+            prices: HashMap::new(),
+            price_errors: HashMap::new(),
+            errors: Vec::new(),
+        });
+        assert!(app.onboarding.is_none());
+        assert_eq!(app.tab, Tab::Portfolio);
+        assert_eq!(app.active_wallet.as_ref().unwrap().accounts.len(), 1);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_rename_wallet_from_wallets_tab() {
+        let (mut app, dir) = test_app("rename_wallet");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = app
+            .wallet_service
+            .create_wallet("Original".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
+            .unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        app.tab = Tab::Wallets;
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::RenameWallet { name, .. }) if name == "Original"));
+
+        // Clearing name and submitting shows validation error
+        for _ in 0.."Original".len() {
+            app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::RenameWallet { error: Some(_), .. })));
+
+        // Typing/pasting a valid name saves and reloads active wallet
+        app.handle_paste("Main Vault");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        assert_eq!(app.active_wallet.as_ref().unwrap().name, "Main Vault");
+        assert_eq!(app.store.wallets().into_iter().find(|w| w.id == wallet.id).unwrap().name, "Main Vault");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_asset_fetch_statuses_for_balance_and_price_pending_success_failed() {
+        assert_eq!(combine_fetch_statuses([&FetchStatus::Success, &FetchStatus::Pending, &FetchStatus::Failed("err".to_string())]), FetchStatus::Pending);
+        assert_eq!(
+            combine_fetch_statuses([&FetchStatus::Success, &FetchStatus::Failed("rpc".to_string()), &FetchStatus::Idle]),
+            FetchStatus::Failed("rpc".to_string())
+        );
+        assert_eq!(combine_fetch_statuses([&FetchStatus::Idle, &FetchStatus::Success]), FetchStatus::Success);
+        assert_eq!(combine_fetch_statuses([&FetchStatus::Idle, &FetchStatus::Idle]), FetchStatus::Idle);
+
+        let (mut app, dir) = test_app("fetch_statuses");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = app
+            .wallet_service
+            .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
+            .unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+
+        // 1. Price-only refresh marks prices Pending while balances stay Idle
+        app.spawn_refresh_prices();
+        let eth_asset = Asset::from_chain(Chain::Ethereum);
+        let btc_asset = Asset::from_chain(Chain::Bitcoin);
+        let sol_asset = Asset::from_chain(Chain::Solana);
+        let eth_addr = wallet.account(Chain::Ethereum).unwrap().address.clone();
+        let btc_addr = wallet.account(Chain::Bitcoin).unwrap().address.clone();
+        let sol_addr = wallet.account(Chain::Solana).unwrap().address.clone();
+
+        assert_eq!(app.asset_price_status(&eth_asset.id), FetchStatus::Pending);
+        assert_eq!(app.holding_balance_status(&eth_asset, &eth_addr), FetchStatus::Idle);
+
+        let mut price_outcome = PriceFetchOutcome::default();
+        price_outcome
+            .prices
+            .insert(eth_asset.id.to_string(), Price::new(2000.0, 2.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        price_outcome
+            .prices
+            .insert(sol_asset.id.to_string(), Price::new(100.0, -1.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        price_outcome.errors.insert(btc_asset.id.to_string(), "HTTP 503".to_string());
+
+        app.handle_background(BackgroundEvent::PricesLoaded {
+            wallet_id: Some(wallet.id.clone()),
+            refresh_id: app.price_refresh_id,
+            outcome: price_outcome,
+        });
+        assert_eq!(app.asset_price_status(&eth_asset.id), FetchStatus::Success);
+        assert_eq!(app.asset_price_status(&btc_asset.id), FetchStatus::Failed("HTTP 503".to_string()));
+
+        // 2. Full refresh marks both balances and prices Pending, then streams per-asset balance results
+        app.spawn_refresh_balances();
+        let groups = app.portfolio_groups();
+        let eth_group = groups.iter().find(|g| g.symbol == "ETH").unwrap();
+        assert_eq!(app.group_balance_status(eth_group), FetchStatus::Pending);
+        assert_eq!(app.group_price_status(eth_group), FetchStatus::Pending);
+        assert_eq!(app.group_fetch_status(eth_group), FetchStatus::Pending);
+
+        let sol_bal = AssetBalance::new(sol_asset.id.clone(), 2_000_000_000u64.into());
+        app.handle_background(BackgroundEvent::BalanceFetchProgress {
+            wallet_id: wallet.id.clone(),
+            refresh_id: app.balance_refresh_id,
+            updates: vec![BalanceFetchUpdate {
+                address: sol_addr.clone(),
+                asset_id: sol_asset.id.clone(),
+                result: Ok(Some(sol_bal)),
+            }],
+        });
+        assert_eq!(app.holding_balance_status(&sol_asset, &sol_addr), FetchStatus::Success);
+        assert_eq!(app.holding_balance_status(&btc_asset, &btc_addr), FetchStatus::Pending);
+
+        // Prices arrive before remaining RPCs: SOL becomes Success overall, ETH still Pending on balance
+        let mut second_prices = PriceFetchOutcome::default();
+        second_prices
+            .prices
+            .insert(eth_asset.id.to_string(), Price::new(2000.0, 2.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        second_prices
+            .prices
+            .insert(sol_asset.id.to_string(), Price::new(100.0, -1.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        second_prices
+            .prices
+            .insert(btc_asset.id.to_string(), Price::new(90000.0, 1.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        app.handle_background(BackgroundEvent::PricesLoaded {
+            wallet_id: Some(wallet.id.clone()),
+            refresh_id: app.price_refresh_id,
+            outcome: second_prices,
+        });
+        let groups = app.portfolio_groups();
+        assert_eq!(app.group_fetch_status(groups.iter().find(|g| g.symbol == "SOL").unwrap()), FetchStatus::Success);
+        assert_eq!(app.group_fetch_status(groups.iter().find(|g| g.symbol == "ETH").unwrap()), FetchStatus::Pending);
+
+        // Stale refresh_id must be ignored
+        app.handle_background(BackgroundEvent::BalanceFetchProgress {
+            wallet_id: wallet.id.clone(),
+            refresh_id: app.balance_refresh_id + 99,
+            updates: vec![BalanceFetchUpdate {
+                address: btc_addr.clone(),
+                asset_id: btc_asset.id.clone(),
+                result: Err("stale".to_string()),
+            }],
+        });
+        assert_eq!(app.holding_balance_status(&btc_asset, &btc_addr), FetchStatus::Pending);
+
+        // Bitcoin balance fails while Ethereum succeeds
+        app.handle_background(BackgroundEvent::BalanceFetchProgress {
+            wallet_id: wallet.id.clone(),
+            refresh_id: app.balance_refresh_id,
+            updates: vec![
+                BalanceFetchUpdate {
+                    address: btc_addr.clone(),
+                    asset_id: btc_asset.id.clone(),
+                    result: Err("bitcoin rpc timeout".to_string()),
+                },
+                BalanceFetchUpdate {
+                    address: eth_addr.clone(),
+                    asset_id: eth_asset.id.clone(),
+                    result: Ok(Some(AssetBalance::new(eth_asset.id.clone(), 1_000_000_000_000_000_000u128.into()))),
+                },
+            ],
+        });
+        let groups = app.portfolio_groups();
+        assert_eq!(app.group_fetch_status(groups.iter().find(|g| g.symbol == "BTC").unwrap()), FetchStatus::Failed("bitcoin rpc timeout".to_string()));
 
         let _ = fs::remove_dir_all(dir);
     }

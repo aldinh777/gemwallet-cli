@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use block_explorers::get_block_explorers;
 use chain_traits::{ChainTraits, TransactionsRequest, TransactionsResult};
 use coingecko::{CoinGeckoClient, get_coingecko_market_id_for_chain};
-use futures::future::join_all;
+use futures::stream::{FuturesUnordered, StreamExt};
 use gem_api::GemApiClient;
 use gem_client::{ClientExt, RemoteProviderConfig};
 use gem_jsonrpc::client::JsonRpcClient;
@@ -21,19 +21,22 @@ use gemstone::config::public::API_URL;
 use gemstone::gateway::{ChainClientFactory, GemGateway};
 use gemstone::services::node::{GemNodeService, rules as node_rules};
 use num_bigint::{BigInt, BigUint};
+use number_formatter::BigNumberFormatter;
 use primitives::node::Node;
 use primitives::node_config::get_nodes_for_chain;
 use primitives::{
-    Account, Asset, AssetBalance, AssetId, BroadcastOptions, Chain, DateTime, EVMChain, FeePriority, FeeRate, GasPriceType, Price, PriceProvider, SignerInput, Transaction, TransactionDirection, TransactionInputType, TransactionLoadData,
-    TransactionLoadInput, TransactionPreloadInput, TransactionState, TransactionType, TransferAmountInput, Wallet,
+    Account, Asset, AssetBalance, AssetId, Balance, BroadcastOptions, Chain, DateTime, EVMChain, FeePriority, FeeRate, GasPriceType, Price, PriceProvider, SignerInput, Transaction, TransactionDirection, TransactionInputType,
+    TransactionLoadData, TransactionLoadInput, TransactionPreloadInput, TransactionState, TransactionType, TransferAmountInput, Wallet,
 };
 use serde::Deserialize;
+use tokio::sync::mpsc;
 
 use crate::storage::LocalStore;
 
 const FASTNEAR_API_URL: &str = "https://api.fastnear.com";
 const FASTNEAR_TRANSFERS_URL: &str = "https://transfers.main.fastnear.com";
 const FASTNEAR_TX_URL: &str = "https://tx.main.fastnear.com";
+const CHAIN_SCAN_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Deserialize)]
 struct FastNearPublicKeyResponse {
@@ -79,6 +82,33 @@ impl PreparedTransfer {
     pub fn signer_input(&self) -> SignerInput {
         SignerInput::new(self.load_input.clone(), self.load_data.fee.clone())
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChainScanStatus {
+    Scanning,
+    Empty,
+    Found { formatted_balance: String },
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct BalanceFetchUpdate {
+    pub address: String,
+    pub asset_id: AssetId,
+    pub result: Result<Option<AssetBalance>, String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PriceFetchOutcome {
+    pub prices: HashMap<String, Price>,
+    pub errors: HashMap<String, String>,
+}
+
+struct AccountBalanceFetchResult {
+    account: Account,
+    token_ids: Vec<String>,
+    outcome: Result<(AssetBalance, Vec<AssetBalance>, Option<String>), String>,
 }
 
 #[derive(Debug, Clone)]
@@ -141,8 +171,8 @@ impl WalletNetwork {
         self.chain_factory.create_with_url(chain, url).map_err(|error| error.to_string())
     }
 
-    pub async fn discover_near_accounts(&self, wallet: &Wallet) -> Vec<Account> {
-        let Some(hex_account) = wallet.accounts.iter().find(|account| account.chain == Chain::Near && is_implicit_address(&account.address)) else {
+    async fn discover_near_accounts_in(&self, accounts: &[Account]) -> Vec<Account> {
+        let Some(hex_account) = accounts.iter().find(|account| account.chain == Chain::Near && is_implicit_address(&account.address)) else {
             return Vec::new();
         };
         let Ok(public_key) = address_to_public_key(&hex_account.address) else {
@@ -221,15 +251,18 @@ impl WalletNetwork {
         })
     }
 
-    pub async fn fetch_balances(&self, wallet: &Wallet, assets: &[Asset]) -> (Vec<(String, AssetBalance)>, Vec<Account>, Vec<String>) {
-        let discovered_near = self.discover_near_accounts(wallet).await;
-        let mut effective_accounts = wallet.accounts.clone();
-        for account in &discovered_near {
-            if !effective_accounts.iter().any(|existing| existing.chain == account.chain && existing.address == account.address) {
-                effective_accounts.push(account.clone());
-            }
-        }
+    pub async fn fetch_balances(&self, wallet: &Wallet, assets: &[Asset], progress_tx: Option<mpsc::UnboundedSender<Vec<BalanceFetchUpdate>>>) -> (Vec<(String, AssetBalance)>, Vec<String>) {
+        self.fetch_wallet_balances(&wallet.accounts, assets, progress_tx).await
+    }
 
+    pub async fn fetch_balances_with_near_discovery(&self, wallet: &Wallet, assets: &[Asset], progress_tx: Option<mpsc::UnboundedSender<Vec<BalanceFetchUpdate>>>) -> (Vec<(String, AssetBalance)>, Vec<Account>, Vec<String>) {
+        let discovered_near = self.discover_near_accounts_in(&wallet.accounts).await;
+        let effective_accounts = merge_discovered_accounts(&wallet.accounts, &discovered_near);
+        let (balances, errors) = self.fetch_wallet_balances(&effective_accounts, assets, progress_tx).await;
+        (balances, discovered_near, errors)
+    }
+
+    async fn fetch_wallet_balances(&self, accounts: &[Account], assets: &[Asset], progress_tx: Option<mpsc::UnboundedSender<Vec<BalanceFetchUpdate>>>) -> (Vec<(String, AssetBalance)>, Vec<String>) {
         let mut tokens_by_chain: HashMap<Chain, Vec<String>> = HashMap::new();
         for asset in assets {
             if let Some(token_id) = asset.id.token_id.as_ref() {
@@ -237,86 +270,241 @@ impl WalletNetwork {
             }
         }
 
-        let mut account_targets: Vec<(Chain, String, Vec<String>)> = Vec::new();
-        for account in effective_accounts {
-            if !assets.iter().any(|asset| asset.chain() == account.chain) {
-                continue;
-            }
-            let tokens = tokens_by_chain.get(&account.chain).cloned().unwrap_or_default();
-            account_targets.push((account.chain, account.address, tokens));
-        }
-
-        let tasks = account_targets.into_iter().map(|(chain, address, token_ids)| async move {
-            let provider = match self.provider(chain) {
-                Ok(provider) => provider,
-                Err(error) => return Err(format!("{chain}: {error}")),
-            };
-            let mut chain_balances = Vec::new();
-            let coin = provider.get_balance_coin(address.clone()).await.map_err(|error| format!("{chain} ({address}): {error}"))?;
-            chain_balances.push((address.clone(), coin));
-            if !token_ids.is_empty()
-                && let Ok(tokens) = provider.get_balance_tokens(address.clone(), token_ids).await
-            {
-                for token in tokens {
-                    chain_balances.push((address.clone(), token));
-                }
-            }
-            Ok(chain_balances)
-        });
-
-        let results = join_all(tasks).await;
-        let mut balances = Vec::new();
-        let mut errors = Vec::new();
-        for result in results {
-            match result {
-                Ok(items) => balances.extend(items),
-                Err(error) => errors.push(error),
-            }
-        }
-        (balances, discovered_near, errors)
+        let target_accounts: Vec<Account> = accounts.iter().filter(|account| assets.iter().any(|asset| asset.chain() == account.chain)).cloned().collect();
+        let (items, errors) = self.fetch_account_balances(target_accounts, &tokens_by_chain, None, progress_tx).await;
+        let balances = items.into_iter().map(|(account, balance)| (account.address, balance)).collect();
+        (balances, errors)
     }
 
-    pub async fn fetch_prices(&self, assets: &[Asset]) -> HashMap<String, Price> {
-        let mut prices = HashMap::new();
+    pub async fn scan_chain_balances(&self, candidate_accounts: Vec<Account>, progress_tx: Option<mpsc::UnboundedSender<(Chain, ChainScanStatus)>>) -> (Vec<Account>, Vec<(String, AssetBalance)>, Vec<String>) {
+        let discovered_near = self.discover_near_accounts_in(&candidate_accounts).await;
+        let effective_accounts = merge_discovered_accounts(&candidate_accounts, &discovered_near);
+
+        let mut tasks = FuturesUnordered::new();
+        for account in effective_accounts {
+            tasks.push(self.fetch_single_account_balance(account, Vec::new(), Some(CHAIN_SCAN_TIMEOUT)));
+        }
+
+        let mut active_accounts = Vec::new();
+        let mut balances = Vec::new();
+        let mut errors = Vec::new();
+
+        while let Some(res) = tasks.next().await {
+            let chain = res.account.chain;
+            match res.outcome {
+                Ok((coin, tokens, _token_err)) => {
+                    let mut chain_found_balance: Option<String> = None;
+                    for balance in std::iter::once(coin).chain(tokens) {
+                        if has_non_zero_balance(&balance.balance) {
+                            if chain_found_balance.is_none() {
+                                chain_found_balance = Some(format_scan_balance(chain, &balance.balance));
+                            }
+                            if !active_accounts.iter().any(|item: &Account| item.chain == res.account.chain && item.address == res.account.address) {
+                                active_accounts.push(res.account.clone());
+                            }
+                        }
+                        balances.push((res.account.address.clone(), balance));
+                    }
+                    if let Some(tx) = &progress_tx {
+                        let status = match chain_found_balance {
+                            Some(formatted_balance) => ChainScanStatus::Found { formatted_balance },
+                            None => ChainScanStatus::Empty,
+                        };
+                        let _ = tx.send((chain, status));
+                    }
+                }
+                Err(error) => {
+                    if let Some(tx) = &progress_tx {
+                        let _ = tx.send((chain, ChainScanStatus::Failed(error.clone())));
+                    }
+                    errors.push(error);
+                }
+            }
+        }
+
+        (active_accounts, balances, errors)
+    }
+
+    async fn fetch_single_account_balance(&self, account: Account, token_ids: Vec<String>, per_chain_timeout: Option<Duration>) -> AccountBalanceFetchResult {
+        let chain = account.chain;
+        let address = account.address.clone();
+        let provider = match self.provider(chain) {
+            Ok(provider) => provider,
+            Err(error) => {
+                return AccountBalanceFetchResult {
+                    account,
+                    token_ids,
+                    outcome: Err(format!("{chain}: {error}")),
+                };
+            }
+        };
+        let query_token_ids = token_ids.clone();
+        let query = async move {
+            let coin = provider.get_balance_coin(address.clone()).await.map_err(|error| format!("{chain} ({address}): {error}"))?;
+            if query_token_ids.is_empty() {
+                return Ok((coin, Vec::new(), None));
+            }
+            match provider.get_balance_tokens(address.clone(), query_token_ids).await {
+                Ok(tokens) => Ok((coin, tokens, None)),
+                Err(error) => Ok((coin, Vec::new(), Some(format!("{chain} ({address}): {error}")))),
+            }
+        };
+        let outcome = match per_chain_timeout {
+            Some(limit) => tokio::time::timeout(limit, query).await.map_err(|_| format!("{chain} ({}: request timed out)", account.address)).and_then(|res| res),
+            None => query.await,
+        };
+        AccountBalanceFetchResult { account, token_ids, outcome }
+    }
+
+    async fn fetch_account_balances(
+        &self,
+        accounts: Vec<Account>,
+        tokens_by_chain: &HashMap<Chain, Vec<String>>,
+        per_chain_timeout: Option<Duration>,
+        progress_tx: Option<mpsc::UnboundedSender<Vec<BalanceFetchUpdate>>>,
+    ) -> (Vec<(Account, AssetBalance)>, Vec<String>) {
+        let mut tasks = FuturesUnordered::new();
+        for account in accounts {
+            let token_ids = tokens_by_chain.get(&account.chain).cloned().unwrap_or_default();
+            tasks.push(self.fetch_single_account_balance(account, token_ids, per_chain_timeout));
+        }
+
+        let mut balances = Vec::new();
+        let mut errors = Vec::new();
+        while let Some(res) = tasks.next().await {
+            let chain = res.account.chain;
+            let address = res.account.address.clone();
+            let mut updates = Vec::new();
+            match res.outcome {
+                Ok((coin, tokens, token_error)) => {
+                    balances.push((res.account.clone(), coin.clone()));
+                    updates.push(BalanceFetchUpdate {
+                        address: address.clone(),
+                        asset_id: coin.asset_id.clone(),
+                        result: Ok(Some(coin)),
+                    });
+                    if let Some(err) = token_error {
+                        errors.push(err.clone());
+                        for token_id in res.token_ids {
+                            updates.push(BalanceFetchUpdate {
+                                address: address.clone(),
+                                asset_id: AssetId::from_token(chain, &token_id),
+                                result: Err(err.clone()),
+                            });
+                        }
+                    } else {
+                        for token in &tokens {
+                            balances.push((res.account.clone(), token.clone()));
+                        }
+                        for token_id in res.token_ids {
+                            let matched = tokens.iter().find(|t| t.asset_id.token_id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(&token_id))).cloned();
+                            let asset_id = matched.as_ref().map(|t| t.asset_id.clone()).unwrap_or_else(|| AssetId::from_token(chain, &token_id));
+                            updates.push(BalanceFetchUpdate {
+                                address: address.clone(),
+                                asset_id,
+                                result: Ok(matched),
+                            });
+                        }
+                    }
+                }
+                Err(error) => {
+                    errors.push(error.clone());
+                    updates.push(BalanceFetchUpdate {
+                        address: address.clone(),
+                        asset_id: chain.as_asset_id(),
+                        result: Err(error.clone()),
+                    });
+                    for token_id in res.token_ids {
+                        updates.push(BalanceFetchUpdate {
+                            address: address.clone(),
+                            asset_id: AssetId::from_token(chain, &token_id),
+                            result: Err(error.clone()),
+                        });
+                    }
+                }
+            }
+            if let Some(tx) = &progress_tx
+                && !updates.is_empty()
+            {
+                let _ = tx.send(updates);
+            }
+        }
+        (balances, errors)
+    }
+
+    pub async fn fetch_prices(&self, assets: &[Asset]) -> PriceFetchOutcome {
+        let mut outcome = PriceFetchOutcome::default();
         if assets.is_empty() {
-            return prices;
+            return outcome;
         }
 
         let asset_ids = assets.iter().map(|asset| asset.id.clone()).collect();
         let api_client = GemApiClient::new(ReqwestClient::new(API_URL.to_string(), reqwest_client()));
-        if let Ok(items) = api_client.get_assets(asset_ids, Some("USD".to_string())).await {
-            for item in items {
-                if let Some(price) = item.price {
-                    prices.insert(item.asset.id.to_string(), price);
+        let mut api_error: Option<String> = None;
+        match api_client.get_assets(asset_ids, Some("USD".to_string())).await {
+            Ok(items) => {
+                for item in items {
+                    if let Some(price) = item.price
+                        && price.price.is_finite()
+                        && price.price > 0.0
+                    {
+                        outcome.prices.insert(item.asset.id.to_string(), price);
+                    }
                 }
+            }
+            Err(error) => {
+                api_error = Some(error.to_string());
             }
         }
 
         let missing_native: Vec<(&Asset, &str)> = assets
             .iter()
-            .filter(|asset| !asset.id.is_token() && !prices.contains_key(&asset.id.to_string()))
+            .filter(|asset| !asset.id.is_token() && !outcome.prices.contains_key(&asset.id.to_string()))
             .filter_map(|asset| get_coingecko_market_id_for_chain(asset.chain()).map(|cg_id| (asset, cg_id)))
             .collect();
 
+        let mut cg_error: Option<String> = None;
         if !missing_native.is_empty() {
             let cg_ids: Vec<String> = missing_native.iter().map(|(_, id)| (*id).to_string()).collect();
             let cg_client = CoinGeckoClient::new(RemoteProviderConfig {
                 url: "https://api.coingecko.com".to_string(),
                 key: String::new(),
             });
-            if let Ok(markets) = cg_client.get_coin_markets_ids(cg_ids, 250).await {
-                let by_id: HashMap<&str, _> = markets.iter().map(|market| (market.id.as_str(), market)).collect();
-                for (asset, cg_id) in missing_native {
-                    if let Some(market) = by_id.get(cg_id)
-                        && let Some(price) = market.current_price
-                    {
-                        prices.insert(asset.id.to_string(), Price::new(price, market.price_change_percentage_24h.unwrap_or(0.0), DateTime::now(), PriceProvider::Coingecko));
+            match cg_client.get_coin_markets_ids(cg_ids, 250).await {
+                Ok(markets) => {
+                    let by_id: HashMap<&str, _> = markets.iter().map(|market| (market.id.as_str(), market)).collect();
+                    for (asset, cg_id) in missing_native {
+                        if let Some(market) = by_id.get(cg_id)
+                            && let Some(price) = market.current_price
+                            && price.is_finite()
+                            && price > 0.0
+                        {
+                            outcome
+                                .prices
+                                .insert(asset.id.to_string(), Price::new(price, market.price_change_percentage_24h.unwrap_or(0.0), DateTime::now(), PriceProvider::Coingecko));
+                        }
                     }
+                }
+                Err(error) => {
+                    cg_error = Some(error.to_string());
                 }
             }
         }
 
-        prices
+        for asset in assets {
+            let key = asset.id.to_string();
+            if !outcome.prices.contains_key(&key) {
+                let reason = if !asset.id.is_token() && get_coingecko_market_id_for_chain(asset.chain()).is_some() {
+                    cg_error.clone().or_else(|| api_error.clone())
+                } else {
+                    api_error.clone()
+                }
+                .unwrap_or_else(|| "Price unavailable".to_string());
+                outcome.errors.insert(key, reason);
+            }
+        }
+
+        outcome
     }
 
     pub async fn fetch_token_data(&self, chain: Chain, token_id: String) -> Result<Asset, String> {
@@ -455,6 +643,52 @@ impl WalletNetwork {
 
 fn big_int_to_uint(value: &BigInt) -> BigUint {
     value.to_biguint().unwrap_or_default()
+}
+
+fn format_scan_balance(chain: Chain, balance: &Balance) -> String {
+    let asset = Asset::from_chain(chain);
+    let amount = if balance.available > BigUint::ZERO {
+        &balance.available
+    } else if balance.staked > BigUint::ZERO {
+        &balance.staked
+    } else if balance.reserved > BigUint::ZERO {
+        &balance.reserved
+    } else {
+        &balance.available
+    };
+    let formatted = BigNumberFormatter::plain_value(amount, asset.decimals).unwrap_or_else(|_| amount.to_string());
+    format!("{formatted} {}", asset.symbol)
+}
+
+fn merge_discovered_accounts(base: &[Account], discovered: &[Account]) -> Vec<Account> {
+    let mut merged = base.to_vec();
+    for account in discovered {
+        if let Some(existing) = merged.iter_mut().find(|item| item.chain == account.chain && item.address == account.address) {
+            if existing.extended_public_key.is_none() && account.extended_public_key.is_some() {
+                existing.extended_public_key = account.extended_public_key.clone();
+            }
+        } else {
+            merged.push(account.clone());
+        }
+    }
+    merged
+}
+
+pub fn has_non_zero_balance(balance: &Balance) -> bool {
+    [
+        &balance.available,
+        &balance.frozen,
+        &balance.locked,
+        &balance.staked,
+        &balance.pending,
+        &balance.pending_unconfirmed,
+        &balance.rewards,
+        &balance.reserved,
+        &balance.earn,
+        &balance.withdrawable,
+    ]
+    .into_iter()
+    .any(|amount| *amount > BigUint::ZERO)
 }
 
 pub fn near_public_key_reference(wallet: &Wallet, account: &Account) -> Option<String> {
@@ -608,5 +842,35 @@ mod tests {
         };
 
         assert_eq!(near_public_key_reference(&wallet, &named_acc).as_deref(), Some("ed25519:6j4b6zUaty6fD1awqcGCCU9JYGCWYUgdJhQrzfZhqE25"));
+    }
+
+    #[test]
+    fn test_has_non_zero_balance_and_merge_discovered_accounts() {
+        assert!(!has_non_zero_balance(&Balance::coin_balance(BigUint::ZERO)));
+        assert!(has_non_zero_balance(&Balance::coin_balance(BigUint::from(1u32))));
+        assert!(has_non_zero_balance(&Balance::stake_balance(BigUint::from(5u32), BigUint::ZERO, None)));
+        assert!(has_non_zero_balance(&Balance::with_reserved(BigUint::ZERO, BigUint::from(2u32))));
+
+        let hex_acc = Account {
+            chain: Chain::Near,
+            address: "5510e2b44cae6eb807e3e0e45d579dda058c274abcba15e5cb84636f5d1ee412".to_string(),
+            derivation_path: "m/44'/397'/0'".to_string(),
+            extended_public_key: None,
+        };
+        let updated_hex = Account {
+            extended_public_key: Some("ed25519:6j4b6zUaty6fD1awqcGCCU9JYGCWYUgdJhQrzfZhqE25".to_string()),
+            ..hex_acc.clone()
+        };
+        let named_acc = Account {
+            chain: Chain::Near,
+            address: "aldinh777.near".to_string(),
+            derivation_path: "m/44'/397'/0'".to_string(),
+            extended_public_key: Some("ed25519:6j4b6zUaty6fD1awqcGCCU9JYGCWYUgdJhQrzfZhqE25".to_string()),
+        };
+
+        let merged = merge_discovered_accounts(&[hex_acc], &[updated_hex, named_acc]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].extended_public_key.as_deref(), Some("ed25519:6j4b6zUaty6fD1awqcGCCU9JYGCWYUgdJhQrzfZhqE25"));
+        assert_eq!(merged[1].address, "aldinh777.near");
     }
 }

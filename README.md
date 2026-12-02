@@ -13,7 +13,7 @@ Gem Wallet TUI is an open-source, self-custodial, multi-chain cryptocurrency wal
 
 ## Repository
 
-- `core/apps/tui/`: Pure Rust interactive TUI wallet application (`gemwallet-tui`)
+- `tui/`: Pure Rust interactive TUI wallet application (`gemwallet-tui`)
 - `core/gemstone/` and `core/crates/`: Shared Rust blockchain engine, keystore, derivation, signers, RPC providers, and explorers
 
 ## Getting Started
@@ -25,11 +25,10 @@ just build
 just run
 ```
 
-Or directly with Cargo from `core/`:
+Or directly with Cargo:
 
 ```bash
-cd core
-cargo run -p gemwallet-tui
+cargo run --manifest-path tui/Cargo.toml
 ```
 
 ## Developer Shortcuts

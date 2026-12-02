@@ -292,6 +292,38 @@ impl WalletService {
         Ok(updated)
     }
 
+    pub fn derive_all_chain_accounts(&self, wallet: &Wallet) -> Result<Vec<Account>, String> {
+        if wallet.wallet_type != WalletType::Multicoin {
+            return Err("only multicoin wallets can derive all chains".to_string());
+        }
+        let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock first".to_string())?;
+        let keystore_id = self.keystore.keystore_id(wallet.id.id());
+        let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
+        let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
+        derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), Chain::all()).map_err(|error| error.to_string())
+    }
+
+    pub fn apply_discovered_accounts(&self, wallet_id: &WalletId, discovered: Vec<Account>) -> Result<Option<Wallet>, String> {
+        let Some(wallet) = self.store.wallets().into_iter().find(|item| &item.id == wallet_id) else {
+            return Ok(None);
+        };
+        if discovered.is_empty() {
+            return Ok(Some(wallet));
+        }
+
+        let mut unique_accounts: Vec<Account> = Vec::with_capacity(discovered.len());
+        for account in discovered {
+            if !unique_accounts.iter().any(|existing| existing.chain == account.chain && existing.address == account.address) {
+                unique_accounts.push(account);
+            }
+        }
+
+        let mut updated = wallet;
+        updated.accounts = unique_accounts;
+        self.store.replace_wallet_accounts(updated.clone())?;
+        Ok(Some(updated))
+    }
+
     pub fn remove_holding(&self, wallet: &Wallet, asset: &Asset, address: &str) -> Result<(), String> {
         if asset.id.is_native() {
             let chain_account_count = wallet.accounts.iter().filter(|account| account.chain == asset.chain()).count();
@@ -556,6 +588,46 @@ mod tests {
 
         assert_eq!(w1.name, "Wallet1");
         assert_eq!(w2.name, "Wallet2");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_derive_all_chains_and_apply_discovered_accounts() {
+        let dir = temp_dir("discovered_chains");
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let service = WalletService::new(store.clone()).unwrap();
+        let lock_pw = Zeroizing::new("lockpw123".to_string());
+        let words = service.generate_mnemonic(12).unwrap();
+
+        let wallet = service
+            .import_wallet(
+                "Imported".to_string(),
+                WalletImportKind::MulticoinPhrase {
+                    words,
+                    bip39_passphrase: Zeroizing::new(String::new()),
+                },
+                Some(lock_pw),
+            )
+            .unwrap();
+        assert_eq!(wallet.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len());
+
+        let all_accounts = service.derive_all_chain_accounts(&wallet).unwrap();
+        assert_eq!(all_accounts.len(), Chain::all().len());
+
+        let monad = all_accounts.iter().find(|acc| acc.chain == Chain::Monad).unwrap().clone();
+        let solana = all_accounts.iter().find(|acc| acc.chain == Chain::Solana).unwrap().clone();
+
+        // Empty discovery preserves existing default chains
+        let fallback = service.apply_discovered_accounts(&wallet.id, Vec::new()).unwrap().unwrap();
+        assert_eq!(fallback.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len());
+
+        // Non-empty discovery replaces chain list and native assets with active chains only
+        let updated = service.apply_discovered_accounts(&wallet.id, vec![solana.clone(), monad.clone()]).unwrap().unwrap();
+        let chains: Vec<Chain> = updated.accounts.iter().map(|acc| acc.chain).collect();
+        assert_eq!(chains, vec![Chain::Solana, Chain::Monad]);
+        let stored_assets: Vec<Chain> = store.wallet_assets(&wallet.id).into_iter().map(|asset| asset.chain()).collect();
+        assert_eq!(stored_assets, vec![Chain::Solana, Chain::Monad]);
 
         let _ = fs::remove_dir_all(dir);
     }

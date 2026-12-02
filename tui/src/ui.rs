@@ -7,23 +7,25 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Clear, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Block, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
-    App, ChangePasswordField, CreateSecretField, ImportKeyField, ImportMnemonicField, LockPasswordRequirement, Modal, OnboardingMode, OnboardingState, PortfolioGroup, PortfolioScreen, SendField, Tab, asset_usd_value, enabled_chain_set,
-    portfolio_totals,
+    App, ChangePasswordField, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, Modal, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab,
+    asset_usd_value, enabled_chain_set, portfolio_totals,
 };
+use crate::network::ChainScanStatus;
 
 const ACCENT: Color = Color::Cyan;
 const SUCCESS: Color = Color::Green;
 const WARN: Color = Color::Yellow;
 const DANGER: Color = Color::Red;
 const MUTED: Color = Color::DarkGray;
+const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub fn render(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     if let Some(onboarding) = &app.onboarding {
-        render_onboarding(frame, area, onboarding, !app.wallets.is_empty(), app.lock_password_requirement());
+        render_onboarding(frame, area, onboarding, !app.wallets.is_empty(), app.lock_password_requirement(), app.spinner_tick);
         return;
     }
 
@@ -154,8 +156,24 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
                     Some((total, decimals)) => format_unit_amount(Some(&total), decimals),
                     None => "-".to_string(),
                 };
+                let balance_status = app.group_balance_status(group);
+                let price_status = app.group_price_status(group);
+                let asset_status = app.group_fetch_status(group);
 
-                let price_cell = format_usd_price_cell(group.representative_price.as_ref());
+                let asset_label = format!("{} ({})", group.symbol, group.display_name);
+                let asset_cell = match fetch_status_span(&asset_status, app.spinner_tick) {
+                    Some(indicator) => Cell::from(Line::from(vec![indicator, Span::raw(format!(" {asset_label}"))])),
+                    None => Cell::from(format!("  {asset_label}")),
+                };
+
+                let mut balance_spans = vec![Span::raw(balance_text)];
+                if let Some(indicator) = fetch_status_span(&balance_status, app.spinner_tick) {
+                    balance_spans.push(Span::raw(" "));
+                    balance_spans.push(indicator);
+                }
+                let balance_cell = Cell::from(Line::from(balance_spans));
+
+                let price_cell = format_usd_price_cell(group.representative_price.as_ref(), &price_status, app.spinner_tick);
                 let usd_balance_text = group.total_usd.map(format_usd_balance).unwrap_or_else(|| "-".to_string());
 
                 let style = if index == app.portfolio_selected {
@@ -164,14 +182,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
                     Style::default()
                 };
 
-                Row::new(vec![
-                    Cell::from(format!("{} ({})", group.symbol, group.display_name)),
-                    Cell::from(chain_label),
-                    Cell::from(balance_text),
-                    price_cell,
-                    Cell::from(usd_balance_text),
-                ])
-                .style(style)
+                Row::new(vec![asset_cell, Cell::from(chain_label), balance_cell, price_cell, Cell::from(usd_balance_text)]).style(style)
             })
             .collect();
 
@@ -245,8 +256,36 @@ fn format_price_spans(price: Option<&Price>) -> Vec<Span<'static>> {
     vec![Span::raw(format!("{price_text} ")), Span::styled(format!("({pct:+.2}%)"), Style::default().fg(color))]
 }
 
-fn format_usd_price_cell(price: Option<&Price>) -> Cell<'static> {
-    Cell::from(Line::from(format_price_spans(price)))
+fn spinner_glyph(spinner_tick: usize) -> &'static str {
+    SPINNER[spinner_tick % SPINNER.len()]
+}
+
+fn fetch_status_span(status: &FetchStatus, spinner_tick: usize) -> Option<Span<'static>> {
+    match status {
+        FetchStatus::Idle => None,
+        FetchStatus::Pending => Some(Span::styled(spinner_glyph(spinner_tick).to_string(), Style::default().fg(ACCENT))),
+        FetchStatus::Success => Some(Span::styled("✓", Style::default().fg(SUCCESS))),
+        FetchStatus::Failed(_) => Some(Span::styled("✗", Style::default().fg(DANGER))),
+    }
+}
+
+fn append_detail_fetch_status(spans: &mut Vec<Span<'static>>, status: &FetchStatus, spinner_tick: usize) {
+    if let Some(indicator) = fetch_status_span(status, spinner_tick) {
+        spans.push(Span::raw(" "));
+        spans.push(indicator);
+    }
+    if let FetchStatus::Failed(err) = status {
+        spans.push(Span::styled(format!(" ({err})"), Style::default().fg(DANGER)));
+    }
+}
+
+fn format_usd_price_cell(price: Option<&Price>, status: &FetchStatus, spinner_tick: usize) -> Cell<'static> {
+    let mut spans = format_price_spans(price);
+    if let Some(indicator) = fetch_status_span(status, spinner_tick) {
+        spans.push(Span::raw(" "));
+        spans.push(indicator);
+    }
+    Cell::from(Line::from(spans))
 }
 
 fn format_pnl_span_parts(pnl_usd: f64, pct: f64) -> (String, Color) {
@@ -307,12 +346,16 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             let price = app.prices.get(&key).or_else(|| app.group_representative_price(symbol));
             let unit_text = format_portfolio_unit_balance(balance, holding.asset.decimals);
             let usd_text = asset_usd_value(&holding.asset, balance, price).map(format_usd_balance).unwrap_or_else(|| "-".to_string());
-            let style = if idx == selected_idx {
-                Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
+            let holding_status = app.holding_fetch_status(holding);
+            let selected = idx == selected_idx;
+            let style = if selected { Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD) } else { Style::default() };
+            let prefix = match fetch_status_span(&holding_status, app.spinner_tick) {
+                Some(span) if selected => Span::styled(span.content, Style::default().fg(Color::Black).add_modifier(Modifier::BOLD)),
+                Some(span) => span,
+                None => Span::raw(" "),
             };
-            ListItem::new(format!(" {label}  {unit_text} {} ({usd_text})", holding.asset.symbol)).style(style)
+            let line = Line::from(vec![Span::raw(" "), prefix, Span::raw(format!(" {label}  {unit_text} {} ({usd_text})", holding.asset.symbol))]);
+            ListItem::new(line).style(style)
         })
         .collect();
 
@@ -335,6 +378,8 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         let price = app.prices.get(&key).or_else(|| app.group_representative_price(symbol));
         let unit_text = app.format_balance_for(asset, &holding.address);
         let usd_text = asset_usd_value(asset, balance, price).map(format_usd_balance).unwrap_or_else(|| "-".to_string());
+        let balance_status = app.holding_balance_status(asset, &holding.address);
+        let price_status = app.asset_price_status(&asset.id);
 
         lines.push(Line::from(Span::styled(
             format!("Receive {} on {network_name} ({chain})", asset.symbol),
@@ -344,12 +389,15 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
 
         let mut price_spans = vec![Span::styled("Price   : ", Style::default().fg(MUTED))];
         price_spans.extend(format_price_spans(price));
+        append_detail_fetch_status(&mut price_spans, &price_status, app.spinner_tick);
         lines.push(Line::from(price_spans));
 
-        lines.push(Line::from(vec![
+        let mut balance_spans = vec![
             Span::styled("Balance : ", Style::default().fg(MUTED)),
             Span::styled(format!("{unit_text} {}  |  {usd_text}", asset.symbol), Style::default().add_modifier(Modifier::BOLD)),
-        ]));
+        ];
+        append_detail_fetch_status(&mut balance_spans, &balance_status, app.spinner_tick);
+        lines.push(Line::from(balance_spans));
         lines.push(Line::from(vec![
             Span::styled("Address : ", Style::default().fg(MUTED)),
             Span::styled(holding.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
@@ -573,7 +621,7 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
 
     frame.render_widget(
-        Paragraph::new("[Enter] Switch   [n] Create   [i] Import   [e] Export   [p] Change Password   [x] Delete   [L] Lock").block(Block::default().borders(Borders::ALL).title("Wallet Management")),
+        Paragraph::new("[Enter] Switch   [n] Create   [i] Import   [r] Rename   [e] Export   [p] Change Password   [x] Delete   [L] Lock").block(Block::default().borders(Borders::ALL).title("Wallet Management")),
         chunks[0],
     );
 
@@ -606,8 +654,24 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     );
 }
 
-fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can_cancel: bool, pw_req: LockPasswordRequirement) {
-    let box_area = centered_rect(78, 78, area);
+fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can_cancel: bool, pw_req: LockPasswordRequirement, spinner_tick: usize) {
+    match state.mode {
+        OnboardingMode::ImportMnemonic => {
+            render_import_mnemonic(frame, area, state);
+            return;
+        }
+        OnboardingMode::LockPassword => {
+            render_lock_password(frame, area, state, pw_req);
+            return;
+        }
+        OnboardingMode::ScanningChains => {
+            render_scanning_chains(frame, area, state, spinner_tick);
+            return;
+        }
+        OnboardingMode::Menu | OnboardingMode::CreateShowPhrase | OnboardingMode::CreateConfirmPassphrase | OnboardingMode::ImportPrivateKey => {}
+    }
+
+    let box_area = centered_rect(76, 72, area);
     frame.render_widget(Clear, box_area);
 
     let mut lines = vec![Line::from(Span::styled("GEM WALLET TUI - SETUP", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))), Line::from("")];
@@ -644,105 +708,25 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
                 }
             }
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("[Enter / Space] I have backed up this phrase -> Set Lock Password   [Esc] Back", Style::default().fg(SUCCESS))));
+            lines.push(Line::from(Span::styled("[Enter / Space] I have backed up this phrase -> Continue   [Esc] Back", Style::default().fg(SUCCESS))));
         }
         OnboardingMode::CreateConfirmPassphrase => {
-            let field_style = |f: CreateSecretField| {
-                if state.create_field == f { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() }
-            };
             let bip39_display = if state.bip39_passphrase.is_empty() {
                 " <optional 25th word; leave blank for standard>".to_string()
             } else {
                 format!(" {}", "*".repeat(state.bip39_passphrase.len()))
             };
-            lines.push(Line::from(match pw_req {
-                LockPasswordRequirement::CreateNew => "Optional BIP-39 passphrase + global lock password to encrypt your keystore (min 6 chars):",
-                LockPasswordRequirement::VerifyExisting => "Optional BIP-39 passphrase + enter your existing global lock password:",
-                LockPasswordRequirement::AlreadyUnlocked => "Optional BIP-39 passphrase (will encrypt using your active global lock password):",
-            }));
+            lines.push(Line::from("Optional BIP-39 passphrase (extra 25th word for your recovery phrase):"));
             lines.push(Line::from(""));
-            lines.push(Line::from(vec![Span::styled(" BIP-39 Passphrase  : ", field_style(CreateSecretField::Bip39Passphrase)), Span::raw(bip39_display)]));
-            match pw_req {
-                LockPasswordRequirement::CreateNew => {
-                    lines.push(Line::from(vec![
-                        Span::styled(" Lock Password      : ", field_style(CreateSecretField::LockPassword)),
-                        Span::raw(format!(" {}", "*".repeat(state.passphrase.len()))),
-                    ]));
-                    lines.push(Line::from(vec![
-                        Span::styled(" Confirm Password   : ", field_style(CreateSecretField::ConfirmLockPassword)),
-                        Span::raw(format!(" {}", "*".repeat(state.confirm_passphrase.len()))),
-                    ]));
-                }
-                LockPasswordRequirement::VerifyExisting => {
-                    lines.push(Line::from(vec![
-                        Span::styled(" Global Password    : ", field_style(CreateSecretField::LockPassword)),
-                        Span::raw(format!(" {}", "*".repeat(state.passphrase.len()))),
-                    ]));
-                }
-                LockPasswordRequirement::AlreadyUnlocked => {
-                    lines.push(Line::from(Span::styled(" Lock Password      : Using active global lock password", Style::default().fg(SUCCESS))));
-                }
-            }
+            lines.push(Line::from(vec![Span::styled(" BIP-39 Passphrase  : ", Style::default().fg(Color::Black).bg(ACCENT)), Span::raw(bip39_display)]));
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("[Tab] Switch field  [Enter] Create Wallet  [Esc] Back", Style::default().fg(MUTED))));
-        }
-        OnboardingMode::ImportMnemonic => {
-            let word_count = state.phrase_input.split_whitespace().count();
-            let valid_words = state.phrase_input.split_whitespace().filter(|w| Mnemonic::is_valid_word(w)).count();
-            let phrase_ok = Mnemonic::is_valid(state.phrase_input.as_str());
-            let selected_chain = Chain::all()[state.chain_index];
-            let field_style = |f: ImportMnemonicField| {
-                if state.mnemonic_field == f { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() }
-            };
-            let bip39_display = if state.bip39_passphrase.is_empty() {
-                " <optional 25th word; leave blank if none>".to_string()
-            } else {
-                format!(" {}", "*".repeat(state.bip39_passphrase.len()))
-            };
-            lines.push(Line::from(vec![Span::styled(" Wallet Name        : ", field_style(ImportMnemonicField::Name)), Span::raw(format!(" {}", state.name))]));
-            lines.push(Line::from(vec![
-                Span::styled(" Mode               : ", field_style(ImportMnemonicField::Kind)),
-                Span::raw(if state.multicoin { " Multicoin (all chains)" } else { " Single chain" }),
-            ]));
-            if !state.multicoin {
-                lines.push(Line::from(vec![
-                    Span::styled(" Chain              : ", field_style(ImportMnemonicField::Chain)),
-                    Span::raw(format!(" {} ({selected_chain})", ChainAsset::from_chain(selected_chain).network_name)),
-                ]));
-            }
-            lines.push(Line::from(vec![
-                Span::styled(" Recovery Phrase    : ", field_style(ImportMnemonicField::Phrase)),
-                Span::raw(format!(
-                    " {} ({valid_words}/{word_count} valid words{})",
-                    "*".repeat(state.phrase_input.len().min(32)),
-                    if phrase_ok { ", checksum OK" } else { "" }
-                )),
-            ]));
-            lines.push(Line::from(vec![Span::styled(" BIP-39 Passphrase  : ", field_style(ImportMnemonicField::Bip39Passphrase)), Span::raw(bip39_display)]));
-            match pw_req {
-                LockPasswordRequirement::CreateNew => {
-                    lines.push(Line::from(Span::styled(" New global lock password (encrypts local keystore on disk):", Style::default().fg(MUTED))));
-                    lines.push(Line::from(vec![
-                        Span::styled(" Lock Password      : ", field_style(ImportMnemonicField::Passphrase)),
-                        Span::raw(format!(" {}", "*".repeat(state.passphrase.len()))),
-                    ]));
-                    lines.push(Line::from(vec![
-                        Span::styled(" Confirm Password   : ", field_style(ImportMnemonicField::ConfirmPassphrase)),
-                        Span::raw(format!(" {}", "*".repeat(state.confirm_passphrase.len()))),
-                    ]));
-                }
-                LockPasswordRequirement::VerifyExisting => {
-                    lines.push(Line::from(vec![
-                        Span::styled(" Global Password    : ", field_style(ImportMnemonicField::Passphrase)),
-                        Span::raw(format!(" {}", "*".repeat(state.passphrase.len()))),
-                    ]));
-                }
-                LockPasswordRequirement::AlreadyUnlocked => {
-                    lines.push(Line::from(Span::styled(" Lock Password      : Using active global lock password", Style::default().fg(SUCCESS))));
-                }
-            }
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("[Tab] Next field  [Left/Right] Toggle mode/chain  [Enter] Import  [Esc] Back", Style::default().fg(MUTED))));
+            lines.push(Line::from(Span::styled(
+                match pw_req {
+                    LockPasswordRequirement::AlreadyUnlocked => "[Enter] Create Wallet  [Esc] Back",
+                    LockPasswordRequirement::CreateNew | LockPasswordRequirement::VerifyExisting => "[Enter] Next: Lock Password  [Esc] Back",
+                },
+                Style::default().fg(MUTED),
+            )));
         }
         OnboardingMode::ImportPrivateKey => {
             let selected_chain = Chain::all()[state.chain_index];
@@ -758,31 +742,16 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
                 Span::styled(" Private Key        : ", field_style(ImportKeyField::PrivateKey)),
                 Span::raw(format!(" {}", "*".repeat(state.key_input.len().min(32)))),
             ]));
-            match pw_req {
-                LockPasswordRequirement::CreateNew => {
-                    lines.push(Line::from(Span::styled(" New global lock password (encrypts local keystore on disk):", Style::default().fg(MUTED))));
-                    lines.push(Line::from(vec![
-                        Span::styled(" Lock Password      : ", field_style(ImportKeyField::Passphrase)),
-                        Span::raw(format!(" {}", "*".repeat(state.passphrase.len()))),
-                    ]));
-                    lines.push(Line::from(vec![
-                        Span::styled(" Confirm Password   : ", field_style(ImportKeyField::ConfirmPassphrase)),
-                        Span::raw(format!(" {}", "*".repeat(state.confirm_passphrase.len()))),
-                    ]));
-                }
-                LockPasswordRequirement::VerifyExisting => {
-                    lines.push(Line::from(vec![
-                        Span::styled(" Global Password    : ", field_style(ImportKeyField::Passphrase)),
-                        Span::raw(format!(" {}", "*".repeat(state.passphrase.len()))),
-                    ]));
-                }
-                LockPasswordRequirement::AlreadyUnlocked => {
-                    lines.push(Line::from(Span::styled(" Lock Password      : Using active global lock password", Style::default().fg(SUCCESS))));
-                }
-            }
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("[Tab] Next field  [Left/Right] Cycle chain  [Enter] Import  [Esc] Back", Style::default().fg(MUTED))));
+            lines.push(Line::from(Span::styled(
+                match pw_req {
+                    LockPasswordRequirement::AlreadyUnlocked => "[Tab] Next field  [Left/Right] Cycle chain  [Enter] Import  [Esc] Back",
+                    LockPasswordRequirement::CreateNew | LockPasswordRequirement::VerifyExisting => "[Tab] Next field  [Left/Right] Cycle chain  [Enter] Next: Lock Password  [Esc] Back",
+                },
+                Style::default().fg(MUTED),
+            )));
         }
+        OnboardingMode::ImportMnemonic | OnboardingMode::LockPassword | OnboardingMode::ScanningChains => {}
     }
 
     if let Some(error) = &state.error {
@@ -796,6 +765,285 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
             .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title("Onboarding")),
         box_area,
     );
+}
+
+fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState) {
+    let box_area = centered_rect(90, 88, area);
+    frame.render_widget(Clear, box_area);
+
+    let outer = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title(" Import Recovery Phrase ");
+    let inner = outer.inner(box_area);
+    frame.render_widget(outer, box_area);
+
+    let meta_height = if state.multicoin { 4 } else { 5 };
+    let error_height = if state.error.is_some() { 2 } else { 0 };
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(meta_height), Constraint::Min(8), Constraint::Length(3 + error_height)])
+        .split(inner);
+
+    let field_style = |f: ImportMnemonicField| {
+        if state.mnemonic_field == f {
+            Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::White)
+        }
+    };
+
+    let selected_chain = Chain::all()[state.chain_index];
+    let mut meta_lines = vec![
+        Line::from(vec![Span::styled(" Wallet Name : ", field_style(ImportMnemonicField::Name)), Span::raw(format!(" {}", state.name))]),
+        Line::from(vec![
+            Span::styled(" Mode        : ", field_style(ImportMnemonicField::Kind)),
+            Span::raw(if state.multicoin { " Multicoin (auto-scan all chains)" } else { " Single chain" }),
+        ]),
+    ];
+    if !state.multicoin {
+        meta_lines.push(Line::from(vec![
+            Span::styled(" Chain       : ", field_style(ImportMnemonicField::Chain)),
+            Span::raw(format!(" {} ({selected_chain})", ChainAsset::from_chain(selected_chain).network_name)),
+        ]));
+    }
+    meta_lines.push(Line::from(vec![
+        Span::styled(" Phrase Size : ", field_style(ImportMnemonicField::WordCount)),
+        Span::raw(if state.word_count_24 { " [24 words]  (12 words)" } else { " [12 words]  (24 words)" }),
+    ]));
+    frame.render_widget(Paragraph::new(meta_lines), chunks[0]);
+
+    let active_count = state.active_word_count();
+    let cols = state.grid_columns();
+    let rows_count = active_count / cols;
+    let filled = state.filled_word_count();
+    let valid_words = state.valid_word_count();
+    let phrase_ok = filled == active_count && Mnemonic::is_valid(state.joined_phrase().as_str());
+
+    let grid_title = if phrase_ok {
+        format!(" Recovery Words ({valid_words}/{active_count} valid · Checksum OK) ")
+    } else {
+        format!(" Recovery Words ({filled}/{active_count} filled · {valid_words} valid BIP-39) ")
+    };
+    let grid_border_color = if state.mnemonic_field == ImportMnemonicField::PhraseGrid {
+        ACCENT
+    } else if phrase_ok {
+        SUCCESS
+    } else {
+        MUTED
+    };
+
+    let mut table_rows = Vec::with_capacity(rows_count);
+    for r in 0..rows_count {
+        let mut cells = Vec::with_capacity(cols);
+        for c in 0..cols {
+            let idx = r * cols + c;
+            let raw = state.phrase_words[idx].trim();
+            let is_focused = state.mnemonic_field == ImportMnemonicField::PhraseGrid && idx == state.phrase_cell;
+            let word_display = if raw.is_empty() { "________".to_string() } else { "*".repeat(raw.chars().count()) };
+            let badge = if raw.is_empty() {
+                " "
+            } else if Mnemonic::is_valid_word(raw) {
+                "✓"
+            } else {
+                "!"
+            };
+            let style = if is_focused {
+                Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+            } else if raw.is_empty() {
+                Style::default().fg(MUTED)
+            } else if Mnemonic::is_valid_word(raw) {
+                Style::default().fg(SUCCESS)
+            } else {
+                Style::default().fg(DANGER)
+            };
+            cells.push(Cell::from(format!(" {:>2}. {:<10} {badge}", idx + 1, word_display)).style(style));
+        }
+        table_rows.push(Row::new(cells).height(1));
+    }
+    let widths = vec![Constraint::Ratio(1, cols as u32); cols];
+    let table = Table::new(table_rows, widths)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(grid_border_color))
+                .title(Span::styled(grid_title, Style::default().fg(grid_border_color).add_modifier(Modifier::BOLD))),
+        )
+        .column_spacing(1);
+    frame.render_widget(table, chunks[1]);
+
+    let bip39_display = if state.bip39_passphrase.is_empty() {
+        " <optional 25th word; leave blank if none>".to_string()
+    } else {
+        format!(" {}", "*".repeat(state.bip39_passphrase.len()))
+    };
+    let mut footer_lines = vec![
+        Line::from(vec![Span::styled(" BIP-39 Passphrase : ", field_style(ImportMnemonicField::Bip39Passphrase)), Span::raw(bip39_display)]),
+        Line::from(""),
+        Line::from(Span::styled("[Space / Arrows] Next/Move cell  [Tab] Next section  [Enter] Continue  [Esc] Back", Style::default().fg(MUTED))),
+    ];
+    if let Some(error) = &state.error {
+        footer_lines.push(Line::from(""));
+        footer_lines.push(Line::from(Span::styled(format!("Error: {error}"), Style::default().fg(DANGER).add_modifier(Modifier::BOLD))));
+    }
+    frame.render_widget(Paragraph::new(footer_lines), chunks[2]);
+}
+
+fn render_lock_password(frame: &mut Frame, area: Rect, state: &OnboardingState, pw_req: LockPasswordRequirement) {
+    let box_area = centered_rect(64, 52, area);
+    frame.render_widget(Clear, box_area);
+
+    let action_summary = match state.pending_action {
+        Some(PendingOnboardingAction::CreateWallet) => format!("Create Multicoin Wallet ({})", state.name),
+        Some(PendingOnboardingAction::ImportMnemonic) if state.multicoin => format!("Import Multicoin Wallet ({})", state.name),
+        Some(PendingOnboardingAction::ImportMnemonic) => {
+            let chain = Chain::all()[state.chain_index];
+            format!("Import Single-Chain Wallet ({} · {})", state.name, chain)
+        }
+        Some(PendingOnboardingAction::ImportPrivateKey) => {
+            let chain = Chain::all()[state.chain_index];
+            format!("Import Private Key ({} · {})", state.name, chain)
+        }
+        None => state.name.clone(),
+    };
+
+    let field_style = |f: LockPasswordField| {
+        if state.lock_field == f {
+            Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        }
+    };
+
+    let mut lines = vec![
+        Line::from(Span::styled("LOCAL LOCK PASSWORD", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
+        Line::from(Span::styled(format!("Wallet: {action_summary}"), Style::default().fg(MUTED))),
+        Line::from(""),
+    ];
+
+    match pw_req {
+        LockPasswordRequirement::CreateNew => {
+            lines.push(Line::from("Set a global lock password to encrypt your local keystore (min 6 chars):"));
+            lines.push(Line::from(""));
+            lines.push(Line::from(vec![
+                Span::styled(" Lock Password    : ", field_style(LockPasswordField::Password)),
+                Span::raw(format!(" {}", "*".repeat(state.passphrase.len()))),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled(" Confirm Password : ", field_style(LockPasswordField::ConfirmPassword)),
+                Span::raw(format!(" {}", "*".repeat(state.confirm_passphrase.len()))),
+            ]));
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled("[Tab] Switch field  [Enter] Save & Continue  [Esc] Back", Style::default().fg(MUTED))));
+        }
+        LockPasswordRequirement::VerifyExisting | LockPasswordRequirement::AlreadyUnlocked => {
+            lines.push(Line::from("Enter your existing global lock password to unlock and save this wallet:"));
+            lines.push(Line::from(""));
+            lines.push(Line::from(vec![
+                Span::styled(" Global Password  : ", field_style(LockPasswordField::Password)),
+                Span::raw(format!(" {}", "*".repeat(state.passphrase.len()))),
+            ]));
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled("[Enter] Unlock & Save  [Esc] Back", Style::default().fg(MUTED))));
+        }
+    }
+
+    if let Some(error) = &state.error {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(format!("Error: {error}"), Style::default().fg(DANGER).add_modifier(Modifier::BOLD))));
+    }
+
+    frame.render_widget(
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title(" Local Security ")),
+        box_area,
+    );
+}
+
+fn render_scanning_chains(frame: &mut Frame, area: Rect, state: &OnboardingState, spinner_tick: usize) {
+    let spinner = spinner_glyph(spinner_tick);
+
+    let box_area = centered_rect(90, 88, area);
+    frame.render_widget(Clear, box_area);
+
+    let outer = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title(" Importing Wallet ");
+    let inner = outer.inner(box_area);
+    frame.render_widget(outer, box_area);
+
+    let Some(scan) = &state.scan else {
+        frame.render_widget(Paragraph::new(format!(" {spinner} Scanning chains...")), inner);
+        return;
+    };
+
+    let (done, total, found, failed) = scan.counts();
+    let ratio = if total == 0 { 1.0 } else { (done as f64 / total as f64).clamp(0.0, 1.0) };
+    let pct = (ratio * 100.0).round() as u16;
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(3), Constraint::Length(3), Constraint::Min(8), Constraint::Length(3)])
+        .split(inner);
+
+    let header_lines = vec![
+        Line::from(Span::styled(
+            format!(" {spinner} Scanning chains for balances — {}", scan.wallet_name),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(vec![
+            Span::raw(format!(" Progress: {done}/{total} chains checked  ·  ")),
+            Span::styled(format!("{found} active found"), Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD)),
+            Span::raw(if failed > 0 { format!("  ·  {failed} warnings") } else { String::new() }),
+        ]),
+    ];
+    frame.render_widget(Paragraph::new(header_lines), chunks[0]);
+
+    let gauge = Gauge::default()
+        .block(Block::default().borders(Borders::ALL).title(" Scan Progress "))
+        .gauge_style(Style::default().fg(if done == total { SUCCESS } else { ACCENT }).bg(Color::Black))
+        .ratio(ratio)
+        .label(format!("{pct}% ({done}/{total})"));
+    frame.render_widget(gauge, chunks[1]);
+
+    let cols = 3usize;
+    let rows_count = scan.statuses.len().div_ceil(cols);
+    let mut table_rows = Vec::with_capacity(rows_count);
+    for r in 0..rows_count {
+        let mut cells = Vec::with_capacity(cols);
+        for c in 0..cols {
+            let idx = r * cols + c;
+            if let Some((chain, status)) = scan.statuses.get(idx) {
+                let name = ChainAsset::from_chain(*chain).network_name;
+                let (label, style) = match status {
+                    ChainScanStatus::Scanning => (format!(" {spinner} {name}"), Style::default().fg(ACCENT)),
+                    ChainScanStatus::Empty => (format!(" · {name}"), Style::default().fg(MUTED)),
+                    ChainScanStatus::Found { formatted_balance } => (format!(" ✓ {name}: {formatted_balance}"), Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD)),
+                    ChainScanStatus::Failed(_) => (format!(" ! {name}"), Style::default().fg(WARN)),
+                };
+                cells.push(Cell::from(label).style(style));
+            } else {
+                cells.push(Cell::from(""));
+            }
+        }
+        table_rows.push(Row::new(cells).height(1));
+    }
+    let widths = vec![Constraint::Ratio(1, cols as u32); cols];
+    let grid = Table::new(table_rows, widths).block(Block::default().borders(Borders::ALL).title(" Networks ")).column_spacing(1);
+    frame.render_widget(grid, chunks[2]);
+
+    let active_names: Vec<String> = scan
+        .statuses
+        .iter()
+        .filter(|(_, status)| matches!(status, ChainScanStatus::Found { .. }))
+        .map(|(chain, _)| ChainAsset::from_chain(*chain).network_name)
+        .collect();
+    let active_line = if active_names.is_empty() {
+        " Discovered chains: checking public RPCs...".to_string()
+    } else {
+        format!(" Discovered chains: {}", active_names.join(", "))
+    };
+    let footer = Paragraph::new(vec![
+        Line::from(Span::styled(active_line, Style::default().fg(if active_names.is_empty() { MUTED } else { SUCCESS }))),
+        Line::from(Span::styled(" [Enter / Esc] Open Portfolio now (continue scan in background)", Style::default().fg(MUTED))),
+    ]);
+    frame.render_widget(footer, chunks[3]);
 }
 
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
@@ -978,6 +1226,20 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(DANGER)).title("Secret Material")),
                 box_area,
             );
+        }
+        Modal::RenameWallet { wallet, name, error } => {
+            let mut lines = vec![
+                Line::from(Span::styled(format!("Rename wallet '{}'", wallet.name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
+                Line::from(""),
+                Line::from(vec![Span::styled(" New Name : ", Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)), Span::raw(format!(" {name}_"))]),
+                Line::from(""),
+                Line::from(Span::styled("[Enter] Save   [Esc] Cancel", Style::default().fg(MUTED))),
+            ];
+            if let Some(err) = error {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(err.as_str(), Style::default().fg(DANGER))));
+            }
+            frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Rename Wallet")), box_area);
         }
         Modal::ConfirmDeleteWallet { wallet } => {
             let lines = vec![
@@ -1320,5 +1582,146 @@ mod tests {
         assert_eq!(format_pnl_span_parts(0.005, 1.0), ("(+<$0.01 +1.00%)".to_string(), SUCCESS));
         assert_eq!(format_pnl_span_parts(-0.005, -1.0), ("(-<$0.01 -1.00%)".to_string(), DANGER));
         assert_eq!(format_pnl_span_parts(1234.567, 5.0), ("(+$1,234.56 +5.00%)".to_string(), SUCCESS));
+    }
+
+    #[tokio::test]
+    async fn test_render_import_word_table_lock_password_and_scanning_screens() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("gemwallet_tui_import_ui_{nanos}"));
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let wallet_service = Arc::new(WalletService::new(store.clone()).unwrap());
+        let network = Arc::new(WalletNetwork::new(store.clone()));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut app = App::new(store, wallet_service, network, tx);
+
+        let backend = TestBackend::new(120, 38);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        // 1. Word table UI: all entered cells (including the active focused cell) are masked with *
+        app.onboarding.as_mut().unwrap().mode = OnboardingMode::ImportMnemonic;
+        app.onboarding.as_mut().unwrap().paste_into_grid("abandon ability able");
+        app.onboarding.as_mut().unwrap().paste_into_grid("zoo");
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("Import Recovery Phrase"));
+        assert!(text.contains("Recovery Words"));
+        assert!(text.contains("1. *******"));
+        assert!(!text.contains("1. abandon"));
+        assert!(text.contains("4. ***"));
+        assert!(!text.contains("zoo"));
+
+        // 2. Dedicated Lock Password UI
+        app.onboarding.as_mut().unwrap().mode = OnboardingMode::LockPassword;
+        app.onboarding.as_mut().unwrap().pending_action = Some(PendingOnboardingAction::ImportMnemonic);
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("LOCAL LOCK PASSWORD"));
+        assert!(text.contains("Confirm Password"));
+
+        // 3. Dedicated Scanning Chains UI
+        let dummy_wallet = primitives::Wallet {
+            id: primitives::WalletId::Multicoin("w1".to_string()),
+            external_id: None,
+            name: "Imported".to_string(),
+            index: 0,
+            wallet_type: primitives::WalletType::Multicoin,
+            accounts: Vec::new(),
+            is_pinned: false,
+            image_url: None,
+            source: primitives::WalletSource::Import,
+        };
+        let mut scan = crate::app::ImportScanState::new(&dummy_wallet);
+        scan.update_chain(Chain::Ethereum, ChainScanStatus::Found { formatted_balance: "1.2 ETH".to_string() });
+        scan.update_chain(Chain::Bitcoin, ChainScanStatus::Empty);
+        app.onboarding.as_mut().unwrap().mode = OnboardingMode::ScanningChains;
+        app.onboarding.as_mut().unwrap().scan = Some(scan);
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("Scanning chains for balances"));
+        assert!(text.contains("Scan Progress"));
+        assert!(text.contains("Ethereum: 1.2 ETH"));
+
+        // 4. Rename Wallet modal UI
+        app.onboarding = None;
+        app.modal = Some(Modal::RenameWallet {
+            wallet: dummy_wallet,
+            name: "Vault".to_string(),
+            error: None,
+        });
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("Rename Wallet"));
+        assert!(text.contains("New Name"));
+        assert!(text.contains("Vault_"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_portfolio_and_receive_render_asset_fetch_indicators() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("gemwallet_tui_fetch_ind_{nanos}"));
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let wallet_service = Arc::new(WalletService::new(store.clone()).unwrap());
+        let words = wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = wallet_service
+            .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("passphrase123".to_string())))
+            .unwrap();
+
+        let eth_bal = primitives::AssetBalance::new(Chain::Ethereum.as_asset_id(), 1_000_000_000_000_000_000u128.into());
+        store.save_balances(&wallet.id, vec![eth_bal]).unwrap();
+        let mut prices = std::collections::HashMap::new();
+        prices.insert(Chain::Ethereum.as_asset_id().to_string(), Price::new(2000.0, 2.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        prices.insert(Chain::Solana.as_asset_id().to_string(), Price::new(100.0, 1.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        store.save_prices(prices).unwrap();
+
+        let network = Arc::new(WalletNetwork::new(store.clone()));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut app = App::new(store, wallet_service, network, tx);
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        app.balance_statuses.clear();
+        app.price_statuses.clear();
+
+        let btc_addr = wallet.account(Chain::Bitcoin).unwrap().address.clone();
+        let sol_addr = wallet.account(Chain::Solana).unwrap().address.clone();
+
+        // ETH (all chains in group): balance Success, price Success -> ✓ ETH (Ethereum)
+        for chain in [Chain::Ethereum, Chain::Arbitrum, Chain::Base, Chain::Optimism] {
+            if let Some(acc) = wallet.account(chain) {
+                app.balance_statuses.insert((chain.as_asset_id().to_string(), acc.address.clone()), crate::app::FetchStatus::Success);
+                app.price_statuses.insert(chain.as_asset_id().to_string(), crate::app::FetchStatus::Success);
+            }
+        }
+
+        // BTC: balance Pending, price Idle -> ⠋ BTC (Bitcoin)
+        app.balance_statuses.insert((Chain::Bitcoin.as_asset_id().to_string(), btc_addr), crate::app::FetchStatus::Pending);
+
+        // SOL: balance Failed, price Success -> ✗ SOL (Solana)
+        app.balance_statuses.insert((Chain::Solana.as_asset_id().to_string(), sol_addr), crate::app::FetchStatus::Failed("RPC timeout".to_string()));
+        app.price_statuses.insert(Chain::Solana.as_asset_id().to_string(), crate::app::FetchStatus::Success);
+
+        let backend = TestBackend::new(140, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let portfolio_text = buffer_text(terminal.backend().buffer());
+
+        assert!(portfolio_text.contains("✓ ETH (Ethereum)"), "expected success indicator on ETH:\n{portfolio_text}");
+        assert!(portfolio_text.contains("⠋ BTC (Bitcoin)"), "expected pending spinner on BTC:\n{portfolio_text}");
+        assert!(portfolio_text.contains("✗ SOL (Solana)"), "expected failed indicator on SOL:\n{portfolio_text}");
+
+        // Receive screen for SOL displays error detail on Balance and success on Price
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "SOL".to_string(), chain_index: 0 };
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let receive_text = buffer_text(terminal.backend().buffer());
+
+        assert!(receive_text.contains("✗ (RPC timeout)"), "expected failed balance error detail:\n{receive_text}");
+        assert!(receive_text.contains("Price   : $100.00 (+1.00%) ✓"), "expected success price indicator:\n{receive_text}");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
+        (0..buffer.area.height).map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n")
     }
 }

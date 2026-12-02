@@ -1,0 +1,59 @@
+[workspace]
+
+[package]
+name = "gemwallet-tui"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "gemwallet-tui"
+path = "src/main.rs"
+
+[dependencies]
+async-trait = "0.1.92"
+crossterm = { version = "0.28.1", features = ["event-stream"] }
+dirs = "6.0.0"
+futures = "0.3.33"
+num-bigint = { version = "0.5.1", features = ["std", "serde"] }
+qrcode = { version = "0.14.1", default-features = false }
+ratatui = "0.29.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["preserve_order"] }
+tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread"] }
+zeroize = "1.9.0"
+
+block_explorers = { path = "../core/crates/block_explorers" }
+chain_traits = { path = "../core/crates/chain_traits" }
+coingecko = { path = "../core/crates/coingecko" }
+gem_api = { path = "../core/crates/gem_api" }
+gem_client = { path = "../core/crates/gem_client" }
+gem_derivation = { path = "../core/crates/gem_derivation" }
+gem_encoding = { path = "../core/crates/gem_encoding" }
+gem_jsonrpc = { path = "../core/crates/gem_jsonrpc" }
+gem_keystore = { path = "../core/crates/gem_keystore", features = ["mnemonic", "storage"] }
+gem_near = { path = "../core/crates/gem_near", features = ["rpc"] }
+gem_reqwest = { path = "../core/crates/gem_reqwest" }
+gemstone = { path = "../core/gemstone" }
+number_formatter = { path = "../core/crates/number_formatter" }
+primitives = { path = "../core/crates/primitives" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3
+
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
