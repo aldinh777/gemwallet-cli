@@ -1,17 +1,18 @@
 use bitcoin::{
-    PublicKey, ScriptBuf, Sequence, Transaction, TxIn as TransactionInput, TxOut as TransactionOutput, Witness,
+    Address, Network, PublicKey, ScriptBuf, Sequence, Transaction, TxIn as TransactionInput, TxOut as TransactionOutput, Witness,
     absolute::LockTime,
     blockdata::{script::Builder, transaction::Version},
     consensus::encode::serialize,
+    key::{Keypair, TapTweak},
     script::PushBytesBuf,
-    secp256k1::{Message, PublicKey as Secp256k1PublicKey, Secp256k1, SecretKey, Signing},
-    sighash::{EcdsaSighashType, SighashCache},
+    secp256k1::{Message, PublicKey as Secp256k1PublicKey, Secp256k1, SecretKey, Signing, Verification},
+    sighash::{EcdsaSighashType, Prevouts, SighashCache, TapSighashType},
 };
 use primitives::hex;
 use primitives::{BitcoinChain, SignerError};
 
 use crate::signer::{
-    address::{UnlockingScript, public_key_hash, script_for_public_key_hash},
+    address::{UnlockingScript, p2wpkh_script, public_key_hash, script_for_public_key_hash},
     bitcoin_cash::sign_plan as sign_bitcoin_cash,
     planner::SpendPlan,
 };
@@ -51,7 +52,7 @@ impl PlanSigningKey {
 
 pub(crate) fn sign_plan(chain: BitcoinChain, plan: &SpendPlan, private_key: &[u8]) -> Result<String, SignerError> {
     let key = PlanSigningKey::new(chain, plan, private_key)?;
-    let secp = Secp256k1::signing_only();
+    let secp = Secp256k1::new();
 
     let transaction = match chain {
         BitcoinChain::BitcoinCash => sign_bitcoin_cash(plan, key.secret_key(), key.public_key(), &secp)?,
@@ -91,8 +92,17 @@ pub(super) fn build_unsigned_transaction(plan: &SpendPlan) -> Transaction {
     }
 }
 
-fn sign_standard<C: Signing>(plan: &SpendPlan, secret_key: &SecretKey, public_key: &PublicKey, secp: &Secp256k1<C>) -> Result<Transaction, SignerError> {
+fn sign_standard<C: Signing + Verification>(plan: &SpendPlan, secret_key: &SecretKey, public_key: &PublicKey, secp: &Secp256k1<C>) -> Result<Transaction, SignerError> {
     let mut transaction = build_unsigned_transaction(plan);
+    let key_hash = public_key_hash(&public_key.to_bytes());
+    let prevouts: Vec<TransactionOutput> = plan
+        .inputs
+        .iter()
+        .map(|input| TransactionOutput {
+            value: input.value,
+            script_pubkey: input.script_pubkey.clone(),
+        })
+        .collect();
     let signed_inputs = {
         let mut sighash_cache = SighashCache::new(&transaction);
         let mut signed_inputs = Vec::with_capacity(plan.inputs.len());
@@ -107,6 +117,19 @@ fn sign_standard<C: Signing>(plan: &SpendPlan, secret_key: &SecretKey, public_ke
                     let script_sig = Builder::new().push_slice(signature_push_bytes(signature)?).push_key(public_key).into_script();
                     signed_inputs.push((script_sig, Witness::default()));
                 }
+                UnlockingScript::P2shP2wpkh => {
+                    let redeem_script = p2wpkh_script(key_hash);
+                    let sighash = sighash_cache
+                        .p2wpkh_signature_hash(index, &redeem_script, input.value, EcdsaSighashType::All)
+                        .map_err(|e| SignerError::signing_error(e.to_string()))?;
+                    let signature = der_signature(secp, secret_key, Message::from(sighash), EcdsaSighashType::All.to_u32() as u8);
+                    let redeem_push = PushBytesBuf::try_from(redeem_script.into_bytes()).map_err(|_| SignerError::signing_error("invalid Bitcoin redeem script"))?;
+                    let script_sig = Builder::new().push_slice(redeem_push).into_script();
+                    let mut witness = Witness::default();
+                    witness.push(signature);
+                    witness.push(public_key.to_bytes());
+                    signed_inputs.push((script_sig, witness));
+                }
                 UnlockingScript::P2wpkh => {
                     let sighash = sighash_cache
                         .p2wpkh_signature_hash(index, &input.script_pubkey, input.value, EcdsaSighashType::All)
@@ -115,6 +138,17 @@ fn sign_standard<C: Signing>(plan: &SpendPlan, secret_key: &SecretKey, public_ke
                     let mut witness = Witness::default();
                     witness.push(signature);
                     witness.push(public_key.to_bytes());
+                    signed_inputs.push((ScriptBuf::new(), witness));
+                }
+                UnlockingScript::P2tr => {
+                    let sighash = sighash_cache
+                        .taproot_key_spend_signature_hash(index, &Prevouts::All(&prevouts), TapSighashType::Default)
+                        .map_err(|e| SignerError::signing_error(e.to_string()))?;
+                    let keypair = Keypair::from_secret_key(secp, secret_key);
+                    let tweaked = keypair.tap_tweak(secp, None);
+                    let signature = secp.sign_schnorr_no_aux_rand(&Message::from(sighash), &tweaked.to_keypair());
+                    let mut witness = Witness::default();
+                    witness.push(signature.serialize());
                     signed_inputs.push((ScriptBuf::new(), witness));
                 }
             }
@@ -146,8 +180,13 @@ fn validate_chain_input_types(chain: BitcoinChain, plan: &SpendPlan) -> Result<(
 
 fn validate_public_key(chain: BitcoinChain, plan: &SpendPlan, public_key: &PublicKey) -> Result<(), SignerError> {
     let key_hash = public_key_hash(&public_key.to_bytes());
+    let secp = Secp256k1::verification_only();
+    let (internal_key, _) = public_key.inner.x_only_public_key();
     for input in &plan.inputs {
-        let expected = script_for_public_key_hash(input.unlocking_script, key_hash);
+        let expected = match input.unlocking_script {
+            UnlockingScript::P2pkh | UnlockingScript::P2shP2wpkh | UnlockingScript::P2wpkh => script_for_public_key_hash(input.unlocking_script, key_hash),
+            UnlockingScript::P2tr => Address::p2tr(&secp, internal_key, None, Network::Bitcoin).script_pubkey(),
+        };
         (expected == input.script_pubkey)
             .then_some(())
             .ok_or_else(|| SignerError::invalid_input(format!("{} private key does not match sender address", chain.get_chain())))?;

@@ -1,3 +1,4 @@
+use gem_derivation::BitcoinAddressType;
 use gem_keystore::Mnemonic;
 use gemstone::address::validate_address;
 use number_formatter::currency::add_thousands_separator;
@@ -69,11 +70,26 @@ fn render_stateful_table(frame: &mut Frame, area: Rect, table: Table<'_>, select
     frame.render_stateful_widget(table, area, state);
 }
 
+fn unique_wallet_chain_count(wallet: &primitives::Wallet) -> usize {
+    let mut chains = std::collections::HashSet::new();
+    for account in &wallet.accounts {
+        chains.insert(account.chain);
+    }
+    chains.len()
+}
+
+fn bitcoin_address_type_for_account(wallet: Option<&primitives::Wallet>, address: &str) -> Option<BitcoinAddressType> {
+    wallet
+        .and_then(|w| w.accounts.iter().find(|acc| acc.chain == Chain::Bitcoin && acc.address == address))
+        .and_then(|acc| BitcoinAddressType::from_derivation_path(&acc.derivation_path))
+        .or_else(|| BitcoinAddressType::from_address(address))
+}
+
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     let wallet_text = app
         .active_wallet
         .as_ref()
-        .map(|wallet| format!("{} ({:?}, {} chains)", wallet.name, wallet.wallet_type, wallet.accounts.len()))
+        .map(|wallet| format!("{} ({:?}, {} chains)", wallet.name, wallet.wallet_type, unique_wallet_chain_count(wallet)))
         .unwrap_or_else(|| "No wallet selected".to_string());
 
     let (lock_text, lock_color) = if app.wallet_service.is_unlocked() { (" UNLOCKED ", SUCCESS) } else { (" LOCKED [u] ", WARN) };
@@ -323,13 +339,20 @@ fn portfolio_title(groups: &[PortfolioGroup], prices: &std::collections::HashMap
 }
 
 fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, chain_index: usize) {
+    let holdings = app.group_holdings(symbol);
+    let has_bitcoin = holdings.iter().any(|h| h.asset.chain() == Chain::Bitcoin);
+    let action_hint = if has_bitcoin {
+        "[j/k] Select Chain  [Enter] Send  [h] Fetch History  [r] Refresh  [a] Add BTC Types  [y] Copy Address  [x] Remove  [Esc] Back"
+    } else {
+        "[j/k] Select Chain  [Enter] Send  [h] Fetch History  [r] Refresh  [y] Copy Address  [x] Remove  [Esc] Back"
+    };
+
     let outer = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
-    let action_bar = Paragraph::new("[j/k] Select Chain  [Enter] Send  [h] Fetch History  [r] Refresh  [y] Copy Address  [x] Remove  [Esc] Back").block(Block::default().borders(Borders::ALL).title(format!("Receive — {symbol}")));
+    let action_bar = Paragraph::new(action_hint).block(Block::default().borders(Borders::ALL).title(format!("Receive — {symbol}")));
     frame.render_widget(action_bar, outer[0]);
 
-    let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(42), Constraint::Min(30)]).split(outer[1]);
+    let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(48), Constraint::Min(30)]).split(outer[1]);
 
-    let holdings = app.group_holdings(symbol);
     let selected_idx = chain_index.min(holdings.len().saturating_sub(1));
     let holding_len = holdings.len();
     let multi_same_chain = holdings.iter().any(|h| holdings.iter().filter(|other| other.asset.chain() == h.asset.chain()).count() > 1);
@@ -340,7 +363,12 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         .map(|(idx, holding)| {
             let chain = holding.asset.chain();
             let network = ChainAsset::from_chain(chain).network_name;
-            let label = if multi_same_chain { format!("{network} ({})", shorten_mid(&holding.address, 6, 4)) } else { network };
+            let btc_type = (chain == Chain::Bitcoin).then(|| bitcoin_address_type_for_account(app.active_wallet.as_ref(), &holding.address)).flatten();
+            let label = match btc_type {
+                Some(kind) => format!("{} ({})", kind.label(), shorten_mid(&holding.address, 4, 4)),
+                None if multi_same_chain => format!("{network} ({})", shorten_mid(&holding.address, 6, 4)),
+                None => network,
+            };
             let key = holding.asset.id.to_string();
             let balance = app.holding_balance(&holding.asset, &holding.address);
             let price = app.prices.get(&key).or_else(|| app.group_representative_price(symbol));
@@ -381,10 +409,12 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         let balance_status = app.holding_balance_status(asset, &holding.address);
         let price_status = app.asset_price_status(&asset.id);
 
-        lines.push(Line::from(Span::styled(
-            format!("Receive {} on {network_name} ({chain})", asset.symbol),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-        )));
+        let btc_type = (chain == Chain::Bitcoin).then(|| bitcoin_address_type_for_account(app.active_wallet.as_ref(), &holding.address)).flatten();
+        let header = match btc_type {
+            Some(kind) => format!("Receive {} on {network_name} — {}", asset.symbol, kind.label()),
+            None => format!("Receive {} on {network_name} ({chain})", asset.symbol),
+        };
+        lines.push(Line::from(Span::styled(header, Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))));
         lines.push(Line::from(""));
 
         let mut price_spans = vec![Span::styled("Price   : ", Style::default().fg(MUTED))];
@@ -402,6 +432,11 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             Span::styled("Address : ", Style::default().fg(MUTED)),
             Span::styled(holding.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
         ]));
+        if let Some(account) = app.active_wallet.as_ref().and_then(|w| w.accounts.iter().find(|a| a.chain == chain && a.address == holding.address))
+            && !account.derivation_path.is_empty()
+        {
+            lines.push(Line::from(vec![Span::styled("Path    : ", Style::default().fg(MUTED)), Span::raw(account.derivation_path.as_str())]));
+        }
         if let Some(url) = app.network.explorer_address_url(chain, &holding.address) {
             lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
         }
@@ -442,12 +477,22 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         }
     };
 
+    let from_label = if app.send.from_address.is_empty() {
+        String::new()
+    } else if chain == Chain::Bitcoin
+        && let Some(kind) = bitcoin_address_type_for_account(app.active_wallet.as_ref(), &app.send.from_address)
+    {
+        format!("  |  From: {} ({})", shorten_mid(&app.send.from_address, 6, 4), kind.label())
+    } else {
+        format!("  |  From: {}", shorten_mid(&app.send.from_address, 6, 4))
+    };
+
     let lines = vec![
         Line::from(Span::styled("Send Transaction  (Tab / Up / Down to navigate, Esc to go back)", Style::default().fg(MUTED))),
         Line::from(""),
         Line::from(vec![
             Span::styled(" Asset     : ", Style::default().fg(MUTED)),
-            Span::raw(format!(" {} ({}) on {}  |  Available: {} {}", asset.symbol, asset.name, chain, balance, asset.symbol)),
+            Span::raw(format!(" {} ({}) on {}  |  Available: {} {}{from_label}", asset.symbol, asset.name, chain, balance, asset.symbol)),
         ]),
         Line::from(""),
         Line::from(vec![Span::styled(" Recipient : ", row_style(SendField::Recipient)), Span::raw(format!(" {}", app.send.recipient)), recipient_badge]),
@@ -535,6 +580,17 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
         let fee = BigNumberFormatter::plain_value(&tx.fee, native.decimals).unwrap_or_else(|_| tx.fee.to_string());
         let explorer = app.network.explorer_tx_url(chain, tx.hash()).unwrap_or_else(|| "-".to_string());
 
+        let from_display = if tx.from.is_empty() {
+            tx.utxo_inputs.as_deref().and_then(|inputs| inputs.first()).map(|input| input.address.as_str()).unwrap_or("-")
+        } else {
+            tx.from.as_str()
+        };
+        let to_display = if tx.to.is_empty() {
+            tx.utxo_outputs.as_deref().and_then(|outputs| outputs.first()).map(|output| output.address.as_str()).unwrap_or("-")
+        } else {
+            tx.to.as_str()
+        };
+
         vec![
             Line::from(format!("Hash      : {}", tx.hash())),
             Line::from(format!("Chain     : {chain}")),
@@ -543,8 +599,8 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
             Line::from(format!("Direction : {:?}", tx.direction)),
             Line::from(format!("Amount    : {amount}")),
             Line::from(format!("Fee       : {fee} {}", native.symbol)),
-            Line::from(format!("From      : {}", tx.from)),
-            Line::from(format!("To        : {}", tx.to)),
+            Line::from(format!("From      : {from_display}")),
+            Line::from(format!("To        : {to_display}")),
             Line::from(format!("Memo      : {}", tx.memo.as_deref().unwrap_or("-"))),
             Line::from(format!("Time      : {}", tx.created_at)),
             Line::from(""),
@@ -640,7 +696,7 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
             } else {
                 Style::default()
             };
-            ListItem::new(format!(" {marker} {}  |  {:?}  |  {} chains", wallet.name, wallet.wallet_type, wallet.accounts.len())).style(style)
+            ListItem::new(format!(" {marker} {}  |  {:?}  |  {} chains", wallet.name, wallet.wallet_type, unique_wallet_chain_count(wallet))).style(style)
         })
         .collect();
 
@@ -1717,6 +1773,16 @@ mod tests {
 
         assert!(receive_text.contains("✗ (RPC timeout)"), "expected failed balance error detail:\n{receive_text}");
         assert!(receive_text.contains("Price   : $100.00 (+1.00%) ✓"), "expected success price indicator:\n{receive_text}");
+
+        // BTC Receive screen lists all 4 address types cleanly
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "BTC".to_string(), chain_index: 0 };
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let btc_receive_text = buffer_text(terminal.backend().buffer());
+        assert!(btc_receive_text.contains("Native SegWit"), "expected Native SegWit in:\n{btc_receive_text}");
+        assert!(btc_receive_text.contains("Legacy-SegWit"), "expected Legacy-SegWit in:\n{btc_receive_text}");
+        assert!(btc_receive_text.contains("Legacy ("), "expected Legacy in:\n{btc_receive_text}");
+        assert!(btc_receive_text.contains("Taproot"), "expected Taproot in:\n{btc_receive_text}");
+        assert!(btc_receive_text.contains("[a] Add BTC Types"), "expected [a] Add BTC Types action in:\n{btc_receive_text}");
 
         let _ = fs::remove_dir_all(dir);
     }

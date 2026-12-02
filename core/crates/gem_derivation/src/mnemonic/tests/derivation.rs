@@ -95,3 +95,34 @@ fn test_derive_private_key_from_mnemonic() {
     assert_eq!(private_key.len(), 32);
     assert_eq!(hex::encode(private_key.as_slice()), "1ab42cc412b618bdea3a599e3c9bae199ebf030895b039e9db1e30dafb12b727");
 }
+
+#[test]
+fn test_derive_bitcoin_address_types() {
+    use super::super::derivation::{derive_bitcoin_accounts_from_mnemonic_with_passphrase, derive_bitcoin_private_key_from_mnemonic_with_passphrase};
+    use gem_bitcoin::BitcoinAddressType;
+
+    let accounts = derive_bitcoin_accounts_from_mnemonic_with_passphrase(PHRASE, "").unwrap();
+    assert_eq!(accounts.len(), 4);
+
+    assert_eq!(accounts[0].address, "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+    assert_eq!(accounts[0].derivation_path, "m/84'/0'/0'/0/0");
+    assert!(accounts[0].extended_public_key.as_deref().unwrap().starts_with("zpub"));
+
+    assert_eq!(accounts[1].address, "37VucYSaXLCAsxYyAPfbSi9eh4iEcbShgf");
+    assert_eq!(accounts[1].derivation_path, "m/49'/0'/0'/0/0");
+    assert!(accounts[1].extended_public_key.as_deref().unwrap().starts_with("ypub"));
+
+    assert_eq!(accounts[2].address, "1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA");
+    assert_eq!(accounts[2].derivation_path, "m/44'/0'/0'/0/0");
+    assert!(accounts[2].extended_public_key.as_deref().unwrap().starts_with("xpub"));
+
+    assert_eq!(accounts[3].address, "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr");
+    assert_eq!(accounts[3].derivation_path, "m/86'/0'/0'/0/0");
+    assert!(accounts[3].extended_public_key.as_deref().unwrap().starts_with("xpub"));
+
+    for (idx, address_type) in BitcoinAddressType::ALL.into_iter().enumerate() {
+        let key = derive_bitcoin_private_key_from_mnemonic_with_passphrase(PHRASE, "", address_type).unwrap();
+        let derived = crate::private_key::bitcoin_address_from_private_key_by_type(&key, address_type).unwrap();
+        assert_eq!(derived, accounts[idx].address);
+    }
+}

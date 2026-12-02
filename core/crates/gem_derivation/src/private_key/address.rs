@@ -1,4 +1,4 @@
-use gem_bitcoin::BitcoinAddress;
+use gem_bitcoin::{BitcoinAddress, BitcoinAddressType};
 use gem_cosmos::address::CosmosAddress;
 use gem_hash::blake2::blake2b_256;
 use gem_hash::keccak::keccak256;
@@ -90,6 +90,11 @@ fn bitcoin_address_from_private_key(private_key: &[u8], chain: Chain) -> Result<
     let bitcoin_chain = BitcoinChain::from_chain(chain).ok_or_else(|| AccountDerivationError::unsupported_chain(chain))?;
     let public_key = compressed_secp256k1_public_key(private_key)?;
     Ok(BitcoinAddress::from_public_key(bitcoin_chain, &public_key)?.encode())
+}
+
+pub(crate) fn bitcoin_address_from_private_key_by_type(private_key: &[u8], address_type: BitcoinAddressType) -> Result<String, AccountDerivationError> {
+    let public_key = compressed_secp256k1_public_key(private_key)?;
+    Ok(BitcoinAddress::from_bitcoin_public_key(address_type, &public_key)?.encode())
 }
 
 fn uncompressed_secp256k1_public_key(private_key: &[u8]) -> Result<Vec<u8>, AccountDerivationError> {

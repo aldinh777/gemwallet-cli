@@ -185,4 +185,69 @@ mod tests {
         assert_eq!(transaction.output[1].value.to_sat(), 0);
         assert_op_return_payload(&transaction.output[1].script_pubkey, memo.as_bytes());
     }
+
+    #[test]
+    fn test_sign_transfer_bitcoin_p2sh_p2wpkh_and_p2tr() {
+        use bitcoin::sighash::{EcdsaSighashType, Prevouts, SighashCache, TapSighashType};
+        use bitcoin::{Amount, TxOut};
+        use primitives::Address as _;
+
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let secret = bitcoin::secp256k1::SecretKey::from_slice(&TEST_PRIVATE_KEY).unwrap();
+        let pubkey = bitcoin::secp256k1::PublicKey::from_secret_key(&secp, &secret);
+        let compressed = bitcoin::CompressedPublicKey(pubkey);
+
+        // 1. P2SH-P2WPKH (Legacy-SegWit / Nested SegWit)
+        let p2sh_addr = crate::address::BitcoinAddress::from_bitcoin_public_key(crate::address::BitcoinAddressType::P2shP2wpkh, &compressed.to_bytes()).unwrap();
+        let p2sh_str = p2sh_addr.encode();
+        assert!(p2sh_str.starts_with('3'));
+
+        let mut p2sh_input = mock_transfer_input(BitcoinChain::Bitcoin);
+        p2sh_input.input.sender_address = p2sh_str.clone();
+        p2sh_input.input.destination_address = p2sh_str.clone();
+        p2sh_input.input.metadata = primitives::TransactionLoadMetadata::Bitcoin {
+            utxos: vec![crate::testkit::signer_mock::mock_utxo_with("0101010101010101010101010101010101010101010101010101010101010101", 0, "100000", &p2sh_str)],
+        };
+        let raw_p2sh = BitcoinChainSigner::new(BitcoinChain::Bitcoin).sign_transfer(&p2sh_input, &TEST_PRIVATE_KEY).unwrap();
+        let tx_p2sh: bitcoin::Transaction = deserialize(&hex::decode(&raw_p2sh).unwrap()).unwrap();
+        let expected_redeem = crate::signer::address::p2wpkh_script(crate::signer::address::public_key_hash(&compressed.to_bytes()));
+        assert_eq!(tx_p2sh.input[0].script_sig.as_bytes()[1..], *expected_redeem.as_bytes());
+        assert_eq!(tx_p2sh.input[0].witness.len(), 2);
+        let sig_bytes = tx_p2sh.input[0].witness.nth(0).unwrap();
+        assert_eq!(*sig_bytes.last().unwrap(), EcdsaSighashType::All.to_u32() as u8);
+        let ecdsa_sig = bitcoin::secp256k1::ecdsa::Signature::from_der(&sig_bytes[..sig_bytes.len() - 1]).unwrap();
+        let sighash = SighashCache::new(&tx_p2sh).p2wpkh_signature_hash(0, &expected_redeem, Amount::from_sat(100_000), EcdsaSighashType::All).unwrap();
+        secp.verify_ecdsa(&bitcoin::secp256k1::Message::from(sighash), &ecdsa_sig, &pubkey).unwrap();
+
+        // 2. P2TR (Taproot)
+        let p2tr_addr = crate::address::BitcoinAddress::from_bitcoin_public_key(crate::address::BitcoinAddressType::P2tr, &compressed.to_bytes()).unwrap();
+        let p2tr_str = p2tr_addr.encode();
+        assert!(p2tr_str.starts_with("bc1p"));
+
+        let mut p2tr_input = mock_transfer_input(BitcoinChain::Bitcoin);
+        p2tr_input.input.sender_address = p2tr_str.clone();
+        p2tr_input.input.destination_address = p2tr_str.clone();
+        p2tr_input.input.metadata = primitives::TransactionLoadMetadata::Bitcoin {
+            utxos: vec![crate::testkit::signer_mock::mock_utxo_with("0202020202020202020202020202020202020202020202020202020202020202", 0, "100000", &p2tr_str)],
+        };
+        let raw_p2tr = BitcoinChainSigner::new(BitcoinChain::Bitcoin).sign_transfer(&p2tr_input, &TEST_PRIVATE_KEY).unwrap();
+        let tx_p2tr: bitcoin::Transaction = deserialize(&hex::decode(&raw_p2tr).unwrap()).unwrap();
+        assert!(tx_p2tr.input[0].script_sig.is_empty());
+        assert_eq!(tx_p2tr.input[0].witness.len(), 1);
+        let schnorr_sig = bitcoin::secp256k1::schnorr::Signature::from_slice(tx_p2tr.input[0].witness.nth(0).unwrap()).unwrap();
+        let p2tr_script = bitcoin::ScriptBuf::from_bytes(p2tr_addr.as_bytes().to_vec());
+        let prevouts = [TxOut {
+            value: Amount::from_sat(100_000),
+            script_pubkey: p2tr_script.clone(),
+        }];
+        let tap_sighash = SighashCache::new(&tx_p2tr).taproot_key_spend_signature_hash(0, &Prevouts::All(&prevouts), TapSighashType::Default).unwrap();
+        let (x_only, _) = pubkey.x_only_public_key();
+        let (tweaked_key, _) = bitcoin::key::TapTweak::tap_tweak(x_only, &secp, None);
+        secp.verify_schnorr(&schnorr_sig, &bitcoin::secp256k1::Message::from(tap_sighash), &tweaked_key.to_x_only_public_key()).unwrap();
+
+        // Wrong key is rejected for P2SH-P2WPKH and P2TR
+        let wrong_key = [7u8; 32];
+        assert!(BitcoinChainSigner::new(BitcoinChain::Bitcoin).sign_transfer(&p2sh_input, &wrong_key).is_err());
+        assert!(BitcoinChainSigner::new(BitcoinChain::Bitcoin).sign_transfer(&p2tr_input, &wrong_key).is_err());
+    }
 }

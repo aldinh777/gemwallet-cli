@@ -175,6 +175,9 @@ impl ImportScanState {
             if matches!(existing, ChainScanStatus::Found { .. }) && !matches!(status, ChainScanStatus::Found { .. }) {
                 return;
             }
+            if matches!(existing, ChainScanStatus::Empty) && matches!(status, ChainScanStatus::Failed(_)) {
+                return;
+            }
             *existing = status;
         }
     }
@@ -777,7 +780,12 @@ impl App {
     }
 
     pub fn ordered_wallet_chains(&self) -> Vec<Chain> {
-        let mut chains: Vec<Chain> = self.active_wallet.as_ref().map(|w| w.accounts.iter().map(|account| account.chain).collect()).unwrap_or_default();
+        let mut seen = HashSet::new();
+        let mut chains: Vec<Chain> = self
+            .active_wallet
+            .as_ref()
+            .map(|w| w.accounts.iter().map(|account| account.chain).filter(|chain| seen.insert(*chain)).collect())
+            .unwrap_or_default();
         chains.sort_by(|a, b| compare_usd_desc(self.chain_usd_value(*a), self.chain_usd_value(*b)));
         chains
     }
@@ -963,7 +971,14 @@ impl App {
         let multi_account_chain = self.active_wallet.as_ref().map(|wallet| wallet.accounts.iter().filter(|acc| acc.chain == *chain).count() > 1).unwrap_or(false);
         self.transactions
             .iter()
-            .filter(|tx| tx.asset_id.chain == *chain && (!multi_account_chain || tx.from.eq_ignore_ascii_case(address) || tx.to.eq_ignore_ascii_case(address)))
+            .filter(|tx| {
+                tx.asset_id.chain == *chain
+                    && (!multi_account_chain
+                        || tx.from.eq_ignore_ascii_case(address)
+                        || tx.to.eq_ignore_ascii_case(address)
+                        || tx.utxo_inputs.as_deref().unwrap_or_default().iter().any(|input| input.address.eq_ignore_ascii_case(address))
+                        || tx.utxo_outputs.as_deref().unwrap_or_default().iter().any(|output| output.address.eq_ignore_ascii_case(address)))
+            })
             .collect()
     }
 
@@ -1622,6 +1637,25 @@ impl App {
                 self.spawn_refresh_history_for(chain, address);
             }
             KeyCode::Char('r') => self.spawn_refresh_balances(),
+            KeyCode::Char('a') if holdings.iter().any(|h| h.asset.chain() == Chain::Bitcoin) => {
+                if !self.wallet_service.is_unlocked() {
+                    self.modal = Some(Modal::Unlock {
+                        passphrase: Zeroizing::new(String::new()),
+                        error: Some("Unlock wallet to derive Bitcoin address types".to_string()),
+                        pending_sign: None,
+                    });
+                } else if let Some(wallet) = self.active_wallet.clone() {
+                    match self.wallet_service.add_missing_bitcoin_addresses(&wallet) {
+                        Ok((_, 0)) => self.set_status("All Bitcoin address types are already enabled", false),
+                        Ok((_, added)) => {
+                            self.reload_active_wallet_data();
+                            self.spawn_refresh_balances();
+                            self.set_status(format!("Added {added} Bitcoin address type(s)"), false);
+                        }
+                        Err(err) => self.set_status(err, true),
+                    }
+                }
+            }
             KeyCode::Char('y') => {
                 let selected = &holdings[current_index];
                 self.pending_osc52 = Some(osc52_sequence(&selected.address));
@@ -3556,7 +3590,7 @@ mod tests {
             .create_wallet("Created".to_string(), words.clone(), Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
             .unwrap();
         app.finish_onboarding_success(&mut create_state, format!("Created wallet '{}'", created.name));
-        assert_eq!(app.active_wallet.as_ref().unwrap().accounts.len(), crate::wallet_service::DEFAULT_MULTICOIN_CHAINS.len());
+        assert_eq!(app.ordered_wallet_chains().len(), crate::wallet_service::DEFAULT_MULTICOIN_CHAINS.len());
         assert_eq!(app.busy_label.as_deref(), Some("Refreshing balances & prices..."));
 
         // Import multicoin wallet -> triggers full-chain scan, then keeps only non-zero balance chains
@@ -3622,7 +3656,7 @@ mod tests {
             price_errors: HashMap::new(),
             errors: Vec::new(),
         });
-        assert_eq!(app.active_wallet.as_ref().unwrap().accounts.len(), crate::wallet_service::DEFAULT_MULTICOIN_CHAINS.len());
+        assert_eq!(app.ordered_wallet_chains().len(), crate::wallet_service::DEFAULT_MULTICOIN_CHAINS.len());
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -3834,22 +3868,30 @@ mod tests {
         });
         assert_eq!(app.holding_balance_status(&btc_asset, &btc_addr), FetchStatus::Pending);
 
-        // Bitcoin balance fails while Ethereum succeeds
+        // Bitcoin balances fail on one address and succeed on the others, while Ethereum succeeds
+        let mut updates: Vec<BalanceFetchUpdate> = wallet
+            .accounts
+            .iter()
+            .filter(|acc| acc.chain == Chain::Bitcoin)
+            .map(|acc| BalanceFetchUpdate {
+                address: acc.address.clone(),
+                asset_id: btc_asset.id.clone(),
+                result: if acc.address == btc_addr {
+                    Err("bitcoin rpc timeout".to_string())
+                } else {
+                    Ok(Some(AssetBalance::new(btc_asset.id.clone(), 0u32.into())))
+                },
+            })
+            .collect();
+        updates.push(BalanceFetchUpdate {
+            address: eth_addr.clone(),
+            asset_id: eth_asset.id.clone(),
+            result: Ok(Some(AssetBalance::new(eth_asset.id.clone(), 1_000_000_000_000_000_000u128.into()))),
+        });
         app.handle_background(BackgroundEvent::BalanceFetchProgress {
             wallet_id: wallet.id.clone(),
             refresh_id: app.balance_refresh_id,
-            updates: vec![
-                BalanceFetchUpdate {
-                    address: btc_addr.clone(),
-                    asset_id: btc_asset.id.clone(),
-                    result: Err("bitcoin rpc timeout".to_string()),
-                },
-                BalanceFetchUpdate {
-                    address: eth_addr.clone(),
-                    asset_id: eth_asset.id.clone(),
-                    result: Ok(Some(AssetBalance::new(eth_asset.id.clone(), 1_000_000_000_000_000_000u128.into()))),
-                },
-            ],
+            updates,
         });
         let groups = app.portfolio_groups();
         assert_eq!(app.group_fetch_status(groups.iter().find(|g| g.symbol == "BTC").unwrap()), FetchStatus::Failed("bitcoin rpc timeout".to_string()));

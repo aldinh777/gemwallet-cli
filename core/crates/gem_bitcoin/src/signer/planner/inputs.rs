@@ -14,11 +14,8 @@ pub(super) fn spendable_inputs(chain: BitcoinChain, sender_address: &str, utxos:
     let message = |reason: &str| format!("{} {reason}", chain.get_chain());
 
     let sender = script_for_address(chain, sender_address)?;
-    let sender_hash = sender
-        .unlocking_script()
-        .zip(sender.public_key_hash())
-        .map(|(_, public_key_hash)| public_key_hash)
-        .ok_or_else(|| unsupported_sender_error(chain))?;
+    sender.unlocking_script_for(chain).ok_or_else(|| unsupported_sender_error(chain))?;
+    let sender_hash = sender.public_key_hash();
     // Dash Core uses the highest non-final sequence for standard payments; it does not signal RBF.
     let sequence = match chain {
         BitcoinChain::Bitcoin | BitcoinChain::BitcoinCash | BitcoinChain::Litecoin | BitcoinChain::Doge => RBF_SEQUENCE,
@@ -29,11 +26,12 @@ pub(super) fn spendable_inputs(chain: BitcoinChain, sender_address: &str, utxos:
 
     for utxo in utxos {
         let address = script_for_address(chain, &utxo.address)?;
-        let (unlocking_script, public_key_hash) = address
-            .unlocking_script()
-            .zip(address.public_key_hash())
-            .ok_or_else(|| SignerError::invalid_input(message("UTXO address type is unsupported")))?;
-        if public_key_hash != sender_hash {
+        let unlocking_script = address.unlocking_script_for(chain).ok_or_else(|| SignerError::invalid_input(message("UTXO address type is unsupported")))?;
+        let matches_sender = match (sender_hash, address.public_key_hash()) {
+            (Some(s_hash), Some(u_hash)) => s_hash == u_hash,
+            _ => address.script_pubkey == sender.script_pubkey,
+        };
+        if !matches_sender {
             return SignerError::invalid_input_err(message("UTXO address does not match sender address"));
         }
         let value = utxo.value_u64().map_err(SignerError::from_display)?;
@@ -57,7 +55,7 @@ pub(super) fn spendable_inputs(chain: BitcoinChain, sender_address: &str, utxos:
 #[cfg(any(test, feature = "rpc"))]
 pub(super) fn unfunded_sender_input(chain: BitcoinChain, sender_address: &str) -> Result<PlanInput, SignerError> {
     let sender = script_for_address(chain, sender_address)?;
-    let unlocking_script = sender.unlocking_script().ok_or_else(|| unsupported_sender_error(chain))?;
+    let unlocking_script = sender.unlocking_script_for(chain).ok_or_else(|| unsupported_sender_error(chain))?;
     Ok(PlanInput {
         previous_output: OutPoint::null(),
         value: Amount::ZERO,
@@ -84,7 +82,9 @@ mod tests {
 
     use super::*;
 
+    const P2SH_ADDRESS: &str = "33iFwdLuRpW1uK1RTRqsoi8rR4NpDzk66k";
     const TAPROOT_ADDRESS: &str = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
+    const P2WSH_ADDRESS: &str = "bc1qwqdg6squsna38e46795at95yu9atm8azzmyvckulcc7kytlcckxswvvzej";
 
     #[test]
     fn test_spendable_inputs_address_type_validation() {
@@ -98,6 +98,12 @@ mod tests {
         assert_eq!(inputs[0].unlocking_script, UnlockingScript::P2pkh);
         assert_eq!(inputs[1].unlocking_script, UnlockingScript::P2wpkh);
 
+        let p2sh_inputs = spendable_inputs(BitcoinChain::Bitcoin, P2SH_ADDRESS, vec![mock_utxo_with_address(P2SH_ADDRESS)]).unwrap();
+        assert_eq!(p2sh_inputs[0].unlocking_script, UnlockingScript::P2shP2wpkh);
+
+        let p2tr_inputs = spendable_inputs(BitcoinChain::Bitcoin, TAPROOT_ADDRESS, vec![mock_utxo_with_address(TAPROOT_ADDRESS)]).unwrap();
+        assert_eq!(p2tr_inputs[0].unlocking_script, UnlockingScript::P2tr);
+
         let different_legacy_address = prefixed_base58_address(&[0], &[9u8; 20]);
         assert_eq!(
             spendable_inputs(BitcoinChain::Bitcoin, TEST_BITCOIN_P2WPKH_ADDRESS, vec![mock_utxo_with_address(&different_legacy_address)],).err(),
@@ -105,10 +111,14 @@ mod tests {
         );
         assert_eq!(
             spendable_inputs(BitcoinChain::Bitcoin, TEST_BITCOIN_P2WPKH_ADDRESS, vec![mock_utxo_with_address(TAPROOT_ADDRESS)]).err(),
+            Some(SignerError::invalid_input("bitcoin UTXO address does not match sender address")),
+        );
+        assert_eq!(
+            spendable_inputs(BitcoinChain::Bitcoin, TEST_BITCOIN_P2WPKH_ADDRESS, vec![mock_utxo_with_address(P2WSH_ADDRESS)]).err(),
             Some(SignerError::invalid_input("bitcoin UTXO address type is unsupported")),
         );
         assert_eq!(
-            spendable_inputs(BitcoinChain::Bitcoin, TAPROOT_ADDRESS, vec![mock_utxo_with_address(TEST_BITCOIN_P2WPKH_ADDRESS)]).err(),
+            spendable_inputs(BitcoinChain::Bitcoin, P2WSH_ADDRESS, vec![mock_utxo_with_address(TEST_BITCOIN_P2WPKH_ADDRESS)]).err(),
             Some(SignerError::invalid_input("bitcoin sender address type is unsupported")),
         );
     }

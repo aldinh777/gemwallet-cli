@@ -1,10 +1,64 @@
+use std::str::FromStr;
+
 use bech32::{Hrp, segwit};
-use bitcoin::{Address as BitcoinNativeAddress, CompressedPublicKey, Network, ScriptBuf};
+use bitcoin::secp256k1::Secp256k1;
+use bitcoin::{Address as BitcoinNativeAddress, AddressType, CompressedPublicKey, Network, ScriptBuf};
 use gem_encoding::{Base58Alphabet, encode_base58_check};
 use primitives::{Address as AddressTrait, BitcoinChain, Chain, SignerError};
 
 use crate::hash::hash160;
 use crate::signer::address::{DASH_P2PKH_PREFIX, DOGE_P2PKH_PREFIX, LITECOIN_HRP, ZCASH_TRANSPARENT_P2PKH_PREFIX, bitcoin_cash_address, script_for_address};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BitcoinAddressType {
+    P2wpkh,
+    P2shP2wpkh,
+    P2pkh,
+    P2tr,
+}
+
+impl BitcoinAddressType {
+    pub const ALL: [Self; 4] = [Self::P2wpkh, Self::P2shP2wpkh, Self::P2pkh, Self::P2tr];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::P2wpkh => "Native SegWit",
+            Self::P2shP2wpkh => "Legacy-SegWit",
+            Self::P2pkh => "Legacy",
+            Self::P2tr => "Taproot",
+        }
+    }
+
+    pub fn derivation_path(self) -> &'static str {
+        match self {
+            Self::P2wpkh => "m/84'/0'/0'/0/0",
+            Self::P2shP2wpkh => "m/49'/0'/0'/0/0",
+            Self::P2pkh => "m/44'/0'/0'/0/0",
+            Self::P2tr => "m/86'/0'/0'/0/0",
+        }
+    }
+
+    pub fn from_derivation_path(path: &str) -> Option<Self> {
+        match path {
+            "m/84'/0'/0'/0/0" => Some(Self::P2wpkh),
+            "m/49'/0'/0'/0/0" => Some(Self::P2shP2wpkh),
+            "m/44'/0'/0'/0/0" => Some(Self::P2pkh),
+            "m/86'/0'/0'/0/0" => Some(Self::P2tr),
+            _ => None,
+        }
+    }
+
+    pub fn from_address(address: &str) -> Option<Self> {
+        let parsed = BitcoinNativeAddress::from_str(address.trim()).ok()?.require_network(Network::Bitcoin).ok()?;
+        match parsed.address_type()? {
+            AddressType::P2wpkh => Some(Self::P2wpkh),
+            AddressType::P2sh => Some(Self::P2shP2wpkh),
+            AddressType::P2pkh => Some(Self::P2pkh),
+            AddressType::P2tr => Some(Self::P2tr),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct BitcoinAddress {
@@ -20,6 +74,21 @@ impl BitcoinAddress {
 
     pub fn is_valid_for_chain(address: &str, chain: Chain) -> bool {
         BitcoinChain::from_chain(chain).is_some_and(|chain| Self::try_parse_for_chain(address, chain).is_some())
+    }
+
+    pub fn from_bitcoin_public_key(address_type: BitcoinAddressType, public_key: &[u8]) -> Result<Self, SignerError> {
+        let compressed = CompressedPublicKey::from_slice(public_key).map_err(|_| SignerError::invalid_input("invalid Bitcoin public key"))?;
+        let address = match address_type {
+            BitcoinAddressType::P2wpkh => BitcoinNativeAddress::p2wpkh(&compressed, Network::Bitcoin).to_string(),
+            BitcoinAddressType::P2shP2wpkh => BitcoinNativeAddress::p2shwpkh(&compressed, Network::Bitcoin).to_string(),
+            BitcoinAddressType::P2pkh => BitcoinNativeAddress::p2pkh(compressed, Network::Bitcoin).to_string(),
+            BitcoinAddressType::P2tr => {
+                let secp = Secp256k1::verification_only();
+                let (internal_key, _) = compressed.0.x_only_public_key();
+                BitcoinNativeAddress::p2tr(&secp, internal_key, None, Network::Bitcoin).to_string()
+            }
+        };
+        Self::try_parse_for_chain(&address, BitcoinChain::Bitcoin).ok_or_else(|| SignerError::invalid_input("invalid derived Bitcoin address"))
     }
 
     pub fn from_public_key(chain: BitcoinChain, public_key: &[u8]) -> Result<Self, SignerError> {

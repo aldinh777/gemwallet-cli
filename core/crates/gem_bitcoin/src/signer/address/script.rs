@@ -4,7 +4,7 @@ use bitcoin::{
     blockdata::{opcodes::all::*, script::Builder},
 };
 use gem_encoding::{Base58Alphabet, decode_base58_check};
-use primitives::SignerError;
+use primitives::{BitcoinChain, SignerError};
 
 use crate::hash::{HASH160_LEN, hash20};
 
@@ -24,7 +24,9 @@ pub(crate) enum LockingScript {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnlockingScript {
     P2pkh,
+    P2shP2wpkh,
     P2wpkh,
+    P2tr,
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +40,17 @@ impl AddressScript {
         Self { script_pubkey, locking_script }
     }
 
+    pub(crate) fn unlocking_script_for(&self, chain: BitcoinChain) -> Option<UnlockingScript> {
+        match (self.locking_script, chain) {
+            (LockingScript::P2pkh, _) if self.public_key_hash().is_some() => Some(UnlockingScript::P2pkh),
+            (LockingScript::P2wpkh, _) if self.public_key_hash().is_some() => Some(UnlockingScript::P2wpkh),
+            (LockingScript::P2sh, BitcoinChain::Bitcoin) => Some(UnlockingScript::P2shP2wpkh),
+            (LockingScript::P2tr, BitcoinChain::Bitcoin) => Some(UnlockingScript::P2tr),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn unlocking_script(&self) -> Option<UnlockingScript> {
         match (self.locking_script, self.public_key_hash()) {
             (LockingScript::P2pkh, Some(_)) => Some(UnlockingScript::P2pkh),
@@ -93,19 +106,24 @@ impl AddressScript {
 pub(crate) fn script_for_public_key_hash(unlocking_script: UnlockingScript, hash: [u8; HASH160_LEN]) -> ScriptBuf {
     match unlocking_script {
         UnlockingScript::P2pkh => p2pkh_script(hash),
+        UnlockingScript::P2shP2wpkh => {
+            let redeem = p2wpkh_script(hash);
+            p2sh_script(crate::hash::hash160(redeem.as_bytes()))
+        }
         UnlockingScript::P2wpkh => p2wpkh_script(hash),
+        UnlockingScript::P2tr => unreachable!("P2TR locking scripts require a 32-byte tweaked public key"),
     }
 }
 
-pub(super) fn p2pkh_script(hash: [u8; HASH160_LEN]) -> ScriptBuf {
+pub(crate) fn p2pkh_script(hash: [u8; HASH160_LEN]) -> ScriptBuf {
     Builder::new().push_opcode(OP_DUP).push_opcode(OP_HASH160).push_slice(hash).push_opcode(OP_EQUALVERIFY).push_opcode(OP_CHECKSIG).into_script()
 }
 
-pub(super) fn p2sh_script(hash: [u8; HASH160_LEN]) -> ScriptBuf {
+pub(crate) fn p2sh_script(hash: [u8; HASH160_LEN]) -> ScriptBuf {
     Builder::new().push_opcode(OP_HASH160).push_slice(hash).push_opcode(OP_EQUAL).into_script()
 }
 
-fn p2wpkh_script(hash: [u8; HASH160_LEN]) -> ScriptBuf {
+pub(crate) fn p2wpkh_script(hash: [u8; HASH160_LEN]) -> ScriptBuf {
     Builder::new().push_opcode(OP_PUSHBYTES_0).push_slice(hash).into_script()
 }
 

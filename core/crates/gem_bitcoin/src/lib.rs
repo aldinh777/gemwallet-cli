@@ -24,7 +24,7 @@ pub mod testkit;
 pub use provider::map_transaction;
 
 #[cfg(feature = "signer")]
-pub use address::BitcoinAddress;
+pub use address::{BitcoinAddress, BitcoinAddressType};
 
 #[cfg(feature = "rpc")]
 pub use rpc::client::BitcoinClient;

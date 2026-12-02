@@ -1,6 +1,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use gem_derivation::{derive_accounts_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase, derive_wallet_id_from_account};
+use gem_derivation::{
+    BitcoinAddressType, derive_accounts_from_mnemonic_with_passphrase, derive_bitcoin_accounts_from_mnemonic_with_passphrase, derive_bitcoin_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase,
+    derive_wallet_id_from_account,
+};
 use gem_keystore::{FileKeystore, Keystore, Mnemonic};
 use gemstone::keystore::{GemImportType, GemKeystore, GemKeystoreAccount};
 use gemstone::signer::ChainTransactionSigner;
@@ -196,7 +199,7 @@ impl WalletService {
             chains.push(wallet_id_chain);
         }
 
-        let derived_accounts = derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39_passphrase.as_str(), chains).map_err(|error| error.to_string())?;
+        let derived_accounts = derive_accounts_with_bitcoin_variants(&phrase, bip39_passphrase.as_str(), &chains)?;
         let wallet_id_account = derived_accounts
             .iter()
             .find(|account| account.chain == wallet_id_chain)
@@ -226,6 +229,13 @@ impl WalletService {
     }
 
     pub fn enable_chain(&self, wallet: &Wallet, chain: Chain) -> Result<Wallet, String> {
+        if chain == Chain::Bitcoin {
+            let existing_btc_count = wallet.accounts.iter().filter(|account| account.chain == Chain::Bitcoin).count();
+            if existing_btc_count >= BitcoinAddressType::ALL.len() {
+                return Ok(wallet.clone());
+            }
+            return self.add_missing_bitcoin_addresses(wallet).map(|(updated, _)| updated);
+        }
         if wallet.account(chain).is_some() {
             return Ok(wallet.clone());
         }
@@ -256,6 +266,30 @@ impl WalletService {
         }
         self.store.upsert_wallet(updated.clone(), vec![Asset::from_chain(chain)])?;
         Ok(updated)
+    }
+
+    pub fn add_missing_bitcoin_addresses(&self, wallet: &Wallet) -> Result<(Wallet, usize), String> {
+        if wallet.wallet_type == WalletType::PrivateKey {
+            return Err("private key wallets do not support deriving Bitcoin address types".to_string());
+        }
+        let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock first".to_string())?;
+        let keystore_id = self.keystore.keystore_id(wallet.id.id());
+        let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
+        let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
+        let btc_accounts = derive_bitcoin_accounts_from_mnemonic_with_passphrase(&phrase, bip39.as_str()).map_err(|error| error.to_string())?;
+
+        let mut updated = wallet.clone();
+        let mut added = 0usize;
+        for account in btc_accounts {
+            if !updated.accounts.iter().any(|existing| existing.chain == account.chain && existing.address == account.address) {
+                updated.accounts.push(account);
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.store.upsert_wallet(updated.clone(), vec![Asset::from_chain(Chain::Bitcoin)])?;
+        }
+        Ok((updated, added))
     }
 
     pub fn disable_chain(&self, wallet: &Wallet, chain: Chain) -> Result<Wallet, String> {
@@ -300,7 +334,7 @@ impl WalletService {
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
         let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
         let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
-        derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), Chain::all()).map_err(|error| error.to_string())
+        derive_accounts_with_bitcoin_variants(&phrase, bip39.as_str(), &Chain::all())
     }
 
     pub fn apply_discovered_accounts(&self, wallet_id: &WalletId, discovered: Vec<Account>) -> Result<Option<Wallet>, String> {
@@ -443,16 +477,47 @@ impl WalletService {
     pub fn sign_transaction(&self, wallet: &Wallet, chain: Chain, input: SignerInput) -> Result<Vec<String>, String> {
         let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock before signing".to_string())?;
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
-        let signed = match self.load_bip39_passphrase(&keystore_id, &password)? {
-            Some(bip39) if wallet.wallet_type != WalletType::PrivateKey => {
-                let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
-                let private_key = derive_private_key_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), chain).map_err(|error| format!("key derivation failed: {error}"))?;
-                ChainTransactionSigner::new(chain).sign_input(input, private_key).map_err(|error| format!("signing failed: {error}"))?
+        let signed = if chain == Chain::Bitcoin && wallet.wallet_type != WalletType::PrivateKey {
+            let address_type = wallet
+                .accounts
+                .iter()
+                .find(|account| account.chain == Chain::Bitcoin && account.address == input.input.sender_address)
+                .and_then(|account| BitcoinAddressType::from_derivation_path(&account.derivation_path))
+                .or_else(|| BitcoinAddressType::from_address(&input.input.sender_address))
+                .unwrap_or(BitcoinAddressType::P2wpkh);
+            let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
+            let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
+            let private_key = derive_bitcoin_private_key_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), address_type).map_err(|error| format!("key derivation failed: {error}"))?;
+            ChainTransactionSigner::new(chain).sign_input(input, private_key).map_err(|error| format!("signing failed: {error}"))?
+        } else {
+            match self.load_bip39_passphrase(&keystore_id, &password)? {
+                Some(bip39) if wallet.wallet_type != WalletType::PrivateKey => {
+                    let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
+                    let private_key = derive_private_key_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), chain).map_err(|error| format!("key derivation failed: {error}"))?;
+                    ChainTransactionSigner::new(chain).sign_input(input, private_key).map_err(|error| format!("signing failed: {error}"))?
+                }
+                _ => self.keystore.sign(keystore_id, chain, input, password.to_vec()).map_err(|error| format!("signing failed: {error}"))?,
             }
-            _ => self.keystore.sign(keystore_id, chain, input, password.to_vec()).map_err(|error| format!("signing failed: {error}"))?,
         };
         Ok(signed.into_iter().map(|tx| tx.data).collect())
     }
+}
+
+fn derive_accounts_with_bitcoin_variants(phrase: &str, bip39_passphrase: &str, chains: &[Chain]) -> Result<Vec<Account>, String> {
+    let derived = derive_accounts_from_mnemonic_with_passphrase(phrase, bip39_passphrase, chains.to_vec()).map_err(|error| error.to_string())?;
+    if !chains.contains(&Chain::Bitcoin) {
+        return Ok(derived);
+    }
+    let btc_accounts = derive_bitcoin_accounts_from_mnemonic_with_passphrase(phrase, bip39_passphrase).map_err(|error| error.to_string())?;
+    let mut expanded = Vec::with_capacity(derived.len() + btc_accounts.len().saturating_sub(1));
+    for account in derived {
+        if account.chain == Chain::Bitcoin {
+            expanded.extend(btc_accounts.clone());
+        } else {
+            expanded.push(account);
+        }
+    }
+    Ok(expanded)
 }
 
 pub fn next_default_wallet_name(wallets: &[Wallet]) -> String {
@@ -497,7 +562,7 @@ mod tests {
         let wallet = service.create_wallet("Primary".to_string(), words.clone(), Zeroizing::new(String::new()), Some(passphrase.clone())).unwrap();
         assert!(service.is_unlocked());
         assert_eq!(wallet.wallet_type, WalletType::Multicoin);
-        assert_eq!(wallet.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len());
+        assert_eq!(wallet.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len() + BitcoinAddressType::ALL.len() - 1);
 
         service.lock();
         assert!(!service.is_unlocked());
@@ -610,17 +675,17 @@ mod tests {
                 Some(lock_pw),
             )
             .unwrap();
-        assert_eq!(wallet.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len());
+        assert_eq!(wallet.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len() + BitcoinAddressType::ALL.len() - 1);
 
         let all_accounts = service.derive_all_chain_accounts(&wallet).unwrap();
-        assert_eq!(all_accounts.len(), Chain::all().len());
+        assert_eq!(all_accounts.len(), Chain::all().len() + BitcoinAddressType::ALL.len() - 1);
 
         let monad = all_accounts.iter().find(|acc| acc.chain == Chain::Monad).unwrap().clone();
         let solana = all_accounts.iter().find(|acc| acc.chain == Chain::Solana).unwrap().clone();
 
         // Empty discovery preserves existing default chains
         let fallback = service.apply_discovered_accounts(&wallet.id, Vec::new()).unwrap().unwrap();
-        assert_eq!(fallback.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len());
+        assert_eq!(fallback.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len() + BitcoinAddressType::ALL.len() - 1);
 
         // Non-empty discovery replaces chain list and native assets with active chains only
         let updated = service.apply_discovered_accounts(&wallet.id, vec![solana.clone(), monad.clone()]).unwrap().unwrap();
@@ -628,6 +693,84 @@ mod tests {
         assert_eq!(chains, vec![Chain::Solana, Chain::Monad]);
         let stored_assets: Vec<Chain> = store.wallet_assets(&wallet.id).into_iter().map(|asset| asset.chain()).collect();
         assert_eq!(stored_assets, vec![Chain::Solana, Chain::Monad]);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_bitcoin_legacy_nested_segwit_and_taproot_derivation_and_signing() {
+        use num_bigint::{BigInt, BigUint};
+        use primitives::{GasPriceType, TransactionFee, TransactionInputType, TransactionLoadInput, TransactionLoadMetadata, UTXO};
+
+        let dir = temp_dir("btc_addr_types");
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let service = WalletService::new(store).unwrap();
+        let words = Zeroizing::new(
+            "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<String>>(),
+        );
+        let lock_pw = Zeroizing::new("lockpw123".to_string());
+
+        let wallet = service
+            .import_wallet(
+                "BTC".to_string(),
+                WalletImportKind::SinglePhrase {
+                    words,
+                    chain: Chain::Bitcoin,
+                    bip39_passphrase: Zeroizing::new(String::new()),
+                },
+                Some(lock_pw),
+            )
+            .unwrap();
+
+        let btc_addrs: Vec<&str> = wallet.accounts.iter().filter(|a| a.chain == Chain::Bitcoin).map(|a| a.address.as_str()).collect();
+        assert_eq!(
+            btc_addrs,
+            vec![
+                "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu",
+                "37VucYSaXLCAsxYyAPfbSi9eh4iEcbShgf",
+                "1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA",
+                "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
+            ]
+        );
+
+        // Removing Taproot and calling add_missing_bitcoin_addresses restores it
+        let trimmed = service.remove_holding(&wallet, &Asset::from_chain(Chain::Bitcoin), "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr").unwrap();
+        let _ = trimmed;
+        let current = service.store.current_wallet().unwrap();
+        assert_eq!(current.accounts.iter().filter(|a| a.chain == Chain::Bitcoin).count(), 3);
+        let (restored, added) = service.add_missing_bitcoin_addresses(&current).unwrap();
+        assert_eq!(added, 1);
+        assert_eq!(restored.accounts.iter().filter(|a| a.chain == Chain::Bitcoin).count(), 4);
+
+        // Every Bitcoin address type signs a transfer using its matching BIP path key
+        for addr in btc_addrs {
+            let input = SignerInput {
+                input: TransactionLoadInput {
+                    input_type: TransactionInputType::Transfer { asset: Asset::from_chain(Chain::Bitcoin) },
+                    sender_address: addr.to_string(),
+                    destination_address: "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu".to_string(),
+                    value: BigUint::from(10_000u64),
+                    gas_price: GasPriceType::regular(BigInt::from(10)),
+                    memo: None,
+                    is_max_value: false,
+                    metadata: TransactionLoadMetadata::Bitcoin {
+                        utxos: vec![UTXO {
+                            transaction_id: "0101010101010101010101010101010101010101010101010101010101010101".to_string(),
+                            vout: 0,
+                            value: BigUint::from(50_000u64),
+                            address: addr.to_string(),
+                        }],
+                    },
+                },
+                fee: TransactionFee::new_from_fee(BigInt::from(2000), Chain::Bitcoin.as_asset_id()),
+            };
+            let signed = service.sign_transaction(&restored, Chain::Bitcoin, input).unwrap();
+            assert_eq!(signed.len(), 1);
+            assert!(!signed[0].is_empty());
+        }
 
         let _ = fs::remove_dir_all(dir);
     }

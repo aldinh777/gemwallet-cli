@@ -7,8 +7,11 @@ const WITNESS_SCALE_FACTOR: u128 = 4;
 const TRANSACTION_FIXED_BYTES: u128 = 8;
 const SEGWIT_MARKER_FLAG_WEIGHT: u128 = 2;
 const P2PKH_INPUT_BYTES: u128 = 148;
+const P2SH_P2WPKH_INPUT_BASE_BYTES: u128 = 64;
 const P2WPKH_INPUT_BASE_BYTES: u128 = 41;
 const P2WPKH_INPUT_WITNESS_BYTES: u128 = 108;
+const P2TR_INPUT_BASE_BYTES: u128 = 41;
+const P2TR_INPUT_WITNESS_BYTES: u128 = 66;
 
 pub trait SpendFee {
     fn estimate_fee(&self, inputs: &[PlanInput], outputs: &[PlanOutput]) -> u64;
@@ -32,7 +35,7 @@ impl VirtualSizeFee {
 impl SpendFee for VirtualSizeFee {
     fn estimate_fee(&self, inputs: &[PlanInput], outputs: &[PlanOutput]) -> u64 {
         let has_witness = inputs.iter().any(|input| match input.unlocking_script {
-            UnlockingScript::P2wpkh => true,
+            UnlockingScript::P2shP2wpkh | UnlockingScript::P2wpkh | UnlockingScript::P2tr => true,
             UnlockingScript::P2pkh => false,
         });
         let input_weight: u128 = inputs.iter().map(input_weight).sum();
@@ -52,7 +55,9 @@ fn transaction_base_weight(input_count: usize, output_count: usize, has_witness:
 fn input_weight(input: &PlanInput) -> u128 {
     match input.unlocking_script {
         UnlockingScript::P2pkh => P2PKH_INPUT_BYTES * WITNESS_SCALE_FACTOR,
+        UnlockingScript::P2shP2wpkh => P2SH_P2WPKH_INPUT_BASE_BYTES * WITNESS_SCALE_FACTOR + P2WPKH_INPUT_WITNESS_BYTES,
         UnlockingScript::P2wpkh => P2WPKH_INPUT_BASE_BYTES * WITNESS_SCALE_FACTOR + P2WPKH_INPUT_WITNESS_BYTES,
+        UnlockingScript::P2tr => P2TR_INPUT_BASE_BYTES * WITNESS_SCALE_FACTOR + P2TR_INPUT_WITNESS_BYTES,
     }
 }
 
@@ -76,5 +81,12 @@ mod tests {
         assert_eq!(VirtualSizeFee::new(30).estimate_fee(&segwit_inputs, &segwit_outputs), 330);
         assert_eq!(VirtualSizeFee::new(5).estimate_fee(&segwit_inputs, &segwit_outputs), 55);
         assert_eq!(VirtualSizeFee::new(1).estimate_fee(&segwit_inputs, &segwit_outputs), 11);
+
+        let p2sh_inputs = vec![PlanInput::mock_with_unlocking_script(UnlockingScript::P2shP2wpkh)];
+        let p2sh_outputs = vec![PlanOutput::new(10_000, script_for_public_key_hash(UnlockingScript::P2shP2wpkh, [0u8; 20]))];
+        assert_eq!(VirtualSizeFee::new(10).estimate_fee(&p2sh_inputs, &p2sh_outputs), 134);
+
+        let taproot_inputs = vec![PlanInput::mock_with_unlocking_script(UnlockingScript::P2tr)];
+        assert_eq!(VirtualSizeFee::new(10).estimate_fee(&taproot_inputs, &segwit_outputs), 99);
     }
 }
