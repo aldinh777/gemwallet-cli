@@ -1,21 +1,7 @@
 # Gemstone
 
-Gemstone is the essential cross platform library used by Gem Wallet clients (mainly iOS and Android).
+Gemstone is the shared Rust library that connects Gem Wallet clients to the Core blockchain engine.
 
 ## Build
 
-iOS
-
-```bash
-just bindgen-swift         # UniFFI Swift sources and headers in generated/swift
-```
-
-The iOS app builds the static library and its bindings through `just generate-stone` from the repo root.
-
-Android
-
-```bash
-just bindgen-kotlin && just build-android
-```
-
-See the [iOS app's Gemstone package](../../ios/Packages/Gemstone) and the [Android app's Gemstone module](../../android/gemstone) for client integration.
+Gemstone is consumed by the Rust TUI under [`../../tui/`](../../tui). Core crates can also be exercised directly through the TUI and standalone Rust tools.

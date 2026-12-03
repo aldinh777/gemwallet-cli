@@ -1,11 +1,11 @@
 # Gem Wallet Core
 
-Shared Rust libraries, mobile bindings, and backend services for [Gem Wallet](../README.md). See the root README for app setup, contributing, security reporting, and community links.
+Shared Rust libraries and backend services for [Gem Wallet TUI](../README.md). See the root README for setup, contributing, security reporting, and community links.
 
 ## Layout
 
 - [`crates/`](crates/): shared models, blockchain implementations, signing, swaps, storage, and provider integrations
-- [`gemstone/`](gemstone/): UniFFI library consumed by the iOS and Android apps
+- [`gemstone/`](gemstone/): shared blockchain library consumed by the TUI and available for other Rust integrations
 - [`apps/`](apps/): API, daemon, and Dynode backend services
 - [`bin/`](bin/): command-line tools and code generators
 
@@ -43,9 +43,9 @@ cargo run --package api
 
 The API reads [Settings.yaml](Settings.yaml) from the working directory, with environment variable overrides such as `POSTGRES_URL` and `REDIS_URL`. Configure service endpoints and any required provider credentials for your environment before starting it.
 
-## Mobile Integration
+## TUI Integration
 
-Gemstone exposes Core functionality to Swift and Kotlin through UniFFI. Follow the [root README](../README.md) to build the apps and [Development Commands](skills/development-commands.md#generating-bindings-when-core-changes-affect-mobile-apis) for binding generation and standalone Gemstone examples.
+The TUI consumes Core crates directly and uses Gemstone for shared Rust functionality. Follow the [root README](../README.md) to build and run the terminal application.
 
 ## License
 

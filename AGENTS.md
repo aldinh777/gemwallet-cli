@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for Coding Agents (Claude Code, Codex, etc.) collaborating in this monorepo. This file is the routing layer plus the non-negotiable rules. Everything else lives in a skill, a platform guide, or a design doc; load only what the task needs.
+Guidance for Coding Agents (Claude Code, Codex, etc.) collaborating in this TUI-first Rust project. This file is the routing layer plus the non-negotiable rules. Everything else lives in a skill or a design doc; load only what the task needs.
 
 ## Using the Guidance
 
@@ -10,15 +10,15 @@ The user's task defines scope and authorization. Shared rules apply to both agen
 
 `task-workflow.md`, `cross-platform-awareness.md`, and `engineering-principles.md` apply to every task. The rest are load-on-demand; the one-line description tells you when.
 
-- [Task Workflow](skills/task-workflow.md) — Scope, investigation, cross-stack order (Core → bindings → iOS/Android), verification, cleanup rounds, handoff, and guide maintenance
-- [Cross-Platform Awareness](skills/cross-platform-awareness.md) — Rules for changes that can affect both apps
+- [Task Workflow](skills/task-workflow.md) — Scope, investigation, Core → TUI implementation order, verification, cleanup rounds, handoff, and guide maintenance
+- [Cross-Platform Awareness](skills/cross-platform-awareness.md) — Legacy guidance for retained cross-platform Core contracts
 - [Engineering Principles](skills/engineering-principles.md) — Ownership, reuse, minimal abstractions, and test intent
 - [Project Overview](skills/project-overview.md) — Repo layout, layer architecture, and ownership boundaries
 - [Development Commands](skills/development-commands.md) — Root build, generate, localization, and platform entrypoint commands
 - [Quality Checks](skills/quality-checks.md) — Iteration and closing check matrices per change type
 - [Code Review](skills/code-review.md) — Review checklist for correctness, conventions, parity, and adversarial security hardening
 - [Security](skills/security.md) — Wallet-critical security rules for key material, signing, auth, and transaction handling
-- [Localization](skills/localization.md) — Fluent sources, generation, and generated output locations for both apps
+- [Localization](skills/localization.md) — Fluent sources and generated output locations for retained integrations
 - [Translation Review](.agents/skills/translation-review/SKILL.md) — Context, approved terminology, compact labels, and scheduled localization audits
 - [Maestro UI Testing](skills/testing-maestro.md) — When to use Maestro flows vs unit or native UI tests, and cross-platform authoring rules
 - [Commits and Pull Requests](skills/commits-and-pull-requests.md) — Commit messages, PR titles and bodies, and which publish actions a request covers
@@ -28,13 +28,9 @@ The user's task defines scope and authorization. Shared rules apply to both agen
 
 ## Platform Guides
 
-Read the relevant platform guide(s) before editing code in that area:
+Read the relevant guide before editing code in that area:
 
-- [iOS](ios/AGENTS.md) — SwiftUI, MVVM, SPM modules, testing conventions
-- [Android](android/AGENTS.md) — Kotlin, Compose, Hilt, Gradle workflow
 - [Core](core/AGENTS.md) — Rust crates, UniFFI, generated models, clippy, defensive programming
-
-If a task spans platforms, read every affected guide. Generation and parity requirements live in [Cross-Platform Awareness](skills/cross-platform-awareness.md); verification commands live in [Quality Checks](skills/quality-checks.md).
 
 ## Design Docs
 
@@ -43,7 +39,7 @@ Cross-platform subsystem references live in [docs/](docs). Read the relevant one
 - [Product](docs/PRODUCT.md) — User-facing rules and their reasons, failure behavior, platform differences, and open decisions, organized by area under [docs/product/](docs/product)
 - [Architecture](docs/ARCHITECTURE.md) — Ownership contracts, worked examples, and the screen-service map
 - [Open work](docs/TODO.md) — Every open item, ordered, with the exemplar to copy for each; delete an item's line in the commit that lands it
-- [Performance](docs/PERFORMANCE.md) — responsiveness principles, budgets, and testing for wallet, asset, transaction, confirmation, and swap screens on both apps
+- [Performance](docs/PERFORMANCE.md) — responsiveness principles, budgets, and testing for wallet, asset, transaction, confirmation, and swap flows
 - [Deep links](docs/DEEPLINKS.md) — deep link URL contract, support-chat links, and the web association requirements
 - [Device](docs/DEVICE.md) — device authentication, registration and subscription sync, and the WebSocket stream
 - [WalletConnect Pay](docs/WALLETCONNECT_PAY.md) — payment links: gateway protocol, actions, identity verification, on-chain settlement, activity record and tracking

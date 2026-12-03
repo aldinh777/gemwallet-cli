@@ -1,6 +1,6 @@
 # Security Policy
 
-Gem Wallet is a self-custodial wallet: keys are generated, encrypted and used for signing on the user's device, and keeping them safe is our highest priority. This repository holds the iOS and Android apps, their shared Rust core (Gemstone) and the backend services.
+Gem Wallet is a self-custodial wallet: keys are generated, encrypted and used for signing on the user's device, and keeping them safe is our highest priority. This repository contains the Gem Wallet terminal UI, its shared Rust core (Gemstone), and backend services.
 
 ## Reporting a vulnerability
 
@@ -20,7 +20,7 @@ Please include:
 
 ## Scope and rules
 
-Scope, out-of-scope issues, the requirements for AI-assisted findings and the disclosure rules are in our [Responsible Disclosure policy](https://gemwallet.com/security/bug-bounty/). Only the latest public iOS and Android releases are supported.
+Scope, out-of-scope issues, the requirements for AI-assisted findings and the disclosure rules are in our [Responsible Disclosure policy](https://gemwallet.com/security/bug-bounty/). Security reports should apply to the latest repository code and supported TUI release.
 
 ## Audits and practices
 

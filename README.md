@@ -1,6 +1,6 @@
-# Gem Wallet TUI
+# Gem Wallet CLI
 
-Gem Wallet TUI is an open-source, self-custodial, multi-chain cryptocurrency wallet terminal interface built in pure Rust on top of Gem Wallet's shared [core/](core) engine.
+Gem Wallet CLI is an open-source, self-custodial, multi-chain cryptocurrency wallet terminal interface built in pure Rust on top of Gem Wallet's shared [core/](core) engine.
 
 ## Features
 
@@ -13,7 +13,7 @@ Gem Wallet TUI is an open-source, self-custodial, multi-chain cryptocurrency wal
 
 ## Repository
 
-- `tui/`: Pure Rust interactive TUI wallet application (`gemwallet-tui`)
+- `tui/`: Pure Rust interactive terminal wallet application (`gemwallet-cli`)
 - `core/gemstone/` and `core/crates/`: Shared Rust blockchain engine, keystore, derivation, signers, RPC providers, and explorers
 
 ## Getting Started

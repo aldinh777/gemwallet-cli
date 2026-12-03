@@ -26,8 +26,7 @@ We use the [Fork and Pull](https://git-scm.com/book/en/v2/Git-Basics-Fork-and-Pu
 
 Main branch is `main`.
 
-This repository is a monorepo:
+This repository contains:
 
-* iOS application code lives under `ios/`
-* Android application code lives under `android/`
-* Shared Rust core lives under `core/`
+* Terminal UI application code under `tui/`
+* Shared Rust core, blockchain crates, and backend services under `core/`

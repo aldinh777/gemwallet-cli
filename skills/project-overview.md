@@ -1,31 +1,30 @@
 # Project Overview
 
-Use when you need the repo layout, the layer split between apps and Core, or which guide owns an area.
-Gem Wallet is an open-source, multi-chain cryptocurrency wallet monorepo with native iOS and Android apps backed by a shared Rust core.
+Use when you need the repo layout, the TUI/Core layer split, or which guide owns an area.
+Gem Wallet CLI is an open-source, multi-chain cryptocurrency terminal wallet built with Rust. It uses the Gem Wallet Core libraries for wallet, chain, signing, provider, and backend functionality.
 
 ```
-wallet/
-├── ios/          # SwiftUI app (Swift, SPM, Xcode)
-├── android/      # Kotlin/Compose app (Gradle, Hilt)
-├── core/         # Shared Rust blockchain engine (FFI -> Swift, JNI -> Kotlin)
-└── justfile      # Root task runner
+gemwallet-cli/
+├── tui/       # Ratatui/crossterm terminal wallet application
+├── core/      # Shared Rust blockchain engine and backend crates
+├── docs/      # Architecture and subsystem contracts
+├── skills/    # Repository development guidance
+└── justfile   # Root task runner
 ```
 
-The apps share the same product domains: chains, assets, wallets, transactions, staking, swaps, and WalletConnect.
+The TUI covers Core-owned product domains such as chains, assets, wallets, transactions, staking, and swaps.
 
 ## Layers
 
-| Layer | iOS | Android | Shared |
-|-------|-----|---------|--------|
-| UI | SwiftUI + MVVM | Jetpack Compose + MVVM | — |
-| DI | Environment injection | Hilt | — |
-| Data | Store (SQLite) + Services | Room + Repositories | — |
-| Blockchain and domain services | Gemstone (FFI) | Gemstone (JNI) | Rust `core/` |
+| Layer | TUI | Shared |
+|-------|-----|--------|
+| UI | Ratatui + Crossterm | — |
+| State | TUI Rust modules | Core domain services |
+| Keystore | Gem keystore crates | Rust `core/` |
+| Blockchain | Core providers and signers | Rust `core/` |
 
-Domain decisions live in Core-owned Gemstone services; each app implements the store trait and maps the returned record to its UI. The reference is [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md); the migration backlog is [docs/TODO.md](../docs/TODO.md).
+Domain decisions live in Core-owned Gemstone services; the TUI adapts their records for terminal UI state. The reference is [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md); the migration backlog is [docs/TODO.md](../docs/TODO.md).
 
-Read the repo root guide first, then load the relevant platform guides:
+Read the repo root guide first, then load the relevant guide:
 
-- [`ios/AGENTS.md`](../ios/AGENTS.md)
-- [`android/AGENTS.md`](../android/AGENTS.md)
 - [`core/AGENTS.md`](../core/AGENTS.md)
