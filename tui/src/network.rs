@@ -150,8 +150,6 @@ pub struct NodeOverview {
 
 #[derive(Debug, Clone)]
 pub struct NodeCheckSummary {
-    pub chain: Chain,
-    pub url: String,
     pub latest_block: Option<u64>,
     pub latency_ms: u64,
 }
@@ -211,12 +209,15 @@ impl WalletNetwork {
     }
 
     async fn discover_near_accounts_in(&self, accounts: &[Account]) -> Vec<Account> {
-        let Some(hex_account) = accounts.iter().find(|account| account.chain == Chain::Near && is_implicit_address(&account.address)) else {
-            return Vec::new();
-        };
-        let Ok(public_key) = address_to_public_key(&hex_account.address) else {
-            return Vec::new();
-        };
+        self.discover_near_accounts(accounts).await.unwrap_or_default()
+    }
+
+    pub async fn discover_near_accounts(&self, accounts: &[Account]) -> Result<Vec<Account>, String> {
+        let hex_account = accounts
+            .iter()
+            .find(|account| account.chain == Chain::Near && is_implicit_address(&account.address))
+            .ok_or_else(|| "wallet has no default NEAR address".to_string())?;
+        let public_key = address_to_public_key(&hex_account.address).map_err(|error| format!("invalid NEAR address: {error}"))?;
 
         let mut discovered = Vec::new();
         if hex_account.extended_public_key.as_deref() != Some(public_key.as_str()) {
@@ -230,9 +231,7 @@ impl WalletNetwork {
 
         let api_client = ReqwestClient::new(FASTNEAR_API_URL.to_string(), reqwest_client());
         let path = format!("/v0/public_key/{public_key}");
-        let Ok(response) = api_client.get::<FastNearPublicKeyResponse>(&path).await else {
-            return discovered;
-        };
+        let response = api_client.get::<FastNearPublicKeyResponse>(&path).await.map_err(|error| format!("failed to fetch NEAR named accounts: {error}"))?;
 
         let rpc_client = NearClient::new(JsonRpcClient::new(ReqwestClient::new(self.active_url(Chain::Near), reqwest_client())));
         let mut seen = std::collections::HashSet::new();
@@ -252,7 +251,7 @@ impl WalletNetwork {
             }
         }
 
-        discovered
+        Ok(discovered)
     }
 
     pub async fn list_nodes(&self, chains: &[Chain]) -> Vec<NodeOverview> {
@@ -285,8 +284,6 @@ impl WalletNetwork {
         let started = Instant::now();
         let check = self.gateway.check_node(chain, url).await.map_err(|error| error.to_string())?;
         Ok(NodeCheckSummary {
-            chain,
-            url: check.url,
             latest_block: check.latest_block_number,
             latency_ms: started.elapsed().as_millis() as u64,
         })

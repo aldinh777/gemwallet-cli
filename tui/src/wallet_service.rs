@@ -5,6 +5,7 @@ use gem_derivation::{
     derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase, derive_wallet_id_from_account,
 };
 use gem_keystore::{FileKeystore, Keystore, Mnemonic};
+use gem_near::address::is_implicit_address;
 use gemstone::keystore::{GemImportType, GemKeystore, GemKeystoreAccount};
 use gemstone::signer::ChainTransactionSigner;
 use primitives::{Account, Asset, Chain, SignerInput, Wallet, WalletId, WalletSource, WalletType};
@@ -307,25 +308,36 @@ impl WalletService {
     }
 
     pub fn add_missing_polkadot_addresses(&self, wallet: &Wallet) -> Result<(Wallet, usize), String> {
+        self.add_missing_mnemonic_accounts(wallet, Chain::Polkadot, "private key wallets do not support deriving both Polkadot address types")
+    }
+
+    pub fn add_missing_near_default_address(&self, wallet: &Wallet) -> Result<(Wallet, usize), String> {
+        if wallet.accounts.iter().any(|account| account.chain == Chain::Near && is_implicit_address(&account.address)) {
+            return Ok((wallet.clone(), 0));
+        }
+        self.add_missing_mnemonic_accounts(wallet, Chain::Near, "private key wallets cannot re-derive default NEAR address")
+    }
+
+    fn add_missing_mnemonic_accounts(&self, wallet: &Wallet, chain: Chain, private_key_err: &str) -> Result<(Wallet, usize), String> {
         if wallet.wallet_type == WalletType::PrivateKey {
-            return Err("private key wallets do not support deriving both Polkadot address types".to_string());
+            return Err(private_key_err.to_string());
         }
         let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock first".to_string())?;
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
         let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
         let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
-        let accounts = derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), vec![Chain::Polkadot]).map_err(|error| error.to_string())?;
+        let accounts = derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), vec![chain]).map_err(|error| error.to_string())?;
 
         let mut updated = wallet.clone();
         let mut added = 0usize;
         for account in accounts {
-            if !updated.accounts.iter().any(|existing| existing.chain == Chain::Polkadot && existing.address == account.address) {
+            if !updated.accounts.iter().any(|existing| existing.chain == chain && existing.address == account.address) {
                 updated.accounts.push(account);
                 added += 1;
             }
         }
         if added > 0 {
-            self.store.upsert_wallet(updated.clone(), vec![Asset::from_chain(Chain::Polkadot)])?;
+            self.store.upsert_wallet(updated.clone(), vec![Asset::from_chain(chain)])?;
         }
         Ok((updated, added))
     }
@@ -342,11 +354,16 @@ impl WalletService {
     }
 
     pub fn add_accounts(&self, wallet: &Wallet, accounts: Vec<Account>) -> Result<Wallet, String> {
+        self.add_accounts_counting(wallet, accounts).map(|(updated, _)| updated)
+    }
+
+    pub fn add_accounts_counting(&self, wallet: &Wallet, accounts: Vec<Account>) -> Result<(Wallet, usize), String> {
         if accounts.is_empty() {
-            return Ok(wallet.clone());
+            return Ok((wallet.clone(), 0));
         }
         let mut updated = wallet.clone();
         let mut changed = false;
+        let mut added = 0usize;
         for account in accounts {
             if let Some(existing) = updated.accounts.iter_mut().find(|item| item.chain == account.chain && item.address == account.address) {
                 if existing.extended_public_key.is_none() && account.extended_public_key.is_some() {
@@ -356,12 +373,13 @@ impl WalletService {
             } else {
                 updated.accounts.push(account);
                 changed = true;
+                added += 1;
             }
         }
         if changed {
             self.store.upsert_wallet(updated.clone(), Vec::new())?;
         }
-        Ok(updated)
+        Ok((updated, added))
     }
 
     pub fn derive_all_chain_accounts(&self, wallet: &Wallet) -> Result<Vec<Account>, String> {
@@ -866,6 +884,49 @@ mod tests {
         let blake_addrs: Vec<&str> = blake_wallet.accounts.iter().filter(|a| a.chain == Chain::BitcoinBlake2b).map(|a| a.address.as_str()).collect();
         assert_eq!(blake_addrs.len(), 4);
         assert_eq!(blake_addrs[0], "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_restore_missing_polkadot_and_near_default_addresses() {
+        let dir = temp_dir("restore_dot_near");
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let service = WalletService::new(store).unwrap();
+        let lock_pw = Zeroizing::new("lockpw123".to_string());
+        let words = service.generate_mnemonic(12).unwrap();
+        let wallet = service.create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(lock_pw)).unwrap();
+
+        let wallet = service.enable_chain(&wallet, Chain::Polkadot).unwrap();
+        let substrate_addr = wallet.accounts.iter().find(|a| a.chain == Chain::Polkadot && a.derivation_path == "substrate").unwrap().address.clone();
+        service.remove_holding(&wallet, &Asset::from_chain(Chain::Polkadot), &substrate_addr).unwrap();
+        let current = service.store.current_wallet().unwrap();
+        assert_eq!(current.accounts.iter().filter(|a| a.chain == Chain::Polkadot).count(), 1);
+        let (restored_dot, added_dot) = service.add_missing_polkadot_addresses(&current).unwrap();
+        assert_eq!(added_dot, 1);
+        assert_eq!(restored_dot.accounts.iter().filter(|a| a.chain == Chain::Polkadot).count(), 2);
+
+        let wallet = service.enable_chain(&restored_dot, Chain::Near).unwrap();
+        let default_near = wallet.account(Chain::Near).unwrap().address.clone();
+        let (wallet, named_added) = service
+            .add_accounts_counting(
+                &wallet,
+                vec![Account {
+                    chain: Chain::Near,
+                    address: "alice.near".to_string(),
+                    derivation_path: "m/44'/397'/0'".to_string(),
+                    extended_public_key: None,
+                }],
+            )
+            .unwrap();
+        assert_eq!(named_added, 1);
+        service.remove_holding(&wallet, &Asset::from_chain(Chain::Near), &default_near).unwrap();
+        let current = service.store.current_wallet().unwrap();
+        assert_eq!(current.accounts.iter().filter(|a| a.chain == Chain::Near).count(), 1);
+        let (restored_near, added_near) = service.add_missing_near_default_address(&current).unwrap();
+        assert_eq!(added_near, 1);
+        assert!(restored_near.accounts.iter().any(|a| a.chain == Chain::Near && a.address == default_near));
+        assert!(restored_near.accounts.iter().any(|a| a.chain == Chain::Near && a.address == "alice.near"));
 
         let _ = fs::remove_dir_all(dir);
     }

@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gem_keystore::Mnemonic;
+use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
+use gemstone::services::chain::rules::chain_matches_query;
 use number_formatter::BigNumberFormatter;
 use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, FeePriority, Price, Transaction, Wallet, WalletId, WalletSource, WalletType};
 use ratatui::widgets::{ListState, TableState};
@@ -476,6 +478,11 @@ pub enum BackgroundEvent {
         chain: Chain,
         result: Result<Vec<Transaction>, String>,
     },
+    NearAddressesFetched {
+        wallet_id: WalletId,
+        default_added: usize,
+        result: Result<Vec<Account>, String>,
+    },
     TransferPrepared(Result<PreparedTransfer, String>),
     TransferBroadcast {
         wallet_id: WalletId,
@@ -483,7 +490,10 @@ pub enum BackgroundEvent {
         result: Result<Vec<String>, String>,
     },
     NodesLoaded(Vec<NodeOverview>),
-    NodeChecked(Result<NodeCheckSummary, String>),
+    NodesChecked {
+        chain: Chain,
+        results: Vec<(String, Result<NodeCheckSummary, String>)>,
+    },
     NodeUpdated(Result<String, String>),
 }
 
@@ -518,7 +528,7 @@ pub struct App {
     pub prices: HashMap<String, Price>,
     pub transactions: Vec<Transaction>,
     pub nodes: Vec<NodeOverview>,
-    pub node_checks: HashMap<String, NodeCheckSummary>,
+    pub node_checks: HashMap<(Chain, String), Result<NodeCheckSummary, String>>,
 
     pub portfolio_selected: usize,
     pub portfolio_filter: String,
@@ -533,6 +543,8 @@ pub struct App {
     pub node_url_index: usize,
     pub node_explorer_index: usize,
     pub node_focus: u8,
+    pub node_filter: String,
+    pub node_filtering: bool,
 
     pub wallets_selected: usize,
 
@@ -593,6 +605,8 @@ impl App {
             node_url_index: 0,
             node_explorer_index: 0,
             node_focus: 0,
+            node_filter: String::new(),
+            node_filtering: false,
             wallets_selected: 0,
             busy_label: None,
             status_message: None,
@@ -772,6 +786,18 @@ impl App {
         });
     }
 
+    fn sort_available_nodes_by_latency(&mut self) {
+        let checks = &self.node_checks;
+        for overview in &mut self.nodes {
+            let chain = overview.chain;
+            overview.available_nodes.sort_by_key(|node| match checks.get(&(chain, node.url.clone())) {
+                Some(Ok(summary)) => (0u8, summary.latency_ms),
+                None => (1u8, 0),
+                Some(Err(_)) => (2u8, 0),
+            });
+        }
+    }
+
     pub fn active_wallet_chains(&self) -> HashSet<Chain> {
         let mut chains: HashSet<Chain> = self.active_wallet.as_ref().map(|w| w.accounts.iter().map(|account| account.chain).collect()).unwrap_or_default();
         chains.extend(self.assets.iter().map(Asset::chain));
@@ -821,6 +847,14 @@ impl App {
         chains
     }
 
+    pub fn filtered_nodes(&self) -> Vec<&NodeOverview> {
+        self.nodes.iter().filter(|overview| chain_matches_query(overview.chain, &self.node_filter)).collect()
+    }
+
+    pub fn selected_node_overview(&self) -> Option<&NodeOverview> {
+        self.filtered_nodes().get(self.node_chain_index).copied()
+    }
+
     fn clamp_selections(&mut self) {
         let filtered_len = self.filtered_portfolio_groups().len();
         if filtered_len == 0 {
@@ -838,16 +872,14 @@ impl App {
             }
         }
 
-        if !self.nodes.is_empty() {
-            self.node_chain_index = self.node_chain_index.min(self.nodes.len() - 1);
-            if let Some(overview) = self.nodes.get(self.node_chain_index)
-                && self.node_url_index >= overview.available_nodes.len()
-            {
+        let node_counts: Vec<(usize, usize)> = self.filtered_nodes().into_iter().map(|n| (n.available_nodes.len(), n.available_explorers.len())).collect();
+        if !node_counts.is_empty() {
+            self.node_chain_index = self.node_chain_index.min(node_counts.len() - 1);
+            let (url_len, explorer_len) = node_counts[self.node_chain_index];
+            if self.node_url_index >= url_len {
                 self.node_url_index = 0;
             }
-            if let Some(overview) = self.nodes.get(self.node_chain_index)
-                && self.node_explorer_index >= overview.available_explorers.len()
-            {
+            if self.node_explorer_index >= explorer_len {
                 self.node_explorer_index = 0;
             }
         } else {
@@ -1270,6 +1302,39 @@ impl App {
                     Err(error) => self.set_status(format!("{chain} history failed: {error}"), true),
                 }
             }
+            BackgroundEvent::NearAddressesFetched { wallet_id, default_added, result } => {
+                self.busy_label = None;
+                match result {
+                    Ok(discovered) => {
+                        let named_added = match self.active_wallet.clone().filter(|w| w.id == wallet_id).or_else(|| self.store.wallets().into_iter().find(|w| w.id == wallet_id)) {
+                            Some(wallet) => match self.wallet_service.add_accounts_counting(&wallet, discovered) {
+                                Ok((_, added)) => added,
+                                Err(error) => {
+                                    self.set_status(error, true);
+                                    return;
+                                }
+                            },
+                            None => 0,
+                        };
+                        self.reload_active_wallet_data();
+                        let total_added = default_added + named_added;
+                        if total_added > 0 {
+                            self.spawn_refresh_balances();
+                            self.set_status(format!("Added {total_added} NEAR address(es)"), false);
+                        } else {
+                            self.set_status("All NEAR addresses are already enabled", false);
+                        }
+                    }
+                    Err(error) => {
+                        if default_added > 0 {
+                            self.spawn_refresh_balances();
+                            self.set_status(format!("Restored default NEAR address; named address lookup failed: {error}"), true);
+                        } else {
+                            self.set_status(error, true);
+                        }
+                    }
+                }
+            }
             BackgroundEvent::TransferPrepared(result) => {
                 self.busy_label = None;
                 match result {
@@ -1301,17 +1366,44 @@ impl App {
             BackgroundEvent::NodesLoaded(nodes) => {
                 self.nodes = nodes;
                 self.sort_nodes_by_usd_balance();
+                self.sort_available_nodes_by_latency();
                 self.clamp_selections();
             }
-            BackgroundEvent::NodeChecked(result) => {
+            BackgroundEvent::NodesChecked { chain, results } => {
                 self.busy_label = None;
-                match result {
-                    Ok(summary) => {
-                        let block = summary.latest_block.map(|n| n.to_string()).unwrap_or_else(|| "?".to_string());
-                        self.set_status(format!("{} RPC ok (block #{}, {} ms)", summary.chain, block, summary.latency_ms), false);
-                        self.node_checks.insert(summary.url.clone(), summary);
+                let total = results.len();
+                let mut ok_count = 0usize;
+                let mut fail_count = 0usize;
+                let mut fastest_ms: Option<u64> = None;
+                let mut first_error: Option<String> = None;
+                for (url, res) in results {
+                    match &res {
+                        Ok(summary) => {
+                            ok_count += 1;
+                            fastest_ms = Some(fastest_ms.map_or(summary.latency_ms, |best| best.min(summary.latency_ms)));
+                        }
+                        Err(err) => {
+                            fail_count += 1;
+                            if first_error.is_none() {
+                                first_error = Some(err.clone());
+                            }
+                        }
                     }
-                    Err(error) => self.set_status(format!("RPC check failed: {error}"), true),
+                    self.node_checks.insert((chain, url), res);
+                }
+                self.sort_available_nodes_by_latency();
+                if self.selected_node_overview().is_some_and(|overview| overview.chain == chain) {
+                    self.node_url_index = 0;
+                }
+                self.clamp_selections();
+                if let Some(fastest) = fastest_ms {
+                    if fail_count == 0 {
+                        self.set_status(format!("Tested {ok_count}/{total} {chain} RPC(s) (fastest: {fastest} ms)"), false);
+                    } else {
+                        self.set_status(format!("Tested {ok_count}/{total} {chain} RPC(s) ({fail_count} failed, fastest: {fastest} ms)"), false);
+                    }
+                } else if let Some(err) = first_error {
+                    self.set_status(format!("All {total} {chain} RPC check(s) failed: {err}"), true);
                 }
             }
             BackgroundEvent::NodeUpdated(result) => {
@@ -1445,17 +1537,18 @@ impl App {
         }
 
         if self.portfolio_filtering {
-            match key.code {
-                KeyCode::Esc | KeyCode::Enter => self.portfolio_filtering = false,
-                KeyCode::Backspace => {
-                    self.portfolio_filter.pop();
-                    self.clamp_selections();
-                }
-                KeyCode::Char(ch) => {
-                    self.portfolio_filter.push(ch);
-                    self.clamp_selections();
-                }
-                _ => {}
+            if handle_inline_filter_key(&mut self.portfolio_filter, &mut self.portfolio_filtering, key) {
+                self.clamp_selections();
+            }
+            return;
+        }
+
+        if self.node_filtering {
+            if handle_inline_filter_key(&mut self.node_filter, &mut self.node_filtering, key) {
+                self.node_chain_index = 0;
+                self.node_url_index = 0;
+                self.node_explorer_index = 0;
+                self.clamp_selections();
             }
             return;
         }
@@ -1569,7 +1662,7 @@ impl App {
                     });
                 }
             }
-            KeyCode::Char('x') => self.remove_selected_asset(),
+            KeyCode::Char('d') => self.remove_selected_asset(),
             KeyCode::Enter => {
                 if let Some(group) = groups.get(self.portfolio_selected) {
                     self.portfolio_screen = PortfolioScreen::AssetReceive {
@@ -1668,37 +1761,13 @@ impl App {
                 self.spawn_refresh_history_for(chain, address);
             }
             KeyCode::Char('r') => self.spawn_refresh_balances(),
-            KeyCode::Char('a') if holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain())) => {
-                if !self.wallet_service.is_unlocked() {
-                    self.modal = Some(Modal::Unlock {
-                        passphrase: Zeroizing::new(String::new()),
-                        error: Some("Unlock wallet to derive Bitcoin address types".to_string()),
-                        pending_sign: None,
-                    });
-                } else if let Some(wallet) = self.active_wallet.clone() {
-                    let target_chain = holdings
-                        .get(current_index)
-                        .map(|h| h.asset.chain())
-                        .filter(|c| is_bitcoin_address_chain(*c))
-                        .or_else(|| holdings.iter().find(|h| is_bitcoin_address_chain(h.asset.chain())).map(|h| h.asset.chain()))
-                        .unwrap_or(Chain::Bitcoin);
-                    match self.wallet_service.add_missing_bitcoin_addresses_for_chain(&wallet, target_chain) {
-                        Ok((_, 0)) => self.set_status("All Bitcoin address types are already enabled", false),
-                        Ok((_, added)) => {
-                            self.reload_active_wallet_data();
-                            self.spawn_refresh_balances();
-                            self.set_status(format!("Added {added} Bitcoin address type(s)"), false);
-                        }
-                        Err(err) => self.set_status(err, true),
-                    }
-                }
-            }
+            KeyCode::Char('F') => self.handle_add_receive_addresses(&holdings, current_index),
             KeyCode::Char('y') => {
                 let selected = &holdings[current_index];
                 self.pending_osc52 = Some(osc52_sequence(&selected.address));
                 self.set_status(format!("Copied {} address via OSC 52", selected.address), false);
             }
-            KeyCode::Char('x') => {
+            KeyCode::Char('d') => {
                 let selected = &holdings[current_index];
                 if let Some(wallet) = self.active_wallet.clone() {
                     let is_native = selected.asset.id.is_native();
@@ -1715,6 +1784,87 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn prompt_unlock_modal(&mut self, message: impl Into<String>) {
+        self.modal = Some(Modal::Unlock {
+            passphrase: Zeroizing::new(String::new()),
+            error: Some(message.into()),
+            pending_sign: None,
+        });
+    }
+
+    fn apply_added_addresses_result(&mut self, result: Result<(Wallet, usize), String>, empty_msg: &str, label: &str) {
+        match result {
+            Ok((_, 0)) => self.set_status(empty_msg, false),
+            Ok((_, added)) => {
+                self.reload_active_wallet_data();
+                self.spawn_refresh_balances();
+                self.set_status(format!("Added {added} {label}"), false);
+            }
+            Err(err) => self.set_status(err, true),
+        }
+    }
+
+    fn handle_add_receive_addresses(&mut self, holdings: &[ChainHolding], current_index: usize) {
+        if holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain())) {
+            if !self.wallet_service.is_unlocked() {
+                self.prompt_unlock_modal("Unlock wallet to derive Bitcoin address types");
+                return;
+            }
+            if let Some(wallet) = self.active_wallet.clone() {
+                let target_chain = holdings
+                    .get(current_index)
+                    .map(|h| h.asset.chain())
+                    .filter(|c| is_bitcoin_address_chain(*c))
+                    .or_else(|| holdings.iter().find(|h| is_bitcoin_address_chain(h.asset.chain())).map(|h| h.asset.chain()))
+                    .unwrap_or(Chain::Bitcoin);
+                let result = self.wallet_service.add_missing_bitcoin_addresses_for_chain(&wallet, target_chain);
+                self.apply_added_addresses_result(result, "All Bitcoin address types are already enabled", "Bitcoin address type(s)");
+            }
+        } else if holdings.iter().any(|h| h.asset.chain() == Chain::Polkadot) {
+            if !self.wallet_service.is_unlocked() {
+                self.prompt_unlock_modal("Unlock wallet to derive Polkadot address types");
+                return;
+            }
+            if let Some(wallet) = self.active_wallet.clone() {
+                let result = self.wallet_service.add_missing_polkadot_addresses(&wallet);
+                self.apply_added_addresses_result(result, "All Polkadot address types are already enabled", "Polkadot address type(s)");
+            }
+        } else if holdings.iter().any(|h| h.asset.chain() == Chain::Near)
+            && let Some(wallet) = self.active_wallet.clone()
+        {
+            let has_default = wallet.accounts.iter().any(|account| account.chain == Chain::Near && is_implicit_address(&account.address));
+            let (wallet_for_discovery, default_added) = if has_default {
+                (wallet, 0)
+            } else if !self.wallet_service.is_unlocked() {
+                self.prompt_unlock_modal("Unlock wallet to derive default NEAR address");
+                return;
+            } else {
+                match self.wallet_service.add_missing_near_default_address(&wallet) {
+                    Ok((updated, added)) => {
+                        if added > 0 {
+                            self.reload_active_wallet_data();
+                        }
+                        (updated, added)
+                    }
+                    Err(err) => {
+                        self.set_status(err, true);
+                        return;
+                    }
+                }
+            };
+
+            let network = self.network.clone();
+            let tx = self.event_tx.clone();
+            let wallet_id = wallet_for_discovery.id.clone();
+            let accounts = wallet_for_discovery.accounts;
+            self.busy_label = Some("Fetching NEAR addresses...".to_string());
+            tokio::spawn(async move {
+                let result = network.discover_near_accounts(&accounts).await;
+                let _ = tx.send(BackgroundEvent::NearAddressesFetched { wallet_id, default_added, result });
+            });
         }
     }
 
@@ -1872,24 +2022,33 @@ impl App {
         if self.nodes.is_empty() {
             return;
         }
+        let filtered_len = self.filtered_nodes().len();
         match key.code {
-            KeyCode::Tab | KeyCode::Right => self.node_focus = (self.node_focus + 1) % 3,
-            KeyCode::Left => self.node_focus = (self.node_focus + 2) % 3,
+            KeyCode::Char('/') => self.node_filtering = true,
+            KeyCode::Esc if !self.node_filter.is_empty() => {
+                self.node_filter.clear();
+                self.node_chain_index = 0;
+                self.node_url_index = 0;
+                self.node_explorer_index = 0;
+                self.clamp_selections();
+            }
+            KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => self.node_focus = (self.node_focus + 1) % 3,
+            KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => self.node_focus = (self.node_focus + 2) % 3,
             KeyCode::Down | KeyCode::Char('j') => {
                 if self.node_focus == 1 {
-                    if let Some(overview) = self.nodes.get(self.node_chain_index)
+                    if let Some(overview) = self.selected_node_overview()
                         && !overview.available_nodes.is_empty()
                     {
                         self.node_url_index = (self.node_url_index + 1).min(overview.available_nodes.len() - 1);
                     }
                 } else if self.node_focus == 2 {
-                    if let Some(overview) = self.nodes.get(self.node_chain_index)
+                    if let Some(overview) = self.selected_node_overview()
                         && !overview.available_explorers.is_empty()
                     {
                         self.node_explorer_index = (self.node_explorer_index + 1).min(overview.available_explorers.len() - 1);
                     }
-                } else {
-                    self.node_chain_index = (self.node_chain_index + 1).min(self.nodes.len() - 1);
+                } else if filtered_len > 0 {
+                    self.node_chain_index = (self.node_chain_index + 1).min(filtered_len - 1);
                     self.node_url_index = 0;
                     self.node_explorer_index = 0;
                 }
@@ -1907,7 +2066,7 @@ impl App {
             }
             KeyCode::Enter => {
                 if self.node_focus == 2 {
-                    if let Some(overview) = self.nodes.get(self.node_chain_index)
+                    if let Some(overview) = self.selected_node_overview()
                         && let Some(name) = overview.available_explorers.get(self.node_explorer_index)
                     {
                         let chain = overview.chain;
@@ -1921,7 +2080,7 @@ impl App {
                         });
                     }
                 } else if self.node_focus == 1
-                    && let Some(overview) = self.nodes.get(self.node_chain_index)
+                    && let Some(overview) = self.selected_node_overview()
                     && let Some(node) = overview.available_nodes.get(self.node_url_index)
                 {
                     let chain = overview.chain;
@@ -1936,23 +2095,32 @@ impl App {
                 }
             }
             KeyCode::Char('t') => {
-                if self.node_focus == 1
-                    && let Some(overview) = self.nodes.get(self.node_chain_index)
-                {
-                    let url = overview.available_nodes.get(self.node_url_index).map(|n| n.url.clone()).unwrap_or_else(|| overview.active_url.clone());
+                if let Some(overview) = self.selected_node_overview() {
                     let chain = overview.chain;
+                    let urls: Vec<String> = if overview.available_nodes.is_empty() {
+                        vec![overview.active_url.clone()]
+                    } else {
+                        overview.available_nodes.iter().map(|n| n.url.clone()).collect()
+                    };
                     let network = self.network.clone();
                     let tx = self.event_tx.clone();
-                    self.busy_label = Some(format!("Testing {url}..."));
+                    self.busy_label = Some(format!("Testing {} {chain} RPC(s)...", urls.len()));
                     tokio::spawn(async move {
-                        let res = network.check_node(chain, &url).await;
-                        let _ = tx.send(BackgroundEvent::NodeChecked(res));
+                        let results = futures::future::join_all(urls.into_iter().map(|url| {
+                            let network = network.clone();
+                            async move {
+                                let res = network.check_node(chain, &url).await;
+                                (url, res)
+                            }
+                        }))
+                        .await;
+                        let _ = tx.send(BackgroundEvent::NodesChecked { chain, results });
                     });
                 }
             }
             KeyCode::Char('a') => {
                 if self.node_focus == 1
-                    && let Some(overview) = self.nodes.get(self.node_chain_index)
+                    && let Some(overview) = self.selected_node_overview()
                 {
                     self.modal = Some(Modal::AddNode {
                         chain: overview.chain,
@@ -1963,7 +2131,7 @@ impl App {
             }
             KeyCode::Char('d') => {
                 if self.node_focus == 1
-                    && let Some(overview) = self.nodes.get(self.node_chain_index)
+                    && let Some(overview) = self.selected_node_overview()
                     && let Some(node) = overview.available_nodes.get(self.node_url_index)
                 {
                     let chain = overview.chain;
@@ -2043,7 +2211,7 @@ impl App {
                     });
                 }
             }
-            KeyCode::Char('x') => {
+            KeyCode::Char('d') => {
                 if let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() {
                     self.modal = Some(Modal::ConfirmDeleteWallet { wallet });
                 }
@@ -3152,16 +3320,25 @@ pub fn portfolio_totals(groups: &[PortfolioGroup], prices: &HashMap<String, Pric
 }
 
 pub fn filtered_chains(filter: &str) -> Vec<Chain> {
-    let query = filter.trim().to_lowercase();
-    Chain::all()
-        .into_iter()
-        .filter(|chain| {
-            if query.is_empty() {
-                return true;
-            }
-            chain.as_ref().to_lowercase().contains(&query) || ChainAsset::from_chain(*chain).network_name.to_lowercase().contains(&query)
-        })
-        .collect()
+    Chain::all().into_iter().filter(|chain| chain_matches_query(*chain, filter)).collect()
+}
+
+fn handle_inline_filter_key(filter: &mut String, filtering: &mut bool, key: KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Esc | KeyCode::Enter => {
+            *filtering = false;
+            false
+        }
+        KeyCode::Backspace => {
+            filter.pop();
+            true
+        }
+        KeyCode::Char(ch) => {
+            filter.push(ch);
+            true
+        }
+        _ => false,
+    }
 }
 
 pub fn enabled_chain_set(wallet: Option<&Wallet>) -> HashSet<Chain> {
@@ -3418,21 +3595,21 @@ mod tests {
         app.store.add_asset(&wallet.id, usdc).unwrap();
         app.reload_active_wallet_data();
 
-        // Filter to USDC and remove it by pressing 'x': only the token is removed, Ethereum native coin remains
+        // Filter to USDC and remove it by pressing 'd': only the token is removed, Ethereum native coin remains
         app.portfolio_filter = "nonexistent".to_string();
         assert!(app.filtered_portfolio_groups().is_empty());
         app.portfolio_filter = "USDC".to_string();
         assert_eq!(app.filtered_portfolio_groups().len(), 1);
-        app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
         assert!(app.filtered_portfolio_groups().is_empty());
 
         app.portfolio_filter.clear();
         assert!(app.assets.iter().any(|asset| asset.id == Chain::Ethereum.as_asset_id()));
 
-        // Pressing 'x' on SOL disables Solana chain on the wallet
+        // Pressing 'd' on SOL disables Solana chain on the wallet
         let sol_idx = app.filtered_portfolio_groups().iter().position(|group| group.symbol == "SOL").unwrap();
         app.portfolio_selected = sol_idx;
-        app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
         assert!(!app.assets.iter().any(|asset| asset.chain() == Chain::Solana));
         assert!(app.active_wallet.as_ref().unwrap().account(Chain::Solana).is_none());
 
@@ -3445,7 +3622,7 @@ mod tests {
         }
         assert_eq!(app.assets.len(), 1);
         app.portfolio_selected = 0;
-        app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
         assert_eq!(app.assets.len(), 1);
         assert!(app.status_message.as_ref().unwrap().1);
 
@@ -4000,6 +4177,187 @@ mod tests {
         let active_count = app.active_wallet_chains().len();
         assert!(ordered[..active_count].iter().all(|c| app.active_wallet_chains().contains(c)));
         assert!(ordered[active_count..].iter().all(|c| !app.active_wallet_chains().contains(c)));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_receive_fetch_addresses_shortcut_restores_polkadot_and_near_addresses() {
+        let (mut app, dir) = test_app("receive_f_dot_near");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = app
+            .wallet_service
+            .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
+            .unwrap();
+        app.onboarding = None;
+
+        // Polkadot: remove substrate address, then press 'F' on DOT Receive screen to restore it
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Polkadot).unwrap();
+        let substrate_addr = wallet.accounts.iter().find(|a| a.chain == Chain::Polkadot && a.derivation_path == "substrate").unwrap().address.clone();
+        app.wallet_service.remove_holding(&wallet, &Asset::from_chain(Chain::Polkadot), &substrate_addr).unwrap();
+        app.reload_active_wallet_data();
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "DOT".to_string(), chain_index: 0 };
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        let dot_count = app.active_wallet.as_ref().unwrap().accounts.iter().filter(|a| a.chain == Chain::Polkadot).count();
+        assert_eq!(dot_count, 2);
+        assert_eq!(app.status_message.as_ref().map(|(m, _)| m.as_str()), Some("Added 1 Polkadot address type(s)"));
+
+        // Pressing 'F' again reports all Polkadot address types are already enabled
+        app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        assert_eq!(app.status_message.as_ref().map(|(m, _)| m.as_str()), Some("All Polkadot address types are already enabled"));
+
+        // NEAR: remove default hex address while keeping a named address, press 'F' to restore default and handle fetched named addresses
+        let wallet = app.wallet_service.enable_chain(app.active_wallet.as_ref().unwrap(), Chain::Near).unwrap();
+        let default_near = wallet.account(Chain::Near).unwrap().address.clone();
+        let (wallet, _) = app
+            .wallet_service
+            .add_accounts_counting(
+                &wallet,
+                vec![Account {
+                    chain: Chain::Near,
+                    address: "named1.near".to_string(),
+                    derivation_path: "m/44'/397'/0'".to_string(),
+                    extended_public_key: None,
+                }],
+            )
+            .unwrap();
+        app.wallet_service.remove_holding(&wallet, &Asset::from_chain(Chain::Near), &default_near).unwrap();
+        app.reload_active_wallet_data();
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "NEAR".to_string(), chain_index: 0 };
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        assert!(app.active_wallet.as_ref().unwrap().accounts.iter().any(|a| a.chain == Chain::Near && a.address == default_near));
+        assert_eq!(app.busy_label.as_deref(), Some("Fetching NEAR addresses..."));
+
+        let wid = app.active_wallet.as_ref().unwrap().id.clone();
+        app.handle_background(BackgroundEvent::NearAddressesFetched {
+            wallet_id: wid,
+            default_added: 1,
+            result: Ok(vec![Account {
+                chain: Chain::Near,
+                address: "named2.near".to_string(),
+                derivation_path: "m/44'/397'/0'".to_string(),
+                extended_public_key: None,
+            }]),
+        });
+        assert!(app.active_wallet.as_ref().unwrap().accounts.iter().any(|a| a.chain == Chain::Near && a.address == "named2.near"));
+        assert_eq!(app.status_message.as_ref().map(|(m, _)| m.as_str()), Some("Added 2 NEAR address(es)"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_nodes_filter_and_hjkl_navigation() {
+        let (mut app, dir) = test_app("nodes_filter_hjkl");
+        app.onboarding = None;
+        app.modal = None;
+        app.tab = Tab::Nodes;
+        app.nodes = vec![
+            NodeOverview {
+                chain: Chain::Bitcoin,
+                active_url: "https://btc-1".to_string(),
+                available_nodes: vec![primitives::Node::mock("https://btc-1", 10)],
+                active_explorer: "Blockchair".to_string(),
+                available_explorers: vec!["Blockchair".to_string(), "Mempool".to_string()],
+            },
+            NodeOverview {
+                chain: Chain::Polkadot,
+                active_url: "https://dot-1".to_string(),
+                available_nodes: vec![primitives::Node::mock("https://dot-1", 10), primitives::Node::mock("https://dot-2", 5)],
+                active_explorer: "SubScan".to_string(),
+                available_explorers: vec!["SubScan".to_string(), "Blockchair".to_string()],
+            },
+            NodeOverview {
+                chain: Chain::Kusama,
+                active_url: "https://ksm-1".to_string(),
+                available_nodes: vec![primitives::Node::mock("https://ksm-1", 10)],
+                active_explorer: "SubScan".to_string(),
+                available_explorers: vec!["SubScan".to_string()],
+            },
+        ];
+
+        // '/' enters filter mode, typing 'k' filters to Polkadot & Kusama, Enter commits filter
+        app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert!(app.node_filtering);
+        app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.node_filtering);
+        let filtered: Vec<Chain> = app.filtered_nodes().into_iter().map(|n| n.chain).collect();
+        assert_eq!(filtered, vec![Chain::Polkadot, Chain::Kusama]);
+        assert_eq!(app.selected_node_overview().map(|n| n.chain), Some(Chain::Polkadot));
+
+        // j/k moves down/up in filtered chains
+        app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.selected_node_overview().map(|n| n.chain), Some(Chain::Kusama));
+        app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(app.selected_node_overview().map(|n| n.chain), Some(Chain::Polkadot));
+
+        // l moves focus to RPC Endpoints, j/k moves URL index, l moves to Explorers, h moves back left
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert_eq!(app.node_focus, 1);
+        app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.node_url_index, 1);
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert_eq!(app.node_focus, 2);
+        app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.node_explorer_index, 1);
+        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.node_focus, 1);
+        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.node_focus, 0);
+
+        // Esc clears active filter
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.node_filter.is_empty());
+        assert_eq!(app.filtered_nodes().len(), 3);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_nodes_t_tests_all_rpcs_and_orders_by_lowest_latency() {
+        let (mut app, dir) = test_app("nodes_test_all_rpcs");
+        app.onboarding = None;
+        app.modal = None;
+        app.tab = Tab::Nodes;
+        app.nodes = vec![NodeOverview {
+            chain: Chain::Ethereum,
+            active_url: "https://slow.eth".to_string(),
+            available_nodes: vec![primitives::Node::mock("https://slow.eth", 10), primitives::Node::mock("https://dead.eth", 10), primitives::Node::mock("https://fast.eth", 5)],
+            active_explorer: "Etherscan".to_string(),
+            available_explorers: vec!["Etherscan".to_string()],
+        }];
+        app.node_url_index = 2;
+
+        // Pressing 't' (even from Chains focus) kicks off concurrent checks for all RPC options
+        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+        assert_eq!(app.busy_label.as_deref(), Some("Testing 3 ethereum RPC(s)..."));
+
+        app.handle_background(BackgroundEvent::NodesChecked {
+            chain: Chain::Ethereum,
+            results: vec![
+                ("https://slow.eth".to_string(), Ok(NodeCheckSummary { latest_block: Some(100), latency_ms: 250 })),
+                ("https://dead.eth".to_string(), Err("timeout".to_string())),
+                ("https://fast.eth".to_string(), Ok(NodeCheckSummary { latest_block: Some(101), latency_ms: 40 })),
+            ],
+        });
+
+        let ordered_urls: Vec<&str> = app.nodes[0].available_nodes.iter().map(|n| n.url.as_str()).collect();
+        assert_eq!(ordered_urls, vec!["https://fast.eth", "https://slow.eth", "https://dead.eth"]);
+        assert_eq!(app.node_url_index, 0);
+        assert_eq!(app.status_message.as_ref().map(|(m, _)| m.as_str()), Some("Tested 2/3 ethereum RPC(s) (1 failed, fastest: 40 ms)"));
+
+        // Reloading nodes preserves the latency sort order
+        app.handle_background(BackgroundEvent::NodesLoaded(vec![NodeOverview {
+            chain: Chain::Ethereum,
+            active_url: "https://fast.eth".to_string(),
+            available_nodes: vec![primitives::Node::mock("https://slow.eth", 10), primitives::Node::mock("https://dead.eth", 10), primitives::Node::mock("https://fast.eth", 5)],
+            active_explorer: "Etherscan".to_string(),
+            available_explorers: vec!["Etherscan".to_string()],
+        }]));
+        let reloaded_urls: Vec<&str> = app.nodes[0].available_nodes.iter().map(|n| n.url.as_str()).collect();
+        assert_eq!(reloaded_urls, vec!["https://fast.eth", "https://slow.eth", "https://dead.eth"]);
 
         let _ = fs::remove_dir_all(dir);
     }

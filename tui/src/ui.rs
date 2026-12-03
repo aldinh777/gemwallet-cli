@@ -1,5 +1,6 @@
 use gem_derivation::BitcoinAddressType;
 use gem_keystore::Mnemonic;
+use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
 use number_formatter::currency::add_thousands_separator;
 use number_formatter::{BigNumberFormatter, Decimal, Rounding, ValueFormatter, ValueStyle};
@@ -86,6 +87,21 @@ fn bitcoin_address_type_for_account(wallet: Option<&primitives::Wallet>, chain: 
         .or_else(|| BitcoinAddressType::from_address(address))
 }
 
+fn address_type_label(wallet: Option<&primitives::Wallet>, chain: Chain, address: &str) -> Option<&'static str> {
+    if is_bitcoin_address_chain(chain) {
+        return bitcoin_address_type_for_account(wallet, chain, address).map(BitcoinAddressType::label);
+    }
+    if chain == Chain::Polkadot {
+        return wallet
+            .and_then(|w| w.accounts.iter().find(|acc| acc.chain == chain && acc.address == address))
+            .map(|acc| if acc.derivation_path == "substrate" { "Substrate" } else { "Default" });
+    }
+    if chain == Chain::Near {
+        return Some(if is_implicit_address(address) { "Default" } else { "Named" });
+    }
+    None
+}
+
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     let wallet_text = app
         .active_wallet
@@ -145,7 +161,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let filter_label = if app.portfolio_filtering {
         format!("Filter (typing): {}_", app.portfolio_filter)
     } else if app.portfolio_filter.is_empty() {
-        "[/] Filter  [Enter] Open  [r] Refresh  [c] Chains  [t] Add Token  [x] Remove".to_string()
+        "[/] Filter  [Enter] Open  [r] Refresh  [c] Chains  [t] Add Token  [d] Remove".to_string()
     } else {
         format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [Enter] Open  [r] Refresh", app.portfolio_filter)
     };
@@ -341,11 +357,11 @@ fn portfolio_title(groups: &[PortfolioGroup], prices: &std::collections::HashMap
 
 fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, chain_index: usize) {
     let holdings = app.group_holdings(symbol);
-    let has_bitcoin = holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain()));
-    let action_hint = if has_bitcoin {
-        "[j/k] Select Chain  [Enter] Send  [H] Fetch History  [r] Refresh  [a] Add BTC Types  [y] Copy Address  [x] Remove  [Esc] Back"
+    let supports_fetch_addresses = holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain()) || matches!(h.asset.chain(), Chain::Polkadot | Chain::Near));
+    let action_hint = if supports_fetch_addresses {
+        "[Enter] Send  [H] Fetch History  [r] Refresh  [F] Fetch Addresses  [y] Copy Address  [d] Remove  [Esc] Back"
     } else {
-        "[j/k] Select Chain  [Enter] Send  [H] Fetch History  [r] Refresh  [y] Copy Address  [x] Remove  [Esc] Back"
+        "[Enter] Send  [H] Fetch History  [r] Refresh  [y] Copy Address  [d] Remove  [Esc] Back"
     };
 
     let outer = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
@@ -364,9 +380,16 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         .map(|(idx, holding)| {
             let chain = holding.asset.chain();
             let network = ChainAsset::from_chain(chain).network_name;
-            let btc_type = is_bitcoin_address_chain(chain).then(|| bitcoin_address_type_for_account(app.active_wallet.as_ref(), chain, &holding.address)).flatten();
-            let label = match btc_type {
-                Some(kind) => format!("{} ({})", kind.label(), shorten_mid(&holding.address, 4, 4)),
+            let type_label = address_type_label(app.active_wallet.as_ref(), chain, &holding.address);
+            let label = match type_label {
+                Some(kind) => {
+                    let display_addr = if chain == Chain::Near && !is_implicit_address(&holding.address) && holding.address.len() <= 20 {
+                        holding.address.clone()
+                    } else {
+                        shorten_mid(&holding.address, 4, 4)
+                    };
+                    format!("{kind} ({display_addr})")
+                }
                 None if multi_same_chain => format!("{network} ({})", shorten_mid(&holding.address, 6, 4)),
                 None => network,
             };
@@ -410,9 +433,9 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         let balance_status = app.holding_balance_status(asset, &holding.address);
         let price_status = app.asset_price_status(&asset.id);
 
-        let btc_type = is_bitcoin_address_chain(chain).then(|| bitcoin_address_type_for_account(app.active_wallet.as_ref(), chain, &holding.address)).flatten();
-        let header = match btc_type {
-            Some(kind) => format!("Receive {} on {network_name} — {}", asset.symbol, kind.label()),
+        let type_label = address_type_label(app.active_wallet.as_ref(), chain, &holding.address);
+        let header = match type_label {
+            Some(kind) => format!("Receive {} on {network_name} — {kind}", asset.symbol),
             None => format!("Receive {} on {network_name} ({chain})", asset.symbol),
         };
         lines.push(Line::from(Span::styled(header, Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))));
@@ -616,86 +639,105 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
 }
 
 fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
+    let outer = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
+    let filter_label = if app.node_filtering {
+        format!("Filter (typing): {}_", app.node_filter)
+    } else if app.node_filter.is_empty() {
+        "[/] Filter  [Enter] Select  [t] Test All  [a] Add RPC  [d] Delete RPC".to_string()
+    } else {
+        format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [Enter] Select  [t] Test All", app.node_filter)
+    };
+    frame.render_widget(Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Nodes & Explorers")), outer[0]);
+
     let chunks = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(42), Constraint::Percentage(34), Constraint::Percentage(24)])
-        .split(area);
+        .split(outer[1]);
 
     let active_chains = app.active_wallet_chains();
-    let chain_len = app.nodes.len();
-    let chain_items: Vec<ListItem> = app
-        .nodes
-        .iter()
-        .enumerate()
-        .map(|(index, overview)| {
-            let selected = index == app.node_chain_index;
-            let in_portfolio = active_chains.contains(&overview.chain);
-            let style = if selected && app.node_focus == 0 {
-                Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
-            } else if selected {
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
-            } else if !in_portfolio {
-                Style::default().fg(MUTED)
-            } else {
-                Style::default()
-            };
-            ListItem::new(format!(" {} ({})", ChainAsset::from_chain(overview.chain).network_name, overview.chain)).style(style)
-        })
-        .collect();
+    let (chain_items, url_items, explorer_items) = {
+        let filtered_nodes = app.filtered_nodes();
+        let chain_items: Vec<ListItem> = filtered_nodes
+            .iter()
+            .enumerate()
+            .map(|(index, overview)| {
+                let selected = index == app.node_chain_index;
+                let in_portfolio = active_chains.contains(&overview.chain);
+                let style = if selected && app.node_focus == 0 {
+                    Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+                } else if selected {
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+                } else if !in_portfolio {
+                    Style::default().fg(MUTED)
+                } else {
+                    Style::default()
+                };
+                ListItem::new(format!(" {} ({})", ChainAsset::from_chain(overview.chain).network_name, overview.chain)).style(style)
+            })
+            .collect();
 
+        let selected_overview = filtered_nodes.get(app.node_chain_index).copied();
+        let mut url_items = Vec::new();
+        let mut explorer_items = Vec::new();
+        if let Some(overview) = selected_overview {
+            for (index, node) in overview.available_nodes.iter().enumerate() {
+                let active = node.url == overview.active_url;
+                let prefix = if active { "*" } else { " " };
+                let check = app.node_checks.get(&(overview.chain, node.url.clone()));
+                let latency = match check {
+                    Some(Ok(summary)) => format!(" [block #{}, {}ms]", summary.latest_block.unwrap_or(0), summary.latency_ms),
+                    Some(Err(_)) => " [failed]".to_string(),
+                    None => String::new(),
+                };
+                let selected = index == app.node_url_index;
+                let style = if selected && app.node_focus == 1 {
+                    Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+                } else if active {
+                    Style::default().fg(SUCCESS)
+                } else if matches!(check, Some(Err(_))) {
+                    Style::default().fg(DANGER)
+                } else {
+                    Style::default()
+                };
+                url_items.push(ListItem::new(format!(" {prefix} {}{}", node.url, latency)).style(style));
+            }
+            for (index, explorer) in overview.available_explorers.iter().enumerate() {
+                let active = explorer == &overview.active_explorer;
+                let prefix = if active { "*" } else { " " };
+                let selected = index == app.node_explorer_index;
+                let style = if selected && app.node_focus == 2 {
+                    Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+                } else if active {
+                    Style::default().fg(SUCCESS)
+                } else {
+                    Style::default()
+                };
+                explorer_items.push(ListItem::new(format!(" {prefix} {explorer}")).style(style));
+            }
+        }
+        (chain_items, url_items, explorer_items)
+    };
+
+    let chain_len = chain_items.len();
     render_stateful_list(
         frame,
         chunks[0],
-        List::new(chain_items).block(Block::default().borders(Borders::ALL).title("Chains [Tab]")),
+        List::new(chain_items).block(Block::default().borders(Borders::ALL).title(format!("Chains ({chain_len}) [Tab]"))),
         app.node_chain_index,
         chain_len,
         &mut app.scroll.node_chains,
     );
 
-    let mut url_items = Vec::new();
-    if let Some(overview) = app.nodes.get(app.node_chain_index) {
-        for (index, node) in overview.available_nodes.iter().enumerate() {
-            let active = node.url == overview.active_url;
-            let prefix = if active { "*" } else { " " };
-            let latency = app.node_checks.get(&node.url).map(|check| format!(" [block #{}, {}ms]", check.latest_block.unwrap_or(0), check.latency_ms)).unwrap_or_default();
-            let selected = index == app.node_url_index;
-            let style = if selected && app.node_focus == 1 {
-                Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
-            } else if active {
-                Style::default().fg(SUCCESS)
-            } else {
-                Style::default()
-            };
-            url_items.push(ListItem::new(format!(" {prefix} {}{}", node.url, latency)).style(style));
-        }
-    }
     let url_len = url_items.len();
-
     render_stateful_list(
         frame,
         chunks[1],
-        List::new(url_items).block(Block::default().borders(Borders::ALL).title("Global RPC Endpoints ([Enter] select, [t] test, [a] add, [d] delete)")),
+        List::new(url_items).block(Block::default().borders(Borders::ALL).title("Global RPC Endpoints ([Enter] select, [t] test all, [a] add, [d] delete)")),
         app.node_url_index,
         url_len,
         &mut app.scroll.node_urls,
     );
 
-    let mut explorer_items = Vec::new();
-    if let Some(overview) = app.nodes.get(app.node_chain_index) {
-        for (index, explorer) in overview.available_explorers.iter().enumerate() {
-            let active = explorer == &overview.active_explorer;
-            let prefix = if active { "*" } else { " " };
-            let selected = index == app.node_explorer_index;
-            let style = if selected && app.node_focus == 2 {
-                Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
-            } else if active {
-                Style::default().fg(SUCCESS)
-            } else {
-                Style::default()
-            };
-            explorer_items.push(ListItem::new(format!(" {prefix} {explorer}")).style(style));
-        }
-    }
     let explorer_len = explorer_items.len();
     render_stateful_list(
         frame,
@@ -711,7 +753,7 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
 
     frame.render_widget(
-        Paragraph::new("[Enter] Switch   [n] Create   [i] Import   [r] Rename   [e] Export   [p] Change Password   [x] Delete   [L] Lock").block(Block::default().borders(Borders::ALL).title("Wallet Management")),
+        Paragraph::new("[Enter] Switch   [n] Create   [i] Import   [r] Rename   [e] Export   [p] Change Password   [d] Delete   [L] Lock").block(Block::default().borders(Borders::ALL).title("Wallet Management")),
         chunks[0],
     );
 
@@ -1151,8 +1193,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from("H         Fetch transaction history (from Receive page)"),
                 Line::from("Esc       Go back to previous view"),
                 Line::from("r         Refresh balances or transaction history"),
-                Line::from("/         Filter assets (Portfolio) or chains (Manage Chains)"),
-                Line::from("c / t / x Manage chains / Add custom token / Remove asset"),
+                Line::from("/         Filter assets, nodes, or chains"),
+                Line::from("c / t / d Manage chains / Add custom token / Remove asset"),
                 Line::from("y         Copy address, explorer URL, or tx hash (OSC 52)"),
                 Line::from("L / C-l   Lock wallet immediately (clears lock password from memory)"),
                 Line::from("u         Unlock wallet"),
@@ -1818,7 +1860,40 @@ mod tests {
         assert!(btc_receive_text.contains("Legacy-SegWit"), "expected Legacy-SegWit in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Legacy ("), "expected Legacy in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Taproot"), "expected Taproot in:\n{btc_receive_text}");
-        assert!(btc_receive_text.contains("[a] Add BTC Types"), "expected [a] Add BTC Types action in:\n{btc_receive_text}");
+        assert!(btc_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{btc_receive_text}");
+
+        // DOT Receive screen lists Substrate and Default types and [a] Add DOT Types action
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Polkadot).unwrap();
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Near).unwrap();
+        let (wallet, _) = app
+            .wallet_service
+            .add_accounts_counting(
+                &wallet,
+                vec![primitives::Account {
+                    chain: Chain::Near,
+                    address: "aldinh777.near".to_string(),
+                    derivation_path: "m/44'/397'/0'".to_string(),
+                    extended_public_key: None,
+                }],
+            )
+            .unwrap();
+        let _ = wallet;
+        app.reload_active_wallet_data();
+
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "DOT".to_string(), chain_index: 0 };
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let dot_receive_text = buffer_text(terminal.backend().buffer());
+        assert!(dot_receive_text.contains("Default ("), "expected Default in:\n{dot_receive_text}");
+        assert!(dot_receive_text.contains("Substrate"), "expected Substrate in:\n{dot_receive_text}");
+        assert!(dot_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{dot_receive_text}");
+
+        // NEAR Receive screen lists Default and Named accounts and [F] Fetch Addresses action
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "NEAR".to_string(), chain_index: 0 };
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let near_receive_text = buffer_text(terminal.backend().buffer());
+        assert!(near_receive_text.contains("Default ("), "expected Default in:\n{near_receive_text}");
+        assert!(near_receive_text.contains("Named (aldinh777.near)"), "expected Named (aldinh777.near) in:\n{near_receive_text}");
+        assert!(near_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{near_receive_text}");
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -1869,6 +1944,13 @@ mod tests {
             .expect("expected Robinhood row in Nodes tab");
         let label_x = (0..buffer.area.width).find(|&x| buffer[(x, robinhood_y)].symbol() == "R").expect("expected 'R' cell");
         assert_eq!(buffer[(label_x, robinhood_y)].fg, MUTED);
+
+        app.node_filter = "robin".to_string();
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let filtered_text = buffer_text(terminal.backend().buffer());
+        assert!(filtered_text.contains("[/] edit, [Esc] clear"), "expected active filter bar in:\n{filtered_text}");
+        assert!(filtered_text.contains("Robinhood (robinhood)"), "expected Robinhood in:\n{filtered_text}");
+        assert!(!filtered_text.contains("Ethereum (ethereum)"), "expected Ethereum filtered out in:\n{filtered_text}");
 
         let _ = fs::remove_dir_all(dir);
     }
