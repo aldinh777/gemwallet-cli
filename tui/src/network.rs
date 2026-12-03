@@ -25,8 +25,8 @@ use number_formatter::BigNumberFormatter;
 use primitives::node::Node;
 use primitives::node_config::get_nodes_for_chain;
 use primitives::{
-    Account, Asset, AssetBalance, AssetId, Balance, BroadcastOptions, Chain, DateTime, EVMChain, FeePriority, FeeRate, GasPriceType, Price, PriceProvider, SignerInput, Transaction, TransactionDirection, TransactionInputType,
-    TransactionLoadData, TransactionLoadInput, TransactionPreloadInput, TransactionState, TransactionType, TransferAmountInput, Wallet,
+    Account, AccountDataType, Asset, AssetBalance, AssetId, Balance, BroadcastOptions, Chain, DateTime, EVMChain, FeePriority, FeeRate, GasPriceType, Price, PriceProvider, SignerInput, Transaction, TransactionDirection,
+    TransactionInputType, TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata, TransactionPreloadInput, TransactionState, TransactionType, TransferAmountInput, Wallet,
 };
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -684,6 +684,83 @@ impl WalletNetwork {
         })
     }
 
+    pub async fn fetch_starknet_account_deployed(&self, address: String) -> Result<bool, String> {
+        let provider = self.provider(Chain::Starknet)?;
+        let preload_input = TransactionPreloadInput {
+            input_type: TransactionInputType::Account {
+                asset: Asset::from_chain(Chain::Starknet),
+                account_type: AccountDataType::Activate,
+            },
+            sender_address: address.clone(),
+            destination_address: address,
+            references: Vec::new(),
+        };
+        match provider.get_transaction_preload(preload_input).await {
+            Ok(TransactionLoadMetadata::Starknet { is_deployed, .. }) => Ok(is_deployed),
+            Ok(_) => Err("unexpected preload metadata for Starknet".to_string()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    pub async fn prepare_starknet_activation(&self, wallet: &Wallet, from_address: Option<&str>, priority: FeePriority) -> Result<PreparedTransfer, String> {
+        let account = wallet
+            .accounts
+            .iter()
+            .find(|acc| acc.chain == Chain::Starknet && from_address.is_none_or(|addr| acc.address == addr))
+            .ok_or_else(|| "wallet has no account for Starknet".to_string())?;
+        let provider = self.provider(Chain::Starknet)?;
+        let asset = Asset::from_chain(Chain::Starknet);
+        let input_type = TransactionInputType::Account {
+            asset: asset.clone(),
+            account_type: AccountDataType::Activate,
+        };
+        let fee_rates = provider.get_transaction_fee_rates(input_type.clone()).await.map_err(|error| format!("failed to fetch fee rates: {error}"))?;
+        let selected_rate = FeeRate::find(&fee_rates, priority).or_else(|| fee_rates.first()).cloned().ok_or_else(|| "no fee rates returned by RPC".to_string())?;
+        let preload_input = TransactionPreloadInput {
+            input_type: input_type.clone(),
+            sender_address: account.address.clone(),
+            destination_address: account.address.clone(),
+            references: Vec::new(),
+        };
+        let (preload_res, balance_res) = tokio::join!(provider.get_transaction_preload(preload_input), provider.get_balance_coin(account.address.clone()));
+        let metadata = preload_res.map_err(|error| format!("failed to preload Starknet activation: {error}"))?;
+        if matches!(metadata, TransactionLoadMetadata::Starknet { is_deployed: true, .. }) {
+            return Err("Starknet account is already deployed".to_string());
+        }
+        let coin_balance = balance_res.map_err(|error| format!("failed to fetch Starknet balance: {error}"))?.balance.available;
+
+        let mut load_input = TransactionLoadInput {
+            input_type,
+            sender_address: account.address.clone(),
+            destination_address: account.address.clone(),
+            value: BigUint::ZERO,
+            gas_price: selected_rate.gas_price_type,
+            memo: None,
+            is_max_value: false,
+            metadata,
+        };
+        let load_data = provider.get_transaction_load(load_input.clone()).await.map_err(|error| format!("failed to load activation fee/data: {error}"))?;
+        if BigInt::from(coin_balance) < load_data.fee.fee {
+            let required = BigNumberFormatter::plain_value(big_int_to_uint(&load_data.fee.fee), asset.decimals).unwrap_or_else(|_| load_data.fee.fee.to_string());
+            return Err(format!("Insufficient STRK balance to activate ({required} STRK required for deploy fee)"));
+        }
+
+        load_input.metadata = load_data.metadata.clone();
+        load_input.gas_price = load_data.fee.gas_price_type.clone();
+
+        Ok(PreparedTransfer {
+            chain: Chain::Starknet,
+            asset,
+            from_address: account.address.clone(),
+            to_address: account.address.clone(),
+            value: BigUint::ZERO,
+            memo: None,
+            fee_priority: selected_rate.priority,
+            load_input,
+            load_data,
+        })
+    }
+
     pub async fn broadcast_transactions(&self, chain: Chain, payloads: Vec<String>) -> Result<Vec<String>, String> {
         let provider = self.provider(chain)?;
         let mut hashes = Vec::with_capacity(payloads.len());
@@ -695,13 +772,17 @@ impl WalletNetwork {
     }
 
     pub fn build_local_transaction(&self, prepared: &PreparedTransfer, hash: String) -> Transaction {
+        let tx_type = match prepared.load_input.input_type {
+            TransactionInputType::Account { .. } => TransactionType::AssetActivation,
+            _ => TransactionType::Transfer,
+        };
         let mut tx = Transaction::new(
             hash,
             prepared.asset.id.clone(),
             prepared.from_address.clone(),
             prepared.to_address.clone(),
             prepared.asset.id.token_id.clone(),
-            TransactionType::Transfer,
+            tx_type,
             TransactionState::Pending,
             big_int_to_uint(&prepared.load_data.fee.fee),
             prepared.load_data.fee.fee_asset.clone(),

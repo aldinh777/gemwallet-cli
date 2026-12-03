@@ -14,9 +14,14 @@ pub fn map_balance(amount: BigUint, token_id: Option<String>) -> AssetBalance {
     AssetBalance::new(asset_id, amount)
 }
 
-pub fn estimate_block_fee_rates(block: &StarknetBlockWithTxHashes) -> Vec<FeeRate> {
-    let normal_fee = compute_tx_fee_fri(block, INVOKE_L2_GAS_BOUND, INVOKE_L1_DATA_GAS_BOUND, 125, 100);
-    let fast_fee = compute_tx_fee_fri(block, INVOKE_L2_GAS_BOUND, INVOKE_L1_DATA_GAS_BOUND, 150, 100);
+pub fn estimate_block_fee_rates(block: &StarknetBlockWithTxHashes, is_deploy: bool) -> Vec<FeeRate> {
+    let (l2_gas, l1_data_gas, normal_num, fast_num) = if is_deploy {
+        (DEPLOY_L2_GAS_BOUND, DEPLOY_L1_DATA_GAS_BOUND, 150, 175)
+    } else {
+        (INVOKE_L2_GAS_BOUND, INVOKE_L1_DATA_GAS_BOUND, 125, 150)
+    };
+    let normal_fee = compute_tx_fee_fri(block, l2_gas, l1_data_gas, normal_num, 100);
+    let fast_fee = compute_tx_fee_fri(block, l2_gas, l1_data_gas, fast_num, 100);
 
     vec![FeeRate::new(FeePriority::Normal, GasPriceType::regular(normal_fee)), FeeRate::new(FeePriority::Fast, GasPriceType::regular(fast_fee))]
 }

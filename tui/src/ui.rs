@@ -4,7 +4,7 @@ use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
 use number_formatter::currency::add_thousands_separator;
 use number_formatter::{BigNumberFormatter, Decimal, Rounding, ValueFormatter, ValueStyle};
-use primitives::{Asset, AssetBalance, Chain, ChainAsset, Price};
+use primitives::{Asset, AssetBalance, Chain, ChainAsset, Price, TransactionInputType};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -357,12 +357,20 @@ fn portfolio_title(groups: &[PortfolioGroup], prices: &std::collections::HashMap
 
 fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, chain_index: usize) {
     let holdings = app.group_holdings(symbol);
+    let selected_idx = chain_index.min(holdings.len().saturating_sub(1));
+    let selected_holding = holdings.get(selected_idx);
     let supports_fetch_addresses = holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain()) || matches!(h.asset.chain(), Chain::Polkadot | Chain::Near));
-    let action_hint = if supports_fetch_addresses {
-        "[Enter] Send  [H] Fetch History  [r] Refresh  [F] Fetch Addresses  [y] Copy Address  [d] Remove  [Esc] Back"
-    } else {
-        "[Enter] Send  [H] Fetch History  [r] Refresh  [y] Copy Address  [d] Remove  [Esc] Back"
-    };
+    let show_activate = selected_holding.is_some_and(|h| h.asset.chain() == Chain::Starknet && !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
+
+    let mut hint_parts = vec!["[Enter] Send", "[H] Fetch History", "[r] Refresh"];
+    if show_activate {
+        hint_parts.push("[A] Activate");
+    }
+    if supports_fetch_addresses {
+        hint_parts.push("[F] Fetch Addresses");
+    }
+    hint_parts.extend(["[y] Copy Address", "[d] Remove", "[Esc] Back"]);
+    let action_hint = hint_parts.join("  ");
 
     let outer = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
     let action_bar = Paragraph::new(action_hint).block(Block::default().borders(Borders::ALL).title(format!("Receive — {symbol}")));
@@ -370,7 +378,6 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
 
     let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(48), Constraint::Min(30)]).split(outer[1]);
 
-    let selected_idx = chain_index.min(holdings.len().saturating_sub(1));
     let holding_len = holdings.len();
     let multi_same_chain = holdings.iter().any(|h| holdings.iter().filter(|other| other.asset.chain() == h.asset.chain()).count() > 1);
 
@@ -461,10 +468,24 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         {
             lines.push(Line::from(vec![Span::styled("Path    : ", Style::default().fg(MUTED)), Span::raw(account.derivation_path.as_str())]));
         }
+        if chain == Chain::Starknet {
+            let status_span = match app.starknet_status.get(&holding.address) {
+                Some(Ok(true)) => Span::styled("Active (OpenZeppelin)", Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD)),
+                Some(Ok(false)) => Span::styled("Not Deployed (OpenZeppelin) — press [A] to activate", Style::default().fg(WARN).add_modifier(Modifier::BOLD)),
+                Some(Err(err)) => Span::styled(format!("Unknown ({err})"), Style::default().fg(MUTED)),
+                None => Span::styled("Checking...", Style::default().fg(MUTED)),
+            };
+            lines.push(Line::from(vec![Span::styled("Status  : ", Style::default().fg(MUTED)), status_span]));
+        }
         if let Some(url) = app.network.explorer_address_url(chain, &holding.address) {
             lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
         }
-        lines.push(Line::from(Span::styled("[y] Copy Address   [Enter] Send   [H] Fetch History", Style::default().fg(SUCCESS))));
+        let detail_actions = if show_activate {
+            "[y] Copy Address   [Enter] Send   [H] Fetch History   [A] Activate"
+        } else {
+            "[y] Copy Address   [Enter] Send   [H] Fetch History"
+        };
+        lines.push(Line::from(Span::styled(detail_actions, Style::default().fg(SUCCESS))));
         lines.push(Line::from(""));
         for qr_line in app.receive_qr_lines() {
             lines.push(Line::from(qr_line));
@@ -1220,7 +1241,6 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Unlock")), box_area);
         }
         Modal::ConfirmSend { prepared } => {
-            let amount = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| prepared.value.to_string());
             let fee_asset = app
                 .assets
                 .iter()
@@ -1228,39 +1248,55 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 .cloned()
                 .unwrap_or_else(|| Asset::from_chain(prepared.load_data.fee.fee_asset.chain));
             let fee = BigNumberFormatter::plain_value(&prepared.load_data.fee.fee, fee_asset.decimals).unwrap_or_else(|_| prepared.load_data.fee.fee.to_string());
-            let max_note = if prepared.load_input.is_max_value && prepared.asset.id == fee_asset.id {
-                if matches!(prepared.load_data.fee.gas_price_type, primitives::GasPriceType::Regular { .. }) {
-                    "  (MAX after fee, Legacy tx)"
-                } else {
-                    "  (MAX after fee)"
-                }
+            let (title, mut lines) = if matches!(prepared.load_input.input_type, TransactionInputType::Account { .. }) {
+                (
+                    "Review Activation",
+                    vec![
+                        Line::from(Span::styled("Confirm Account Activation", Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
+                        Line::from(""),
+                        Line::from(format!("Chain   : {}", prepared.chain)),
+                        Line::from(format!("Account : {}", prepared.from_address)),
+                        Line::from("Action  : Deploy OpenZeppelin Account"),
+                        Line::from(format!("Fee     : {} {} ({:?})", fee, fee_asset.symbol, prepared.fee_priority)),
+                    ],
+                )
             } else {
-                ""
+                let amount = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| prepared.value.to_string());
+                let max_note = if prepared.load_input.is_max_value && prepared.asset.id == fee_asset.id {
+                    if matches!(prepared.load_data.fee.gas_price_type, primitives::GasPriceType::Regular { .. }) {
+                        "  (MAX after fee, Legacy tx)"
+                    } else {
+                        "  (MAX after fee)"
+                    }
+                } else {
+                    ""
+                };
+                let mut transfer_lines = vec![
+                    Line::from(Span::styled("Confirm Transaction", Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
+                    Line::from(""),
+                    Line::from(format!("Chain   : {}", prepared.chain)),
+                    Line::from(format!("Asset   : {} ({})", prepared.asset.symbol, prepared.asset.name)),
+                    Line::from(format!("From    : {}", prepared.from_address)),
+                    Line::from(format!("To      : {}", prepared.to_address)),
+                    Line::from(format!("Amount  : {} {}{}", amount, prepared.asset.symbol, max_note)),
+                    Line::from(format!("Fee     : {} {} ({:?})", fee, fee_asset.symbol, prepared.fee_priority)),
+                ];
+                if prepared.asset.id == fee_asset.id
+                    && let Some(fee_uint) = prepared.load_data.fee.fee.to_biguint()
+                {
+                    let total_uint = &prepared.value + fee_uint;
+                    let total = BigNumberFormatter::plain_value(&total_uint, prepared.asset.decimals).unwrap_or_else(|_| total_uint.to_string());
+                    transfer_lines.push(Line::from(format!("Total   : {} {}", total, prepared.asset.symbol)));
+                }
+                transfer_lines.push(Line::from(format!("Memo    : {}", prepared.memo.as_deref().unwrap_or("-"))));
+                ("Review Transfer", transfer_lines)
             };
-            let mut lines = vec![
-                Line::from(Span::styled("Confirm Transaction", Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
-                Line::from(""),
-                Line::from(format!("Chain   : {}", prepared.chain)),
-                Line::from(format!("Asset   : {} ({})", prepared.asset.symbol, prepared.asset.name)),
-                Line::from(format!("From    : {}", prepared.from_address)),
-                Line::from(format!("To      : {}", prepared.to_address)),
-                Line::from(format!("Amount  : {} {}{}", amount, prepared.asset.symbol, max_note)),
-                Line::from(format!("Fee     : {} {} ({:?})", fee, fee_asset.symbol, prepared.fee_priority)),
-            ];
-            if prepared.asset.id == fee_asset.id
-                && let Some(fee_uint) = prepared.load_data.fee.fee.to_biguint()
-            {
-                let total_uint = &prepared.value + fee_uint;
-                let total = BigNumberFormatter::plain_value(&total_uint, prepared.asset.decimals).unwrap_or_else(|_| total_uint.to_string());
-                lines.push(Line::from(format!("Total   : {} {}", total, prepared.asset.symbol)));
-            }
-            lines.push(Line::from(format!("Memo    : {}", prepared.memo.as_deref().unwrap_or("-"))));
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled("[Enter / y] Sign & Broadcast   [Esc / n] Cancel", Style::default().fg(SUCCESS))));
             frame.render_widget(
                 Paragraph::new(lines)
                     .wrap(Wrap { trim: false })
-                    .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(WARN)).title("Review Transfer")),
+                    .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(WARN)).title(title)),
                 box_area,
             );
         }
@@ -1951,6 +1987,84 @@ mod tests {
         assert!(filtered_text.contains("[/] edit, [Esc] clear"), "expected active filter bar in:\n{filtered_text}");
         assert!(filtered_text.contains("Robinhood (robinhood)"), "expected Robinhood in:\n{filtered_text}");
         assert!(!filtered_text.contains("Ethereum (ethereum)"), "expected Ethereum filtered out in:\n{filtered_text}");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_starknet_receive_shows_status_and_activate_action_and_modal() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("gemwallet_tui_starknet_ui_{nanos}"));
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let wallet_service = Arc::new(WalletService::new(store.clone()).unwrap());
+        let words = wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = wallet_service
+            .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("passphrase123".to_string())))
+            .unwrap();
+        let wallet = wallet_service.enable_chain(&wallet, Chain::Starknet).unwrap();
+        let sn_addr = wallet.account(Chain::Starknet).unwrap().address.clone();
+
+        let network = Arc::new(WalletNetwork::new(store.clone()));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut app = App::new(store, wallet_service, network, tx);
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "STRK".to_string(), chain_index: 0 };
+        app.starknet_status.insert(sn_addr.clone(), Ok(false));
+
+        let backend = TestBackend::new(120, 34);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let undeployed_text = buffer_text(terminal.backend().buffer());
+        assert!(undeployed_text.contains("Not Deployed (OpenZeppelin)"), "expected undeployed status in:\n{undeployed_text}");
+        assert!(undeployed_text.contains("[A] Activate"), "expected [A] Activate hint in:\n{undeployed_text}");
+
+        app.starknet_status.insert(sn_addr.clone(), Ok(true));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let deployed_text = buffer_text(terminal.backend().buffer());
+        assert!(deployed_text.contains("Active (OpenZeppelin)"), "expected active status in:\n{deployed_text}");
+        assert!(!deployed_text.contains("[A] Activate"), "did not expect [A] Activate when deployed:\n{deployed_text}");
+
+        let asset = Asset::from_chain(Chain::Starknet);
+        let input_type = TransactionInputType::Account {
+            asset: asset.clone(),
+            account_type: primitives::AccountDataType::Activate,
+        };
+        let fee = primitives::TransactionFee::new_from_fee(num_bigint::BigInt::from(10_000_000_000_000_000u128), Chain::Starknet.as_asset_id());
+        let metadata = primitives::TransactionLoadMetadata::Starknet {
+            nonce: 0,
+            chain_id: "0x534e5f4d41494e".to_string(),
+            is_deployed: false,
+            class_hash: "0x05b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564".to_string(),
+            l1_gas_price: "0x1".to_string(),
+            l2_gas_price: "0x1".to_string(),
+            l1_data_gas_price: "0x1".to_string(),
+        };
+        app.modal = Some(Modal::ConfirmSend {
+            prepared: crate::network::PreparedTransfer {
+                chain: Chain::Starknet,
+                asset,
+                from_address: sn_addr,
+                to_address: String::new(),
+                value: num_bigint::BigUint::ZERO,
+                memo: None,
+                fee_priority: primitives::FeePriority::Normal,
+                load_input: primitives::TransactionLoadInput {
+                    input_type,
+                    sender_address: String::new(),
+                    destination_address: String::new(),
+                    value: num_bigint::BigUint::ZERO,
+                    gas_price: fee.gas_price_type.clone(),
+                    memo: None,
+                    is_max_value: false,
+                    metadata: metadata.clone(),
+                },
+                load_data: primitives::TransactionLoadData { fee, metadata },
+            },
+        });
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let modal_text = buffer_text(terminal.backend().buffer());
+        assert!(modal_text.contains("Confirm Account Activation"), "expected activation modal title in:\n{modal_text}");
+        assert!(modal_text.contains("Deploy OpenZeppelin Account"), "expected deploy action line in:\n{modal_text}");
+        assert!(modal_text.contains("Review Activation"), "expected modal block title in:\n{modal_text}");
 
         let _ = fs::remove_dir_all(dir);
     }

@@ -12,7 +12,7 @@ pub mod signer;
 
 #[cfg(feature = "signer")]
 pub use address::grind_key;
-pub use address::{ARGENT_V040_CLASS_HASH, STRK_TOKEN_CONTRACT, StarknetAddress, argent_v040_address};
+pub use address::{OPENZEPPELIN_ACCOUNT_CLASS_HASH, STRK_TOKEN_CONTRACT, StarknetAddress, openzeppelin_address};
 #[cfg(feature = "rpc")]
 pub use client::StarknetClient;
 #[cfg(feature = "signer")]

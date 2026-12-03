@@ -2,7 +2,7 @@ use num_bigint::BigUint;
 use primitives::{ChainSigner, SignerError, SignerInput};
 use starknet_crypto::{Felt, poseidon_hash_many, rfc6979_generate_k, sign};
 
-use crate::address::{STRK_TOKEN_CONTRACT, StarknetAddress, argent_v040_address_from_public_key, argent_v040_constructor_calldata, format_felt, format_felt_compact, parse_felt, stark_public_key};
+use crate::address::{STRK_TOKEN_CONTRACT, StarknetAddress, format_felt, format_felt_compact, openzeppelin_address_from_public_key, openzeppelin_constructor_calldata, parse_felt, stark_public_key};
 use crate::model::{
     DEPLOY_L1_DATA_GAS_BOUND, DEPLOY_L2_GAS_BOUND, INVOKE_L1_DATA_GAS_BOUND, INVOKE_L2_GAS_BOUND, StarknetBroadcastedDeployAccountV3, StarknetBroadcastedInvokeV3, StarknetResourceBound, StarknetResourceBoundsMapping, StarknetSignedBundle,
     parse_felt_u128,
@@ -31,9 +31,26 @@ impl ChainSigner for StarknetChainSigner {
         let token_contract = input.input_type.get_asset().id.get_token_id()?;
         sign_erc20_transfer(input, token_contract, private_key)
     }
+
+    fn sign_account_action(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+        sign_account_activate(input, private_key)
+    }
 }
 
-fn sign_erc20_transfer(input: &SignerInput, token_contract: &str, private_key: &[u8]) -> Result<String, SignerError> {
+struct StarknetSigningContext {
+    owner_priv: Felt,
+    owner_pub: Felt,
+    sender: StarknetAddress,
+    chain_id: Felt,
+    class_hash: Felt,
+    nonce: u64,
+    is_deployed: bool,
+    l1_price: u128,
+    l2_price: u128,
+    l1_data_price: u128,
+}
+
+fn parse_signing_context(input: &SignerInput, private_key: &[u8]) -> Result<StarknetSigningContext, SignerError> {
     let primitives::TransactionLoadMetadata::Starknet {
         nonce,
         chain_id,
@@ -49,78 +66,108 @@ fn sign_erc20_transfer(input: &SignerInput, token_contract: &str, private_key: &
 
     let owner_priv = private_key_to_felt(private_key)?;
     let owner_pub = stark_public_key(private_key).map_err(SignerError::invalid_input)?;
-    let derived_sender = argent_v040_address_from_public_key(owner_pub);
+    let derived_sender = openzeppelin_address_from_public_key(owner_pub);
     let sender = StarknetAddress::try_parse(&input.input.sender_address).ok_or_else(|| SignerError::invalid_input("invalid Starknet sender address"))?;
     let expected = StarknetAddress::try_parse(&derived_sender).ok_or_else(|| SignerError::signing_error("derived invalid Starknet address"))?;
     if sender != expected {
         return Err(SignerError::invalid_input("private key does not match Starknet sender address"));
     }
 
+    Ok(StarknetSigningContext {
+        owner_priv,
+        owner_pub,
+        sender,
+        chain_id: parse_felt(chain_id).map_err(SignerError::invalid_input)?,
+        class_hash: parse_felt(class_hash).map_err(SignerError::invalid_input)?,
+        nonce: *nonce,
+        is_deployed: *is_deployed,
+        l1_price: bump_price(parse_felt_u128(l1_gas_price).unwrap_or(100_000_000_000_000)),
+        l2_price: bump_price(parse_felt_u128(l2_gas_price).unwrap_or(DEFAULT_UNIT_PRICE)),
+        l1_data_price: bump_price(parse_felt_u128(l1_data_gas_price).unwrap_or(DEFAULT_UNIT_PRICE)),
+    })
+}
+
+fn build_deploy_account_v3(ctx: &StarknetSigningContext) -> Result<StarknetBroadcastedDeployAccountV3, SignerError> {
+    let deploy_bounds = ResourceParams {
+        tip: 0,
+        l1_gas: 0,
+        l1_gas_price: ctx.l1_price,
+        l2_gas: DEPLOY_L2_GAS_BOUND,
+        l2_gas_price: ctx.l2_price,
+        l1_data_gas: DEPLOY_L1_DATA_GAS_BOUND,
+        l1_data_gas_price: ctx.l1_data_price,
+    };
+    let constructor_calldata = openzeppelin_constructor_calldata(ctx.owner_pub);
+    let deploy_hash = compute_deploy_account_v3_hash(ctx.sender.felt(), &deploy_bounds, ctx.chain_id, Felt::ZERO, &constructor_calldata, ctx.class_hash, ctx.owner_pub);
+    let deploy_sig = sign_openzeppelin(&ctx.owner_priv, &deploy_hash)?;
+    Ok(StarknetBroadcastedDeployAccountV3 {
+        tx_type: "DEPLOY_ACCOUNT".to_string(),
+        version: "0x3".to_string(),
+        signature: deploy_sig,
+        nonce: "0x0".to_string(),
+        contract_address_salt: format_felt_compact(&ctx.owner_pub),
+        constructor_calldata: constructor_calldata.iter().map(format_felt_compact).collect(),
+        class_hash: format_felt_compact(&ctx.class_hash),
+        resource_bounds: deploy_bounds.to_rpc_mapping(),
+        tip: "0x0".to_string(),
+        paymaster_data: vec![],
+        nonce_data_availability_mode: "L1".to_string(),
+        fee_data_availability_mode: "L1".to_string(),
+    })
+}
+
+fn sign_account_activate(input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+    if !matches!(
+        input.input.input_type,
+        primitives::TransactionInputType::Account {
+            account_type: primitives::AccountDataType::Activate,
+            ..
+        }
+    ) {
+        return Err(SignerError::invalid_input("unsupported Starknet account action"));
+    }
+    let ctx = parse_signing_context(input, private_key)?;
+    if ctx.is_deployed {
+        return Err(SignerError::invalid_input("Starknet account is already deployed"));
+    }
+    if ctx.nonce != 0 {
+        return Err(SignerError::invalid_input("Starknet account deployment requires nonce 0"));
+    }
+
+    let deploy = build_deploy_account_v3(&ctx)?;
+    let bundle = StarknetSignedBundle { deploy_account: Some(deploy), invoke: None };
+    serde_json::to_string(&bundle).map_err(|e| SignerError::signing_error(e.to_string()))
+}
+
+fn sign_erc20_transfer(input: &SignerInput, token_contract: &str, private_key: &[u8]) -> Result<String, SignerError> {
+    let ctx = parse_signing_context(input, private_key)?;
     let recipient = StarknetAddress::try_parse(&input.input.destination_address).ok_or_else(|| SignerError::invalid_input("invalid Starknet recipient address"))?;
     let token_addr = StarknetAddress::try_parse(token_contract).ok_or_else(|| SignerError::invalid_input("invalid Starknet token contract address"))?;
-    let chain_id_felt = parse_felt(chain_id).map_err(SignerError::invalid_input)?;
-    let class_hash_felt = parse_felt(class_hash).map_err(SignerError::invalid_input)?;
 
-    let l1_price = bump_price(parse_felt_u128(l1_gas_price).unwrap_or(100_000_000_000_000));
-    let l2_price = bump_price(parse_felt_u128(l2_gas_price).unwrap_or(DEFAULT_UNIT_PRICE));
-    let l1_data_price = bump_price(parse_felt_u128(l1_data_gas_price).unwrap_or(DEFAULT_UNIT_PRICE));
-
-    let (deploy_account, invoke_nonce) = if *is_deployed {
-        (None, *nonce)
-    } else {
-        let deploy_bounds = ResourceParams {
-            tip: 0,
-            l1_gas: 0,
-            l1_gas_price: l1_price,
-            l2_gas: DEPLOY_L2_GAS_BOUND,
-            l2_gas_price: l2_price,
-            l1_data_gas: DEPLOY_L1_DATA_GAS_BOUND,
-            l1_data_gas_price: l1_data_price,
-        };
-        let constructor_calldata = argent_v040_constructor_calldata(owner_pub);
-        let deploy_hash = compute_deploy_account_v3_hash(sender.felt(), &deploy_bounds, chain_id_felt, Felt::ZERO, &constructor_calldata, class_hash_felt, owner_pub);
-        let deploy_sig = sign_argent(&owner_priv, &owner_pub, &deploy_hash)?;
-        (
-            Some(StarknetBroadcastedDeployAccountV3 {
-                tx_type: "DEPLOY_ACCOUNT".to_string(),
-                version: "0x3".to_string(),
-                signature: deploy_sig,
-                nonce: "0x0".to_string(),
-                contract_address_salt: format_felt_compact(&owner_pub),
-                constructor_calldata: constructor_calldata.iter().map(format_felt_compact).collect(),
-                class_hash: format_felt_compact(&class_hash_felt),
-                resource_bounds: deploy_bounds.to_rpc_mapping(),
-                tip: "0x0".to_string(),
-                paymaster_data: vec![],
-                nonce_data_availability_mode: "L1".to_string(),
-                fee_data_availability_mode: "L1".to_string(),
-            }),
-            (*nonce).max(1),
-        )
-    };
+    let (deploy_account, invoke_nonce) = if ctx.is_deployed { (None, ctx.nonce) } else { (Some(build_deploy_account_v3(&ctx)?), ctx.nonce.max(1)) };
 
     let (amount_low, amount_high) = split_u256(&input.value)?;
     let transfer_selector = parse_felt(TRANSFER_SELECTOR).map_err(SignerError::signing_error)?;
-    // Argent __execute__(calls: Array<Call>) Cairo 1 calldata:
+    // Account __execute__(calls: Array<Call>) Cairo 1 calldata:
     // [num_calls, to, selector, calldata_len, recipient, amount_low, amount_high]
     let calldata = vec![Felt::ONE, token_addr.felt(), transfer_selector, Felt::THREE, recipient.felt(), amount_low, amount_high];
 
     let invoke_bounds = ResourceParams {
         tip: 0,
         l1_gas: 0,
-        l1_gas_price: l1_price,
+        l1_gas_price: ctx.l1_price,
         l2_gas: INVOKE_L2_GAS_BOUND,
-        l2_gas_price: l2_price,
+        l2_gas_price: ctx.l2_price,
         l1_data_gas: INVOKE_L1_DATA_GAS_BOUND,
-        l1_data_gas_price: l1_data_price,
+        l1_data_gas_price: ctx.l1_data_price,
     };
     let nonce_felt = Felt::from(invoke_nonce);
-    let invoke_hash = compute_invoke_v3_hash(sender.felt(), &invoke_bounds, chain_id_felt, nonce_felt, &calldata);
-    let invoke_sig = sign_argent(&owner_priv, &owner_pub, &invoke_hash)?;
+    let invoke_hash = compute_invoke_v3_hash(ctx.sender.felt(), &invoke_bounds, ctx.chain_id, nonce_felt, &calldata);
+    let invoke_sig = sign_openzeppelin(&ctx.owner_priv, &invoke_hash)?;
 
     let invoke = StarknetBroadcastedInvokeV3 {
         tx_type: "INVOKE".to_string(),
-        sender_address: format_felt(&sender.felt()),
+        sender_address: format_felt(&ctx.sender.felt()),
         calldata: calldata.iter().map(format_felt_compact).collect(),
         version: "0x3".to_string(),
         signature: invoke_sig,
@@ -133,7 +180,7 @@ fn sign_erc20_transfer(input: &SignerInput, token_contract: &str, private_key: &
         fee_data_availability_mode: "L1".to_string(),
     };
 
-    let bundle = StarknetSignedBundle { deploy_account, invoke };
+    let bundle = StarknetSignedBundle { deploy_account, invoke: Some(invoke) };
     serde_json::to_string(&bundle).map_err(|e| SignerError::signing_error(e.to_string()))
 }
 
@@ -215,11 +262,11 @@ fn compute_deploy_account_v3_hash(contract_address: Felt, bounds: &ResourceParam
     ])
 }
 
-fn sign_argent(owner_priv: &Felt, owner_pub: &Felt, tx_hash: &Felt) -> Result<Vec<String>, SignerError> {
+fn sign_openzeppelin(owner_priv: &Felt, tx_hash: &Felt) -> Result<Vec<String>, SignerError> {
     let k = rfc6979_generate_k(tx_hash, owner_priv, None);
     let sig = sign(owner_priv, tx_hash, &k).map_err(|e| SignerError::signing_error(format!("starknet ECDSA sign failed: {e}")))?;
-    // Argent Standard Format: [len=1, signer_type=0 (Starknet), owner_pubkey, r, s]
-    Ok(vec!["0x1".to_string(), "0x0".to_string(), format_felt_compact(owner_pub), format_felt_compact(&sig.r), format_felt_compact(&sig.s)])
+    // OpenZeppelin Standard Format: [r, s]
+    Ok(vec![format_felt_compact(&sig.r), format_felt_compact(&sig.s)])
 }
 
 fn private_key_to_felt(private_key: &[u8]) -> Result<Felt, SignerError> {
@@ -251,17 +298,17 @@ fn bump_price(price: u128) -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::address::{ARGENT_V040_CLASS_HASH, SN_MAIN_CHAIN_ID, grind_key};
+    use crate::address::{OPENZEPPELIN_ACCOUNT_CLASS_HASH, SN_MAIN_CHAIN_ID, grind_key};
     use primitives::{Asset, Chain, FeePriority, FeeRate, GasPriceType, TransactionFee, TransactionInputType, TransactionLoadInput, TransactionLoadMetadata};
     use starknet_crypto::verify;
 
     #[test]
-    fn test_starknet_sign_undeployed_argent_produces_deploy_and_invoke_valid_sigs() {
+    fn test_starknet_sign_undeployed_openzeppelin_produces_deploy_and_invoke_valid_sigs() {
         let seed = [0x22u8; 32];
         let priv_bytes = grind_key(&seed).unwrap();
         let priv_felt = private_key_to_felt(&priv_bytes).unwrap();
         let pub_felt = stark_public_key(&priv_bytes).unwrap();
-        let sender = argent_v040_address_from_public_key(pub_felt);
+        let sender = openzeppelin_address_from_public_key(pub_felt);
 
         let input = SignerInput {
             input: TransactionLoadInput {
@@ -276,7 +323,7 @@ mod tests {
                     nonce: 0,
                     chain_id: SN_MAIN_CHAIN_ID.to_string(),
                     is_deployed: false,
-                    class_hash: ARGENT_V040_CLASS_HASH.to_string(),
+                    class_hash: OPENZEPPELIN_ACCOUNT_CLASS_HASH.to_string(),
                     l1_gas_price: "0x405eb5ab5c0a".to_string(),
                     l2_gas_price: "0x7ba80b6b0".to_string(),
                     l1_data_gas_price: "0xdd6b8386a".to_string(),
@@ -294,13 +341,15 @@ mod tests {
         let signed = StarknetChainSigner.sign_transfer(&input, &priv_bytes).unwrap();
         let bundle: StarknetSignedBundle = serde_json::from_str(&signed).unwrap();
         let deploy = bundle.deploy_account.expect("undeployed account must generate deploy_account");
+        let invoke = bundle.invoke.expect("transfer must generate invoke");
         assert_eq!(deploy.nonce, "0x0");
-        assert_eq!(deploy.signature.len(), 5);
-        assert_eq!(bundle.invoke.nonce, "0x1");
-        assert_eq!(bundle.invoke.signature.len(), 5);
+        assert_eq!(deploy.constructor_calldata.len(), 1);
+        assert_eq!(deploy.signature.len(), 2);
+        assert_eq!(invoke.nonce, "0x1");
+        assert_eq!(invoke.signature.len(), 2);
 
-        let r = parse_felt(&bundle.invoke.signature[3]).unwrap();
-        let s = parse_felt(&bundle.invoke.signature[4]).unwrap();
+        let r = parse_felt(&invoke.signature[0]).unwrap();
+        let s = parse_felt(&invoke.signature[1]).unwrap();
         let invoke_bounds = ResourceParams {
             tip: 0,
             l1_gas: 0,
@@ -310,9 +359,81 @@ mod tests {
             l1_data_gas: INVOKE_L1_DATA_GAS_BOUND,
             l1_data_gas_price: bump_price(parse_felt_u128("0xdd6b8386a").unwrap()),
         };
-        let calldata: Vec<Felt> = bundle.invoke.calldata.iter().map(|c| parse_felt(c).unwrap()).collect();
+        let calldata: Vec<Felt> = invoke.calldata.iter().map(|c| parse_felt(c).unwrap()).collect();
         let invoke_hash = compute_invoke_v3_hash(parse_felt(&sender).unwrap(), &invoke_bounds, parse_felt(SN_MAIN_CHAIN_ID).unwrap(), Felt::ONE, &calldata);
         assert!(verify(&pub_felt, &invoke_hash, &r, &s).unwrap());
         let _ = priv_felt;
+    }
+
+    #[test]
+    fn test_starknet_sign_account_action_activate() {
+        let seed = [0x33u8; 32];
+        let priv_bytes = grind_key(&seed).unwrap();
+        let pub_felt = stark_public_key(&priv_bytes).unwrap();
+        let sender = openzeppelin_address_from_public_key(pub_felt);
+
+        let make_input = |is_deployed: bool| SignerInput {
+            input: TransactionLoadInput {
+                input_type: TransactionInputType::Account {
+                    asset: Asset::from_chain(Chain::Starknet),
+                    account_type: primitives::AccountDataType::Activate,
+                },
+                sender_address: sender.clone(),
+                destination_address: sender.clone(),
+                value: BigUint::from(0u32),
+                gas_price: GasPriceType::regular(10_000_000_000_000_000u128),
+                memo: None,
+                is_max_value: false,
+                metadata: TransactionLoadMetadata::Starknet {
+                    nonce: 0,
+                    chain_id: SN_MAIN_CHAIN_ID.to_string(),
+                    is_deployed,
+                    class_hash: OPENZEPPELIN_ACCOUNT_CLASS_HASH.to_string(),
+                    l1_gas_price: "0x405eb5ab5c0a".to_string(),
+                    l2_gas_price: "0x7ba80b6b0".to_string(),
+                    l1_data_gas_price: "0xdd6b8386a".to_string(),
+                },
+            },
+            fee: TransactionFee {
+                fee: num_bigint::BigInt::from(10_000_000_000_000_000u128),
+                gas_price_type: GasPriceType::regular(10_000_000_000_000_000u128),
+                gas_limit: num_bigint::BigInt::from(DEPLOY_L2_GAS_BOUND + DEPLOY_L1_DATA_GAS_BOUND),
+                options: Default::default(),
+                fee_asset: Chain::Starknet.as_asset_id(),
+            },
+        };
+
+        let signed = StarknetChainSigner.sign_account_action(&make_input(false), &priv_bytes).unwrap();
+        let bundle: StarknetSignedBundle = serde_json::from_str(&signed).unwrap();
+        assert!(bundle.invoke.is_none());
+        let deploy = bundle.deploy_account.expect("activate must generate deploy_account");
+        assert_eq!(deploy.nonce, "0x0");
+        assert_eq!(deploy.constructor_calldata.len(), 1);
+        assert_eq!(deploy.signature.len(), 2);
+
+        let r = parse_felt(&deploy.signature[0]).unwrap();
+        let s = parse_felt(&deploy.signature[1]).unwrap();
+        let deploy_bounds = ResourceParams {
+            tip: 0,
+            l1_gas: 0,
+            l1_gas_price: bump_price(parse_felt_u128("0x405eb5ab5c0a").unwrap()),
+            l2_gas: DEPLOY_L2_GAS_BOUND,
+            l2_gas_price: bump_price(parse_felt_u128("0x7ba80b6b0").unwrap()),
+            l1_data_gas: DEPLOY_L1_DATA_GAS_BOUND,
+            l1_data_gas_price: bump_price(parse_felt_u128("0xdd6b8386a").unwrap()),
+        };
+        let ctor: Vec<Felt> = deploy.constructor_calldata.iter().map(|c| parse_felt(c).unwrap()).collect();
+        let deploy_hash = compute_deploy_account_v3_hash(
+            parse_felt(&sender).unwrap(),
+            &deploy_bounds,
+            parse_felt(SN_MAIN_CHAIN_ID).unwrap(),
+            Felt::ZERO,
+            &ctor,
+            parse_felt(OPENZEPPELIN_ACCOUNT_CLASS_HASH).unwrap(),
+            pub_felt,
+        );
+        assert!(verify(&pub_felt, &deploy_hash, &r, &s).unwrap());
+
+        assert!(StarknetChainSigner.sign_account_action(&make_input(true), &priv_bytes).is_err());
     }
 }

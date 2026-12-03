@@ -7,7 +7,7 @@ use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
 use gemstone::services::chain::rules::chain_matches_query;
 use number_formatter::BigNumberFormatter;
-use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, FeePriority, Price, Transaction, Wallet, WalletId, WalletSource, WalletType};
+use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, FeePriority, Price, Transaction, TransactionInputType, Wallet, WalletId, WalletSource, WalletType};
 use ratatui::widgets::{ListState, TableState};
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
@@ -489,6 +489,10 @@ pub enum BackgroundEvent {
         prepared: PreparedTransfer,
         result: Result<Vec<String>, String>,
     },
+    StarknetStatusLoaded {
+        address: String,
+        result: Result<bool, String>,
+    },
     NodesLoaded(Vec<NodeOverview>),
     NodesChecked {
         chain: Chain,
@@ -555,6 +559,7 @@ pub struct App {
     pub scroll: UiScrollState,
     pub balance_statuses: HashMap<(String, String), FetchStatus>,
     pub price_statuses: HashMap<String, FetchStatus>,
+    pub starknet_status: HashMap<String, Result<bool, String>>,
     pub balance_refresh_id: u64,
     pub price_refresh_id: u64,
     pub last_price_errors: HashMap<String, String>,
@@ -615,6 +620,7 @@ impl App {
             scroll: UiScrollState::default(),
             balance_statuses: HashMap::new(),
             price_statuses: HashMap::new(),
+            starknet_status: HashMap::new(),
             balance_refresh_id: 0,
             price_refresh_id: 0,
             last_price_errors: HashMap::new(),
@@ -635,6 +641,7 @@ impl App {
             self.portfolio_screen = PortfolioScreen::Overview;
             self.balance_statuses.clear();
             self.price_statuses.clear();
+            self.starknet_status.clear();
             self.last_price_errors.clear();
         }
         self.prices = self.store.prices();
@@ -653,6 +660,7 @@ impl App {
             self.transactions.clear();
             self.balance_statuses.clear();
             self.price_statuses.clear();
+            self.starknet_status.clear();
         }
         self.sort_by_usd_balance();
         self.clamp_selections();
@@ -1350,18 +1358,27 @@ impl App {
                     Ok(hashes) => {
                         let txs: Vec<Transaction> = hashes.iter().map(|hash| self.network.build_local_transaction(&prepared, hash.clone())).collect();
                         let _ = self.store.upsert_transactions(&wallet_id, txs);
+                        let is_activation = matches!(prepared.load_input.input_type, TransactionInputType::Account { .. });
+                        if prepared.chain == Chain::Starknet {
+                            self.starknet_status.insert(prepared.from_address.clone(), Ok(true));
+                        }
                         self.reload_active_wallet_data();
                         let explorer_url = hashes.first().and_then(|hash| self.network.explorer_tx_url(prepared.chain, hash));
-                        self.send.recipient.clear();
-                        self.send.amount.clear();
-                        self.send.memo.clear();
-                        self.send.is_max = false;
+                        if !is_activation {
+                            self.send.recipient.clear();
+                            self.send.amount.clear();
+                            self.send.memo.clear();
+                            self.send.is_max = false;
+                        }
                         self.modal = Some(Modal::SendResult { chain: prepared.chain, hashes, explorer_url });
-                        self.set_status("Transaction broadcast", false);
+                        self.set_status(if is_activation { "Starknet activation broadcast" } else { "Transaction broadcast" }, false);
                         self.spawn_refresh_balances();
                     }
                     Err(error) => self.set_status(error, true),
                 }
+            }
+            BackgroundEvent::StarknetStatusLoaded { address, result } => {
+                self.starknet_status.insert(address, result);
             }
             BackgroundEvent::NodesLoaded(nodes) => {
                 self.nodes = nodes;
@@ -1669,6 +1686,7 @@ impl App {
                         symbol: group.symbol.clone(),
                         chain_index: 0,
                     };
+                    self.spawn_check_starknet_status(false);
                 }
             }
             _ => {}
@@ -1728,12 +1746,14 @@ impl App {
                     symbol: symbol.to_string(),
                     chain_index: (current_index + 1).min(count - 1),
                 };
+                self.spawn_check_starknet_status(false);
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.portfolio_screen = PortfolioScreen::AssetReceive {
                     symbol: symbol.to_string(),
                     chain_index: current_index.saturating_sub(1),
                 };
+                self.spawn_check_starknet_status(false);
             }
             KeyCode::Enter => {
                 let selected = &holdings[current_index];
@@ -1760,7 +1780,11 @@ impl App {
                 };
                 self.spawn_refresh_history_for(chain, address);
             }
-            KeyCode::Char('r') => self.spawn_refresh_balances(),
+            KeyCode::Char('r') => {
+                self.spawn_refresh_balances();
+                self.spawn_check_starknet_status(true);
+            }
+            KeyCode::Char('A') => self.handle_activate_starknet(&holdings[current_index]),
             KeyCode::Char('F') => self.handle_add_receive_addresses(&holdings, current_index),
             KeyCode::Char('y') => {
                 let selected = &holdings[current_index];
@@ -1785,6 +1809,50 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    pub fn spawn_check_starknet_status(&mut self, force: bool) {
+        let Some(holding) = self.receive_selected_holding() else {
+            return;
+        };
+        if holding.asset.chain() != Chain::Starknet {
+            return;
+        }
+        if !force && matches!(self.starknet_status.get(&holding.address), Some(Ok(_))) {
+            return;
+        }
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let network = self.network.clone();
+        let tx = self.event_tx.clone();
+        let address = holding.address;
+        tokio::spawn(async move {
+            let result = network.fetch_starknet_account_deployed(address.clone()).await;
+            let _ = tx.send(BackgroundEvent::StarknetStatusLoaded { address, result });
+        });
+    }
+
+    fn handle_activate_starknet(&mut self, holding: &ChainHolding) {
+        if holding.asset.chain() != Chain::Starknet {
+            return;
+        }
+        let Some(wallet) = self.active_wallet.clone() else {
+            return;
+        };
+        if matches!(self.starknet_status.get(&holding.address), Some(Ok(true))) {
+            self.set_status("Starknet account is already deployed", false);
+            return;
+        }
+        let network = self.network.clone();
+        let tx = self.event_tx.clone();
+        let from_address = holding.address.clone();
+        let priority = self.send.priority;
+        self.busy_label = Some("Preparing Starknet activation...".to_string());
+        tokio::spawn(async move {
+            let result = network.prepare_starknet_activation(&wallet, Some(&from_address), priority).await;
+            let _ = tx.send(BackgroundEvent::TransferPrepared(result));
+        });
     }
 
     fn prompt_unlock_modal(&mut self, message: impl Into<String>) {
@@ -4358,6 +4426,87 @@ mod tests {
         }]));
         let reloaded_urls: Vec<&str> = app.nodes[0].available_nodes.iter().map(|n| n.url.as_str()).collect();
         assert_eq!(reloaded_urls, vec!["https://fast.eth", "https://slow.eth", "https://dead.eth"]);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_starknet_activate_flow_status_and_signing() {
+        let (mut app, dir) = test_app("starknet_activate");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = app
+            .wallet_service
+            .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("passphrase123".to_string())))
+            .unwrap();
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Starknet).unwrap();
+        let sn_addr = wallet.account(Chain::Starknet).unwrap().address.clone();
+        app.reload_active_wallet_data();
+        app.onboarding = None;
+        app.modal = None;
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "STRK".to_string(), chain_index: 0 };
+
+        app.handle_background(BackgroundEvent::StarknetStatusLoaded { address: sn_addr.clone(), result: Ok(false) });
+        assert_eq!(app.starknet_status.get(&sn_addr), Some(&Ok(false)));
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
+        assert_eq!(app.busy_label.as_deref(), Some("Preparing Starknet activation..."));
+
+        let asset = Asset::from_chain(Chain::Starknet);
+        let fee = primitives::TransactionFee::new_from_fee(num_bigint::BigInt::from(10_000_000_000_000_000u128), Chain::Starknet.as_asset_id());
+        let metadata = primitives::TransactionLoadMetadata::Starknet {
+            nonce: 0,
+            chain_id: "0x534e5f4d41494e".to_string(),
+            is_deployed: false,
+            class_hash: "0x05b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564".to_string(),
+            l1_gas_price: "0x405eb5ab5c0a".to_string(),
+            l2_gas_price: "0x7ba80b6b0".to_string(),
+            l1_data_gas_price: "0xdd6b8386a".to_string(),
+        };
+        let prepared = PreparedTransfer {
+            chain: Chain::Starknet,
+            asset: asset.clone(),
+            from_address: sn_addr.clone(),
+            to_address: sn_addr.clone(),
+            value: num_bigint::BigUint::from(0u32),
+            memo: None,
+            fee_priority: FeePriority::Normal,
+            load_input: primitives::TransactionLoadInput {
+                input_type: TransactionInputType::Account {
+                    asset,
+                    account_type: primitives::AccountDataType::Activate,
+                },
+                sender_address: sn_addr.clone(),
+                destination_address: sn_addr.clone(),
+                value: num_bigint::BigUint::from(0u32),
+                gas_price: fee.gas_price_type.clone(),
+                memo: None,
+                is_max_value: false,
+                metadata: metadata.clone(),
+            },
+            load_data: primitives::TransactionLoadData { fee, metadata },
+        };
+
+        let payloads = app.wallet_service.sign_transaction(&wallet, Chain::Starknet, prepared.signer_input()).unwrap();
+        assert_eq!(payloads.len(), 1);
+        let parsed: serde_json::Value = serde_json::from_str(&payloads[0]).unwrap();
+        assert_eq!(parsed["deploy_account"]["type"], "DEPLOY_ACCOUNT");
+        assert!(parsed.get("invoke").is_none());
+
+        app.handle_background(BackgroundEvent::TransferPrepared(Ok(prepared.clone())));
+        assert!(matches!(app.modal, Some(Modal::ConfirmSend { .. })));
+
+        app.handle_background(BackgroundEvent::TransferBroadcast {
+            wallet_id: wallet.id,
+            prepared,
+            result: Ok(vec!["0xdeadbeef".to_string()]),
+        });
+        assert_eq!(app.starknet_status.get(&sn_addr), Some(&Ok(true)));
+        assert!(matches!(app.modal, Some(Modal::SendResult { chain: Chain::Starknet, .. })));
+        assert!(app.transactions.iter().any(|t| t.transaction_type == primitives::TransactionType::AssetActivation));
+
+        app.modal = None;
+        app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
+        assert_eq!(app.status_message.as_ref().map(|(m, _)| m.as_str()), Some("Starknet account is already deployed"));
 
         let _ = fs::remove_dir_all(dir);
     }

@@ -148,5 +148,6 @@ pub struct StarknetBroadcastedDeployAccountV3 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StarknetSignedBundle {
     pub deploy_account: Option<StarknetBroadcastedDeployAccountV3>,
-    pub invoke: StarknetBroadcastedInvokeV3,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invoke: Option<StarknetBroadcastedInvokeV3>,
 }

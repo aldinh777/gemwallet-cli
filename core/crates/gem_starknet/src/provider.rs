@@ -10,11 +10,11 @@ use chain_traits::{
 use gem_client::Client;
 use num_bigint::BigInt;
 use primitives::{
-    Asset, AssetBalance, AssetType, BroadcastOptions, Chain, FeeRate, NodeSyncStatus, Transaction, TransactionFee, TransactionInputType, TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata, TransactionPreloadInput,
-    TransactionStateRequest, TransactionUpdate,
+    AccountDataType, Asset, AssetBalance, AssetType, BroadcastOptions, Chain, FeeRate, NodeSyncStatus, Transaction, TransactionFee, TransactionInputType, TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata,
+    TransactionPreloadInput, TransactionStateRequest, TransactionUpdate,
 };
 
-use crate::address::{ARGENT_V040_CLASS_HASH, SN_MAIN_CHAIN_ID, STRK_TOKEN_CONTRACT, StarknetAddress};
+use crate::address::{OPENZEPPELIN_ACCOUNT_CLASS_HASH, SN_MAIN_CHAIN_ID, STRK_TOKEN_CONTRACT, StarknetAddress};
 use crate::client::StarknetClient;
 use crate::mapper::{
     DEPLOY_L1_DATA_GAS_BOUND, DEPLOY_L2_GAS_BOUND, INVOKE_L1_DATA_GAS_BOUND, INVOKE_L2_GAS_BOUND, compute_tx_fee_fri, estimate_block_fee_rates, map_balance, map_events_to_transactions, map_receipt_fee, map_transaction_state,
@@ -101,7 +101,7 @@ impl<C: Client + Clone> ChainTransactionLoad for StarknetClient<C> {
             nonce,
             chain_id: SN_MAIN_CHAIN_ID.to_string(),
             is_deployed,
-            class_hash: ARGENT_V040_CLASS_HASH.to_string(),
+            class_hash: OPENZEPPELIN_ACCOUNT_CLASS_HASH.to_string(),
             l1_gas_price,
             l2_gas_price,
             l1_data_gas_price,
@@ -113,26 +113,37 @@ impl<C: Client + Clone> ChainTransactionLoad for StarknetClient<C> {
             TransactionLoadMetadata::Starknet { is_deployed, .. } => *is_deployed,
             _ => true,
         };
-        let mut total_fee = input.gas_price.gas_price();
-        if !is_deployed {
-            let block = self.get_latest_block_with_tx_hashes().await?;
-            let deploy_fee = compute_tx_fee_fri(&block, DEPLOY_L2_GAS_BOUND, DEPLOY_L1_DATA_GAS_BOUND, 125, 100);
-            total_fee += BigInt::from(deploy_fee);
+        let is_activate = matches!(input.input_type, TransactionInputType::Account { account_type: AccountDataType::Activate, .. });
+        if is_activate && is_deployed {
+            return Err("Starknet account is already deployed".into());
         }
+
+        let mut total_fee = input.gas_price.gas_price();
+        let gas_limit = if is_activate {
+            DEPLOY_L2_GAS_BOUND + DEPLOY_L1_DATA_GAS_BOUND
+        } else {
+            if !is_deployed {
+                let block = self.get_latest_block_with_tx_hashes().await?;
+                let deploy_fee = compute_tx_fee_fri(&block, DEPLOY_L2_GAS_BOUND, DEPLOY_L1_DATA_GAS_BOUND, 150, 100);
+                total_fee += BigInt::from(deploy_fee);
+            }
+            INVOKE_L2_GAS_BOUND + INVOKE_L1_DATA_GAS_BOUND
+        };
 
         let fee = TransactionFee {
             fee: total_fee,
             gas_price_type: input.gas_price.clone(),
-            gas_limit: BigInt::from(INVOKE_L2_GAS_BOUND + INVOKE_L1_DATA_GAS_BOUND),
+            gas_limit: BigInt::from(gas_limit),
             options: HashMap::new(),
             fee_asset: Chain::Starknet.as_asset_id(),
         };
         Ok(TransactionLoadData { fee, metadata: input.metadata })
     }
 
-    async fn get_transaction_fee_rates(&self, _input_type: TransactionInputType) -> Result<Vec<FeeRate>, Box<dyn Error + Sync + Send>> {
+    async fn get_transaction_fee_rates(&self, input_type: TransactionInputType) -> Result<Vec<FeeRate>, Box<dyn Error + Sync + Send>> {
+        let is_activate = matches!(input_type, TransactionInputType::Account { account_type: AccountDataType::Activate, .. });
         let block = self.get_latest_block_with_tx_hashes().await?;
-        Ok(estimate_block_fee_rates(&block))
+        Ok(estimate_block_fee_rates(&block, is_activate))
     }
 }
 
@@ -192,6 +203,9 @@ impl<C: Client + Clone> ChainTransactionBroadcast for StarknetClient<C> {
         let bundle: StarknetSignedBundle = serde_json::from_str(&data)?;
         if let Some(deploy) = bundle.deploy_account {
             let deploy_hash = self.add_deploy_account_transaction(&deploy).await?;
+            let Some(invoke) = bundle.invoke else {
+                return Ok(deploy_hash);
+            };
             // Wait briefly for sequencer acceptance before submitting nonce=1 invoke.
             for _ in 0..15 {
                 tokio::time::sleep(Duration::from_millis(1_000)).await;
@@ -205,8 +219,10 @@ impl<C: Client + Clone> ChainTransactionBroadcast for StarknetClient<C> {
                     }
                 }
             }
+            return self.add_invoke_transaction(&invoke).await;
         }
-        let invoke_hash = self.add_invoke_transaction(&bundle.invoke).await?;
+        let invoke = bundle.invoke.ok_or("Starknet bundle missing both deploy_account and invoke")?;
+        let invoke_hash = self.add_invoke_transaction(&invoke).await?;
         Ok(invoke_hash)
     }
 }

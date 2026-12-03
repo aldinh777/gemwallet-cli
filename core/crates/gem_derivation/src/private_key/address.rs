@@ -40,7 +40,7 @@ pub(super) fn address_from_private_key(private_key: &[u8], chain: Chain) -> Resu
     match chain.chain_type() {
         ChainType::Bitcoin => bitcoin_address_from_private_key(private_key, chain),
         ChainType::Cardano => crate::cardano::address_from_extended_private_key(private_key),
-        ChainType::Starknet => gem_starknet::argent_v040_address(private_key).map_err(|e| AccountDerivationError::invalid_input(e.as_str())),
+        ChainType::Starknet => gem_starknet::openzeppelin_address(private_key).map_err(|e| AccountDerivationError::invalid_input(e.as_str())),
         _ => Err(AccountDerivationError::unsupported_chain(chain)),
     }
 }

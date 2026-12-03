@@ -6,7 +6,7 @@ use std::fmt;
 use zeroize::Zeroizing;
 
 pub const STRK_TOKEN_CONTRACT: &str = "0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d";
-pub const ARGENT_V040_CLASS_HASH: &str = "0x036078334509b514626504edc9fb252328d1a240e4e948bef8d0c08dff45927f";
+pub const OPENZEPPELIN_ACCOUNT_CLASS_HASH: &str = "0x05b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564";
 pub const SN_MAIN_CHAIN_ID: &str = "0x534e5f4d41494e";
 
 fn contract_address_prefix() -> Felt {
@@ -80,22 +80,21 @@ pub fn stark_public_key(private_key: &[u8]) -> Result<Felt, String> {
     Ok(starknet_crypto::get_public_key(&scalar))
 }
 
-pub fn argent_v040_constructor_calldata(owner_pubkey: Felt) -> Vec<Felt> {
-    // Argent v0.4.0 constructor(owner: Signer::Starknet(pubkey), guardian: Option::None)
-    // Signer::Starknet => variant 0, Option::None => variant 1
-    vec![Felt::ZERO, owner_pubkey, Felt::ONE]
+pub fn openzeppelin_constructor_calldata(owner_pubkey: Felt) -> Vec<Felt> {
+    // OpenZeppelin AccountUpgradeable v1.0.0 constructor(public_key: core::felt252)
+    vec![owner_pubkey]
 }
 
-pub fn argent_v040_address_from_public_key(owner_pubkey: Felt) -> String {
-    let class_hash = Felt::from_hex_unchecked(ARGENT_V040_CLASS_HASH);
-    let calldata = argent_v040_constructor_calldata(owner_pubkey);
+pub fn openzeppelin_address_from_public_key(owner_pubkey: Felt) -> String {
+    let class_hash = Felt::from_hex_unchecked(OPENZEPPELIN_ACCOUNT_CLASS_HASH);
+    let calldata = openzeppelin_constructor_calldata(owner_pubkey);
     let address = compute_contract_address(owner_pubkey, class_hash, &calldata, Felt::ZERO);
     format_felt(&address)
 }
 
-pub fn argent_v040_address(private_key: &[u8]) -> Result<String, String> {
+pub fn openzeppelin_address(private_key: &[u8]) -> Result<String, String> {
     let pubkey = stark_public_key(private_key)?;
-    Ok(argent_v040_address_from_public_key(pubkey))
+    Ok(openzeppelin_address_from_public_key(pubkey))
 }
 
 #[cfg(feature = "signer")]
@@ -167,11 +166,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_grind_key_and_argent_v040_address_is_deterministic_and_valid() {
+    fn test_grind_key_and_openzeppelin_address_is_deterministic_and_valid() {
         let seed = [0x11u8; 32];
         let ground = grind_key(&seed).unwrap();
         assert_eq!(ground.len(), 32);
-        let addr = argent_v040_address(&ground).unwrap();
+        let addr = openzeppelin_address(&ground).unwrap();
         assert!(StarknetAddress::is_valid(&addr));
         assert_eq!(addr.len(), 66);
         assert!(addr.starts_with("0x0"));
