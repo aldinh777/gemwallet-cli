@@ -5,7 +5,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{AccountDerivationError, read_array};
 
-use super::path::{HARDENED_OFFSET, component_number, parse_derivation_path};
+use super::path::{HARDENED_OFFSET, component_number, parse_derivation_path, with_account_index};
 
 const ICARUS_PBKDF2_ROUNDS: usize = 4096;
 const SECRET_LEN: usize = 32;
@@ -29,13 +29,15 @@ impl Drop for CardanoNode {
     }
 }
 
-pub(super) fn derive_private_key(entropy: &[u8]) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
+pub(super) fn derive_private_key(entropy: &[u8], account_index: u32) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
     if !Mnemonic::is_valid_entropy_len(entropy.len()) {
         return Err(AccountDerivationError::invalid_input("invalid Cardano mnemonic entropy length"));
     }
     let root = root_from_entropy(entropy)?;
-    let payment = derive_path(root.clone(), PAYMENT_PATH)?;
-    let stake = derive_path(root, STAKE_PATH)?;
+    let payment_path = with_account_index(PAYMENT_PATH, account_index).ok_or_else(|| AccountDerivationError::invalid_input("invalid Cardano payment derivation path"))?;
+    let stake_path = with_account_index(STAKE_PATH, account_index).ok_or_else(|| AccountDerivationError::invalid_input("invalid Cardano staking derivation path"))?;
+    let payment = derive_path(root.clone(), &payment_path)?;
+    let stake = derive_path(root, &stake_path)?;
 
     let mut private_key = Vec::with_capacity(PRIVATE_KEY_LEN);
     extend_node(&mut private_key, &payment);
@@ -132,7 +134,7 @@ mod tests {
     #[test]
     fn test_cardano_private_key_vector() {
         let entropy = decode_hex("30a6f50aeb58ff7699b822d63e0ef27aeff17d9f").unwrap();
-        let private_key = derive_private_key(&entropy).unwrap();
+        let private_key = derive_private_key(&entropy, 0).unwrap();
 
         assert_eq!(
             hex::encode(private_key.as_slice()),
@@ -149,10 +151,10 @@ mod tests {
     #[test]
     fn test_cardano_private_key_entropy_bounds() {
         for len in [16, 20, 24, 28, 32] {
-            assert_eq!(derive_private_key(&vec![0u8; len]).unwrap().len(), PRIVATE_KEY_LEN);
+            assert_eq!(derive_private_key(&vec![0u8; len], 0).unwrap().len(), PRIVATE_KEY_LEN);
         }
         for len in [0, 15, 17, 33] {
-            assert_eq!(derive_private_key(&vec![0u8; len]).unwrap_err(), AccountDerivationError::invalid_input("invalid Cardano mnemonic entropy length"));
+            assert_eq!(derive_private_key(&vec![0u8; len], 0).unwrap_err(), AccountDerivationError::invalid_input("invalid Cardano mnemonic entropy length"));
         }
     }
 }

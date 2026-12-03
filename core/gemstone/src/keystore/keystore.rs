@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gem_derivation::{
-    derive_account_from_private_key, derive_account_from_private_key_value, derive_accounts_from_mnemonic, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic, derive_wallet_id_from_account,
-    import_account_from_private_key,
+    derive_account_from_private_key, derive_account_from_private_key_value, derive_accounts_from_mnemonic, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic,
+    derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account, import_account_from_private_key,
 };
 use gem_keystore::{FileKeystore, Keystore, KeystoreError, KeystoreId, SecretKind};
 use primitives::{Account, Chain, SignerInput, WalletId, WalletType};
@@ -102,6 +102,13 @@ impl GemKeystore {
 impl GemKeystore {
     pub fn exists(&self, keystore_id: String) -> Result<bool, GemstoneError> {
         Ok(self.inner.get_meta(&keystore_id)?.is_some())
+    }
+
+    pub fn sign_with_account_path(&self, keystore_id: String, chain: Chain, derivation_path: &str, input: SignerInput, password: Vec<u8>, bip39_passphrase: Zeroizing<String>) -> Result<Vec<GemSignedTransaction>, GemstoneError> {
+        let password = Zeroizing::new(password);
+        let phrase = self.inner.decrypt_mnemonic(&keystore_id, &password)?;
+        let private_key = derive_private_key_from_mnemonic_with_passphrase_for_account_path(&phrase, bip39_passphrase.as_str(), chain, derivation_path)?;
+        ChainTransactionSigner::new(chain).sign_input(input, private_key)
     }
 
     pub fn preview_import(&self, import: GemImportType) -> Result<GemWalletImport, GemstoneError> {

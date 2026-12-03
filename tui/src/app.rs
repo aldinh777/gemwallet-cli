@@ -509,7 +509,7 @@ pub struct UiScrollState {
     pub node_chains: ListState,
     pub node_urls: ListState,
     pub node_explorers: ListState,
-    pub wallets: ListState,
+    pub wallets: TableState,
     pub manage_chains: ListState,
 }
 
@@ -2247,12 +2247,55 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('n') => {
+            KeyCode::Char('a') => {
                 self.onboarding = Some(OnboardingState::for_wallets(&self.wallets, OnboardingMode::Menu));
             }
-            KeyCode::Char('i') => {
-                self.onboarding = Some(OnboardingState::for_wallets(&self.wallets, OnboardingMode::ImportMnemonic));
+            KeyCode::Char('A') => {
+                if let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() {
+                    if !self.wallet_service.is_unlocked() {
+                        self.set_status("Unlock the wallet before creating a sibling account", true);
+                        return;
+                    }
+                    match self.wallet_service.create_sibling_wallet(&wallet) {
+                        Ok((sibling, account_index, chains)) => {
+                            let skipped: Vec<String> = wallet
+                                .accounts
+                                .iter()
+                                .map(|account| account.chain)
+                                .filter(|chain| !gem_derivation::supports_sibling_account_derivation(*chain))
+                                .fold(Vec::new(), |mut skipped, chain| {
+                                    if !skipped.contains(&chain) {
+                                        skipped.push(chain);
+                                    }
+                                    skipped
+                                })
+                                .into_iter()
+                                .map(|chain| chain.to_string())
+                                .collect();
+                            self.reload_active_wallet_data();
+                            if let Some(selected) = self.wallets.iter().position(|candidate| candidate.id == sibling.id) {
+                                self.wallets_selected = selected;
+                            }
+                            if self.active_wallet.as_ref().is_some_and(|active| active.id == sibling.id) {
+                                self.spawn_refresh_balances();
+                            }
+                            let mut message = format!(
+                                "Created wallet '{}' (account index {}) for {}",
+                                sibling.name,
+                                account_index,
+                                chains.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+                            );
+                            if !skipped.is_empty() {
+                                message.push_str(&format!("; skipped uncertain chains: {}", skipped.join(", ")));
+                            }
+                            self.set_status(message, false);
+                        }
+                        Err(error) => self.set_status(error, true),
+                    }
+                }
             }
+            KeyCode::Char('K') => self.move_selected_wallet(true),
+            KeyCode::Char('J') => self.move_selected_wallet(false),
             KeyCode::Char('r') => {
                 if let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() {
                     let name = wallet.name.clone();
@@ -2285,6 +2328,21 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn move_selected_wallet(&mut self, move_up: bool) {
+        let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() else {
+            return;
+        };
+        match self.store.move_wallet(&wallet.id, move_up) {
+            Ok(Some(position)) => {
+                self.wallets_selected = position;
+                self.reload_active_wallet_data();
+                self.set_status(format!("Moved wallet '{}' {}", wallet.name, if move_up { "up" } else { "down" }), false);
+            }
+            Ok(None) => self.set_status(if move_up { "Wallet is already first" } else { "Wallet is already last" }, false),
+            Err(error) => self.set_status(error, true),
         }
     }
 
@@ -3518,7 +3576,7 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
-        app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
         assert_eq!(app.onboarding.as_ref().unwrap().name, "Wallet2");
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -3532,7 +3590,7 @@ mod tests {
         // Switching to Wallets tab and importing a third wallet enters ScanningChains, then returns to Portfolio
         app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
-        app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::ImportMnemonic);
@@ -4081,6 +4139,73 @@ mod tests {
         assert!(app.modal.is_none());
         assert_eq!(app.active_wallet.as_ref().unwrap().name, "Main Vault");
         assert_eq!(app.store.wallets().into_iter().find(|w| w.id == wallet.id).unwrap().name, "Main Vault");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_derive_account_creates_and_selects_sibling_wallet() {
+        let (mut app, dir) = test_app("derive_wallet");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let original = app
+            .wallet_service
+            .create_wallet("MainWallet".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
+            .unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        app.tab = Tab::Wallets;
+        assert!(app.modal.is_none());
+        assert!(app.wallet_service.is_unlocked());
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::NONE));
+
+        assert_eq!(app.wallets.len(), 2);
+        assert_eq!(app.wallets[0].name, "MainWallet");
+        assert_eq!(app.wallets[0].accounts.len(), original.accounts.len());
+        assert_eq!(app.wallets[1].name, "MainWallet-1");
+        assert_ne!(app.wallets[1].id, original.id);
+        assert_eq!(app.active_wallet.as_ref().unwrap().id, app.wallets[1].id);
+        assert_eq!(app.wallets_selected, 1);
+        assert!(app.status_message.as_ref().unwrap().0.starts_with("Created wallet 'MainWallet-1'"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_wallet_list_reordering_persists_and_keeps_selection() {
+        let (mut app, dir) = test_app("reorder_wallets");
+        let first = app
+            .wallet_service
+            .create_wallet(
+                "First".to_string(),
+                app.wallet_service.generate_mnemonic(12).unwrap(),
+                Zeroizing::new(String::new()),
+                Some(Zeroizing::new("secret123".to_string())),
+            )
+            .unwrap();
+        let second = app
+            .wallet_service
+            .create_wallet("Second".to_string(), app.wallet_service.generate_mnemonic(12).unwrap(), Zeroizing::new(String::new()), None)
+            .unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        app.tab = Tab::Wallets;
+        app.wallets_selected = 1;
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('K'), KeyModifiers::SHIFT));
+        assert_eq!(app.wallets.iter().map(|wallet| wallet.id.clone()).collect::<Vec<_>>(), vec![second.id.clone(), first.id.clone()]);
+        assert_eq!(app.wallets_selected, 0);
+        assert_eq!(app.active_wallet.as_ref().unwrap().id, second.id);
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('K'), KeyModifiers::SHIFT));
+        assert_eq!(app.wallets_selected, 0);
+        assert!(app.status_message.as_ref().unwrap().0.contains("already first"));
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('J'), KeyModifiers::SHIFT));
+        assert_eq!(app.wallets.iter().map(|wallet| wallet.id.clone()).collect::<Vec<_>>(), vec![first.id, second.id]);
+        assert_eq!(app.wallets_selected, 1);
+        let reopened = LocalStore::open(Some(dir.clone())).unwrap();
+        assert_eq!(reopened.wallets().iter().map(|wallet| wallet.index).collect::<Vec<_>>(), vec![0, 1]);
 
         let _ = fs::remove_dir_all(dir);
     }

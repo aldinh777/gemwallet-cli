@@ -7,7 +7,7 @@ use gem_encoding::{Base58Alphabet, encode_base58_check};
 use gem_keystore::MnemonicSeed;
 use primitives::BitcoinChain;
 
-use super::bip32::ZeroizedXpriv;
+use super::{bip32::ZeroizedXpriv, path::with_account_index};
 use crate::AccountDerivationError;
 use crate::private_key::default_derivation_path;
 
@@ -17,9 +17,10 @@ const YPUB_VERSION: u32 = 0x049d_7cb2;
 const ZPUB_VERSION: u32 = 0x04b2_4746;
 const DGUB_VERSION: u32 = 0x02fa_cafd;
 
-pub(super) fn derive_extended_public_key(seed: &MnemonicSeed, bitcoin_chain: BitcoinChain) -> Result<String, AccountDerivationError> {
+pub(super) fn derive_extended_public_key(seed: &MnemonicSeed, bitcoin_chain: BitcoinChain, account_index: u32) -> Result<String, AccountDerivationError> {
     let chain = bitcoin_chain.get_chain();
-    derive_extended_public_key_for_path(seed, default_derivation_path(chain), extended_public_key_version(bitcoin_chain))
+    let path = with_account_index(default_derivation_path(chain), account_index).ok_or_else(|| AccountDerivationError::invalid_input("invalid Bitcoin account derivation path"))?;
+    derive_extended_public_key_for_path(seed, &path, extended_public_key_version(bitcoin_chain))
 }
 
 pub(super) fn derive_bitcoin_extended_public_key(seed: &MnemonicSeed, address_type: BitcoinAddressType) -> Result<String, AccountDerivationError> {

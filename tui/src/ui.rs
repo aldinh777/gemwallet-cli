@@ -774,18 +774,19 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
 
     frame.render_widget(
-        Paragraph::new("[Enter] Switch   [n] Create   [i] Import   [r] Rename   [e] Export   [p] Change Password   [d] Delete   [L] Lock").block(Block::default().borders(Borders::ALL).title("Wallet Management")),
+        Paragraph::new("[Enter] Switch   [K] Move Up   [J] Move Down   [a] Create   [A] Derive   [r] Rename   [e] Export   [p] Password   [d] Delete   [L] Lock").block(Block::default().borders(Borders::ALL).title("Wallet Management")),
         chunks[0],
     );
 
     let active_id = app.active_wallet.as_ref().map(|w| &w.id);
     let wallet_len = app.wallets.len();
-    let items: Vec<ListItem> = app
+    let header = Row::new(vec!["", "Wallet", "Derived From", "Type", "Chains"]).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+    let rows: Vec<Row> = app
         .wallets
         .iter()
         .enumerate()
         .map(|(index, wallet)| {
-            let marker = if Some(&wallet.id) == active_id { "*" } else { " " };
+            let marker = if Some(&wallet.id) == active_id { "*" } else { "" };
             let style = if index == app.wallets_selected {
                 Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
             } else if Some(&wallet.id) == active_id {
@@ -793,18 +794,38 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
             } else {
                 Style::default()
             };
-            ListItem::new(format!(" {marker} {}  |  {:?}  |  {} chains", wallet.name, wallet.wallet_type, unique_wallet_chain_count(wallet))).style(style)
+            let derived_label = app
+                .store
+                .derived_wallet_origin(&wallet.id)
+                .map(|origin| {
+                    let source_name = app
+                        .wallets
+                        .iter()
+                        .find(|candidate| candidate.id == origin.source_wallet_id)
+                        .map(|source| source.name.as_str())
+                        .unwrap_or(origin.source_wallet_name.as_str());
+                    format!("{source_name} (account {})", origin.account_index)
+                })
+                .unwrap_or_else(|| "-".to_string());
+            Row::new(vec![
+                Cell::from(marker),
+                Cell::from(wallet.name.clone()),
+                Cell::from(derived_label),
+                Cell::from(format!("{:?}", wallet.wallet_type)),
+                Cell::from(unique_wallet_chain_count(wallet).to_string()),
+            ])
+            .style(style)
         })
         .collect();
 
-    render_stateful_list(
-        frame,
-        chunks[1],
-        List::new(items).block(Block::default().borders(Borders::ALL).title(format!("Wallets ({wallet_len})  |  Data: {}", app.store.data_dir().display()))),
-        app.wallets_selected,
-        wallet_len,
-        &mut app.scroll.wallets,
-    );
+    let table = Table::new(
+        rows,
+        [Constraint::Percentage(5), Constraint::Percentage(27), Constraint::Percentage(36), Constraint::Percentage(17), Constraint::Percentage(15)],
+    )
+    .header(header)
+    .column_spacing(1)
+    .block(Block::default().borders(Borders::ALL).title(format!("Wallets ({wallet_len})  |  Data: {}", app.store.data_dir().display())));
+    render_stateful_table(frame, chunks[1], table, app.wallets_selected, wallet_len, &mut app.scroll.wallets);
 }
 
 fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can_cancel: bool, pw_req: LockPasswordRequirement, spinner_tick: usize) {
@@ -1547,9 +1568,10 @@ mod tests {
         let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
         let wallet_service = Arc::new(WalletService::new(store.clone()).unwrap());
         let words = wallet_service.generate_mnemonic(12).unwrap();
-        wallet_service
+        let wallet = wallet_service
             .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("passphrase123".to_string())))
             .unwrap();
+        wallet_service.create_sibling_wallet(&wallet).unwrap();
         let network = Arc::new(WalletNetwork::new(store.clone()));
         let (tx, _rx) = mpsc::unbounded_channel();
         let mut app = App::new(store, wallet_service, network, tx);
@@ -1582,6 +1604,14 @@ mod tests {
         }
         app.modal = Some(Modal::Help);
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        app.modal = None;
+        app.tab = Tab::Wallets;
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let wallets_text = buffer_text(terminal.backend().buffer());
+        assert!(wallets_text.contains("Test-1"));
+        assert!(wallets_text.contains("Test (account 1)"));
+        assert!(wallets_text.contains("Derived From"));
+        assert!(wallets_text.contains("[K] Move Up"));
 
         let _ = fs::remove_dir_all(dir);
     }

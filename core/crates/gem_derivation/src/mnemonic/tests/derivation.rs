@@ -2,7 +2,10 @@ use primitives::{Chain, WalletType, hex};
 
 use crate::{AccountDerivationError, derive_wallet_id_from_account};
 
-use super::super::derivation::{derive_accounts_from_mnemonic, derive_private_key_from_mnemonic};
+use super::super::derivation::{
+    account_index_from_derivation_path, derive_accounts_from_mnemonic, derive_accounts_from_mnemonic_with_passphrase_at_index, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_private_key_from_mnemonic,
+    derive_private_key_from_mnemonic_with_passphrase_for_account_path, supports_sibling_account_derivation,
+};
 use super::{PHRASE, TEST_PHRASE, bitcoin_family_v3_vectors, expected_derivation};
 
 #[test]
@@ -146,4 +149,42 @@ fn test_derive_bitcoin_address_types() {
         let derived = crate::private_key::bitcoin_address_from_private_key_by_type(&key, address_type).unwrap();
         assert_eq!(derived, accounts[idx].address);
     }
+}
+
+#[test]
+fn test_sibling_account_derivation_and_path_validation() {
+    let first = derive_accounts_from_mnemonic(PHRASE, vec![Chain::Ethereum, Chain::Cardano]).unwrap();
+    let sibling = derive_accounts_from_mnemonic_with_passphrase_at_index(PHRASE, "", vec![Chain::Ethereum, Chain::Cardano], 1).unwrap();
+    assert_eq!(sibling[0].derivation_path, "m/44'/60'/0'/0/1");
+    assert_eq!(sibling[1].derivation_path, "m/1852'/1815'/1'/0/0");
+    assert_ne!(first[0].address, sibling[0].address);
+    assert_ne!(first[1].address, sibling[1].address);
+    assert_eq!(account_index_from_derivation_path(Chain::Ethereum, "m/44'/60'/1'/0/0"), Some(1));
+    assert_ne!(
+        derive_private_key_from_mnemonic_with_passphrase_for_account_path(PHRASE, "", Chain::Ethereum, "m/44'/60'/1'/0/0").unwrap().as_slice(),
+        derive_private_key_from_mnemonic_with_passphrase_for_account_path(PHRASE, "", Chain::Ethereum, &sibling[0].derivation_path).unwrap().as_slice()
+    );
+    assert_eq!(account_index_from_derivation_path(Chain::Cardano, &sibling[1].derivation_path), Some(1));
+
+    let bitcoin = derive_bitcoin_accounts_for_chain_with_passphrase_at_index(PHRASE, "", Chain::Bitcoin, 1).unwrap();
+    let bitcoin_first = derive_bitcoin_accounts_for_chain_with_passphrase_at_index(PHRASE, "", Chain::Bitcoin, 0).unwrap();
+    assert_eq!(bitcoin.len(), 4);
+    for ((account, first_account), address_type) in bitcoin.iter().zip(&bitcoin_first).zip(gem_bitcoin::BitcoinAddressType::ALL) {
+        assert_eq!(account_index_from_derivation_path(Chain::Bitcoin, &account.derivation_path), Some(1));
+        assert_eq!(gem_bitcoin::BitcoinAddressType::from_derivation_path(&account.derivation_path), Some(address_type));
+        assert_ne!(account.address, first_account.address);
+        assert_eq!(account.extended_public_key, first_account.extended_public_key);
+    }
+    assert_eq!(account_index_from_derivation_path(Chain::Bitcoin, "m/84'/0'/1'/0/0"), Some(1));
+    assert_eq!(gem_bitcoin::BitcoinAddressType::from_derivation_path("m/84'/0'/1'/0/0"), Some(gem_bitcoin::BitcoinAddressType::P2wpkh));
+
+    let key = derive_private_key_from_mnemonic_with_passphrase_for_account_path(PHRASE, "", Chain::Bitcoin, &bitcoin[0].derivation_path).unwrap();
+    let expected_key = crate::derive_bitcoin_private_key_from_mnemonic_with_passphrase_at_index(PHRASE, "", gem_bitcoin::BitcoinAddressType::P2wpkh, 1).unwrap();
+    assert_eq!(key.as_slice(), expected_key.as_slice());
+
+    assert!(supports_sibling_account_derivation(Chain::Solana));
+    let solana = derive_accounts_from_mnemonic_with_passphrase_at_index(PHRASE, "", vec![Chain::Solana], 1).unwrap();
+    assert_eq!(solana[0].derivation_path, "m/44'/501'/1'/0'");
+    assert_ne!(solana[0].address, derive_accounts_from_mnemonic(PHRASE, vec![Chain::Solana]).unwrap()[0].address);
+    assert_eq!(account_index_from_derivation_path(Chain::Ethereum, "m/44'/60'/1'/0/1"), None);
 }

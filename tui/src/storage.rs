@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
+use gem_derivation::account_index_from_derivation_path;
 use gemstone::services::error::GemServiceError;
 use gemstone::services::node::GemNodeStore;
 use gemstone::services::preferences::{GemPreferencesStore, GemSecureStore};
@@ -22,6 +23,8 @@ pub struct LocalState {
     #[serde(default)]
     pub wallets: Vec<Wallet>,
     #[serde(default)]
+    pub derived_wallets: HashMap<String, DerivedWalletOrigin>,
+    #[serde(default)]
     pub current_wallet_id: Option<WalletId>,
     #[serde(default)]
     pub assets: HashMap<String, Vec<Asset>>,
@@ -37,6 +40,14 @@ pub struct LocalState {
     pub custom_nodes: HashMap<String, Vec<Node>>,
     #[serde(default)]
     pub prices: HashMap<String, Price>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DerivedWalletOrigin {
+    pub source_wallet_id: WalletId,
+    pub source_wallet_name: String,
+    pub account_index: u32,
 }
 
 #[derive(Debug)]
@@ -108,6 +119,26 @@ impl LocalStore {
         self.lock_state().wallets.clone()
     }
 
+    pub fn derived_wallet_origin(&self, wallet_id: &WalletId) -> Option<DerivedWalletOrigin> {
+        let state = self.lock_state();
+        if let Some(origin) = state.derived_wallets.get(&wallet_id.id()) {
+            return Some(origin.clone());
+        }
+
+        let wallet = state.wallets.iter().find(|wallet| &wallet.id == wallet_id)?;
+        let account_index = wallet.accounts.iter().filter_map(|account| account_index_from_derivation_path(account.chain, &account.derivation_path)).max()?;
+        let (source_name, suffix) = wallet.name.rsplit_once('-')?;
+        if source_name.is_empty() || suffix.parse::<u32>().ok()? != account_index || account_index == 0 {
+            return None;
+        }
+        let source = state.wallets.iter().find(|candidate| candidate.name == source_name && candidate.id != wallet.id)?;
+        Some(DerivedWalletOrigin {
+            source_wallet_id: source.id.clone(),
+            source_wallet_name: source.name.clone(),
+            account_index,
+        })
+    }
+
     pub fn current_wallet(&self) -> Option<Wallet> {
         let state = self.lock_state();
         let current_id = state.current_wallet_id.as_ref();
@@ -125,20 +156,32 @@ impl LocalStore {
 
     pub fn upsert_wallet(&self, wallet: Wallet, default_assets: Vec<Asset>) -> Result<(), String> {
         let mut state = self.lock_state();
-        let key = wallet.id.id();
-        if let Some(existing) = state.wallets.iter_mut().find(|item| item.id == wallet.id) {
-            *existing = wallet.clone();
-        } else {
-            state.wallets.push(wallet.clone());
-        }
-        let assets = state.assets.entry(key).or_default();
-        for asset in default_assets {
-            if !assets.iter().any(|existing| existing.id == asset.id) {
-                assets.push(asset);
-            }
-        }
-        state.current_wallet_id = Some(wallet.id);
+        upsert_wallet_locked(&mut state, &wallet, default_assets);
         self.persist_locked(&state)
+    }
+
+    pub fn upsert_derived_wallet(&self, wallet: Wallet, default_assets: Vec<Asset>, origin: DerivedWalletOrigin) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let key = wallet.id.id();
+        upsert_wallet_locked(&mut state, &wallet, default_assets);
+        state.derived_wallets.insert(key, origin);
+        self.persist_locked(&state)
+    }
+
+    pub fn move_wallet(&self, wallet_id: &WalletId, move_up: bool) -> Result<Option<usize>, String> {
+        let mut state = self.lock_state();
+        let position = state.wallets.iter().position(|wallet| &wallet.id == wallet_id).ok_or_else(|| format!("unknown wallet id: {wallet_id}"))?;
+        let new_position = if move_up { position.checked_sub(1) } else { (position + 1 < state.wallets.len()).then_some(position + 1) };
+        let Some(new_position) = new_position else {
+            return Ok(None);
+        };
+
+        state.wallets.swap(position, new_position);
+        for (index, wallet) in state.wallets.iter_mut().enumerate() {
+            wallet.index = index as i32;
+        }
+        self.persist_locked(&state)?;
+        Ok(Some(new_position))
     }
 
     pub fn rename_wallet(&self, wallet_id: &WalletId, new_name: &str) -> Result<Wallet, String> {
@@ -180,6 +223,7 @@ impl LocalStore {
         let mut state = self.lock_state();
         state.wallets.retain(|wallet| &wallet.id != wallet_id);
         let key = wallet_id.id();
+        state.derived_wallets.remove(&key);
         state.assets.remove(&key);
         state.balances.remove(&key);
         state.account_balances.remove(&key);
@@ -193,6 +237,7 @@ impl LocalStore {
     pub fn clear_wallets(&self) -> Result<(), String> {
         let mut state = self.lock_state();
         state.wallets.clear();
+        state.derived_wallets.clear();
         state.current_wallet_id = None;
         state.assets.clear();
         state.balances.clear();
@@ -441,6 +486,22 @@ impl GemNodeStore for LocalStore {
         }
         self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
     }
+}
+
+fn upsert_wallet_locked(state: &mut LocalState, wallet: &Wallet, default_assets: Vec<Asset>) {
+    let key = wallet.id.id();
+    if let Some(existing) = state.wallets.iter_mut().find(|item| item.id == wallet.id) {
+        *existing = wallet.clone();
+    } else {
+        state.wallets.push(wallet.clone());
+    }
+    let assets = state.assets.entry(key).or_default();
+    for asset in default_assets {
+        if !assets.iter().any(|existing| existing.id == asset.id) {
+            assets.push(asset);
+        }
+    }
+    state.current_wallet_id = Some(wallet.id.clone());
 }
 
 pub fn resolve_data_dir(explicit: Option<PathBuf>) -> PathBuf {

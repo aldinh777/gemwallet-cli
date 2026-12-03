@@ -1,8 +1,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gem_derivation::{
-    BitcoinAddressType, derive_accounts_from_mnemonic_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_private_key_from_mnemonic_with_passphrase,
-    derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase, derive_wallet_id_from_account,
+    BitcoinAddressType, account_index_from_derivation_path, derive_account_from_private_key, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index,
+    derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_bitcoin_private_key_from_mnemonic_with_passphrase, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase,
+    derive_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account, supports_sibling_account_derivation,
 };
 use gem_keystore::{FileKeystore, Keystore, Mnemonic};
 use gem_near::address::is_implicit_address;
@@ -11,10 +12,19 @@ use gemstone::signer::ChainTransactionSigner;
 use primitives::{Account, Asset, Chain, SignerInput, Wallet, WalletId, WalletSource, WalletType};
 use zeroize::Zeroizing;
 
-use crate::storage::LocalStore;
+use crate::storage::{DerivedWalletOrigin, LocalStore};
 
 pub fn is_bitcoin_address_chain(chain: Chain) -> bool {
     matches!(chain, Chain::Bitcoin | Chain::BitcoinBlake2b)
+}
+
+fn sibling_wallet_account_index(wallet: &Wallet) -> Option<u32> {
+    wallet
+        .accounts
+        .iter()
+        .filter_map(|account| account_index_from_derivation_path(account.chain, &account.derivation_path))
+        .filter(|index| *index > 0)
+        .max()
 }
 
 pub const DEFAULT_MULTICOIN_CHAINS: &[Chain] = &[
@@ -234,6 +244,13 @@ impl WalletService {
     }
 
     pub fn enable_chain(&self, wallet: &Wallet, chain: Chain) -> Result<Wallet, String> {
+        let account_index = sibling_wallet_account_index(wallet);
+        if let Some(index) = account_index
+            && wallet.account(chain).is_none()
+            && !supports_sibling_account_derivation(chain)
+        {
+            return Err(format!("cannot derive {chain} for sibling account {index}: chain derivation is not supported"));
+        }
         if is_bitcoin_address_chain(chain) {
             let existing_btc_count = wallet.accounts.iter().filter(|account| account.chain == chain).count();
             if existing_btc_count >= BitcoinAddressType::ALL.len() {
@@ -259,18 +276,24 @@ impl WalletService {
         }
         let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock first".to_string())?;
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
-        let derived = match self.load_bip39_passphrase(&keystore_id, &password)? {
-            Some(bip39) => {
-                let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
-                derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), vec![chain]).map_err(|error| error.to_string())?
+        let derived = if let Some(index) = account_index {
+            let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
+            let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
+            derive_accounts_from_mnemonic_with_passphrase_at_index(&phrase, bip39.as_str(), vec![chain], index).map_err(|error| error.to_string())?
+        } else {
+            match self.load_bip39_passphrase(&keystore_id, &password)? {
+                Some(bip39) => {
+                    let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
+                    derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), vec![chain]).map_err(|error| error.to_string())?
+                }
+                None => self
+                    .keystore
+                    .add_accounts(keystore_id, password.to_vec(), vec![chain])
+                    .map_err(|error| error.to_string())?
+                    .into_iter()
+                    .map(account_from_gem)
+                    .collect(),
             }
-            None => self
-                .keystore
-                .add_accounts(keystore_id, password.to_vec(), vec![chain])
-                .map_err(|error| error.to_string())?
-                .into_iter()
-                .map(account_from_gem)
-                .collect(),
         };
 
         let mut updated = wallet.clone();
@@ -291,7 +314,11 @@ impl WalletService {
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
         let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
         let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
-        let btc_accounts = derive_bitcoin_accounts_for_chain_with_passphrase(&phrase, bip39.as_str(), chain).map_err(|error| error.to_string())?;
+        let btc_accounts = match sibling_wallet_account_index(wallet) {
+            Some(index) => derive_bitcoin_accounts_for_chain_with_passphrase_at_index(&phrase, bip39.as_str(), chain, index),
+            None => derive_bitcoin_accounts_for_chain_with_passphrase(&phrase, bip39.as_str(), chain),
+        }
+        .map_err(|error| error.to_string())?;
 
         let mut updated = wallet.clone();
         let mut added = 0usize;
@@ -326,7 +353,12 @@ impl WalletService {
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
         let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
         let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
-        let accounts = derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), vec![chain]).map_err(|error| error.to_string())?;
+        let accounts = match sibling_wallet_account_index(wallet) {
+            Some(index) if supports_sibling_account_derivation(chain) => derive_accounts_from_mnemonic_with_passphrase_at_index(&phrase, bip39.as_str(), vec![chain], index),
+            Some(index) => return Err(format!("cannot derive {chain} for sibling account {index}: chain derivation is not supported")),
+            None => derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), vec![chain]),
+        }
+        .map_err(|error| error.to_string())?;
 
         let mut updated = wallet.clone();
         let mut added = 0usize;
@@ -382,6 +414,100 @@ impl WalletService {
         Ok((updated, added))
     }
 
+    pub fn create_sibling_wallet(&self, wallet: &Wallet) -> Result<(Wallet, u32, Vec<Chain>), String> {
+        if !matches!(wallet.wallet_type, WalletType::Multicoin | WalletType::Single) {
+            return Err("only mnemonic wallets can derive sibling accounts".to_string());
+        }
+        let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock first".to_string())?;
+        let existing_wallets = self.store.wallets();
+        let chains = wallet
+            .accounts
+            .iter()
+            .map(|account| account.chain)
+            .filter(|chain| supports_sibling_account_derivation(*chain))
+            .fold(Vec::new(), |mut chains, chain| {
+                if !chains.contains(&chain) {
+                    chains.push(chain);
+                }
+                chains
+            });
+        if chains.is_empty() {
+            return Err("no enabled chains support sibling account derivation".to_string());
+        }
+
+        let mut highest_index = None;
+        for account in wallet.accounts.iter().filter(|account| chains.contains(&account.chain)) {
+            let account_index = account_index_from_derivation_path(account.chain, &account.derivation_path).ok_or_else(|| format!("invalid account derivation path for {}", account.chain))?;
+            highest_index = Some(highest_index.map_or(account_index, |highest: u32| highest.max(account_index)));
+        }
+        let keystore_id = self.keystore.keystore_id(wallet.id.id());
+        let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
+        let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
+        let identity_chain = match &wallet.id {
+            WalletId::Multicoin(_) => Chain::Ethereum,
+            WalletId::Single(chain, _) => *chain,
+            _ => return Err("wallet identity is not mnemonic-backed".to_string()),
+        };
+        let mut sibling_indices = Vec::new();
+        for existing in existing_wallets.iter().filter(|existing| existing.wallet_type == wallet.wallet_type && existing.id != wallet.id) {
+            for account in &existing.accounts {
+                if let Some(index) = account_index_from_derivation_path(account.chain, &account.derivation_path)
+                    && !sibling_indices.contains(&index)
+                {
+                    sibling_indices.push(index);
+                }
+            }
+        }
+        let minimum_sibling_index = highest_index.unwrap_or(0);
+        for index in sibling_indices.into_iter().filter(|index| *index > minimum_sibling_index) {
+            let candidate_id = derive_sibling_wallet_id(&phrase, bip39.as_str(), wallet.wallet_type, identity_chain, index)?;
+            let legacy_candidate_id = derive_legacy_sibling_wallet_id(&phrase, bip39.as_str(), wallet.wallet_type, identity_chain, index)?;
+            if existing_wallets.iter().any(|existing| existing.id == candidate_id || existing.id == legacy_candidate_id) {
+                highest_index = Some(highest_index.map_or(index, |highest: u32| highest.max(index)));
+            }
+        }
+        let account_index = highest_index.unwrap_or(0).checked_add(1).ok_or_else(|| "account derivation index is exhausted".to_string())?;
+        let accounts = derive_accounts_with_bitcoin_variants_at_index(&phrase, bip39.as_str(), &chains, account_index)?;
+        let wallet_id = derive_sibling_wallet_id(&phrase, bip39.as_str(), wallet.wallet_type, identity_chain, account_index)?;
+        if existing_wallets.iter().any(|existing| existing.id == wallet_id) {
+            return Err(format!("derived wallet account {account_index} already exists; select the latest sibling wallet to continue"));
+        }
+
+        let name = sibling_wallet_name(&wallet.name, account_index, &existing_wallets);
+        let keystore_id = self.keystore.keystore_id(wallet_id.id());
+        self.raw_keystore.import_mnemonic(&phrase, &password, Some(keystore_id.clone())).map_err(|error| error.to_string())?;
+        if !bip39.is_empty()
+            && let Err(error) = self.bip39_keystore.import_private_key(bip39.as_bytes(), &password, Some(keystore_id.clone()))
+        {
+            let _ = self.raw_keystore.delete(&keystore_id);
+            return Err(error.to_string());
+        }
+
+        let default_assets = accounts.iter().map(|account| Asset::from_chain(account.chain)).collect();
+        let new_wallet = Wallet {
+            id: wallet_id,
+            external_id: None,
+            name,
+            index: existing_wallets.len() as i32,
+            wallet_type: wallet.wallet_type,
+            accounts,
+            is_pinned: false,
+            image_url: None,
+            source: wallet.source.clone(),
+        };
+        let origin = DerivedWalletOrigin {
+            source_wallet_id: wallet.id.clone(),
+            source_wallet_name: wallet.name.clone(),
+            account_index,
+        };
+        if let Err(error) = self.store.upsert_derived_wallet(new_wallet.clone(), default_assets, origin) {
+            let _ = self.raw_keystore.delete(&keystore_id);
+            let _ = self.bip39_keystore.delete(&keystore_id);
+            return Err(error);
+        }
+        Ok((new_wallet, account_index, chains))
+    }
+
     pub fn derive_all_chain_accounts(&self, wallet: &Wallet) -> Result<Vec<Account>, String> {
         if wallet.wallet_type != WalletType::Multicoin {
             return Err("only multicoin wallets can derive all chains".to_string());
@@ -390,7 +516,13 @@ impl WalletService {
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
         let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
         let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
-        derive_accounts_with_bitcoin_variants(&phrase, bip39.as_str(), &Chain::all())
+        match sibling_wallet_account_index(wallet) {
+            Some(index) => {
+                let chains = Chain::all().into_iter().filter(|chain| supports_sibling_account_derivation(*chain)).collect::<Vec<_>>();
+                derive_accounts_with_bitcoin_variants_at_index(&phrase, bip39.as_str(), &chains, index)
+            }
+            None => derive_accounts_with_bitcoin_variants(&phrase, bip39.as_str(), &Chain::all()),
+        }
     }
 
     pub fn apply_discovered_accounts(&self, wallet_id: &WalletId, discovered: Vec<Account>) -> Result<Option<Wallet>, String> {
@@ -533,6 +665,19 @@ impl WalletService {
     pub fn sign_transaction(&self, wallet: &Wallet, chain: Chain, input: SignerInput) -> Result<Vec<String>, String> {
         let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock before signing".to_string())?;
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
+        if matches!(wallet.wallet_type, WalletType::Multicoin | WalletType::Single) && supports_sibling_account_derivation(chain) {
+            let account = wallet
+                .accounts
+                .iter()
+                .find(|account| account.chain == chain && account.address == input.input.sender_address)
+                .ok_or_else(|| format!("no wallet account matches sender address on {chain}"))?;
+            let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
+            let signed = self
+                .keystore
+                .sign_with_account_path(keystore_id, chain, &account.derivation_path, input, password.to_vec(), bip39)
+                .map_err(|error| format!("signing failed: {error}"))?;
+            return Ok(signed.into_iter().map(|tx| tx.data).collect());
+        }
         let is_legacy_polkadot = chain == Chain::Polkadot
             && wallet
                 .accounts
@@ -572,13 +717,22 @@ impl WalletService {
 
 fn derive_accounts_with_bitcoin_variants(phrase: &str, bip39_passphrase: &str, chains: &[Chain]) -> Result<Vec<Account>, String> {
     let derived = derive_accounts_from_mnemonic_with_passphrase(phrase, bip39_passphrase, chains.to_vec()).map_err(|error| error.to_string())?;
-    if !chains.iter().copied().any(is_bitcoin_address_chain) {
+    expand_bitcoin_address_types(phrase, bip39_passphrase, derived, 0)
+}
+
+fn derive_accounts_with_bitcoin_variants_at_index(phrase: &str, bip39_passphrase: &str, chains: &[Chain], account_index: u32) -> Result<Vec<Account>, String> {
+    let derived = derive_accounts_from_mnemonic_with_passphrase_at_index(phrase, bip39_passphrase, chains.to_vec(), account_index).map_err(|error| error.to_string())?;
+    expand_bitcoin_address_types(phrase, bip39_passphrase, derived, account_index)
+}
+
+fn expand_bitcoin_address_types(phrase: &str, bip39_passphrase: &str, derived: Vec<Account>, account_index: u32) -> Result<Vec<Account>, String> {
+    if !derived.iter().any(|account| is_bitcoin_address_chain(account.chain)) {
         return Ok(derived);
     }
     let mut expanded = Vec::with_capacity(derived.len() + BitcoinAddressType::ALL.len());
     for account in derived {
         if is_bitcoin_address_chain(account.chain) {
-            let btc_accounts = derive_bitcoin_accounts_for_chain_with_passphrase(phrase, bip39_passphrase, account.chain).map_err(|error| error.to_string())?;
+            let btc_accounts = derive_bitcoin_accounts_for_chain_with_passphrase_at_index(phrase, bip39_passphrase, account.chain, account_index).map_err(|error| error.to_string())?;
             expanded.extend(btc_accounts);
         } else {
             expanded.push(account);
@@ -595,6 +749,46 @@ pub fn next_default_wallet_name(wallets: &[Wallet]) -> String {
             return candidate;
         }
         n += 1;
+    }
+}
+
+fn derive_sibling_wallet_id(phrase: &str, bip39_passphrase: &str, wallet_type: WalletType, identity_chain: Chain, account_index: u32) -> Result<WalletId, String> {
+    let account = derive_accounts_from_mnemonic_with_passphrase_at_index(phrase, bip39_passphrase, vec![identity_chain], account_index)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("failed to derive wallet identity account for {identity_chain}"))?;
+    derive_wallet_id_from_account(&account, wallet_type).map_err(|error| error.to_string())
+}
+
+fn derive_legacy_sibling_wallet_id(phrase: &str, bip39_passphrase: &str, wallet_type: WalletType, identity_chain: Chain, account_index: u32) -> Result<WalletId, String> {
+    let path = gem_derivation::default_derivation_path(identity_chain);
+    let mut components: Vec<String> = path.split('/').map(str::to_string).collect();
+    let account = components.get_mut(3).ok_or_else(|| format!("invalid account derivation path for {identity_chain}"))?;
+    if !account.ends_with('\'') {
+        return Err(format!("invalid account derivation path for {identity_chain}"));
+    }
+    *account = format!("{account_index}'");
+    let path = components.join("/");
+    let private_key = derive_private_key_from_mnemonic_with_passphrase_for_account_path(phrase, bip39_passphrase, identity_chain, &path).map_err(|error| error.to_string())?;
+    let account = derive_account_from_private_key(&private_key, identity_chain).map_err(|error| error.to_string())?;
+    derive_wallet_id_from_account(&account, wallet_type).map_err(|error| error.to_string())
+}
+
+fn sibling_wallet_name(source_name: &str, account_index: u32, wallets: &[Wallet]) -> String {
+    let base_name = source_name.rsplit_once('-').filter(|(base, suffix)| !base.is_empty() && suffix.parse::<u32>().is_ok()).map_or(source_name, |(base, _)| base);
+    let name = format!("{base_name}-{account_index}");
+    if !wallets.iter().any(|wallet| wallet.name == name) {
+        return name;
+    }
+
+    let mut suffix = 2;
+    loop {
+        let candidate = format!("{name}-{suffix}");
+        if !wallets.iter().any(|wallet| wallet.name == candidate) {
+            return candidate;
+        }
+        suffix += 1;
     }
 }
 
@@ -659,6 +853,51 @@ mod tests {
     }
 
     #[test]
+    fn test_create_sibling_wallet_derives_supported_chains_only() {
+        let dir = temp_dir("sibling-account");
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let service = WalletService::new(store.clone()).unwrap();
+        let words = service.generate_mnemonic(12).unwrap();
+        let phrase = words.join(" ");
+        let wallet = service.create_wallet("Sibling".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("lockpw123".to_string()))).unwrap();
+
+        let (sibling, account_index, derived_chains) = service.create_sibling_wallet(&wallet).unwrap();
+        assert_eq!(account_index, 1);
+        assert_eq!(sibling.name, "Sibling-1");
+        assert_ne!(sibling.id, wallet.id);
+        assert!(derived_chains.contains(&Chain::Ethereum));
+        assert!(derived_chains.contains(&Chain::Solana));
+        assert_eq!(sibling.accounts.len(), wallet.accounts.iter().filter(|account| derived_chains.contains(&account.chain)).count());
+        assert!(
+            sibling
+                .accounts
+                .iter()
+                .filter(|account| derived_chains.contains(&account.chain))
+                .any(|account| account_index_from_derivation_path(account.chain, &account.derivation_path) == Some(1))
+        );
+        assert!(store.wallets().iter().any(|stored| stored.id == wallet.id));
+        assert!(store.wallets().iter().any(|stored| stored.id == sibling.id && stored.name == sibling.name));
+        assert_eq!(store.current_wallet().unwrap().id, sibling.id);
+        let origin = store.derived_wallet_origin(&sibling.id).unwrap();
+        assert_eq!(origin.source_wallet_id, wallet.id);
+        assert_eq!(origin.source_wallet_name, wallet.name);
+        assert_eq!(origin.account_index, 1);
+        let reopened_store = LocalStore::open(Some(dir.clone())).unwrap();
+        assert_eq!(reopened_store.derived_wallet_origin(&sibling.id).unwrap().account_index, 1);
+
+        let with_added_chain = service.enable_chain(&sibling, Chain::Monad).unwrap();
+        let monad_account = with_added_chain.account(Chain::Monad).unwrap();
+        assert_eq!(monad_account.derivation_path, "m/44'/60'/0'/0/1");
+        let expected = derive_accounts_from_mnemonic_with_passphrase_at_index(&phrase, "", vec![Chain::Monad], 1).unwrap();
+        assert_eq!(monad_account.address, expected[0].address);
+
+        let (next_sibling, next_index, _) = service.create_sibling_wallet(&wallet).unwrap();
+        assert_eq!(next_index, 2);
+        assert_eq!(next_sibling.name, "Sibling-2");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn test_bip39_passphrase_derives_distinct_wallet_and_persists_encrypted() {
         let dir = temp_dir("bip39");
         let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
@@ -705,6 +944,40 @@ mod tests {
         assert_eq!(exported.bip39_passphrase.unwrap().as_str(), "TREZOR");
 
         service.delete_wallet(&wallet_pass).unwrap();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_create_sibling_wallet_skips_existing_legacy_evm_sibling() {
+        let dir = temp_dir("legacy-sibling-account");
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let service = WalletService::new(store.clone()).unwrap();
+        let words = service.generate_mnemonic(12).unwrap();
+        let phrase = words.join(" ");
+        let wallet = service.create_wallet("Sibling".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("lockpw123".to_string()))).unwrap();
+        let private_key = derive_private_key_from_mnemonic_with_passphrase_for_account_path(&phrase, "", Chain::Ethereum, "m/44'/60'/1'/0/0").unwrap();
+        let mut account = derive_account_from_private_key(&private_key, Chain::Ethereum).unwrap();
+        account.derivation_path = "m/44'/60'/1'/0/0".to_string();
+        let legacy_id = derive_wallet_id_from_account(&account, WalletType::Multicoin).unwrap();
+        store
+            .upsert_wallet(
+                Wallet {
+                    id: legacy_id,
+                    external_id: None,
+                    name: "Sibling-1".to_string(),
+                    index: 1,
+                    wallet_type: WalletType::Multicoin,
+                    accounts: vec![account],
+                    is_pinned: false,
+                    image_url: None,
+                    source: wallet.source.clone(),
+                },
+                Vec::new(),
+            )
+            .unwrap();
+
+        let (_, account_index, _) = service.create_sibling_wallet(&wallet).unwrap();
+        assert_eq!(account_index, 2);
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -880,10 +1153,39 @@ mod tests {
             assert!(!signed[0].is_empty());
         }
 
+        let (sibling, sibling_index, _) = service.create_sibling_wallet(&restored).unwrap();
+        assert_eq!(sibling_index, 1);
+        let sibling_address = sibling.accounts.iter().find(|account| account.chain == Chain::Bitcoin && account.derivation_path == "m/84'/0'/0'/0/1").unwrap().address.clone();
+        let input = SignerInput {
+            input: TransactionLoadInput {
+                input_type: TransactionInputType::Transfer { asset: Asset::from_chain(Chain::Bitcoin) },
+                sender_address: sibling_address.clone(),
+                destination_address: "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu".to_string(),
+                value: BigUint::from(10_000u64),
+                gas_price: GasPriceType::regular(BigInt::from(10)),
+                memo: None,
+                is_max_value: false,
+                metadata: TransactionLoadMetadata::Bitcoin {
+                    utxos: vec![UTXO {
+                        transaction_id: "0101010101010101010101010101010101010101010101010101010101010101".to_string(),
+                        vout: 0,
+                        value: BigUint::from(50_000u64),
+                        address: sibling_address,
+                    }],
+                },
+            },
+            fee: TransactionFee::new_from_fee(BigInt::from(2000), Chain::Bitcoin.as_asset_id()),
+        };
+        assert!(!service.sign_transaction(&sibling, Chain::Bitcoin, input).unwrap()[0].is_empty());
+
         let blake_wallet = service.enable_chain(&restored, Chain::BitcoinBlake2b).unwrap();
         let blake_addrs: Vec<&str> = blake_wallet.accounts.iter().filter(|a| a.chain == Chain::BitcoinBlake2b).map(|a| a.address.as_str()).collect();
         assert_eq!(blake_addrs.len(), 4);
         assert_eq!(blake_addrs[0], "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+        let sibling_blake = service.enable_chain(&sibling, Chain::BitcoinBlake2b).unwrap();
+        let sibling_blake_account = sibling_blake.account(Chain::BitcoinBlake2b).unwrap();
+        assert_eq!(sibling_blake_account.derivation_path, "m/84'/0'/0'/0/1");
+        assert_ne!(sibling_blake_account.address, blake_addrs[0]);
 
         let _ = fs::remove_dir_all(dir);
     }

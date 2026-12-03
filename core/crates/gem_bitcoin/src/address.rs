@@ -39,11 +39,27 @@ impl BitcoinAddressType {
     }
 
     pub fn from_derivation_path(path: &str) -> Option<Self> {
-        match path {
-            "m/84'/0'/0'/0/0" => Some(Self::P2wpkh),
-            "m/49'/0'/0'/0/0" => Some(Self::P2shP2wpkh),
-            "m/44'/0'/0'/0/0" => Some(Self::P2pkh),
-            "m/86'/0'/0'/0/0" => Some(Self::P2tr),
+        let mut components = path.split('/');
+        if components.next() != Some("m") {
+            return None;
+        }
+        let purpose = components.next()?;
+        if components.next() != Some("0'") {
+            return None;
+        }
+        let account_index = components.next()?.strip_suffix('\'')?.parse::<u32>().ok()?;
+        if components.next() != Some("0") {
+            return None;
+        }
+        let address_index = components.next()?.parse::<u32>().ok()?;
+        if components.next().is_some() || account_index >= (1 << 31) || address_index >= (1 << 31) || (account_index != 0 && address_index != 0) {
+            return None;
+        }
+        match purpose {
+            "84'" => Some(Self::P2wpkh),
+            "49'" => Some(Self::P2shP2wpkh),
+            "44'" => Some(Self::P2pkh),
+            "86'" => Some(Self::P2tr),
             _ => None,
         }
     }

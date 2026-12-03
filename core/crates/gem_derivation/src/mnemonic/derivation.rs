@@ -8,6 +8,7 @@ use crate::private_key::{bitcoin_address_from_private_key_by_type, default_deriv
 
 use super::{
     bip32, bitcoin, cardano,
+    path::{account_index as path_account_index, address_index as path_address_index, with_account_index, with_address_index},
     scheme::{DerivationScheme, derivation_scheme},
     slip10,
 };
@@ -35,11 +36,34 @@ pub fn derive_accounts_from_mnemonic_with_passphrase(phrase: &str, passphrase: &
             let legacy_private_key = slip10::derive_ed25519_private_key(&seed, default_derivation_path(chain))?;
             accounts.push(derive_account_from_private_key(&legacy_private_key, chain)?);
         }
-        let derived_private_key = derive_private_key_by_chain(&seed, entropy.as_slice(), passphrase, chain)?;
+        let derived_private_key = derive_private_key_by_chain_with_account_index(&seed, entropy.as_slice(), passphrase, chain, 0)?;
         let mut account = derive_account_from_private_key(&derived_private_key.private_key, chain)?;
         if derived_private_key.private_key.first() == Some(&1) {
             account.derivation_path = "substrate".to_string();
         }
+        if let Some(extended_public_key) = derived_private_key.extended_public_key {
+            account.extended_public_key = Some(extended_public_key);
+        }
+        accounts.push(account);
+    }
+    Ok(accounts)
+}
+
+pub fn derive_accounts_from_mnemonic_with_passphrase_at_index(phrase: &str, passphrase: &str, chains: Vec<Chain>, account_index: u32) -> Result<Vec<Account>, AccountDerivationError> {
+    if chains.is_empty() {
+        return Err(AccountDerivationError::invalid_input("mnemonic derivation requires at least one chain"));
+    }
+
+    let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
+    let entropy = Mnemonic::entropy(phrase)?;
+    let mut accounts = Vec::with_capacity(chains.len());
+    for chain in unique_chains(chains) {
+        if !supports_sibling_account_derivation(chain) {
+            return Err(AccountDerivationError::unsupported_chain(chain));
+        }
+        let derived_private_key = derive_private_key_by_chain_with_account_index(&seed, entropy.as_slice(), passphrase, chain, account_index)?;
+        let mut account = derive_account_from_private_key(&derived_private_key.private_key, chain)?;
+        account.derivation_path = indexed_derivation_path(chain, account_index)?;
         if let Some(extended_public_key) = derived_private_key.extended_public_key {
             account.extended_public_key = Some(extended_public_key);
         }
@@ -55,7 +79,37 @@ pub fn derive_private_key_from_mnemonic(phrase: &str, chain: Chain) -> Result<Ze
 pub fn derive_private_key_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, chain: Chain) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
     let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
     let entropy = Mnemonic::entropy(phrase)?;
-    derive_private_key_by_chain(&seed, entropy.as_slice(), passphrase, chain).map(|derived| derived.private_key)
+    derive_private_key_by_chain_with_account_index(&seed, entropy.as_slice(), passphrase, chain, 0).map(|derived| derived.private_key)
+}
+
+pub fn derive_private_key_from_mnemonic_with_passphrase_at_index(phrase: &str, passphrase: &str, chain: Chain, account_index: u32) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
+    if !supports_sibling_account_derivation(chain) {
+        return Err(AccountDerivationError::unsupported_chain(chain));
+    }
+    let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
+    let entropy = Mnemonic::entropy(phrase)?;
+    derive_private_key_by_chain_with_account_index(&seed, entropy.as_slice(), passphrase, chain, account_index).map(|derived| derived.private_key)
+}
+
+pub fn derive_private_key_from_mnemonic_with_passphrase_for_account_path(phrase: &str, passphrase: &str, chain: Chain, derivation_path: &str) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
+    let account_index = account_index_from_derivation_path(chain, derivation_path).ok_or_else(|| AccountDerivationError::invalid_input("invalid account derivation path"))?;
+    let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
+    match derivation_scheme(chain)? {
+        DerivationScheme::Bip44 | DerivationScheme::Bip84 => {
+            let private_key = bip32::derive_secp256k1_private_key(&seed, derivation_path)?;
+            if chain == Chain::Starknet {
+                gem_starknet::grind_key(&private_key).map_err(|error| AccountDerivationError::invalid_input(error.as_str()))
+            } else {
+                Ok(private_key)
+            }
+        }
+        DerivationScheme::Slip10 if chain == Chain::Solana => slip10::derive_ed25519_private_key(&seed, derivation_path),
+        DerivationScheme::Cardano => {
+            let entropy = Mnemonic::entropy(phrase)?;
+            cardano::derive_private_key(entropy.as_slice(), account_index)
+        }
+        _ => Err(AccountDerivationError::unsupported_chain(chain)),
+    }
 }
 
 pub fn derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, chain: Chain) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
@@ -68,7 +122,7 @@ pub fn derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(phrase:
 
 pub fn derive_bitcoin_account_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, address_type: BitcoinAddressType) -> Result<Account, AccountDerivationError> {
     let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
-    derive_bitcoin_account_from_seed(&seed, Chain::Bitcoin, address_type)
+    derive_bitcoin_account_from_seed(&seed, Chain::Bitcoin, address_type, 0)
 }
 
 pub fn derive_bitcoin_accounts_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str) -> Result<Vec<Account>, AccountDerivationError> {
@@ -76,26 +130,77 @@ pub fn derive_bitcoin_accounts_from_mnemonic_with_passphrase(phrase: &str, passp
 }
 
 pub fn derive_bitcoin_accounts_for_chain_with_passphrase(phrase: &str, passphrase: &str, chain: Chain) -> Result<Vec<Account>, AccountDerivationError> {
+    derive_bitcoin_accounts_for_chain_with_passphrase_at_index(phrase, passphrase, chain, 0)
+}
+
+pub fn derive_bitcoin_accounts_for_chain_with_passphrase_at_index(phrase: &str, passphrase: &str, chain: Chain, account_index: u32) -> Result<Vec<Account>, AccountDerivationError> {
     let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
-    BitcoinAddressType::ALL.into_iter().map(|address_type| derive_bitcoin_account_from_seed(&seed, chain, address_type)).collect()
+    BitcoinAddressType::ALL.into_iter().map(|address_type| derive_bitcoin_account_from_seed(&seed, chain, address_type, account_index)).collect()
 }
 
 pub fn derive_bitcoin_private_key_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, address_type: BitcoinAddressType) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
-    let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
-    bip32::derive_secp256k1_private_key(&seed, address_type.derivation_path())
+    derive_bitcoin_private_key_from_mnemonic_with_passphrase_at_index(phrase, passphrase, address_type, 0)
 }
 
-fn derive_bitcoin_account_from_seed(seed: &MnemonicSeed, chain: Chain, address_type: BitcoinAddressType) -> Result<Account, AccountDerivationError> {
-    let path = address_type.derivation_path();
-    let private_key = bip32::derive_secp256k1_private_key(seed, path)?;
+pub fn derive_bitcoin_private_key_from_mnemonic_with_passphrase_at_index(phrase: &str, passphrase: &str, address_type: BitcoinAddressType, account_index: u32) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
+    let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
+    let path = with_address_index(address_type.derivation_path(), account_index).ok_or_else(|| AccountDerivationError::invalid_input("invalid Bitcoin address derivation path"))?;
+    bip32::derive_secp256k1_private_key(&seed, &path)
+}
+
+fn derive_bitcoin_account_from_seed(seed: &MnemonicSeed, chain: Chain, address_type: BitcoinAddressType, account_index: u32) -> Result<Account, AccountDerivationError> {
+    let path = with_address_index(address_type.derivation_path(), account_index).ok_or_else(|| AccountDerivationError::invalid_input("invalid Bitcoin address derivation path"))?;
+    let private_key = bip32::derive_secp256k1_private_key(seed, &path)?;
     let address = bitcoin_address_from_private_key_by_type(&private_key, address_type)?;
     let extended_public_key = bitcoin::derive_bitcoin_extended_public_key(seed, address_type)?;
     Ok(Account {
         chain,
         address,
-        derivation_path: path.to_string(),
+        derivation_path: path,
         extended_public_key: Some(extended_public_key),
     })
+}
+
+pub fn supports_sibling_account_derivation(chain: Chain) -> bool {
+    !chain.is_deprecated() && (chain == Chain::Solana || matches!(derivation_scheme(chain), Ok(DerivationScheme::Bip44 | DerivationScheme::Bip84 | DerivationScheme::Cardano)))
+}
+
+pub fn account_index_from_derivation_path(chain: Chain, derivation_path: &str) -> Option<u32> {
+    if !supports_sibling_account_derivation(chain) {
+        return None;
+    }
+    if matches!(chain, Chain::Bitcoin | Chain::BitcoinBlake2b) {
+        let account_index = path_account_index(derivation_path)?;
+        let address_index = path_address_index(derivation_path)?;
+        return BitcoinAddressType::ALL.into_iter().find_map(|address_type| {
+            let path = address_type.derivation_path();
+            let new_path = with_address_index(path, address_index);
+            let previous_path = with_account_index(path, account_index);
+            (new_path.as_deref() == Some(derivation_path) || previous_path.as_deref() == Some(derivation_path)).then_some(if new_path.as_deref() == Some(derivation_path) { address_index } else { account_index })
+        });
+    }
+    if uses_address_index_path(chain) {
+        let address_index = path_address_index(derivation_path)?;
+        let new_path = with_address_index(default_derivation_path(chain), address_index);
+        let previous_path = path_account_index(derivation_path).and_then(|index| with_account_index(default_derivation_path(chain), index));
+        return (new_path.as_deref() == Some(derivation_path) || previous_path.as_deref() == Some(derivation_path)).then_some(if new_path.as_deref() == Some(derivation_path) { address_index } else { path_account_index(derivation_path)? });
+    }
+    let account_index = path_account_index(derivation_path)?;
+    (indexed_derivation_path(chain, account_index).ok()?.as_str() == derivation_path).then_some(account_index)
+}
+
+fn indexed_derivation_path(chain: Chain, account_index: u32) -> Result<String, AccountDerivationError> {
+    let path = default_derivation_path(chain);
+    let indexed_path = if uses_address_index_path(chain) {
+        with_address_index(path, account_index)
+    } else {
+        with_account_index(path, account_index)
+    };
+    indexed_path.ok_or_else(|| AccountDerivationError::invalid_input("invalid account derivation path"))
+}
+
+fn uses_address_index_path(chain: Chain) -> bool {
+    matches!(chain, Chain::Bitcoin | Chain::BitcoinBlake2b) || default_derivation_path(chain) == "m/44'/60'/0'/0/0"
 }
 
 fn unique_chains(chains: Vec<Chain>) -> Vec<Chain> {
@@ -108,27 +213,39 @@ fn unique_chains(chains: Vec<Chain>) -> Vec<Chain> {
     unique
 }
 
-fn derive_private_key_by_chain(seed: &MnemonicSeed, entropy: &[u8], passphrase: &str, chain: Chain) -> Result<DerivedPrivateKey, AccountDerivationError> {
+fn derive_private_key_by_chain_with_account_index(seed: &MnemonicSeed, entropy: &[u8], passphrase: &str, chain: Chain, account_index: u32) -> Result<DerivedPrivateKey, AccountDerivationError> {
     let (private_key, extended_public_key) = match derivation_scheme(chain)? {
         DerivationScheme::Bip44 | DerivationScheme::Bip84 => {
-            let derived = bip32::derive_secp256k1_private_key(seed, default_derivation_path(chain))?;
+            let path = indexed_derivation_path(chain, account_index)?;
+            let derived = bip32::derive_secp256k1_private_key(seed, &path)?;
             let private_key = if chain == Chain::Starknet {
                 gem_starknet::grind_key(&derived).map_err(|e| AccountDerivationError::invalid_input(e.as_str()))?
             } else {
                 derived
             };
-            let extended_public_key = BitcoinChain::from_chain(chain).map(|bitcoin_chain| bitcoin::derive_extended_public_key(seed, bitcoin_chain)).transpose()?;
+            let extended_account_index = if matches!(chain, Chain::Bitcoin | Chain::BitcoinBlake2b) { 0 } else { account_index };
+            let extended_public_key = BitcoinChain::from_chain(chain)
+                .map(|bitcoin_chain| bitcoin::derive_extended_public_key(seed, bitcoin_chain, extended_account_index))
+                .transpose()?;
             (private_key, extended_public_key)
         }
-        DerivationScheme::Slip10 => (slip10::derive_ed25519_private_key(seed, default_derivation_path(chain))?, None),
+        DerivationScheme::Slip10 if chain == Chain::Solana => {
+            let path = indexed_derivation_path(chain, account_index)?;
+            (slip10::derive_ed25519_private_key(seed, &path)?, None)
+        }
+        DerivationScheme::Slip10 if account_index == 0 => (slip10::derive_ed25519_private_key(seed, default_derivation_path(chain))?, None),
+        DerivationScheme::Slip10 => return Err(AccountDerivationError::unsupported_chain(chain)),
         DerivationScheme::Substrate => {
+            if account_index != 0 {
+                return Err(AccountDerivationError::unsupported_chain(chain));
+            }
             let mini_secret = substrate_bip39::mini_secret_from_entropy(entropy, passphrase).map_err(|_| AccountDerivationError::invalid_input("invalid Substrate mnemonic entropy"))?;
             let mut private_key = Zeroizing::new(Vec::with_capacity(33));
             private_key.push(1);
             private_key.extend_from_slice(&mini_secret.to_bytes());
             (private_key, None)
         }
-        DerivationScheme::Cardano => (cardano::derive_private_key(entropy)?, None),
+        DerivationScheme::Cardano => (cardano::derive_private_key(entropy, account_index)?, None),
     };
     Ok(DerivedPrivateKey { private_key, extended_public_key })
 }
