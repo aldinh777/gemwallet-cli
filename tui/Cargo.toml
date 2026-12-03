@@ -1,12 +1,12 @@
 [workspace]
 
 [package]
-name = "gemwallet-tui"
+name = "gemwallet-cli"
 version = "0.1.0"
 edition = "2024"
 
 [[bin]]
-name = "gemwallet-tui"
+name = "gemwallet-cli"
 path = "src/main.rs"
 
 [dependencies]
@@ -30,7 +30,10 @@ gem_client = { path = "../core/crates/gem_client" }
 gem_derivation = { path = "../core/crates/gem_derivation" }
 gem_encoding = { path = "../core/crates/gem_encoding" }
 gem_jsonrpc = { path = "../core/crates/gem_jsonrpc" }
-gem_keystore = { path = "../core/crates/gem_keystore", features = ["mnemonic", "storage"] }
+gem_keystore = { path = "../core/crates/gem_keystore", features = [
+  "mnemonic",
+  "storage",
+] }
 gem_near = { path = "../core/crates/gem_near", features = ["rpc"] }
 gem_reqwest = { path = "../core/crates/gem_reqwest" }
 gemstone = { path = "../core/gemstone" }
