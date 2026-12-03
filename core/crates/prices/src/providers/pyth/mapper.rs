@@ -58,7 +58,24 @@ pub fn price_feed_id_for_chain(chain: Chain) -> Option<&'static str> {
         Chain::XLayer => "d6f83dfeaff95d596ddec26af2ee32f391c206a183b161b7980821860eeef2f5",
         Chain::Stable => "2b89b9dc8fdf9f34709a5b106b472f0f39bb6ca9ce04b0fd7f2e971688e2e53b",
         Chain::Arc => USDC_FEED_ID,
-        Chain::Polygon | Chain::Berachain | Chain::Fantom | Chain::Sonic | Chain::Gnosis | Chain::Monad | Chain::Plasma | Chain::Mayachain | Chain::Dash | Chain::Tempo | Chain::BitcoinBlake2b | Chain::Zetachain | Chain::Axelar | Chain::Kaspa | Chain::Starknet | Chain::InternetComputer => return None,
+        Chain::Polygon
+        | Chain::Berachain
+        | Chain::Fantom
+        | Chain::Sonic
+        | Chain::Gnosis
+        | Chain::Monad
+        | Chain::Plasma
+        | Chain::Mayachain
+        | Chain::Dash
+        | Chain::Tempo
+        | Chain::BitcoinBlake2b
+        | Chain::Zetachain
+        | Chain::Axelar
+        | Chain::Kaspa
+        | Chain::Starknet
+        | Chain::InternetComputer
+        | Chain::Kusama
+        | Chain::Bittensor => return None,
     };
     Some(feed_id)
 }

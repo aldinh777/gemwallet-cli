@@ -494,6 +494,7 @@ pub struct UiScrollState {
     pub history: TableState,
     pub node_chains: ListState,
     pub node_urls: ListState,
+    pub node_explorers: ListState,
     pub wallets: ListState,
     pub manage_chains: ListState,
 }
@@ -530,7 +531,8 @@ pub struct App {
 
     pub node_chain_index: usize,
     pub node_url_index: usize,
-    pub node_focus_urls: bool,
+    pub node_explorer_index: usize,
+    pub node_focus: u8,
 
     pub wallets_selected: usize,
 
@@ -589,7 +591,8 @@ impl App {
             history_selected: 0,
             node_chain_index: 0,
             node_url_index: 0,
-            node_focus_urls: false,
+            node_explorer_index: 0,
+            node_focus: 0,
             wallets_selected: 0,
             busy_label: None,
             status_message: None,
@@ -842,9 +845,15 @@ impl App {
             {
                 self.node_url_index = 0;
             }
+            if let Some(overview) = self.nodes.get(self.node_chain_index)
+                && self.node_explorer_index >= overview.available_explorers.len()
+            {
+                self.node_explorer_index = 0;
+            }
         } else {
             self.node_chain_index = 0;
             self.node_url_index = 0;
+            self.node_explorer_index = 0;
         }
 
         if !self.assets.is_empty() {
@@ -1864,31 +1873,55 @@ impl App {
             return;
         }
         match key.code {
-            KeyCode::Tab | KeyCode::Left | KeyCode::Right => {
-                self.node_focus_urls = !self.node_focus_urls;
-            }
+            KeyCode::Tab | KeyCode::Right => self.node_focus = (self.node_focus + 1) % 3,
+            KeyCode::Left => self.node_focus = (self.node_focus + 2) % 3,
             KeyCode::Down | KeyCode::Char('j') => {
-                if self.node_focus_urls {
+                if self.node_focus == 1 {
                     if let Some(overview) = self.nodes.get(self.node_chain_index)
                         && !overview.available_nodes.is_empty()
                     {
                         self.node_url_index = (self.node_url_index + 1).min(overview.available_nodes.len() - 1);
                     }
+                } else if self.node_focus == 2 {
+                    if let Some(overview) = self.nodes.get(self.node_chain_index)
+                        && !overview.available_explorers.is_empty()
+                    {
+                        self.node_explorer_index = (self.node_explorer_index + 1).min(overview.available_explorers.len() - 1);
+                    }
                 } else {
                     self.node_chain_index = (self.node_chain_index + 1).min(self.nodes.len() - 1);
                     self.node_url_index = 0;
+                    self.node_explorer_index = 0;
                 }
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                if self.node_focus_urls {
+                if self.node_focus == 1 {
                     self.node_url_index = self.node_url_index.saturating_sub(1);
+                } else if self.node_focus == 2 {
+                    self.node_explorer_index = self.node_explorer_index.saturating_sub(1);
                 } else {
                     self.node_chain_index = self.node_chain_index.saturating_sub(1);
                     self.node_url_index = 0;
+                    self.node_explorer_index = 0;
                 }
             }
             KeyCode::Enter => {
-                if let Some(overview) = self.nodes.get(self.node_chain_index)
+                if self.node_focus == 2 {
+                    if let Some(overview) = self.nodes.get(self.node_chain_index)
+                        && let Some(name) = overview.available_explorers.get(self.node_explorer_index)
+                    {
+                        let chain = overview.chain;
+                        let name = name.clone();
+                        let network = self.network.clone();
+                        let tx = self.event_tx.clone();
+                        self.busy_label = Some(format!("Selecting {name} explorer for {chain}..."));
+                        tokio::spawn(async move {
+                            let result = network.select_explorer(chain, name.clone()).map(|()| format!("Selected {name} for {chain}"));
+                            let _ = tx.send(BackgroundEvent::NodeUpdated(result));
+                        });
+                    }
+                } else if self.node_focus == 1
+                    && let Some(overview) = self.nodes.get(self.node_chain_index)
                     && let Some(node) = overview.available_nodes.get(self.node_url_index)
                 {
                     let chain = overview.chain;
@@ -1903,7 +1936,9 @@ impl App {
                 }
             }
             KeyCode::Char('t') => {
-                if let Some(overview) = self.nodes.get(self.node_chain_index) {
+                if self.node_focus == 1
+                    && let Some(overview) = self.nodes.get(self.node_chain_index)
+                {
                     let url = overview.available_nodes.get(self.node_url_index).map(|n| n.url.clone()).unwrap_or_else(|| overview.active_url.clone());
                     let chain = overview.chain;
                     let network = self.network.clone();
@@ -1916,7 +1951,9 @@ impl App {
                 }
             }
             KeyCode::Char('a') => {
-                if let Some(overview) = self.nodes.get(self.node_chain_index) {
+                if self.node_focus == 1
+                    && let Some(overview) = self.nodes.get(self.node_chain_index)
+                {
                     self.modal = Some(Modal::AddNode {
                         chain: overview.chain,
                         url: "https://".to_string(),
@@ -1925,7 +1962,8 @@ impl App {
                 }
             }
             KeyCode::Char('d') => {
-                if let Some(overview) = self.nodes.get(self.node_chain_index)
+                if self.node_focus == 1
+                    && let Some(overview) = self.nodes.get(self.node_chain_index)
                     && let Some(node) = overview.available_nodes.get(self.node_url_index)
                 {
                     let chain = overview.chain;
@@ -3328,16 +3366,22 @@ mod tests {
                 chain: Chain::Bitcoin,
                 active_url: "https://btc".to_string(),
                 available_nodes: Vec::new(),
+                active_explorer: String::new(),
+                available_explorers: Vec::new(),
             },
             NodeOverview {
                 chain: Chain::Ethereum,
                 active_url: "https://eth".to_string(),
                 available_nodes: Vec::new(),
+                active_explorer: String::new(),
+                available_explorers: Vec::new(),
             },
             NodeOverview {
                 chain: Chain::Solana,
                 active_url: "https://sol".to_string(),
                 available_nodes: Vec::new(),
+                active_explorer: String::new(),
+                available_explorers: Vec::new(),
             },
         ]));
 

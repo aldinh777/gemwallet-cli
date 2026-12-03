@@ -19,7 +19,7 @@ pub fn validate_address(address: &str, chain: Chain) -> bool {
         ChainType::Stellar => gem_stellar::StellarAddress::is_valid(address),
         ChainType::Algorand => gem_algorand::AlgorandAddress::is_valid(address),
         ChainType::Xrp => gem_xrp::XrpAddress::is_valid(address),
-        ChainType::Polkadot => gem_polkadot::PolkadotAddress::is_valid(address),
+        ChainType::Polkadot => gem_polkadot::PolkadotAddress::is_valid_for_chain(address, chain),
         ChainType::Bitcoin => gem_bitcoin::BitcoinAddress::is_valid_for_chain(address, chain),
         ChainType::Cardano => gem_cardano::validate_address(address),
         ChainType::Kaspa => gem_kaspa::KaspaAddress::is_valid(address),

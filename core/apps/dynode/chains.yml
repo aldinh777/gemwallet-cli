@@ -159,6 +159,21 @@ chains:
       - url: https://api.mainnet-beta.solana.com
       - url: https://api.tatum.io/v3/blockchain/node/solana-mainnet
 
+  # Polkadot Asset Hub REST API
+  - chain: polkadot
+    urls:
+      - url: https://polkadot-hub-rest-api.parity.io
+
+  # Kusama Asset Hub REST API
+  - chain: kusama
+    urls:
+      - url: https://kusama-hub-rest-api.parity.io
+
+  # Bittensor Subtensor JSON-RPC
+  - chain: bittensor
+    urls:
+      - url: https://rpc.blockmachine.io
+
   # Cosmos
   - chain: cosmos
     urls:

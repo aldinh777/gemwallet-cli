@@ -1,6 +1,11 @@
+use blake2::digest::consts::U16;
 use blake2::digest::consts::{U28, U32, U64};
 use blake2::digest::{CustomizedInit, KeyInit, Mac};
 use blake2::{Blake2b, Blake2bMac, Digest};
+
+pub fn blake2b_128(bytes: &[u8]) -> [u8; 16] {
+    Blake2b::<U16>::digest(bytes).into()
+}
 
 pub fn blake2b_224(bytes: &[u8]) -> [u8; 28] {
     Blake2b::<U28>::digest(bytes).into()

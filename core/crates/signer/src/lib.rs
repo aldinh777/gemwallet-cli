@@ -3,6 +3,7 @@ mod ed25519;
 mod error;
 mod private_key;
 mod secp256k1;
+mod sr25519;
 
 #[cfg(test)]
 pub(crate) mod testkit {
@@ -19,6 +20,7 @@ pub use crate::secp256k1::{
     generate_private_key as generate_secp256k1_private_key, public_key_from_private as secp256k1_public_key, sign_schnorr_digest as secp256k1_sign_schnorr, uncompressed_public_key as secp256k1_uncompress_public_key,
     uncompressed_public_key_from_private as secp256k1_uncompressed_public_key, xonly_public_key_from_private as secp256k1_xonly_public_key,
 };
+pub use crate::sr25519::Sr25519KeyPair;
 
 pub use primitives::SignerError;
 pub use private_key::{decode_private_key, encode_private_key, supports_private_key_import};

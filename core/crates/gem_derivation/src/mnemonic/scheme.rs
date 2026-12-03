@@ -8,6 +8,7 @@ pub(super) enum DerivationScheme {
     Bip84,
     Slip10,
     Cardano,
+    Substrate,
 }
 
 pub(super) fn derivation_scheme(chain: Chain) -> Result<DerivationScheme, AccountDerivationError> {
@@ -64,7 +65,8 @@ pub(super) fn derivation_scheme(chain: Chain) -> Result<DerivationScheme, Accoun
         | Chain::Injective
         | Chain::Sei
         | Chain::Noble => Ok(DerivationScheme::Bip44),
-        Chain::Solana | Chain::Ton | Chain::Aptos | Chain::Sui | Chain::Near | Chain::Stellar | Chain::Algorand | Chain::Polkadot => Ok(DerivationScheme::Slip10),
+        Chain::Solana | Chain::Ton | Chain::Aptos | Chain::Sui | Chain::Near | Chain::Stellar | Chain::Algorand => Ok(DerivationScheme::Slip10),
+        Chain::Polkadot | Chain::Kusama | Chain::Bittensor => Ok(DerivationScheme::Substrate),
         Chain::Cardano => Ok(DerivationScheme::Cardano),
     }
 }

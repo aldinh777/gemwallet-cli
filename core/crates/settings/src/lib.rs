@@ -335,6 +335,8 @@ pub struct Chains {
     pub sonic: Chain,
     pub algorand: Chain,
     pub polkadot: Chain,
+    pub kusama: Chain,
+    pub bittensor: Chain,
     pub cardano: Chain,
     #[serde(rename = "abstract")]
     pub abstract_chain: Chain,

@@ -1,9 +1,9 @@
 use gem_encoding::{decode_base58, encode_base58};
 use std::fmt;
 
-use primitives::Address;
 #[cfg(any(feature = "rpc", feature = "signer"))]
 use primitives::SignerError;
+use primitives::{Address, Chain};
 
 const POLKADOT_PREFIX: u8 = 0;
 const ADDRESS_DATA_LENGTH: usize = 32;
@@ -13,7 +13,10 @@ const ADDRESS_MAX_STRING_LENGTH: usize = 60;
 const SS58_CHECKSUM_PREFIX: &[u8] = b"SS58PRE";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PolkadotAddress([u8; ADDRESS_DATA_LENGTH]);
+pub struct PolkadotAddress {
+    public_key: [u8; ADDRESS_DATA_LENGTH],
+    prefix: u8,
+}
 
 impl Address for PolkadotAddress {
     fn try_parse(value: &str) -> Option<Self> {
@@ -22,7 +25,7 @@ impl Address for PolkadotAddress {
         }
 
         let decoded = decode_base58(value).ok()?;
-        if decoded.len() != ADDRESS_LENGTH || decoded[0] != POLKADOT_PREFIX {
+        if decoded.len() != ADDRESS_LENGTH || !matches!(decoded[0], 0 | 2 | 42) {
             return None;
         }
 
@@ -31,17 +34,20 @@ impl Address for PolkadotAddress {
             return None;
         }
 
-        Some(Self(decoded[1..1 + ADDRESS_DATA_LENGTH].try_into().ok()?))
+        Some(Self {
+            public_key: decoded[1..1 + ADDRESS_DATA_LENGTH].try_into().ok()?,
+            prefix: decoded[0],
+        })
     }
 
     fn as_bytes(&self) -> &[u8] {
-        &self.0
+        &self.public_key
     }
 
     fn encode(&self) -> String {
         let mut raw = Vec::with_capacity(ADDRESS_LENGTH);
-        raw.push(POLKADOT_PREFIX);
-        raw.extend_from_slice(&self.0);
+        raw.push(self.prefix);
+        raw.extend_from_slice(&self.public_key);
         raw.extend_from_slice(&Self::checksum(&raw));
         encode_base58(raw)
     }
@@ -49,7 +55,30 @@ impl Address for PolkadotAddress {
 
 impl PolkadotAddress {
     pub fn from_public_key(public_key: [u8; ADDRESS_DATA_LENGTH]) -> Self {
-        Self(public_key)
+        Self { public_key, prefix: POLKADOT_PREFIX }
+    }
+
+    pub fn from_public_key_for_chain(public_key: [u8; ADDRESS_DATA_LENGTH], chain: Chain) -> Self {
+        let prefix = match chain {
+            Chain::Polkadot => 0,
+            Chain::Kusama => 2,
+            Chain::Bittensor => 42,
+            _ => POLKADOT_PREFIX,
+        };
+        Self { public_key, prefix }
+    }
+
+    pub fn is_valid_for_chain(address: &str, chain: Chain) -> bool {
+        Self::try_parse(address).is_some_and(|parsed| parsed.prefix == Self::prefix_for_chain(chain))
+    }
+
+    fn prefix_for_chain(chain: Chain) -> u8 {
+        match chain {
+            Chain::Polkadot => 0,
+            Chain::Kusama => 2,
+            Chain::Bittensor => 42,
+            _ => POLKADOT_PREFIX,
+        }
     }
 
     #[cfg(any(feature = "rpc", feature = "signer"))]
@@ -58,8 +87,17 @@ impl PolkadotAddress {
     }
 
     #[cfg(any(feature = "rpc", feature = "signer"))]
+    pub(crate) fn parse_for_chain(value: &str, chain: Chain) -> Result<Self, SignerError> {
+        let address = Self::parse(value)?;
+        if address.prefix != Self::prefix_for_chain(chain) {
+            return SignerError::invalid_input_err("address network prefix does not match chain");
+        }
+        Ok(address)
+    }
+
+    #[cfg(any(feature = "rpc", feature = "signer"))]
     pub(crate) fn account_id(&self) -> &[u8; ADDRESS_DATA_LENGTH] {
-        &self.0
+        &self.public_key
     }
 
     fn checksum(data: &[u8]) -> [u8; ADDRESS_CHECKSUM_LENGTH] {
@@ -107,5 +145,18 @@ mod tests {
         let public_key = hex::decode(PUBLIC_KEY).unwrap().try_into().unwrap();
 
         assert_eq!(PolkadotAddress::from_public_key(public_key).to_string(), VALID_ADDRESS);
+    }
+
+    #[test]
+    fn test_substrate_ss58_prefixes_are_chain_specific() {
+        let public_key = [7; 32];
+        for (chain, prefix) in [(Chain::Polkadot, 0), (Chain::Kusama, 2), (Chain::Bittensor, 42)] {
+            let address = PolkadotAddress::from_public_key_for_chain(public_key, chain).encode();
+            let parsed = PolkadotAddress::try_parse(&address).unwrap();
+            assert_eq!(parsed.prefix, prefix);
+            assert!(PolkadotAddress::is_valid_for_chain(&address, chain));
+        }
+        let polkadot = PolkadotAddress::from_public_key_for_chain(public_key, Chain::Polkadot).encode();
+        assert!(!PolkadotAddress::is_valid_for_chain(&polkadot, Chain::Kusama));
     }
 }

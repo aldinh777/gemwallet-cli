@@ -2,7 +2,10 @@ use primitives::hex;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gem_derivation::{derive_account_from_private_key, derive_account_from_private_key_value, derive_accounts_from_mnemonic, derive_private_key_from_mnemonic, derive_wallet_id_from_account, import_account_from_private_key};
+use gem_derivation::{
+    derive_account_from_private_key, derive_account_from_private_key_value, derive_accounts_from_mnemonic, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic, derive_wallet_id_from_account,
+    import_account_from_private_key,
+};
 use gem_keystore::{FileKeystore, Keystore, KeystoreError, KeystoreId, SecretKind};
 use primitives::{Account, Chain, SignerInput, WalletId, WalletType};
 use signer::encode_private_key;
@@ -146,7 +149,9 @@ impl GemKeystore {
         self.inner.verify(&keystore_id, &password).is_ok()
     }
     pub fn sign(&self, keystore_id: String, chain: Chain, input: SignerInput, password: Vec<u8>) -> Result<Vec<GemSignedTransaction>, GemstoneError> {
-        ChainTransactionSigner::new(chain).sign_input(input, self.signing_key(&keystore_id, chain, password)?)
+        let sender_address = input.input.sender_address.clone();
+        let private_key = self.signing_key_for_sender(&keystore_id, chain, &sender_address, password)?;
+        ChainTransactionSigner::new(chain).sign_input(input, private_key)
     }
     pub fn sign_auth(&self, keystore_id: String, chain: Chain, hash: [u8; 32], password: Vec<u8>) -> Result<String, GemstoneError> {
         crate::auth::sign_auth_message_hash(hash, self.signing_key(&keystore_id, chain, password)?)
@@ -185,6 +190,26 @@ impl GemKeystore {
         }
     }
 
+    pub(super) fn signing_key_for_sender(&self, keystore_id: &str, chain: Chain, sender_address: &str, password: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, GemstoneError> {
+        let password = Zeroizing::new(password);
+        match self.inner.decrypt_mnemonic(keystore_id, &password) {
+            Ok(phrase) if chain == Chain::Polkadot => {
+                let substrate_key = derive_private_key_from_mnemonic(&phrase, chain)?;
+                if derive_account_from_private_key(&substrate_key, chain)?.address == sender_address {
+                    return Ok(substrate_key);
+                }
+                let legacy_key = derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(&phrase, "", chain)?;
+                if derive_account_from_private_key(&legacy_key, chain)?.address == sender_address {
+                    return Ok(legacy_key);
+                }
+                Ok(substrate_key)
+            }
+            Ok(phrase) => Ok(derive_private_key_from_mnemonic(&phrase, chain)?),
+            Err(KeystoreError::CorruptFile(message)) if message == "stored secret is not a mnemonic" => Ok(self.inner.decrypt_private_key(keystore_id, &password)?),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     fn verify_migrated_secret(&self, keystore_id: &str, password: &[u8], expected: &WalletId, kind: SecretKind) -> Result<(), GemstoneError> {
         let (wallet_type, chain) = match expected {
             WalletId::Multicoin(_) => (WalletType::Multicoin, Chain::Ethereum),
@@ -215,6 +240,14 @@ impl GemKeystore {
         let is_legacy_single_solana_mnemonic = wallet_type == WalletType::Single && chain == Chain::Solana && kind == SecretKind::Mnemonic;
         let derived = derive_wallet_id_from_account(&account, wallet_type)?;
         if &derived != expected {
+            if chain == Chain::Polkadot && kind == SecretKind::Mnemonic {
+                let phrase = self.inner.decrypt_mnemonic(keystore_id, password)?;
+                let legacy_key = derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(&phrase, "", chain)?;
+                let legacy_account = derive_account_from_private_key(&legacy_key, chain)?;
+                if &derive_wallet_id_from_account(&legacy_account, wallet_type)? == expected {
+                    return Ok(());
+                }
+            }
             if is_legacy_single_solana_mnemonic {
                 return Ok(());
             }

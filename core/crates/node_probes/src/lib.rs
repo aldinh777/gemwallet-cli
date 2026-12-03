@@ -56,6 +56,8 @@ fn wallet_probe(chain: Chain) -> WalletProbe {
         Chain::Sonic => (DEFAULT_EVM_ADDRESS, Some("0x46cffcb41f25a43ea91f05704eeb27bc45391f616e1bf7e2e30ace5ce263ceac")),
         Chain::Algorand => ("RXIOUIR5IGFZMIZ7CR7FJXDYY4JI7NZG5UCWCZZNWXUPFJRLG6K6X5ITXM", None),
         Chain::Polkadot => ("125YLEK39toTQkLLHA6V4zqc7ixh9VuE4XFbcJfqAByB1pkM", None),
+        Chain::Kusama => ("DerrDPqvUYuis9G6DrXpoNTQhFHFsAGSQMrqfxS5uA9aUxR", None),
+        Chain::Bittensor => ("5F4tQyWrhfGVcNhoqeiNsR6KjD4wMZ2kfhLj4oHYuyHbZAc3", None),
         Chain::Plasma => (DEFAULT_EVM_ADDRESS, Some("0x6d83a79e228ddaa04107afb03cfd1b1b74b24429d322d8e79d756e559895d3a8")),
         Chain::Cardano => ("addr1q84jz28nx62e2xp084xvgaqfmptca9ljem5yjvvm29n4d9kxp99pxjz0zfy52fep9mkyhcq995q8lpydka3lle58jghsy3zmph", None),
         Chain::Abstract => (DEFAULT_EVM_ADDRESS, Some("0xe064ad2d215da437b8496a95fc6d6b1124930599ca1eabb9bad515921e666105")),

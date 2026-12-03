@@ -18,7 +18,7 @@ use gem_mantle::MantleFeeCalculator;
 use gem_monad::MonadStakingClient;
 use gem_near::rpc::{NearClient, NearProvider};
 use gem_optimism::OptimismGasOracle;
-use gem_polkadot::rpc::{PolkadotClient, PolkadotProvider};
+use gem_polkadot::rpc::{BittensorProvider, PolkadotClient, PolkadotProvider};
 use gem_solana::rpc::{SolanaClient, SolanaProvider};
 use gem_starknet::StarknetClient;
 use gem_stellar::rpc::client::StellarClient;
@@ -85,7 +85,10 @@ impl ChainClientFactory {
             ChainType::Cosmos => Ok(Arc::new(CosmosClient::new(CosmosChain::from_chain(chain).unwrap(), alien_client))),
             ChainType::Ton => Ok(Arc::new(TonClient::new(alien_client))),
             ChainType::Tron => Ok(Arc::new(TronProvider::new_rpc_only(TronClient::new(alien_client)))),
-            ChainType::Polkadot => Ok(Arc::new(PolkadotProvider::new_rpc_only(PolkadotClient::new(alien_client)))),
+            ChainType::Polkadot => match chain {
+                Chain::Bittensor => Ok(Arc::new(BittensorProvider::new(JsonRpcClient::new(alien_client)))),
+                _ => Ok(Arc::new(PolkadotProvider::new_rpc_only_for_chain(chain, PolkadotClient::new(alien_client)))),
+            },
             ChainType::Solana => {
                 let client = JsonRpcClient::new(alien_client);
                 Ok(Arc::new(SolanaProvider::new(SolanaClient::new(client))))
@@ -149,6 +152,26 @@ mod tests {
             let _ = factory.create(Chain::Arc).unwrap().get_block_latest_number().await;
 
             assert_eq!(alien.requested_paths(), vec![selected_url.to_string()]);
+        });
+    }
+
+    #[test]
+    fn test_create_uses_substrate_chain_providers() {
+        block_on(async {
+            let nodes = Arc::new(GemNodeService::mock());
+            let kusama_alien = Arc::new(TestAlienProvider::with_json(200, r#"{"nonce":"0","free":"500","reserved":"0","frozen":"0","transferable":"500"}"#));
+            let kusama_factory = ChainClientFactory::new(kusama_alien, nodes.clone(), Arc::new(EmptyPreferences), Arc::new(EmptyPreferences));
+            let kusama_provider = kusama_factory.create_with_url(Chain::Kusama, "https://kusama-hub-rest-api.parity.io".to_string()).unwrap();
+            assert_eq!(kusama_provider.get_chain(), Chain::Kusama);
+            let kusama_balance = kusama_provider.get_balance_coin("DerrDPqvUYuis9G6DrXpoNTQhFHFsAGSQMrqfxS5uA9aUxR".to_string()).await.unwrap();
+            assert_eq!(kusama_balance.asset_id, Chain::Kusama.as_asset_id());
+
+            let bittensor_alien = Arc::new(TestAlienProvider::with_json(200, r#"{"jsonrpc":"2.0","id":1,"result":"Bittensor"}"#));
+            let bittensor_factory = ChainClientFactory::new(bittensor_alien.clone(), nodes, Arc::new(EmptyPreferences), Arc::new(EmptyPreferences));
+            let bittensor_provider = bittensor_factory.create_with_url(Chain::Bittensor, "https://rpc.blockmachine.io".to_string()).unwrap();
+            assert_eq!(bittensor_provider.get_chain(), Chain::Bittensor);
+            assert_eq!(bittensor_provider.get_chain_id().await.unwrap().as_deref(), Some("Bittensor"));
+            assert_eq!(bittensor_alien.requested_paths(), vec!["https://rpc.blockmachine.io".to_string()]);
         });
     }
 

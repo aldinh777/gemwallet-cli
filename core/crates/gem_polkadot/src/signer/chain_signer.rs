@@ -1,5 +1,5 @@
-use primitives::{ChainSigner, SignerError, SignerInput, TransactionLoadInput};
-use signer::Ed25519KeyPair;
+use primitives::{Chain, ChainSigner, SignerError, SignerInput, TransactionLoadInput};
+use signer::{Ed25519KeyPair, Sr25519KeyPair};
 
 use crate::address::PolkadotAddress;
 use crate::transfer::NativeTransferTransaction;
@@ -15,16 +15,28 @@ impl ChainSigner for PolkadotChainSigner {
 
 impl PolkadotChainSigner {
     fn sign_transaction(input: &TransactionLoadInput, private_key: &[u8]) -> Result<String, SignerError> {
-        let key_pair = Ed25519KeyPair::from_private_key(private_key)?;
-        let sender = PolkadotAddress::parse(&input.sender_address)?;
-        if sender.account_id() != &key_pair.public_key_bytes {
-            return SignerError::invalid_input_err("Polkadot sender address does not match private key");
+        let chain = input.input_type.get_asset().chain();
+        if chain == Chain::Bittensor {
+            return SignerError::invalid_input_err("Bittensor transaction signing is not supported");
         }
-
-        let transaction = NativeTransferTransaction::from_input(input, key_pair.public_key_bytes)?;
-        let signing_payload = transaction.signing_payload();
-        let signature = key_pair.sign(signing_payload.as_ref());
-        Ok(transaction.encode_hex(&signature))
+        let sender = PolkadotAddress::parse_for_chain(&input.sender_address, chain)?;
+        if private_key.len() == 33 && private_key.first() == Some(&1) {
+            let key_pair = Sr25519KeyPair::from_private_key(private_key)?;
+            if sender.account_id() != &key_pair.public_key_bytes {
+                return SignerError::invalid_input_err("Substrate sender address does not match private key");
+            }
+            let transaction = NativeTransferTransaction::from_input(input, key_pair.public_key_bytes, true)?;
+            let signature = key_pair.sign(transaction.signing_payload().as_ref());
+            Ok(transaction.encode_hex(&signature))
+        } else {
+            let key_pair = Ed25519KeyPair::from_private_key(private_key)?;
+            if sender.account_id() != &key_pair.public_key_bytes {
+                return SignerError::invalid_input_err("Polkadot sender address does not match private key");
+            }
+            let transaction = NativeTransferTransaction::from_input(input, key_pair.public_key_bytes, false)?;
+            let signature = key_pair.sign(transaction.signing_payload().as_ref());
+            Ok(transaction.encode_hex(&signature))
+        }
     }
 }
 

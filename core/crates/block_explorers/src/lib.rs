@@ -100,6 +100,16 @@ pub fn get_block_explorers(chain: Chain) -> Vec<Box<dyn BlockExplorer>> {
         Chain::Sonic => vec![EtherScan::boxed(EVMChain::Sonic), RouteScan::new_sonic()],
         Chain::Algorand => vec![AlgorandAllo::boxed(), AlgorandPera::boxed()],
         Chain::Polkadot => vec![SubScan::new_polkadot(), blockchair::new_polkadot()],
+        Chain::Kusama => vec![SubScan::new_kusama()],
+        Chain::Bittensor => vec![Explorer::boxed(Metadata {
+            name: "Taostats",
+            base_url: "https://taostats.io",
+            tx_path: "/extrinsic",
+            address_path: "/account",
+            token_path: None,
+            nft_path: None,
+            validator_path: None,
+        })],
         Chain::Cardano => vec![CardanoScan::boxed()],
         Chain::Abstract => vec![EtherScan::boxed(EVMChain::Abstract)],
         Chain::Berachain => vec![EtherScan::boxed(EVMChain::Berachain)],
@@ -216,6 +226,17 @@ mod tests {
         assert_eq!(get_block_explorer(Chain::Noble, "").name(), "Mintscan");
         assert_eq!(get_block_explorer(Chain::Tron, "").name(), "TRONSCAN");
         assert_eq!(get_block_explorer(Chain::Thorchain, "").name(), "RuneScan");
+    }
+
+    #[test]
+    fn test_substrate_chain_explorer_urls() {
+        let kusama = get_block_explorer(Chain::Kusama, "SubScan");
+        assert_eq!(kusama.get_tx_url("0xabc"), "https://assethub-kusama.subscan.io/extrinsic/0xabc");
+        assert_eq!(kusama.get_address_url("address"), "https://assethub-kusama.subscan.io/account/address");
+
+        let bittensor = get_block_explorer(Chain::Bittensor, "Taostats");
+        assert_eq!(bittensor.get_tx_url("0xabc"), "https://taostats.io/extrinsic/0xabc");
+        assert_eq!(bittensor.get_address_url("address"), "https://taostats.io/account/address");
     }
 
     #[test]

@@ -9,16 +9,29 @@ use super::PolkadotClient;
 
 pub struct PolkadotProvider<C: Client> {
     client: PolkadotClient<C>,
+    chain: Chain,
     transactions_by_address_provider: Box<dyn ChainTransactions>,
 }
 
 impl<C: Client> PolkadotProvider<C> {
     pub fn new(client: PolkadotClient<C>, transactions_by_address_provider: Box<dyn ChainTransactions>) -> Self {
-        Self { client, transactions_by_address_provider }
+        Self::new_for_chain(Chain::Polkadot, client, transactions_by_address_provider)
+    }
+
+    pub fn new_for_chain(chain: Chain, client: PolkadotClient<C>, transactions_by_address_provider: Box<dyn ChainTransactions>) -> Self {
+        Self {
+            client,
+            chain,
+            transactions_by_address_provider,
+        }
     }
 
     pub fn new_rpc_only(client: PolkadotClient<C>) -> Self {
-        Self::new(client, Box::new(EmptyTransactionsProvider))
+        Self::new_rpc_only_for_chain(Chain::Polkadot, client)
+    }
+
+    pub fn new_rpc_only_for_chain(chain: Chain, client: PolkadotClient<C>) -> Self {
+        Self::new_for_chain(chain, client, Box::new(EmptyTransactionsProvider))
     }
 }
 
@@ -39,7 +52,7 @@ impl<C: Client> ChainTransactions for PolkadotProvider<C> {
 
 impl<C: Client> ChainProvider for PolkadotProvider<C> {
     fn get_chain(&self) -> Chain {
-        Chain::Polkadot
+        self.chain
     }
 }
 

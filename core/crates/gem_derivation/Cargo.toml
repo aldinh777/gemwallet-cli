@@ -27,6 +27,7 @@ gem_xrp = { path = "../gem_xrp", default-features = false }
 bitcoin = { workspace = true }
 primitives = { path = "../primitives" }
 signer = { path = "../signer" }
+substrate-bip39 = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]

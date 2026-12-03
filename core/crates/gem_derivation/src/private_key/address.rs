@@ -6,7 +6,7 @@ use gem_hash::sha2::hash160;
 use gem_hash::sha3::sha3_256;
 use primitives::chain_cosmos::CosmosChain;
 use primitives::{Address, BitcoinChain, Chain, ChainType, hex};
-use signer::{Ed25519KeyPair, secp256k1_public_key, secp256k1_uncompressed_public_key, secp256k1_xonly_public_key};
+use signer::{Ed25519KeyPair, Sr25519KeyPair, secp256k1_public_key, secp256k1_uncompressed_public_key, secp256k1_xonly_public_key};
 
 use crate::AccountDerivationError;
 
@@ -29,7 +29,7 @@ pub(super) fn address_from_public_key(public_key: &[u8], chain: Chain) -> Result
         ChainType::Cosmos => cosmos_address_from_public_key(public_key, chain),
         ChainType::Ton => Ok(gem_ton::signer::WalletV4R2::new(ed25519_public_key(public_key)?)?.address.encode_non_bounceable()),
         ChainType::Xrp => Ok(gem_xrp::XrpAddress::from_public_key_hash(hash160(compressed_public_key(public_key)?)).encode()),
-        ChainType::Polkadot => Ok(gem_polkadot::PolkadotAddress::from_public_key(ed25519_public_key(public_key)?).encode()),
+        ChainType::Polkadot => Ok(gem_polkadot::PolkadotAddress::from_public_key_for_chain(ed25519_public_key(public_key)?, chain).encode()),
         ChainType::Kaspa => kaspa_address_from_public_key(public_key),
         ChainType::InternetComputer => gem_icp::account_id_from_uncompressed_secp256k1(public_key).map_err(AccountDerivationError::invalid_input),
         ChainType::Bitcoin | ChainType::Cardano | ChainType::Starknet => Err(AccountDerivationError::unsupported_chain(chain)),
@@ -54,6 +54,7 @@ pub(super) fn public_key_from_private_key(private_key: &[u8], chain: Chain) -> R
             CosmosChain::Injective => uncompressed_secp256k1_public_key(private_key)?,
             CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Mayachain | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Axelar => compressed_secp256k1_public_key(private_key)?,
         },
+        ChainType::Polkadot if private_key.len() == 33 && private_key.first() == Some(&1) => Sr25519KeyPair::from_private_key(private_key)?.public_key_bytes.to_vec(),
         ChainType::Solana | ChainType::Aptos | ChainType::Sui | ChainType::Near | ChainType::Stellar | ChainType::Algorand | ChainType::Ton | ChainType::Polkadot => {
             Ed25519KeyPair::from_private_key(private_key).map_err(|_| AccountDerivationError::InvalidPrivateKey)?.public_key_bytes.to_vec()
         }

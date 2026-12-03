@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use block_explorers::get_block_explorers;
+use block_explorers::{get_block_explorer, get_block_explorers};
 use chain_traits::{ChainTraits, TransactionsRequest, TransactionsResult};
 use coingecko::{CoinGeckoClient, get_coingecko_market_id_for_chain};
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -144,6 +144,8 @@ pub struct NodeOverview {
     pub chain: Chain,
     pub active_url: String,
     pub available_nodes: Vec<Node>,
+    pub active_explorer: String,
+    pub available_explorers: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -177,7 +179,11 @@ impl WalletNetwork {
             let current = gemstone::services::preferences::GemPreferencesStore::get(self.store.as_ref(), key);
             let is_retired_default = matches!(
                 (chain, current.as_deref()),
-                (Chain::World, Some("https://worldchain-mainnet.gateway.tenderly.co")) | (Chain::Robinhood, Some("https://rpc.mainnet.chain.robinhood.com")) | (Chain::OpBNB, Some("https://opbnb.drpc.org"))
+                (Chain::World, Some("https://worldchain-mainnet.gateway.tenderly.co"))
+                    | (Chain::Robinhood, Some("https://rpc.mainnet.chain.robinhood.com"))
+                    | (Chain::OpBNB, Some("https://opbnb.drpc.org"))
+                    | (Chain::Polkadot, Some("https://polkadot-relay-rest-api.parity.io"))
+                    | (Chain::Kusama, Some("https://kusama-relay-rest-api.parity.io"))
             );
             if (current.is_none() || is_retired_default)
                 && let Some(public_node) = get_nodes_for_chain(chain).into_iter().next()
@@ -257,6 +263,8 @@ impl WalletNetwork {
                 chain,
                 active_url: self.active_url(chain),
                 available_nodes,
+                active_explorer: self.active_explorer(chain),
+                available_explorers: get_block_explorers(chain).into_iter().map(|explorer| explorer.name()).collect(),
             });
         }
         results
@@ -282,6 +290,24 @@ impl WalletNetwork {
             latest_block: check.latest_block_number,
             latency_ms: started.elapsed().as_millis() as u64,
         })
+    }
+
+    fn active_explorer(&self, chain: Chain) -> String {
+        let explorers = get_block_explorers(chain);
+        let names = explorers.iter().map(|explorer| explorer.name()).collect::<Vec<_>>();
+        let key = format!("explorer_{}", chain.as_ref());
+        gemstone::services::preferences::GemPreferencesStore::get(self.store.as_ref(), key)
+            .filter(|name| names.contains(name))
+            .or_else(|| names.first().cloned())
+            .unwrap_or_default()
+    }
+
+    pub fn select_explorer(&self, chain: Chain, name: String) -> Result<(), String> {
+        let explorers = get_block_explorers(chain);
+        if !explorers.iter().any(|explorer| explorer.name() == name) {
+            return Err(format!("unknown explorer {name} for {chain}"));
+        }
+        gemstone::services::preferences::GemPreferencesStore::set(self.store.as_ref(), format!("explorer_{}", chain.as_ref()), name).map_err(|error| error.to_string())
     }
 
     pub async fn fetch_balances(&self, wallet: &Wallet, assets: &[Asset], progress_tx: Option<mpsc::UnboundedSender<Vec<BalanceFetchUpdate>>>) -> (Vec<(String, AssetBalance)>, Vec<String>) {
@@ -696,11 +722,13 @@ impl WalletNetwork {
     }
 
     pub fn explorer_tx_url(&self, chain: Chain, hash: &str) -> Option<String> {
-        get_block_explorers(chain).into_iter().next().map(|explorer| explorer.get_tx_url(hash))
+        let name = self.active_explorer(chain);
+        (!name.is_empty()).then(|| get_block_explorer(chain, &name).get_tx_url(hash))
     }
 
     pub fn explorer_address_url(&self, chain: Chain, address: &str) -> Option<String> {
-        get_block_explorers(chain).into_iter().next().map(|explorer| explorer.get_address_url(address))
+        let name = self.active_explorer(chain);
+        (!name.is_empty()).then(|| get_block_explorer(chain, &name).get_address_url(address))
     }
 }
 
@@ -981,6 +1009,8 @@ mod tests {
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_world".to_string(), "https://worldchain-mainnet.gateway.tenderly.co".to_string()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_robinhood".to_string(), "https://rpc.mainnet.chain.robinhood.com".to_string()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_opbnb".to_string(), "https://opbnb.drpc.org".to_string()).unwrap();
+        gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_polkadot".to_string(), "https://polkadot-relay-rest-api.parity.io".to_string()).unwrap();
+        gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_kusama".to_string(), "https://kusama-relay-rest-api.parity.io".to_string()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_ethereum".to_string(), "https://custom.eth.rpc.example".to_string()).unwrap();
 
         let network = WalletNetwork::new(store.clone());
@@ -989,6 +1019,8 @@ mod tests {
         assert_eq!(network.active_url(Chain::World), "https://worldchain-mainnet.g.alchemy.com/public");
         assert_eq!(network.active_url(Chain::Robinhood), "https://robinhood.drpc.org");
         assert_eq!(network.active_url(Chain::OpBNB), "https://opbnb-mainnet-rpc.bnbchain.org");
+        assert_eq!(network.active_url(Chain::Polkadot), "https://polkadot-hub-rest-api.parity.io");
+        assert_eq!(network.active_url(Chain::Kusama), "https://kusama-hub-rest-api.parity.io");
         assert_eq!(network.active_url(Chain::Ethereum), "https://custom.eth.rpc.example");
 
         let _ = std::fs::remove_dir_all(dir);

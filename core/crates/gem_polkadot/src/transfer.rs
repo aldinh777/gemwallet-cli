@@ -13,6 +13,7 @@ use crate::address::PolkadotAddress;
 const BALANCES_MODULE_INDEX: u8 = 0x0a;
 const TRANSFER_ALLOW_DEATH_METHOD_INDEX: u8 = 0x00;
 const SIGNATURE_TYPE_ED25519: u8 = 0x00;
+const SIGNATURE_TYPE_SR25519: u8 = 0x01;
 const EXTRINSIC_VERSION_SIGNED: u8 = 0x84;
 const MULTI_ADDRESS_ID: u8 = 0x00;
 const CHARGE_ASSET_TRANSACTION_PAYMENT_NONE: u8 = 0x00;
@@ -31,7 +32,7 @@ pub(crate) fn fee_estimation_transaction(input: &TransactionLoadInput) -> Result
 #[cfg(any(test, feature = "rpc"))]
 fn fee_estimation_transaction_with_private_key(input: &TransactionLoadInput, private_key: &[u8; 32]) -> Result<String, SignerError> {
     let key_pair = Ed25519KeyPair::from_private_key(private_key)?;
-    let transaction = NativeTransferTransaction::from_input(&transfer_input(input), key_pair.public_key_bytes)?;
+    let transaction = NativeTransferTransaction::from_input(&transfer_input(input), key_pair.public_key_bytes, false)?;
     let signing_payload = transaction.signing_payload();
     let signature = key_pair.sign(signing_payload.as_ref());
     Ok(transaction.encode_hex(&signature))
@@ -54,13 +55,14 @@ pub(crate) struct NativeTransferTransaction {
     extra: Vec<u8>,
     signer_account_id: [u8; 32],
     uses_multi_address: bool,
+    signature_type: u8,
     signing_payload: NativeTransferSigningPayload,
 }
 
 impl NativeTransferTransaction {
-    pub(crate) fn from_input(input: &TransactionLoadInput, signer_account_id: [u8; 32]) -> Result<Self, SignerError> {
+    pub(crate) fn from_input(input: &TransactionLoadInput, signer_account_id: [u8; 32], uses_sr25519: bool) -> Result<Self, SignerError> {
         let parameters = NativeTransferParameters::from_input(input)?;
-        let destination = PolkadotAddress::parse(&input.destination_address)?;
+        let destination = PolkadotAddress::parse_for_chain(&input.destination_address, input.input_type.get_asset().chain())?;
         let value = input.value.to_u128().ok_or_else(|| SignerError::invalid_input("polkadot amount is too large"))?;
         let uses_multi_address = parameters.uses_multi_address();
 
@@ -69,6 +71,7 @@ impl NativeTransferTransaction {
             extra: parameters.encode_extra(),
             signer_account_id,
             uses_multi_address,
+            signature_type: if uses_sr25519 { SIGNATURE_TYPE_SR25519 } else { SIGNATURE_TYPE_ED25519 },
             signing_payload: parameters.signing_payload,
         })
     }
@@ -85,7 +88,7 @@ impl NativeTransferTransaction {
         let mut body = Vec::new();
         body.push(EXTRINSIC_VERSION_SIGNED);
         encode_multi_address(&self.signer_account_id, self.uses_multi_address, &mut body);
-        body.push(SIGNATURE_TYPE_ED25519);
+        body.push(self.signature_type);
         body.extend_from_slice(signature);
         body.extend_from_slice(&self.extra);
         body.extend_from_slice(&self.call);

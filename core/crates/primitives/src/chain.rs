@@ -56,6 +56,8 @@ pub enum Chain {
     Sonic,
     Algorand,
     Polkadot,
+    Kusama,
+    Bittensor,
     Plasma,
     Cardano,
     Abstract,

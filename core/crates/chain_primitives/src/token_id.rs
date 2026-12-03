@@ -79,6 +79,8 @@ pub fn format_token_id(chain: Chain, token_id: String) -> Option<String> {
         | Chain::Kaspa
         | Chain::InternetComputer
         | Chain::Polkadot
+        | Chain::Kusama
+        | Chain::Bittensor
         | Chain::Cardano => None,
     }
 }

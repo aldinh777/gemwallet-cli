@@ -316,7 +316,11 @@ chains:
   algorand:
     url: https://mainnet-api.algonode.cloud
   polkadot:
-    url: https://polkadot-relay-rest-api.parity.io
+    url: https://polkadot-hub-rest-api.parity.io
+  kusama:
+    url: https://kusama-hub-rest-api.parity.io
+  bittensor:
+    url: https://rpc.blockmachine.io
   cardano:
     url: ""
   abstract:

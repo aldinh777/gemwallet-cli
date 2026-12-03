@@ -616,7 +616,10 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
 }
 
 fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
-    let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(40), Constraint::Percentage(60)]).split(area);
+    let chunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(42), Constraint::Percentage(34), Constraint::Percentage(24)])
+        .split(area);
 
     let active_chains = app.active_wallet_chains();
     let chain_len = app.nodes.len();
@@ -627,7 +630,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
         .map(|(index, overview)| {
             let selected = index == app.node_chain_index;
             let in_portfolio = active_chains.contains(&overview.chain);
-            let style = if selected && !app.node_focus_urls {
+            let style = if selected && app.node_focus == 0 {
                 Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
             } else if selected {
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
@@ -656,7 +659,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
             let prefix = if active { "*" } else { " " };
             let latency = app.node_checks.get(&node.url).map(|check| format!(" [block #{}, {}ms]", check.latest_block.unwrap_or(0), check.latency_ms)).unwrap_or_default();
             let selected = index == app.node_url_index;
-            let style = if selected && app.node_focus_urls {
+            let style = if selected && app.node_focus == 1 {
                 Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
             } else if active {
                 Style::default().fg(SUCCESS)
@@ -675,6 +678,32 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
         app.node_url_index,
         url_len,
         &mut app.scroll.node_urls,
+    );
+
+    let mut explorer_items = Vec::new();
+    if let Some(overview) = app.nodes.get(app.node_chain_index) {
+        for (index, explorer) in overview.available_explorers.iter().enumerate() {
+            let active = explorer == &overview.active_explorer;
+            let prefix = if active { "*" } else { " " };
+            let selected = index == app.node_explorer_index;
+            let style = if selected && app.node_focus == 2 {
+                Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+            } else if active {
+                Style::default().fg(SUCCESS)
+            } else {
+                Style::default()
+            };
+            explorer_items.push(ListItem::new(format!(" {prefix} {explorer}")).style(style));
+        }
+    }
+    let explorer_len = explorer_items.len();
+    render_stateful_list(
+        frame,
+        chunks[2],
+        List::new(explorer_items).block(Block::default().borders(Borders::ALL).title("Explorers ([Enter] select)")),
+        app.node_explorer_index,
+        explorer_len,
+        &mut app.scroll.node_explorers,
     );
 }
 
@@ -1568,6 +1597,8 @@ mod tests {
                 chain,
                 active_url: "https://example.invalid".to_string(),
                 available_nodes: Vec::new(),
+                active_explorer: String::new(),
+                available_explorers: Vec::new(),
             })
             .collect();
         app.node_chain_index = last_index;
@@ -1812,11 +1843,15 @@ mod tests {
                 chain: Chain::Ethereum,
                 active_url: "https://eth.example".to_string(),
                 available_nodes: Vec::new(),
+                active_explorer: String::new(),
+                available_explorers: Vec::new(),
             },
             crate::network::NodeOverview {
                 chain: Chain::Robinhood,
                 active_url: "https://robinhood.drpc.org".to_string(),
                 available_nodes: Vec::new(),
+                active_explorer: String::new(),
+                available_explorers: Vec::new(),
             },
         ];
         app.node_chain_index = 0;

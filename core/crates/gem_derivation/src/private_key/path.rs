@@ -54,6 +54,8 @@ pub fn default_derivation_path(chain: Chain) -> &'static str {
         Chain::Stellar => "m/44'/148'/0'",
         Chain::Algorand => "m/44'/283'/0'/0'/0'",
         Chain::Polkadot => "m/44'/354'/0'/0'/0'",
+        Chain::Kusama => "m/44'/434'/0'/0'/0'",
+        Chain::Bittensor => "m/44'/1005'/0'/0'/0'",
         Chain::Cardano => "m/1852'/1815'/0'/0/0",
         Chain::Kaspa => "m/44'/111111'/0'/0/0",
         Chain::Starknet => "m/44'/9004'/0'/0/0",

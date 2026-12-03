@@ -1,6 +1,6 @@
 use async_trait::async_trait;
-use chain_traits::{ChainBlockTransactions, ChainTransaction, ChainTransactions, TransactionsRequest, TransactionsResult};
-use primitives::{Chain, Transaction};
+use chain_traits::{ChainBlockTransactions, ChainProvider, ChainTransaction, ChainTransactions, TransactionsRequest, TransactionsResult};
+use primitives::Transaction;
 use std::error::Error;
 
 use crate::{
@@ -13,7 +13,7 @@ use gem_client::Client;
 impl<C: Client> ChainBlockTransactions for PolkadotProvider<C> {
     async fn get_transactions_by_block(&self, block: u64) -> Result<Vec<Transaction>, Box<dyn Error + Sync + Send>> {
         let block_data = self.get_block(block as i64).await?;
-        Ok(transactions_mapper::map_transactions(Chain::Polkadot, block_data))
+        Ok(transactions_mapper::map_transactions(self.get_chain(), block_data))
     }
 }
 

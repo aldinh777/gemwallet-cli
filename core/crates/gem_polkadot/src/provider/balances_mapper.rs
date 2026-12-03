@@ -1,8 +1,8 @@
 use crate::models::account::PolkadotAccountBalance;
 use primitives::{AssetBalance, Chain};
 
-pub fn map_coin_balance(balance: PolkadotAccountBalance) -> AssetBalance {
-    AssetBalance::new_balance(Chain::Polkadot.as_asset_id(), balance.balance())
+pub fn map_coin_balance(chain: Chain, balance: PolkadotAccountBalance) -> AssetBalance {
+    AssetBalance::new_balance(chain.as_asset_id(), balance.balance())
 }
 
 #[cfg(test)]
@@ -12,7 +12,7 @@ mod tests {
 
     #[test]
     fn test_map_coin_balance() {
-        let result = map_coin_balance(PolkadotAccountBalance::mock());
+        let result = map_coin_balance(Chain::Polkadot, PolkadotAccountBalance::mock());
 
         assert_eq!(result.asset_id, Chain::Polkadot.as_asset_id());
         assert_eq!(result.balance.available, BigUint::from(0u32));

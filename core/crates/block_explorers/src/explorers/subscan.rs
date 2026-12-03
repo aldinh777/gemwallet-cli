@@ -15,4 +15,16 @@ impl SubScan {
             validator_path: None,
         })
     }
+
+    pub fn new_kusama() -> Box<dyn BlockExplorer> {
+        Explorer::boxed(Metadata {
+            name: "SubScan",
+            base_url: "https://assethub-kusama.subscan.io",
+            tx_path: "/extrinsic",
+            address_path: ACCOUNT_PATH,
+            token_path: None,
+            nft_path: None,
+            validator_path: None,
+        })
+    }
 }

@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chain_traits::ChainBalances;
+use chain_traits::{ChainBalances, ChainProvider};
 use std::error::Error;
 
 use gem_client::Client;
@@ -12,7 +12,7 @@ use crate::rpc::PolkadotProvider;
 impl<C: Client> ChainBalances for PolkadotProvider<C> {
     async fn get_balance_coin(&self, address: String) -> Result<AssetBalance, Box<dyn Error + Sync + Send>> {
         let balance = self.get_balance(address).await?;
-        Ok(balances_mapper::map_coin_balance(balance))
+        Ok(balances_mapper::map_coin_balance(self.get_chain(), balance))
     }
 }
 

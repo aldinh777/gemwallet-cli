@@ -29,10 +29,17 @@ pub fn derive_accounts_from_mnemonic_with_passphrase(phrase: &str, passphrase: &
     let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
     let entropy = Mnemonic::entropy(phrase)?;
     let chains = unique_chains(chains);
-    let mut accounts = Vec::with_capacity(chains.len());
+    let mut accounts = Vec::with_capacity(chains.len() + usize::from(chains.contains(&Chain::Polkadot)));
     for chain in chains {
-        let derived_private_key = derive_private_key_by_chain(&seed, entropy.as_slice(), chain)?;
+        if chain == Chain::Polkadot {
+            let legacy_private_key = slip10::derive_ed25519_private_key(&seed, default_derivation_path(chain))?;
+            accounts.push(derive_account_from_private_key(&legacy_private_key, chain)?);
+        }
+        let derived_private_key = derive_private_key_by_chain(&seed, entropy.as_slice(), passphrase, chain)?;
         let mut account = derive_account_from_private_key(&derived_private_key.private_key, chain)?;
+        if derived_private_key.private_key.first() == Some(&1) {
+            account.derivation_path = "substrate".to_string();
+        }
         if let Some(extended_public_key) = derived_private_key.extended_public_key {
             account.extended_public_key = Some(extended_public_key);
         }
@@ -48,7 +55,15 @@ pub fn derive_private_key_from_mnemonic(phrase: &str, chain: Chain) -> Result<Ze
 pub fn derive_private_key_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, chain: Chain) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
     let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
     let entropy = Mnemonic::entropy(phrase)?;
-    derive_private_key_by_chain(&seed, entropy.as_slice(), chain).map(|derived| derived.private_key)
+    derive_private_key_by_chain(&seed, entropy.as_slice(), passphrase, chain).map(|derived| derived.private_key)
+}
+
+pub fn derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, chain: Chain) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
+    if chain != Chain::Polkadot {
+        return Err(AccountDerivationError::unsupported_chain(chain));
+    }
+    let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
+    slip10::derive_ed25519_private_key(&seed, default_derivation_path(chain))
 }
 
 pub fn derive_bitcoin_account_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, address_type: BitcoinAddressType) -> Result<Account, AccountDerivationError> {
@@ -93,7 +108,7 @@ fn unique_chains(chains: Vec<Chain>) -> Vec<Chain> {
     unique
 }
 
-fn derive_private_key_by_chain(seed: &MnemonicSeed, entropy: &[u8], chain: Chain) -> Result<DerivedPrivateKey, AccountDerivationError> {
+fn derive_private_key_by_chain(seed: &MnemonicSeed, entropy: &[u8], passphrase: &str, chain: Chain) -> Result<DerivedPrivateKey, AccountDerivationError> {
     let (private_key, extended_public_key) = match derivation_scheme(chain)? {
         DerivationScheme::Bip44 | DerivationScheme::Bip84 => {
             let derived = bip32::derive_secp256k1_private_key(seed, default_derivation_path(chain))?;
@@ -106,6 +121,13 @@ fn derive_private_key_by_chain(seed: &MnemonicSeed, entropy: &[u8], chain: Chain
             (private_key, extended_public_key)
         }
         DerivationScheme::Slip10 => (slip10::derive_ed25519_private_key(seed, default_derivation_path(chain))?, None),
+        DerivationScheme::Substrate => {
+            let mini_secret = substrate_bip39::mini_secret_from_entropy(entropy, passphrase).map_err(|_| AccountDerivationError::invalid_input("invalid Substrate mnemonic entropy"))?;
+            let mut private_key = Zeroizing::new(Vec::with_capacity(33));
+            private_key.push(1);
+            private_key.extend_from_slice(&mini_secret.to_bytes());
+            (private_key, None)
+        }
         DerivationScheme::Cardano => (cardano::derive_private_key(entropy)?, None),
     };
     Ok(DerivedPrivateKey { private_key, extended_public_key })

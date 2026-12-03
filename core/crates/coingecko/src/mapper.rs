@@ -114,6 +114,8 @@ pub fn get_coingecko_market_id_for_chain(chain: Chain) -> Option<&'static str> {
         Chain::Stellar => "stellar",
         Chain::Algorand => "algorand",
         Chain::Polkadot => "polkadot",
+        Chain::Kusama => "kusama",
+        Chain::Bittensor => "bittensor",
         Chain::Cardano => "cardano",
         Chain::Berachain => "berachain-bera",
         Chain::Hyperliquid => "hyperliquid",

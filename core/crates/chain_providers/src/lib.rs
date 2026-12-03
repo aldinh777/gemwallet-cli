@@ -21,7 +21,7 @@ use gem_jsonrpc::client::JsonRpcClient;
 use gem_kaspa::KaspaClient;
 use gem_monad::MonadStakingClient;
 use gem_near::rpc::{NearClient, NearIndexer, NearProvider};
-use gem_polkadot::rpc::{PolkadotClient, PolkadotIndexer, PolkadotProvider};
+use gem_polkadot::rpc::{BittensorProvider, PolkadotClient, PolkadotIndexer, PolkadotProvider};
 use gem_reqwest::ReqwestGrpcTransport;
 use gem_reqwest::{ReqwestClient, retry_policy};
 use gem_solana::rpc::{SolanaClient, SolanaProvider};
@@ -139,11 +139,18 @@ impl ProviderFactory {
                     gem_client.with_base_url(config.indexers.fastnear.tx.url),
                 )),
             )),
-            ChainType::Polkadot => Box::new(PolkadotProvider::new(
+            ChainType::Polkadot if chain == Chain::Bittensor => Box::new(BittensorProvider::new(JsonRpcClient::new(gem_client))),
+            ChainType::Polkadot => Box::new(PolkadotProvider::new_for_chain(
+                chain,
                 PolkadotClient::new(gem_client.clone()),
-                Box::new(PolkadotIndexer::new(
+                Box::new(PolkadotIndexer::new_for_chain(
+                    chain,
                     gem_client
-                        .with_base_url(config.indexers.subscan.url)
+                        .with_base_url(if chain == Chain::Kusama {
+                            "https://assethub-kusama.api.subscan.io".to_string()
+                        } else {
+                            config.indexers.subscan.url.clone()
+                        })
                         .with_default_headers(HashMap::from([("x-api-key".to_string(), config.indexers.subscan.key)])),
                 )),
             )),
@@ -210,6 +217,8 @@ impl ProviderFactory {
             Chain::Sonic => &settings.chains.sonic,
             Chain::Algorand => &settings.chains.algorand,
             Chain::Polkadot => &settings.chains.polkadot,
+            Chain::Kusama => &settings.chains.kusama,
+            Chain::Bittensor => &settings.chains.bittensor,
             Chain::Cardano => &settings.chains.cardano,
             Chain::Abstract => &settings.chains.abstract_chain,
             Chain::Berachain => &settings.chains.berachain,

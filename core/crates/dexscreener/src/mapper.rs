@@ -62,6 +62,8 @@ pub fn chain_id(chain: Chain) -> Option<&'static str> {
         | Chain::Stellar
         | Chain::Algorand
         | Chain::Polkadot
+        | Chain::Kusama
+        | Chain::Bittensor
         | Chain::Cardano
         | Chain::HyperCore
         | Chain::Arc => None,

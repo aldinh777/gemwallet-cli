@@ -4,30 +4,26 @@ use std::error::Error;
 
 use gem_client::{Client, ClientExt};
 use num_bigint::BigUint;
-use number_formatter::BigNumberFormatter;
-use primitives::Transaction;
+use primitives::{Chain, Transaction};
 use serde::{Deserialize, Serialize, de};
 use serde_serializers::deserialize_biguint_from_str;
 
 use self::mapper::map_transaction;
 use crate::rpc::target::SubscanTarget;
 
-const NATIVE_ASSET: &str = "DOT";
 const MAX_TRANSFERS_LIMIT: usize = 25;
-const POLKADOT_DECIMALS: u32 = 10;
 
-fn deserialize_dot_amount<'de, D>(deserializer: D) -> Result<BigUint, D::Error>
+fn deserialize_native_amount<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: de::Deserializer<'de>,
 {
-    let amount = String::deserialize(deserializer)?;
-    BigNumberFormatter::value_from_amount_biguint(&amount, POLKADOT_DECIMALS).map_err(de::Error::custom)
+    String::deserialize(deserializer)
 }
 
 #[derive(Debug, Serialize)]
 struct TransfersRequest<'a> {
     address: &'a str,
-    asset_unique_id: &'static str,
+    asset_unique_id: String,
     direction: &'static str,
     order: &'static str,
     page: usize,
@@ -46,8 +42,8 @@ struct TransfersData {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct SubscanTransfer {
-    #[serde(deserialize_with = "deserialize_dot_amount")]
-    pub amount: BigUint,
+    #[serde(deserialize_with = "deserialize_native_amount")]
+    pub amount: String,
     pub block_timestamp: i64,
     #[serde(deserialize_with = "deserialize_biguint_from_str")]
     pub fee: BigUint,
@@ -60,18 +56,28 @@ pub(super) struct SubscanTransfer {
 #[derive(Clone, Debug)]
 pub struct PolkadotIndexer<C: Client> {
     client: C,
+    chain: Chain,
 }
 
 impl<C: Client> PolkadotIndexer<C> {
     pub fn new(client: C) -> Self {
-        Self { client }
+        Self::new_for_chain(Chain::Polkadot, client)
+    }
+
+    pub fn new_for_chain(chain: Chain, client: C) -> Self {
+        Self { client, chain }
     }
 
     async fn get_transfers(&self, address: &str, limit: usize, from_timestamp: Option<u64>) -> Result<Vec<SubscanTransfer>, Box<dyn Error + Send + Sync>> {
         let from_timestamp = from_timestamp.map(i64::try_from).transpose()?;
         let request = TransfersRequest {
             address,
-            asset_unique_id: NATIVE_ASSET,
+            asset_unique_id: match self.chain {
+                Chain::Kusama => "KSM",
+                Chain::Bittensor => "TAO",
+                _ => "DOT",
+            }
+            .to_string(),
             direction: "all",
             order: "desc",
             page: 0,
@@ -88,7 +94,11 @@ impl<C: Client> PolkadotIndexer<C> {
     }
 
     pub(crate) async fn get_transactions_by_address(&self, address: &str, limit: usize, from_timestamp: Option<u64>) -> Result<Vec<Transaction>, Box<dyn Error + Send + Sync>> {
-        self.get_transfers(address, limit, from_timestamp).await?.chunk_by(|first, second| first.hash == second.hash).map(map_transaction).collect()
+        self.get_transfers(address, limit, from_timestamp)
+            .await?
+            .chunk_by(|first, second| first.hash == second.hash)
+            .map(|transfers| map_transaction(self.chain, transfers))
+            .collect()
     }
 }
 

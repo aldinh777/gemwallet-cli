@@ -72,10 +72,18 @@ fn test_mnemonic_derivation_coverage_for_every_chain() {
     for chain in Chain::all() {
         let expected = expected_derivation(chain);
         let accounts = derive_accounts_from_mnemonic(PHRASE, vec![chain]).unwrap();
-        assert_eq!(accounts.len(), 1);
-        assert_eq!(accounts[0].chain, chain);
-        assert_eq!(accounts[0].address, expected.address);
-        assert_eq!(accounts[0].derivation_path, expected.path);
+        assert!(accounts.iter().all(|account| account.chain == chain));
+        if chain == Chain::Polkadot {
+            assert_eq!(accounts.len(), 2);
+            assert_eq!(accounts[0].address, "14E9StbjYhJiAfsNMEcq5tETq79Q6EqaGyebdziY214hNWDH");
+            assert_eq!(accounts[0].derivation_path, "m/44'/354'/0'/0'/0'");
+            assert_eq!(accounts[1].address, expected.address);
+            assert_eq!(accounts[1].derivation_path, "substrate");
+        } else {
+            assert_eq!(accounts.len(), 1);
+            assert_eq!(accounts[0].address, expected.address);
+            assert_eq!(accounts[0].derivation_path, expected.path);
+        }
     }
 }
 
@@ -94,6 +102,19 @@ fn test_derive_private_key_from_mnemonic() {
 
     assert_eq!(private_key.len(), 32);
     assert_eq!(hex::encode(private_key.as_slice()), "1ab42cc412b618bdea3a599e3c9bae199ebf030895b039e9db1e30dafb12b727");
+}
+
+#[test]
+fn test_substrate_and_legacy_polkadot_key_formats_are_distinct() {
+    let substrate_key = crate::derive_private_key_from_mnemonic(PHRASE, Chain::Polkadot).unwrap();
+    let legacy_key = crate::derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(PHRASE, "", Chain::Polkadot).unwrap();
+    let legacy_account = crate::derive_account_from_private_key(&legacy_key, Chain::Polkadot).unwrap();
+
+    assert_eq!(substrate_key.len(), 33);
+    assert_eq!(substrate_key[0], 1);
+    assert_eq!(legacy_key.len(), 32);
+    assert_eq!(legacy_account.address, "14E9StbjYhJiAfsNMEcq5tETq79Q6EqaGyebdziY214hNWDH");
+    assert!(crate::derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(PHRASE, "", Chain::Kusama).is_err());
 }
 
 #[test]

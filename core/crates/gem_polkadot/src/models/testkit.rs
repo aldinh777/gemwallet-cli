@@ -11,8 +11,10 @@ impl PolkadotAccountBalance {
         Self {
             free: BigInt::from(free),
             reserved: BigInt::from(reserved),
-            frozen: BigInt::from(frozen),
-            transferable: BigInt::from(transferable),
+            frozen: Some(BigInt::from(frozen)),
+            transferable: Some(BigInt::from(transferable)),
+            misc_frozen: None,
+            fee_frozen: None,
             nonce: 0,
         }
     }

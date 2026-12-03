@@ -72,6 +72,8 @@ impl ChainAsset {
             Chain::Sonic => ChainAsset::new(chain, "Sonic", "S", 18),
             Chain::Algorand => ChainAsset::new(chain, "Algorand", "ALGO", 6),
             Chain::Polkadot => ChainAsset::new(chain, "Polkadot", "DOT", 10),
+            Chain::Kusama => ChainAsset::new(chain, "Kusama", "KSM", 12),
+            Chain::Bittensor => ChainAsset::new(chain, "Bittensor", "TAO", 9),
             Chain::Plasma => ChainAsset::new(chain, "Plasma", "XPL", 18),
             Chain::Cardano => ChainAsset::new(chain, "Cardano", "ADA", 6),
             Chain::Abstract => ChainAsset::new(chain, "Abstract", "ETH", 18),

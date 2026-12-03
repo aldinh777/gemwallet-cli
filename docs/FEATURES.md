@@ -62,6 +62,8 @@ Review cadence: weekly, and immediately when a referenced Core mapping changes.
 | Sonic | EVM | ❌ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
 | Algorand | Algorand | ✅ | ❌ | ➖ | ✅ | ❌ | ❌ | ❌ |
 | Polkadot | Polkadot | ✅ | ❌ | ➖ | ✅ | ❌ | ❌ | ❌ |
+| Kusama | Polkadot | ✅ | ❌ | ➖ | ❌ | ❌ | ❌ | ❌ |
+| Bittensor | Polkadot | ❌ | ❌ | ➖ | ❌ | ❌ | ❌ | ❌ |
 | Plasma | EVM | ❌ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
 | Cardano | Cardano | ✅ | ❌ | ➖ | ✅ | ❌ | ❌ | ❌ |
 | Abstract | EVM | ✅ | ✅ | ✅ | ✅ | ➖ | ❌ | ❌ |
@@ -236,6 +238,8 @@ The table lists backend address-history providers by chain. Chains marked unsupp
 | Sonic | Unsupported |
 | Algorand | [Algorand Indexer](../core/crates/gem_algorand/src/rpc/indexer/mod.rs) |
 | Polkadot | [Subscan](../core/crates/gem_polkadot/src/rpc/indexer/mod.rs) |
+| Kusama | [Subscan](../core/crates/gem_polkadot/src/rpc/indexer/mod.rs) |
+| Bittensor | Unsupported |
 | Plasma | Unsupported |
 | Cardano | [Node](../core/crates/gem_cardano/src/rpc/client.rs) |
 | Abstract | [Etherscan](../core/crates/gem_evm/src/rpc/etherscan.rs), [Alchemy](../core/crates/gem_evm/src/rpc/alchemy.rs) |

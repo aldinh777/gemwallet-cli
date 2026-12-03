@@ -50,7 +50,7 @@ impl AddressFormatter {
             ChainType::Tron => Self::known_prefix_len(address, &["T"]),
             ChainType::Stellar => Self::known_prefix_len(address, &["G"]),
             ChainType::Xrp => Self::known_prefix_len(address, &["r"]),
-            ChainType::Polkadot => Self::known_prefix_len(address, &["1"]),
+            ChainType::Polkadot => Self::known_prefix_len(address, &["1", "C", "5"]),
             ChainType::Ton => Self::known_prefix_len(address, &["EQ", "UQ"]),
             ChainType::Solana | ChainType::Near | ChainType::Algorand | ChainType::InternetComputer => 0,
         }

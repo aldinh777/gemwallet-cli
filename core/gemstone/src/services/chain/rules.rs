@@ -44,7 +44,7 @@ pub fn mismatched_network_id(chain: Chain, network_id: Option<&str>) -> Option<S
 
 pub fn node_verification_address(chain: Chain) -> Option<String> {
     match chain {
-        Chain::Polkadot => Some(node_check_request(chain, NodeCheckProfile::Wallet).wallet().address.clone()),
+        Chain::Polkadot | Chain::Kusama | Chain::Bittensor => Some(node_check_request(chain, NodeCheckProfile::Wallet).wallet().address.clone()),
         _ => None,
     }
 }
@@ -94,8 +94,10 @@ mod tests {
     }
 
     #[test]
-    fn test_only_polkadot_needs_a_verification_address() {
+    fn test_only_substrate_chains_need_a_verification_address() {
         assert!(super::node_verification_address(Chain::Polkadot).is_some_and(|address| !address.is_empty()));
+        assert!(super::node_verification_address(Chain::Kusama).is_some_and(|address| !address.is_empty()));
+        assert!(super::node_verification_address(Chain::Bittensor).is_some_and(|address| !address.is_empty()));
         assert_eq!(super::node_verification_address(Chain::Ethereum), None);
     }
 }
