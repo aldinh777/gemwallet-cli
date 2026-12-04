@@ -19,21 +19,37 @@ use crate::wallet_service::{WalletImportKind, WalletService, is_bitcoin_address_
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
+    Wallets,
     Portfolio,
     Nodes,
-    Wallets,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Portfolio, Tab::Nodes, Tab::Wallets];
+    pub const ALL: [Tab; 3] = [Tab::Wallets, Tab::Portfolio, Tab::Nodes];
 
     pub fn label(self) -> &'static str {
         match self {
-            Tab::Portfolio => "1:Portfolio",
-            Tab::Nodes => "2:Nodes",
-            Tab::Wallets => "3:Wallets",
+            Tab::Wallets => "1:Wallets",
+            Tab::Portfolio => "2:Portfolio",
+            Tab::Nodes => "3:Nodes",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NodeGroup {
+    #[default]
+    Rpc,
+    Explorer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NodeFocus {
+    #[default]
+    Chains,
+    Group(NodeGroup),
+    RpcList,
+    ExplorerList,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -503,7 +519,8 @@ pub enum BackgroundEvent {
 
 #[derive(Debug, Default)]
 pub struct UiScrollState {
-    pub portfolio: TableState,
+    pub portfolio_native: TableState,
+    pub portfolio_tokens: TableState,
     pub receive_chains: ListState,
     pub history: TableState,
     pub node_chains: ListState,
@@ -546,7 +563,7 @@ pub struct App {
     pub node_chain_index: usize,
     pub node_url_index: usize,
     pub node_explorer_index: usize,
-    pub node_focus: u8,
+    pub node_focus: NodeFocus,
     pub node_filter: String,
     pub node_filtering: bool,
 
@@ -609,7 +626,7 @@ impl App {
             node_chain_index: 0,
             node_url_index: 0,
             node_explorer_index: 0,
-            node_focus: 0,
+            node_focus: NodeFocus::Chains,
             node_filter: String::new(),
             node_filtering: false,
             wallets_selected: 0,
@@ -917,19 +934,20 @@ impl App {
     }
 
     pub fn portfolio_groups(&self) -> Vec<PortfolioGroup> {
-        let mut grouped: Vec<(String, Vec<Asset>)> = Vec::new();
+        let mut grouped: Vec<(String, bool, Vec<Asset>)> = Vec::new();
         for asset in &self.assets {
             let key = asset.symbol.to_uppercase();
-            if let Some((_, list)) = grouped.iter_mut().find(|(k, _)| k == &key) {
+            let is_native = asset.id.is_native();
+            if let Some((_, _, list)) = grouped.iter_mut().find(|(group_key, group_is_native, _)| group_key == &key && *group_is_native == is_native) {
                 list.push(asset.clone());
             } else {
-                grouped.push((key, vec![asset.clone()]));
+                grouped.push((key, is_native, vec![asset.clone()]));
             }
         }
 
         let mut groups: Vec<PortfolioGroup> = grouped
             .into_iter()
-            .map(|(_, assets)| {
+            .map(|(_, _, assets)| {
                 let mut holdings = Vec::new();
                 for asset in &assets {
                     let matching_accounts: Vec<&Account> = self.active_wallet.as_ref().map(|wallet| wallet.accounts.iter().filter(|acc| acc.chain == asset.chain()).collect()).unwrap_or_default();
@@ -987,7 +1005,11 @@ impl App {
             .filter(|group| !group.holdings.is_empty())
             .collect();
 
-        groups.sort_by(|a, b| compare_usd_desc(a.total_usd, b.total_usd));
+        groups.sort_by(|a, b| {
+            let a_is_native = a.holdings.iter().any(|holding| holding.asset.id.is_native());
+            let b_is_native = b.holdings.iter().any(|holding| holding.asset.id.is_native());
+            b_is_native.cmp(&a_is_native).then_with(|| compare_usd_desc(a.total_usd, b.total_usd))
+        });
         groups
     }
 
@@ -1565,6 +1587,7 @@ impl App {
                 self.node_chain_index = 0;
                 self.node_url_index = 0;
                 self.node_explorer_index = 0;
+                self.node_focus = NodeFocus::Chains;
                 self.clamp_selections();
             }
             return;
@@ -1593,19 +1616,19 @@ impl App {
                     });
                 }
             }
-            KeyCode::Char('1') => {
+            KeyCode::Char('1') => self.tab = Tab::Wallets,
+            KeyCode::Char('2') => {
                 self.tab = Tab::Portfolio;
                 self.portfolio_screen = PortfolioScreen::Overview;
             }
-            KeyCode::Char('2') => {
+            KeyCode::Char('3') => {
                 self.tab = Tab::Nodes;
                 self.spawn_refresh_nodes();
             }
-            KeyCode::Char('3') => self.tab = Tab::Wallets,
             _ => match self.tab {
+                Tab::Wallets => self.handle_wallets_key(key),
                 Tab::Portfolio => self.handle_portfolio_key(key),
                 Tab::Nodes => self.handle_nodes_key(key),
-                Tab::Wallets => self.handle_wallets_key(key),
             },
         }
     }
@@ -1626,7 +1649,7 @@ impl App {
             PortfolioScreen::Overview => self.handle_portfolio_overview_key(key),
             PortfolioScreen::AssetReceive { symbol, chain_index } => self.handle_asset_receive_key(key, &symbol, chain_index),
             PortfolioScreen::Send { symbol, return_chain_index } => {
-                if key.code == KeyCode::Esc {
+                if key.code == KeyCode::Esc || key.code == KeyCode::Char('h') {
                     self.portfolio_screen = PortfolioScreen::AssetReceive { symbol, chain_index: return_chain_index };
                 }
             }
@@ -1680,7 +1703,7 @@ impl App {
                 }
             }
             KeyCode::Char('d') => self.remove_selected_asset(),
-            KeyCode::Enter => {
+            KeyCode::Enter | KeyCode::Char('l') => {
                 if let Some(group) = groups.get(self.portfolio_selected) {
                     self.portfolio_screen = PortfolioScreen::AssetReceive {
                         symbol: group.symbol.clone(),
@@ -1688,6 +1711,9 @@ impl App {
                     };
                     self.spawn_check_starknet_status(false);
                 }
+            }
+            KeyCode::Char('h') | KeyCode::Esc => {
+                self.tab = Tab::Wallets;
             }
             _ => {}
         }
@@ -1738,7 +1764,7 @@ impl App {
         let current_index = chain_index.min(count - 1);
 
         match key.code {
-            KeyCode::Esc => {
+            KeyCode::Esc | KeyCode::Char('h') => {
                 self.portfolio_screen = PortfolioScreen::Overview;
             }
             KeyCode::Down | KeyCode::Char('j') => {
@@ -1755,7 +1781,7 @@ impl App {
                 };
                 self.spawn_check_starknet_status(false);
             }
-            KeyCode::Enter => {
+            KeyCode::Enter | KeyCode::Char('l') => {
                 let selected = &holdings[current_index];
                 if let Some(index) = self.assets.iter().position(|item| item.id == selected.asset.id) {
                     self.send.asset_index = index;
@@ -1965,16 +1991,12 @@ impl App {
                 }
                 KeyCode::Backspace => {
                     match self.send.focused {
-                        SendField::Recipient => {
-                            self.send.recipient.pop();
-                        }
+                        SendField::Recipient => backspace_string(&mut self.send.recipient, key),
                         SendField::Amount => {
-                            self.send.amount.pop();
+                            backspace_string(&mut self.send.amount, key);
                             self.send.is_max = false;
                         }
-                        SendField::Memo => {
-                            self.send.memo.pop();
-                        }
+                        SendField::Memo => backspace_string(&mut self.send.memo, key),
                         _ => {}
                     }
                     return true;
@@ -2065,7 +2087,7 @@ impl App {
     fn handle_history_key(&mut self, key: KeyEvent, symbol: String, return_chain_index: usize, chain: Chain, address: String) {
         let tx_len = self.visible_transactions().len();
         match key.code {
-            KeyCode::Esc => {
+            KeyCode::Esc | KeyCode::Char('h') => {
                 self.portfolio_screen = PortfolioScreen::AssetReceive { symbol, chain_index: return_chain_index };
             }
             KeyCode::Down | KeyCode::Char('j') if tx_len > 0 => {
@@ -2098,42 +2120,78 @@ impl App {
                 self.node_chain_index = 0;
                 self.node_url_index = 0;
                 self.node_explorer_index = 0;
+                self.node_focus = NodeFocus::Chains;
                 self.clamp_selections();
             }
-            KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => self.node_focus = (self.node_focus + 1) % 3,
-            KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => self.node_focus = (self.node_focus + 2) % 3,
-            KeyCode::Down | KeyCode::Char('j') => {
-                if self.node_focus == 1 {
+            KeyCode::Char('h') | KeyCode::Esc => match self.node_focus {
+                NodeFocus::Chains => {}
+                NodeFocus::Group(_) => self.node_focus = NodeFocus::Chains,
+                NodeFocus::RpcList => self.node_focus = NodeFocus::Group(NodeGroup::Rpc),
+                NodeFocus::ExplorerList => self.node_focus = NodeFocus::Group(NodeGroup::Explorer),
+            },
+            KeyCode::Char('l') => match self.node_focus {
+                NodeFocus::Chains => self.node_focus = NodeFocus::Group(NodeGroup::Rpc),
+                NodeFocus::Group(NodeGroup::Rpc) => self.node_focus = NodeFocus::RpcList,
+                NodeFocus::Group(NodeGroup::Explorer) => self.node_focus = NodeFocus::ExplorerList,
+                NodeFocus::RpcList | NodeFocus::ExplorerList => {}
+            },
+            KeyCode::Down | KeyCode::Char('j') => match self.node_focus {
+                NodeFocus::Chains if filtered_len > 0 => {
+                    self.node_chain_index = (self.node_chain_index + 1).min(filtered_len - 1);
+                    self.node_url_index = 0;
+                    self.node_explorer_index = 0;
+                }
+                NodeFocus::Group(_) => self.node_focus = NodeFocus::Group(NodeGroup::Explorer),
+                NodeFocus::RpcList => {
                     if let Some(overview) = self.selected_node_overview()
                         && !overview.available_nodes.is_empty()
                     {
                         self.node_url_index = (self.node_url_index + 1).min(overview.available_nodes.len() - 1);
                     }
-                } else if self.node_focus == 2 {
+                }
+                NodeFocus::ExplorerList => {
                     if let Some(overview) = self.selected_node_overview()
                         && !overview.available_explorers.is_empty()
                     {
                         self.node_explorer_index = (self.node_explorer_index + 1).min(overview.available_explorers.len() - 1);
                     }
-                } else if filtered_len > 0 {
-                    self.node_chain_index = (self.node_chain_index + 1).min(filtered_len - 1);
-                    self.node_url_index = 0;
-                    self.node_explorer_index = 0;
                 }
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                if self.node_focus == 1 {
-                    self.node_url_index = self.node_url_index.saturating_sub(1);
-                } else if self.node_focus == 2 {
-                    self.node_explorer_index = self.node_explorer_index.saturating_sub(1);
-                } else {
+                NodeFocus::Chains => {}
+            },
+            KeyCode::Up | KeyCode::Char('k') => match self.node_focus {
+                NodeFocus::Chains => {
                     self.node_chain_index = self.node_chain_index.saturating_sub(1);
                     self.node_url_index = 0;
                     self.node_explorer_index = 0;
                 }
-            }
-            KeyCode::Enter => {
-                if self.node_focus == 2 {
+                NodeFocus::Group(_) => self.node_focus = NodeFocus::Group(NodeGroup::Rpc),
+                NodeFocus::RpcList => {
+                    self.node_url_index = self.node_url_index.saturating_sub(1);
+                }
+                NodeFocus::ExplorerList => {
+                    self.node_explorer_index = self.node_explorer_index.saturating_sub(1);
+                }
+            },
+            KeyCode::Enter => match self.node_focus {
+                NodeFocus::Chains => self.node_focus = NodeFocus::Group(NodeGroup::Rpc),
+                NodeFocus::Group(NodeGroup::Rpc) => self.node_focus = NodeFocus::RpcList,
+                NodeFocus::Group(NodeGroup::Explorer) => self.node_focus = NodeFocus::ExplorerList,
+                NodeFocus::RpcList => {
+                    if let Some(overview) = self.selected_node_overview()
+                        && let Some(node) = overview.available_nodes.get(self.node_url_index)
+                    {
+                        let chain = overview.chain;
+                        let url = node.url.clone();
+                        let network = self.network.clone();
+                        let tx = self.event_tx.clone();
+                        self.busy_label = Some(format!("Selecting {chain} RPC..."));
+                        tokio::spawn(async move {
+                            let res = network.select_node(chain, url.clone()).await.map(|()| format!("Selected {url} for {chain}"));
+                            let _ = tx.send(BackgroundEvent::NodeUpdated(res));
+                        });
+                    }
+                }
+                NodeFocus::ExplorerList => {
                     if let Some(overview) = self.selected_node_overview()
                         && let Some(name) = overview.available_explorers.get(self.node_explorer_index)
                     {
@@ -2147,21 +2205,8 @@ impl App {
                             let _ = tx.send(BackgroundEvent::NodeUpdated(result));
                         });
                     }
-                } else if self.node_focus == 1
-                    && let Some(overview) = self.selected_node_overview()
-                    && let Some(node) = overview.available_nodes.get(self.node_url_index)
-                {
-                    let chain = overview.chain;
-                    let url = node.url.clone();
-                    let network = self.network.clone();
-                    let tx = self.event_tx.clone();
-                    self.busy_label = Some(format!("Selecting {chain} RPC..."));
-                    tokio::spawn(async move {
-                        let res = network.select_node(chain, url.clone()).await.map(|()| format!("Selected {url} for {chain}"));
-                        let _ = tx.send(BackgroundEvent::NodeUpdated(res));
-                    });
                 }
-            }
+            },
             KeyCode::Char('t') => {
                 if let Some(overview) = self.selected_node_overview() {
                     let chain = overview.chain;
@@ -2187,7 +2232,7 @@ impl App {
                 }
             }
             KeyCode::Char('a') => {
-                if self.node_focus == 1
+                if matches!(self.node_focus, NodeFocus::RpcList | NodeFocus::Group(NodeGroup::Rpc))
                     && let Some(overview) = self.selected_node_overview()
                 {
                     self.modal = Some(Modal::AddNode {
@@ -2198,7 +2243,7 @@ impl App {
                 }
             }
             KeyCode::Char('d') => {
-                if self.node_focus == 1
+                if self.node_focus == NodeFocus::RpcList
                     && let Some(overview) = self.selected_node_overview()
                     && let Some(node) = overview.available_nodes.get(self.node_url_index)
                 {
@@ -2225,8 +2270,13 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => {
                 self.wallets_selected = self.wallets_selected.saturating_sub(1);
             }
-            KeyCode::Enter => {
+            KeyCode::Enter | KeyCode::Char('l') => {
                 if let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() {
+                    if self.active_wallet.as_ref().is_some_and(|active| active.id == wallet.id) {
+                        self.tab = Tab::Portfolio;
+                        self.portfolio_screen = PortfolioScreen::Overview;
+                        return;
+                    }
                     if let Err(error) = self.store.set_current_wallet_id(wallet.id.clone()) {
                         self.set_status(error, true);
                     } else {
@@ -2431,7 +2481,7 @@ impl App {
 
         match state.mode {
             OnboardingMode::Menu => match key.code {
-                KeyCode::Esc if can_cancel => {
+                KeyCode::Esc | KeyCode::Char('h') if can_cancel => {
                     state.clear_secrets();
                     return;
                 }
@@ -2486,9 +2536,7 @@ impl App {
                     state.mode = OnboardingMode::CreateShowPhrase;
                     state.error = None;
                 }
-                KeyCode::Backspace => {
-                    state.bip39_passphrase.pop();
-                }
+                KeyCode::Backspace => backspace_secret(&mut state.bip39_passphrase, key),
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
                     state.bip39_passphrase.push(ch);
                 }
@@ -2576,11 +2624,11 @@ impl App {
                     }
                 }
                 KeyCode::Backspace => match state.mnemonic_field {
-                    ImportMnemonicField::Name => {
-                        state.name.pop();
-                    }
+                    ImportMnemonicField::Name => backspace_string(&mut state.name, key),
                     ImportMnemonicField::PhraseGrid => {
-                        if state.phrase_words[state.phrase_cell].is_empty() {
+                        if key.modifiers.contains(KeyModifiers::SHIFT) {
+                            state.phrase_words[state.phrase_cell] = Zeroizing::new(String::new());
+                        } else if state.phrase_words[state.phrase_cell].is_empty() {
                             if state.phrase_cell > 0 {
                                 state.phrase_cell -= 1;
                             }
@@ -2589,9 +2637,7 @@ impl App {
                         }
                         state.error = None;
                     }
-                    ImportMnemonicField::Bip39Passphrase => {
-                        state.bip39_passphrase.pop();
-                    }
+                    ImportMnemonicField::Bip39Passphrase => backspace_secret(&mut state.bip39_passphrase, key),
                     _ => {}
                 },
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => match state.mnemonic_field {
@@ -2659,12 +2705,8 @@ impl App {
                     state.chain_index = (state.chain_index + 1) % all.len();
                 }
                 KeyCode::Backspace => match state.key_field {
-                    ImportKeyField::Name => {
-                        state.name.pop();
-                    }
-                    ImportKeyField::PrivateKey => {
-                        state.key_input.pop();
-                    }
+                    ImportKeyField::Name => backspace_string(&mut state.name, key),
+                    ImportKeyField::PrivateKey => backspace_secret(&mut state.key_input, key),
                     ImportKeyField::Chain => {}
                 },
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => match state.key_field {
@@ -2711,11 +2753,9 @@ impl App {
                     };
                 }
                 KeyCode::Backspace => match state.lock_field {
-                    LockPasswordField::Password => {
-                        state.passphrase.pop();
-                    }
+                    LockPasswordField::Password => backspace_secret(&mut state.passphrase, key),
                     LockPasswordField::ConfirmPassword if pw_req == LockPasswordRequirement::CreateNew => {
-                        state.confirm_passphrase.pop();
+                        backspace_secret(&mut state.confirm_passphrase, key);
                     }
                     _ => {}
                 },
@@ -2776,9 +2816,7 @@ impl App {
                     self.modal = Some(Modal::ConfirmResetApp { confirmation: String::new(), error: None });
                     return;
                 }
-                KeyCode::Backspace => {
-                    passphrase.pop();
-                }
+                KeyCode::Backspace => backspace_secret(passphrase, key),
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
                     passphrase.push(ch);
                 }
@@ -2837,7 +2875,7 @@ impl App {
                     match key.code {
                         KeyCode::Esc | KeyCode::Enter => *filtering = false,
                         KeyCode::Backspace => {
-                            filter.pop();
+                            backspace_string(filter, key);
                             *selected = 0;
                         }
                         KeyCode::Char(ch) => {
@@ -2903,9 +2941,7 @@ impl App {
                     KeyCode::Right | KeyCode::Char(' ') if !*focus_address => {
                         *chain_index = (*chain_index + 1) % token_chains.len();
                     }
-                    KeyCode::Backspace if *focus_address => {
-                        token_address.pop();
-                    }
+                    KeyCode::Backspace if *focus_address => backspace_string(token_address, key),
                     KeyCode::Char(ch) if *focus_address && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) => {
                         token_address.push(ch);
                     }
@@ -2934,9 +2970,7 @@ impl App {
             }
             Modal::AddNode { chain, url, error } => match key.code {
                 KeyCode::Esc => return,
-                KeyCode::Backspace => {
-                    url.pop();
-                }
+                KeyCode::Backspace => backspace_string(url, key),
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
                     url.push(ch);
                 }
@@ -2962,9 +2996,7 @@ impl App {
                     *passphrase = Zeroizing::new(String::new());
                     return;
                 }
-                KeyCode::Backspace => {
-                    passphrase.pop();
-                }
+                KeyCode::Backspace => backspace_secret(passphrase, key),
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
                     passphrase.push(ch);
                 }
@@ -2995,7 +3027,7 @@ impl App {
             Modal::RenameWallet { wallet, name, error } => match key.code {
                 KeyCode::Esc => return,
                 KeyCode::Backspace => {
-                    name.pop();
+                    backspace_string(name, key);
                     *error = None;
                 }
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
@@ -3058,15 +3090,9 @@ impl App {
                     };
                 }
                 KeyCode::Backspace => match focus {
-                    ChangePasswordField::Current => {
-                        current.pop();
-                    }
-                    ChangePasswordField::New => {
-                        new_password.pop();
-                    }
-                    ChangePasswordField::Confirm => {
-                        confirm_password.pop();
-                    }
+                    ChangePasswordField::Current => backspace_secret(current, key),
+                    ChangePasswordField::New => backspace_secret(new_password, key),
+                    ChangePasswordField::Confirm => backspace_secret(confirm_password, key),
                 },
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => match focus {
                     ChangePasswordField::Current => current.push(ch),
@@ -3098,9 +3124,7 @@ impl App {
             },
             Modal::ConfirmResetApp { confirmation, error } => match key.code {
                 KeyCode::Esc => return,
-                KeyCode::Backspace => {
-                    confirmation.pop();
-                }
+                KeyCode::Backspace => backspace_string(confirmation, key),
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
                     confirmation.push(ch);
                 }
@@ -3449,6 +3473,22 @@ pub fn filtered_chains(filter: &str) -> Vec<Chain> {
     Chain::all().into_iter().filter(|chain| chain_matches_query(*chain, filter)).collect()
 }
 
+fn backspace_string(value: &mut String, key: KeyEvent) {
+    if key.modifiers.contains(KeyModifiers::SHIFT) {
+        value.clear();
+    } else {
+        value.pop();
+    }
+}
+
+fn backspace_secret(value: &mut Zeroizing<String>, key: KeyEvent) {
+    if key.modifiers.contains(KeyModifiers::SHIFT) {
+        *value = Zeroizing::new(String::new());
+    } else {
+        value.pop();
+    }
+}
+
 fn handle_inline_filter_key(filter: &mut String, filtering: &mut bool, key: KeyEvent) -> bool {
     match key.code {
         KeyCode::Esc | KeyCode::Enter => {
@@ -3456,7 +3496,7 @@ fn handle_inline_filter_key(filter: &mut String, filtering: &mut bool, key: KeyE
             false
         }
         KeyCode::Backspace => {
-            filter.pop();
+            backspace_string(filter, key);
             true
         }
         KeyCode::Char(ch) => {
@@ -3571,10 +3611,10 @@ mod tests {
         app.handle_paste("1.25abc");
         assert_eq!(app.send.amount, "1.25");
 
-        // Tab out of text input to Priority, then switch to Wallets tab (3) and create second wallet while unlocked
+        // Tab out of text input to Priority, then switch to Wallets tab (1) and create second wallet while unlocked
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
         app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
         assert_eq!(app.onboarding.as_ref().unwrap().name, "Wallet2");
@@ -3588,7 +3628,7 @@ mod tests {
         assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
 
         // Switching to Wallets tab and importing a third wallet enters ScanningChains, then returns to Portfolio
-        app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
         app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
@@ -3606,7 +3646,7 @@ mod tests {
         assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
 
         // Switching wallets while unlocked keeps session unlocked and returns to Portfolio
-        app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
         app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -3702,6 +3742,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_portfolio_groups_native_assets_before_contract_tokens() {
+        let (mut app, dir) = test_app("native_before_tokens");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = app
+            .wallet_service
+            .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
+            .unwrap();
+        app.onboarding = None;
+
+        let sol_token = Asset::new(primitives::AssetId::from_token(Chain::Solana, "wrapped-sol-mint"), "Wrapped SOL".to_string(), "SOL".to_string(), 0, primitives::AssetType::SPL);
+        let bonk = Asset::new(primitives::AssetId::from_token(Chain::Solana, "bonk-mint"), "Bonk".to_string(), "BONK".to_string(), 0, primitives::AssetType::SPL);
+        app.store.add_asset(&wallet.id, sol_token.clone()).unwrap();
+        app.store.add_asset(&wallet.id, bonk.clone()).unwrap();
+
+        app.store
+            .save_balances(
+                &wallet.id,
+                vec![
+                    AssetBalance::new(Chain::Solana.as_asset_id(), 10u32.into()),
+                    AssetBalance::new(Chain::Ethereum.as_asset_id(), 1u32.into()),
+                    AssetBalance::new(Chain::Bitcoin.as_asset_id(), 0u32.into()),
+                    AssetBalance::new(sol_token.id.clone(), 1u32.into()),
+                    AssetBalance::new(bonk.id.clone(), 1u32.into()),
+                ],
+            )
+            .unwrap();
+        let mut prices = HashMap::new();
+        prices.insert(Chain::Solana.as_asset_id().to_string(), Price::new(100.0, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        prices.insert(Chain::Ethereum.as_asset_id().to_string(), Price::new(2000.0, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        prices.insert(Chain::Bitcoin.as_asset_id().to_string(), Price::new(90000.0, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        prices.insert(sol_token.id.to_string(), Price::new(10_000.0, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        prices.insert(bonk.id.to_string(), Price::new(5000.0, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        app.store.save_prices(prices).unwrap();
+        app.reload_active_wallet_data();
+
+        let groups = app.filtered_portfolio_groups();
+        let first_token_group = groups.iter().position(|group| group.holdings.iter().all(|holding| holding.asset.id.is_token())).unwrap();
+
+        assert!(groups[..first_token_group].iter().all(|group| group.holdings.iter().all(|holding| holding.asset.id.is_native())));
+        assert!(groups[first_token_group..].iter().all(|group| group.holdings.iter().all(|holding| holding.asset.id.is_token())));
+        assert_eq!(groups.iter().filter(|group| group.symbol == "SOL").count(), 2);
+        assert_eq!(groups[0].symbol, "SOL");
+        assert_eq!(groups[1].symbol, "ETH");
+        assert_eq!(groups[2].symbol, "BTC");
+        assert_eq!(groups[first_token_group].symbol, "SOL");
+        assert_eq!(groups[first_token_group + 1].symbol, "BONK");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn test_remove_selected_asset_with_x() {
         let (mut app, dir) = test_app("remove_asset");
         let words = app.wallet_service.generate_mnemonic(12).unwrap();
@@ -3791,10 +3882,12 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         assert_eq!(app.receive_selected_holding().unwrap().asset.chain(), Chain::Ethereum);
 
-        // Lowercase 'h' does not open History; Shift+H ('H') opens History for Ethereum; Esc returns to Receive on Ethereum
+        // Lowercase 'h' returns from Receive to Portfolio overview; reopen Receive, then Shift+H ('H') opens History; 'h' returns to Receive
         let eth_addr = app.receive_selected_holding().unwrap().address;
         app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
-        assert_eq!(app.portfolio_screen, PortfolioScreen::AssetReceive { symbol: "ETH".to_string(), chain_index: 1 });
+        assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
         assert_eq!(
             app.portfolio_screen,
@@ -3805,7 +3898,7 @@ mod tests {
                 address: eth_addr,
             }
         );
-        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
         assert_eq!(app.portfolio_screen, PortfolioScreen::AssetReceive { symbol: "ETH".to_string(), chain_index: 1 });
 
         // Press Enter on Ethereum -> opens Send pre-selected to Ethereum ETH; Esc returns to Receive
@@ -4486,19 +4579,38 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
         assert_eq!(app.selected_node_overview().map(|n| n.chain), Some(Chain::Polkadot));
 
-        // l moves focus to RPC Endpoints, j/k moves URL index, l moves to Explorers, h moves back left
+        // l/Enter on chain selects group (RPC or Explorer); j/k chooses between RPC and Explorer; l/Enter enters that group; h/Esc steps back
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.node_filter.is_empty());
+        assert_eq!(app.node_focus, NodeFocus::Chains);
+        app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.selected_node_overview().map(|n| n.chain), Some(Chain::Polkadot));
         app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
-        assert_eq!(app.node_focus, 1);
+        assert_eq!(app.node_focus, NodeFocus::Group(NodeGroup::Rpc));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.node_focus, NodeFocus::RpcList);
         app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         assert_eq!(app.node_url_index, 1);
+
+        // Step back to group selection, pick Explorer, enter ExplorerList, then step back to Chains
+        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.node_focus, NodeFocus::Group(NodeGroup::Rpc));
+        app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.node_focus, NodeFocus::Group(NodeGroup::Explorer));
         app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
-        assert_eq!(app.node_focus, 2);
+        assert_eq!(app.node_focus, NodeFocus::ExplorerList);
         app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         assert_eq!(app.node_explorer_index, 1);
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.node_focus, NodeFocus::Group(NodeGroup::Explorer));
         app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
-        assert_eq!(app.node_focus, 1);
-        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
-        assert_eq!(app.node_focus, 0);
+        assert_eq!(app.node_focus, NodeFocus::Chains);
+
+        // Enter on chain also enters group selection
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.node_focus, NodeFocus::Group(NodeGroup::Rpc));
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.node_focus, NodeFocus::Chains);
 
         // Esc clears active filter
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -4632,6 +4744,173 @@ mod tests {
         app.modal = None;
         app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
         assert_eq!(app.status_message.as_ref().map(|(m, _)| m.as_str()), Some("Starknet account is already deployed"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_tab_layout_navigation_back_and_q_quit() {
+        let (mut app, dir) = test_app("nav_layout");
+        let words1 = app.wallet_service.generate_mnemonic(12).unwrap();
+        let w1 = app
+            .wallet_service
+            .create_wallet("Wallet1".to_string(), words1, Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
+            .unwrap();
+        let words2 = app.wallet_service.generate_mnemonic(12).unwrap();
+        let w2 = app.wallet_service.create_wallet("Wallet2".to_string(), words2, Zeroizing::new(String::new()), None).unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+
+        assert_eq!(Tab::ALL, [Tab::Wallets, Tab::Portfolio, Tab::Nodes]);
+        assert_eq!(Tab::Wallets.label(), "1:Wallets");
+        assert_eq!(Tab::Portfolio.label(), "2:Portfolio");
+        assert_eq!(Tab::Nodes.label(), "3:Nodes");
+
+        // 1 -> Wallets, 2 -> Portfolio, 3 -> Nodes
+        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        assert_eq!(app.tab, Tab::Wallets);
+        app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
+        assert_eq!(app.tab, Tab::Nodes);
+        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+        assert_eq!(app.tab, Tab::Portfolio);
+        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        assert_eq!(app.tab, Tab::Wallets);
+
+        // In Wallets, 'l' switches wallet and opens Portfolio
+        assert_eq!(app.active_wallet.as_ref().unwrap().id, w2.id);
+        app.wallets_selected = 0;
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert_eq!(app.active_wallet.as_ref().unwrap().id, w1.id);
+        assert_eq!(app.tab, Tab::Portfolio);
+        assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
+
+        // Enter on the already active wallet opens Portfolio without switching or changing data
+        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        app.wallets_selected = 0;
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.active_wallet.as_ref().unwrap().id, w1.id);
+        assert_eq!(app.tab, Tab::Portfolio);
+        assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
+
+        // In Portfolio, 'l' opens Receive page
+        app.portfolio_selected = 0;
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        let PortfolioScreen::AssetReceive { symbol, .. } = app.portfolio_screen.clone() else {
+            panic!("expected AssetReceive");
+        };
+
+        // In Receive, 'l' opens Send page
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert!(app.is_in_send_view());
+
+        // In Send text fields, 'h' and 'q' type characters and Shift+Backspace clears the field
+        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+        assert_eq!(app.send.recipient, "hq");
+        assert!(app.is_in_send_view());
+        assert!(!app.should_quit);
+        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
+        assert!(app.send.recipient.is_empty());
+
+        // Move to non-text field (Priority): Backspace remains input editing; 'h' or Esc returns to Receive
+        app.send.focused = SendField::Priority;
+        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
+        assert!(app.is_in_send_view());
+        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.portfolio_screen, PortfolioScreen::AssetReceive { symbol: symbol.clone(), chain_index: 0 });
+
+        // Esc on Send (non-text field) also returns to Receive
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.is_in_send_view());
+        app.send.focused = SendField::Submit;
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.portfolio_screen, PortfolioScreen::AssetReceive { symbol: symbol.clone(), chain_index: 0 });
+
+        // 'h' or Esc on Receive returns to Portfolio
+        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert!(matches!(app.portfolio_screen, PortfolioScreen::AssetReceive { .. }));
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
+
+        // 'h' or Esc on Portfolio returns to Wallets
+        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.tab, Tab::Wallets);
+        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+        assert_eq!(app.tab, Tab::Portfolio);
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.tab, Tab::Wallets);
+
+        // 'q' quits the app
+        app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+        assert!(app.should_quit);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_shift_backspace_clears_input_fields() {
+        let (mut app, dir) = test_app("shift_bksp");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = app
+            .wallet_service
+            .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
+            .unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+
+        // Portfolio filter
+        app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        app.handle_paste("eth");
+        assert_eq!(app.portfolio_filter, "eth");
+        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
+        assert!(app.portfolio_filter.is_empty());
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        // Send fields (Amount & Memo)
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.send.focused = SendField::Amount;
+        app.handle_paste("12.34");
+        app.send.is_max = true;
+        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
+        assert!(app.send.amount.is_empty());
+        assert!(!app.send.is_max);
+        app.send.focused = SendField::Memo;
+        app.handle_paste("hello");
+        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
+        assert!(app.send.memo.is_empty());
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        // Modal RenameWallet
+        app.modal = Some(Modal::RenameWallet {
+            wallet,
+            name: "MyWallet".to_string(),
+            error: Some("err".to_string()),
+        });
+        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
+        match &app.modal {
+            Some(Modal::RenameWallet { name, error, .. }) => {
+                assert!(name.is_empty());
+                assert!(error.is_none());
+            }
+            _ => panic!("expected RenameWallet modal"),
+        }
+        app.modal = None;
+
+        // Onboarding ImportMnemonic phrase cell
+        let mut onboarding = OnboardingState::default();
+        onboarding.mode = OnboardingMode::ImportMnemonic;
+        onboarding.mnemonic_field = ImportMnemonicField::PhraseGrid;
+        onboarding.phrase_cell = 1;
+        onboarding.phrase_words[1] = Zeroizing::new("abandon".to_string());
+        app.onboarding = Some(onboarding);
+        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
+        let ob = app.onboarding.as_ref().unwrap();
+        assert!(ob.phrase_words[1].is_empty());
+        assert_eq!(ob.phrase_cell, 1);
 
         let _ = fs::remove_dir_all(dir);
     }

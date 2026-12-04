@@ -118,9 +118,10 @@ Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.
 
 ## Platform differences
 
-| When | iOS | Android | Expected |
+| When | iOS | Android | CLI | Expected |
 |---|---|---|---|
-| The user finishes a search | no extra sync | syncs the balances of the assets the search found | Intentional: a one-sided feature, added to iOS only when required |
+| The user finishes a search | no extra sync | syncs the balances of the assets the search found | — | Intentional: a one-sided feature, added to iOS only when required |
+| The portfolio lists assets | pinned assets first, then the rest by value | pinned assets first, then the rest by value | a separate summary row, then Native Assets and Contract Tokens tables; each table by USD value | Native coins stay distinct from contract tokens |
 
 ## Rules
 

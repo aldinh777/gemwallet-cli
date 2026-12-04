@@ -12,8 +12,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
-    App, ChangePasswordField, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, Modal, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab,
-    asset_usd_value, enabled_chain_set, portfolio_totals,
+    App, ChangePasswordField, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, Modal, NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup,
+    PortfolioScreen, SendField, Tab, asset_usd_value, enabled_chain_set, portfolio_totals,
 };
 use crate::network::ChainScanStatus;
 use crate::wallet_service::is_bitcoin_address_chain;
@@ -67,8 +67,8 @@ fn render_stateful_list(frame: &mut Frame, area: Rect, list: List<'_>, selected:
     frame.render_stateful_widget(list, area, state);
 }
 
-fn render_stateful_table(frame: &mut Frame, area: Rect, table: Table<'_>, selected: usize, len: usize, state: &mut TableState) {
-    state.select((len > 0).then_some(selected.min(len.saturating_sub(1))));
+fn render_stateful_table(frame: &mut Frame, area: Rect, table: Table<'_>, selected: Option<usize>, len: usize, state: &mut TableState) {
+    state.select(selected.filter(|selected| *selected < len));
     frame.render_stateful_widget(table, area, state);
 }
 
@@ -156,80 +156,103 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
-    let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
+    let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Length(1), Constraint::Min(6)]).split(area);
+    let groups = app.filtered_portfolio_groups();
+    let native_group_count = groups.iter().take_while(|group| group.holdings.iter().any(|holding| holding.asset.id.is_native())).count();
 
     let filter_label = if app.portfolio_filtering {
         format!("Filter (typing): {}_", app.portfolio_filter)
     } else if app.portfolio_filter.is_empty() {
-        "[/] Filter  [Enter] Open  [r] Refresh  [c] Chains  [t] Add Token  [d] Remove".to_string()
+        "[/] Filter  [l/Enter] Open  [r] Refresh  [c] Chains  [t] Add Token  [d] Remove  [h/Esc] Wallets".to_string()
     } else {
-        format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [Enter] Open  [r] Refresh", app.portfolio_filter)
+        format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [l/Enter] Open  [r] Refresh", app.portfolio_filter)
     };
     let bar = Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Portfolio Actions"));
     frame.render_widget(bar, chunks[0]);
+    frame.render_widget(Paragraph::new(portfolio_title(&groups, &app.prices)), chunks[1]);
 
-    let (table, group_len) = {
-        let groups = app.filtered_portfolio_groups();
-        let header = Row::new(vec!["Asset", "Chain", "Balance", "USD Price", "USD Balance"]).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+    let mut rows: Vec<Row> = groups
+        .iter()
+        .enumerate()
+        .map(|(index, group)| {
+            let first_chain = group.holdings[0].asset.chain();
+            let same_chain = group.holdings.iter().all(|holding| holding.asset.chain() == first_chain);
+            let chain_label = if group.holdings.len() == 1 {
+                ChainAsset::from_chain(first_chain).network_name
+            } else if same_chain {
+                format!("{} ({} addrs)", ChainAsset::from_chain(first_chain).network_name, group.holdings.len())
+            } else {
+                format!("{} chains", group.holdings.len())
+            };
+            let balance_text = match app.combined_holdings_balance(&group.holdings) {
+                Some((total, decimals)) => format_unit_amount(Some(&total), decimals),
+                None => "-".to_string(),
+            };
+            let balance_status = app.group_balance_status(group);
+            let price_status = app.group_price_status(group);
+            let asset_status = app.group_fetch_status(group);
 
-        let rows: Vec<Row> = groups
-            .iter()
-            .enumerate()
-            .map(|(index, group)| {
-                let first_chain = group.holdings[0].asset.chain();
-                let same_chain = group.holdings.iter().all(|holding| holding.asset.chain() == first_chain);
-                let chain_label = if group.holdings.len() == 1 {
-                    ChainAsset::from_chain(first_chain).network_name
-                } else if same_chain {
-                    format!("{} ({} addrs)", ChainAsset::from_chain(first_chain).network_name, group.holdings.len())
-                } else {
-                    format!("{} chains", group.holdings.len())
-                };
-                let balance_text = match app.combined_holdings_balance(&group.holdings) {
-                    Some((total, decimals)) => format_unit_amount(Some(&total), decimals),
-                    None => "-".to_string(),
-                };
-                let balance_status = app.group_balance_status(group);
-                let price_status = app.group_price_status(group);
-                let asset_status = app.group_fetch_status(group);
+            let asset_label = format!("{} ({})", group.symbol, group.display_name);
+            let asset_cell = match fetch_status_span(&asset_status, app.spinner_tick) {
+                Some(indicator) => Cell::from(Line::from(vec![indicator, Span::raw(format!(" {asset_label}"))])),
+                None => Cell::from(format!("  {asset_label}")),
+            };
 
-                let asset_label = format!("{} ({})", group.symbol, group.display_name);
-                let asset_cell = match fetch_status_span(&asset_status, app.spinner_tick) {
-                    Some(indicator) => Cell::from(Line::from(vec![indicator, Span::raw(format!(" {asset_label}"))])),
-                    None => Cell::from(format!("  {asset_label}")),
-                };
+            let mut balance_spans = vec![Span::raw(balance_text)];
+            if let Some(indicator) = fetch_status_span(&balance_status, app.spinner_tick) {
+                balance_spans.push(Span::raw(" "));
+                balance_spans.push(indicator);
+            }
+            let balance_cell = Cell::from(Line::from(balance_spans));
 
-                let mut balance_spans = vec![Span::raw(balance_text)];
-                if let Some(indicator) = fetch_status_span(&balance_status, app.spinner_tick) {
-                    balance_spans.push(Span::raw(" "));
-                    balance_spans.push(indicator);
-                }
-                let balance_cell = Cell::from(Line::from(balance_spans));
+            let price_cell = format_usd_price_cell(group.representative_price.as_ref(), &price_status, app.spinner_tick);
+            let usd_balance_text = group.total_usd.map(format_usd_balance).unwrap_or_else(|| "-".to_string());
 
-                let price_cell = format_usd_price_cell(group.representative_price.as_ref(), &price_status, app.spinner_tick);
-                let usd_balance_text = group.total_usd.map(format_usd_balance).unwrap_or_else(|| "-".to_string());
+            let style = if index == app.portfolio_selected {
+                Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
 
-                let style = if index == app.portfolio_selected {
-                    Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default()
-                };
+            Row::new(vec![asset_cell, Cell::from(chain_label), balance_cell, price_cell, Cell::from(usd_balance_text)]).style(style)
+        })
+        .collect();
+    let token_rows = rows.split_off(native_group_count);
+    let native_table = portfolio_table(rows, "Native Assets");
+    let token_table = portfolio_table(token_rows, "Contract Tokens");
+    let selected_native = (app.portfolio_selected < native_group_count).then_some(app.portfolio_selected);
+    let selected_token = if app.portfolio_selected >= native_group_count { Some(app.portfolio_selected - native_group_count) } else { None };
 
-                Row::new(vec![asset_cell, Cell::from(chain_label), balance_cell, price_cell, Cell::from(usd_balance_text)]).style(style)
-            })
-            .collect();
+    match (native_group_count, groups.len() - native_group_count) {
+        (0, 0) => {
+            let table = portfolio_table(Vec::new(), "Assets");
+            render_stateful_table(frame, chunks[2], table, None, 0, &mut app.scroll.portfolio_native);
+        }
+        (0, token_count) => {
+            render_stateful_table(frame, chunks[2], token_table, selected_token, token_count, &mut app.scroll.portfolio_tokens);
+        }
+        (native_count, 0) => {
+            render_stateful_table(frame, chunks[2], native_table, selected_native, native_count, &mut app.scroll.portfolio_native);
+        }
+        (native_count, token_count) => {
+            let native_percent = (native_count * 100 / groups.len()).clamp(25, 75) as u16;
+            let sections = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Percentage(native_percent), Constraint::Percentage(100 - native_percent)])
+                .split(chunks[2]);
+            render_stateful_table(frame, sections[0], native_table, selected_native, native_count, &mut app.scroll.portfolio_native);
+            render_stateful_table(frame, sections[1], token_table, selected_token, token_count, &mut app.scroll.portfolio_tokens);
+        }
+    }
+}
 
-        let title_line = portfolio_title(&groups, &app.prices);
-        let table = Table::new(
-            rows,
-            [Constraint::Percentage(20), Constraint::Percentage(15), Constraint::Percentage(20), Constraint::Percentage(25), Constraint::Percentage(20)],
-        )
-        .header(header)
-        .block(Block::default().borders(Borders::ALL).title(title_line));
-        (table, groups.len())
-    };
-
-    render_stateful_table(frame, chunks[1], table, app.portfolio_selected, group_len, &mut app.scroll.portfolio);
+fn portfolio_table(rows: Vec<Row<'static>>, title: &'static str) -> Table<'static> {
+    Table::new(
+        rows,
+        [Constraint::Percentage(20), Constraint::Percentage(15), Constraint::Percentage(20), Constraint::Percentage(25), Constraint::Percentage(20)],
+    )
+    .header(Row::new(vec!["Asset", "Chain", "Balance", "USD Price", "USD Balance"]).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)))
+    .block(Block::default().borders(Borders::ALL).title(title))
 }
 
 fn format_portfolio_unit_balance(balance: Option<&AssetBalance>, decimals: u32) -> String {
@@ -362,14 +385,14 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     let supports_fetch_addresses = holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain()) || matches!(h.asset.chain(), Chain::Polkadot | Chain::Near));
     let show_activate = selected_holding.is_some_and(|h| h.asset.chain() == Chain::Starknet && !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
 
-    let mut hint_parts = vec!["[Enter] Send", "[H] Fetch History", "[r] Refresh"];
+    let mut hint_parts = vec!["[l/Enter] Send", "[H] Fetch History", "[r] Refresh"];
     if show_activate {
         hint_parts.push("[A] Activate");
     }
     if supports_fetch_addresses {
         hint_parts.push("[F] Fetch Addresses");
     }
-    hint_parts.extend(["[y] Copy Address", "[d] Remove", "[Esc] Back"]);
+    hint_parts.extend(["[y] Copy Address", "[d] Remove", "[h/Esc] Back"]);
     let action_hint = hint_parts.join("  ");
 
     let outer = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
@@ -481,9 +504,9 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
         }
         let detail_actions = if show_activate {
-            "[y] Copy Address   [Enter] Send   [H] Fetch History   [A] Activate"
+            "[y] Copy Address   [l/Enter] Send   [H] Fetch History   [A] Activate"
         } else {
-            "[y] Copy Address   [Enter] Send   [H] Fetch History"
+            "[y] Copy Address   [l/Enter] Send   [H] Fetch History"
         };
         lines.push(Line::from(Span::styled(detail_actions, Style::default().fg(SUCCESS))));
         lines.push(Line::from(""));
@@ -533,7 +556,7 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     };
 
     let lines = vec![
-        Line::from(Span::styled("Send Transaction  (Tab / Up / Down to navigate, Esc to go back)", Style::default().fg(MUTED))),
+        Line::from(Span::styled("Send Transaction  (Tab / Up / Down to navigate, Shift+Bksp clear field, h / Bksp / Esc to go back)", Style::default().fg(MUTED))),
         Line::from(""),
         Line::from(vec![
             Span::styled(" Asset     : ", Style::default().fg(MUTED)),
@@ -573,8 +596,8 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
 
     let chain_label = app
         .history_selected_chain()
-        .map(|chain| format!("Chain: {} ({})   [r] Fetch On-Chain History   [y] Copy Explorer Link   [Esc] Back", ChainAsset::from_chain(chain).network_name, chain))
-        .unwrap_or_else(|| "No chain selected   [Esc] Back".to_string());
+        .map(|chain| format!("Chain: {} ({})   [r] Fetch On-Chain History   [y] Copy Explorer Link   [h/Esc] Back", ChainAsset::from_chain(chain).network_name, chain))
+        .unwrap_or_else(|| "No chain selected   [h/Esc] Back".to_string());
     frame.render_widget(Paragraph::new(chain_label).block(Block::default().borders(Borders::ALL).title("Transaction History")), chunks[0]);
 
     let body = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(55), Constraint::Percentage(45)]).split(chunks[1]);
@@ -613,7 +636,7 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
             .block(Block::default().borders(Borders::ALL).title(format!("Transactions ({})", txs.len())));
         (table, txs.len())
     };
-    render_stateful_table(frame, body[0], table, app.history_selected, tx_len, &mut app.scroll.history);
+    render_stateful_table(frame, body[0], table, Some(app.history_selected), tx_len, &mut app.scroll.history);
 
     let txs = app.visible_transactions();
 
@@ -664,16 +687,14 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     let filter_label = if app.node_filtering {
         format!("Filter (typing): {}_", app.node_filter)
     } else if app.node_filter.is_empty() {
-        "[/] Filter  [Enter] Select  [t] Test All  [a] Add RPC  [d] Delete RPC".to_string()
+        "[/] Filter  [l/Enter] Open/Select  [h/Esc] Back  [t] Test All  [a] Add RPC  [d] Delete RPC".to_string()
     } else {
-        format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [Enter] Select  [t] Test All", app.node_filter)
+        format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [l/Enter] Open/Select  [t] Test All", app.node_filter)
     };
     frame.render_widget(Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Nodes & Explorers")), outer[0]);
 
-    let chunks = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(42), Constraint::Percentage(34), Constraint::Percentage(24)])
-        .split(outer[1]);
+    let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(42), Constraint::Percentage(58)]).split(outer[1]);
+    let right_chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Percentage(55), Constraint::Percentage(45)]).split(chunks[1]);
 
     let active_chains = app.active_wallet_chains();
     let (chain_items, url_items, explorer_items) = {
@@ -684,7 +705,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
             .map(|(index, overview)| {
                 let selected = index == app.node_chain_index;
                 let in_portfolio = active_chains.contains(&overview.chain);
-                let style = if selected && app.node_focus == 0 {
+                let style = if selected && app.node_focus == NodeFocus::Chains {
                     Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
                 } else if selected {
                     Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
@@ -711,7 +732,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
                     None => String::new(),
                 };
                 let selected = index == app.node_url_index;
-                let style = if selected && app.node_focus == 1 {
+                let style = if selected && app.node_focus == NodeFocus::RpcList {
                     Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
                 } else if active {
                     Style::default().fg(SUCCESS)
@@ -726,7 +747,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
                 let active = explorer == &overview.active_explorer;
                 let prefix = if active { "*" } else { " " };
                 let selected = index == app.node_explorer_index;
-                let style = if selected && app.node_focus == 2 {
+                let style = if selected && app.node_focus == NodeFocus::ExplorerList {
                     Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
                 } else if active {
                     Style::default().fg(SUCCESS)
@@ -739,31 +760,58 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
         (chain_items, url_items, explorer_items)
     };
 
+    let border_style = |focused: bool| {
+        if focused { Style::default().fg(ACCENT).add_modifier(Modifier::BOLD) } else { Style::default() }
+    };
+
     let chain_len = chain_items.len();
     render_stateful_list(
         frame,
         chunks[0],
-        List::new(chain_items).block(Block::default().borders(Borders::ALL).title(format!("Chains ({chain_len}) [Tab]"))),
+        List::new(chain_items).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(border_style(app.node_focus == NodeFocus::Chains))
+                .title(format!("Chains ({chain_len}) [l/Enter]")),
+        ),
         app.node_chain_index,
         chain_len,
         &mut app.scroll.node_chains,
     );
 
     let url_len = url_items.len();
+    let rpc_title = match app.node_focus {
+        NodeFocus::Group(NodeGroup::Rpc) => "▶ Global RPC Endpoints ([l/Enter] open, [h] back)",
+        _ => "Global RPC Endpoints ([Enter] select, [t] test all, [a] add, [d] delete)",
+    };
     render_stateful_list(
         frame,
-        chunks[1],
-        List::new(url_items).block(Block::default().borders(Borders::ALL).title("Global RPC Endpoints ([Enter] select, [t] test all, [a] add, [d] delete)")),
+        right_chunks[0],
+        List::new(url_items).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(border_style(matches!(app.node_focus, NodeFocus::Group(NodeGroup::Rpc) | NodeFocus::RpcList)))
+                .title(rpc_title),
+        ),
         app.node_url_index,
         url_len,
         &mut app.scroll.node_urls,
     );
 
     let explorer_len = explorer_items.len();
+    let explorer_title = match app.node_focus {
+        NodeFocus::Group(NodeGroup::Explorer) => "▶ Explorers ([l/Enter] open, [h] back)",
+        _ => "Explorers ([Enter] select)",
+    };
     render_stateful_list(
         frame,
-        chunks[2],
-        List::new(explorer_items).block(Block::default().borders(Borders::ALL).title("Explorers ([Enter] select)")),
+        right_chunks[1],
+        List::new(explorer_items).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(border_style(matches!(app.node_focus, NodeFocus::Group(NodeGroup::Explorer) | NodeFocus::ExplorerList)))
+                .title(explorer_title),
+        ),
         app.node_explorer_index,
         explorer_len,
         &mut app.scroll.node_explorers,
@@ -774,19 +822,19 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
 
     frame.render_widget(
-        Paragraph::new("[Enter] Switch   [K] Move Up   [J] Move Down   [a] Create   [A] Derive   [r] Rename   [e] Export   [p] Password   [d] Delete   [L] Lock").block(Block::default().borders(Borders::ALL).title("Wallet Management")),
+        Paragraph::new("[l/Enter] Switch   [K] Move Up   [J] Move Down   [a] Create   [A] Derive   [r] Rename   [e] Export   [p] Password   [d] Delete   [L] Lock").block(Block::default().borders(Borders::ALL).title("Wallet Management")),
         chunks[0],
     );
 
     let active_id = app.active_wallet.as_ref().map(|w| &w.id);
     let wallet_len = app.wallets.len();
-    let header = Row::new(vec!["", "Wallet", "Derived From", "Type", "Chains"]).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+    let header = Row::new(vec!["Wallet", "Derived From", "Type", "Chains"]).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
     let rows: Vec<Row> = app
         .wallets
         .iter()
         .enumerate()
         .map(|(index, wallet)| {
-            let marker = if Some(&wallet.id) == active_id { "*" } else { "" };
+            let wallet_label = if Some(&wallet.id) == active_id { format!("{} *", wallet.name) } else { wallet.name.clone() };
             let style = if index == app.wallets_selected {
                 Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
             } else if Some(&wallet.id) == active_id {
@@ -808,8 +856,7 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
                 })
                 .unwrap_or_else(|| "-".to_string());
             Row::new(vec![
-                Cell::from(marker),
-                Cell::from(wallet.name.clone()),
+                Cell::from(wallet_label),
                 Cell::from(derived_label),
                 Cell::from(format!("{:?}", wallet.wallet_type)),
                 Cell::from(unique_wallet_chain_count(wallet).to_string()),
@@ -818,14 +865,11 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
         })
         .collect();
 
-    let table = Table::new(
-        rows,
-        [Constraint::Percentage(5), Constraint::Percentage(27), Constraint::Percentage(36), Constraint::Percentage(17), Constraint::Percentage(15)],
-    )
-    .header(header)
-    .column_spacing(1)
-    .block(Block::default().borders(Borders::ALL).title(format!("Wallets ({wallet_len})  |  Data: {}", app.store.data_dir().display())));
-    render_stateful_table(frame, chunks[1], table, app.wallets_selected, wallet_len, &mut app.scroll.wallets);
+    let table = Table::new(rows, [Constraint::Percentage(32), Constraint::Percentage(36), Constraint::Percentage(17), Constraint::Percentage(15)])
+        .header(header)
+        .column_spacing(1)
+        .block(Block::default().borders(Borders::ALL).title(format!("Wallets ({wallet_len})  |  Data: {}", app.store.data_dir().display())));
+    render_stateful_table(frame, chunks[1], table, Some(app.wallets_selected), wallet_len, &mut app.scroll.wallets);
 }
 
 fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can_cancel: bool, pw_req: LockPasswordRequirement, spinner_tick: usize) {
@@ -1229,11 +1273,12 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let lines = vec![
                 Line::from(Span::styled("Keyboard Shortcuts", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
                 Line::from(""),
-                Line::from("1-3       Switch tabs (Portfolio, Nodes, Wallets)"),
+                Line::from("1-3       Switch tabs (Wallets, Portfolio, Nodes)"),
                 Line::from("j/k, ↑/↓  Move selection"),
-                Line::from("Enter     Open asset Receive/Chains -> Enter chain to Send"),
+                Line::from("l / Enter Open / Switch (Wallet -> Portfolio -> Receive -> Send; Nodes)"),
+                Line::from("h / Esc   Go back (Send -> Receive -> Portfolio -> Wallets; Nodes)"),
+                Line::from("S-Bksp    Clear entire input field"),
                 Line::from("H         Fetch transaction history (from Receive page)"),
-                Line::from("Esc       Go back to previous view"),
                 Line::from("r         Refresh balances or transaction history"),
                 Line::from("/         Filter assets, nodes, or chains"),
                 Line::from("c / t / d Manage chains / Add custom token / Remove asset"),
@@ -1579,7 +1624,7 @@ mod tests {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).unwrap();
 
-        assert_eq!(Tab::ALL, [Tab::Portfolio, Tab::Nodes, Tab::Wallets]);
+        assert_eq!(Tab::ALL, [Tab::Wallets, Tab::Portfolio, Tab::Nodes]);
 
         for tab in Tab::ALL {
             app.tab = tab;
@@ -1608,6 +1653,8 @@ mod tests {
         app.tab = Tab::Wallets;
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let wallets_text = buffer_text(terminal.backend().buffer());
+        let active_name = app.active_wallet.as_ref().unwrap().name.clone();
+        assert!(wallets_text.contains(&format!("{active_name} *")));
         assert!(wallets_text.contains("Test-1"));
         assert!(wallets_text.contains("Test (account 1)"));
         assert!(wallets_text.contains("Derived From"));
@@ -1733,14 +1780,24 @@ mod tests {
         let network = Arc::new(WalletNetwork::new(store.clone()));
         let (tx, _rx) = mpsc::unbounded_channel();
         let mut app = App::new(store.clone(), wallet_service, network, tx);
+        let bonk = Asset::new(
+            primitives::AssetId::from_token(Chain::Solana, "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"),
+            "Bonk".to_string(),
+            "BONK".to_string(),
+            5,
+            primitives::AssetType::SPL,
+        );
+        store.add_asset(&wallet.id, bonk.clone()).unwrap();
 
         // Set 1 ETH @ $2,100 (+5%) and 1 SOL @ $90 (-10%)
         let eth_bal = primitives::AssetBalance::new(Chain::Ethereum.as_asset_id(), 1_000_000_000_000_000_000u128.into());
         let sol_bal = primitives::AssetBalance::new(Chain::Solana.as_asset_id(), 1_000_000_000u64.into());
-        store.save_balances(&wallet.id, vec![eth_bal, sol_bal]).unwrap();
+        let bonk_bal = primitives::AssetBalance::new(bonk.id.clone(), 100_000u64.into());
+        store.save_balances(&wallet.id, vec![eth_bal, sol_bal, bonk_bal]).unwrap();
         let mut prices = std::collections::HashMap::new();
         prices.insert(Chain::Ethereum.as_asset_id().to_string(), Price::new(2100.0, 5.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
         prices.insert(Chain::Solana.as_asset_id().to_string(), Price::new(90.0, -10.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        prices.insert(bonk.id.to_string(), Price::new(0.00002, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
         store.save_prices(prices).unwrap();
         app.reload_active_wallet_data();
 
@@ -1756,6 +1813,14 @@ mod tests {
         assert!(all_text.contains("$2,100"));
         assert!(all_text.contains("+5.00%"));
         assert!(all_text.contains("-10.00%"));
+        let actions_row = all_text.lines().position(|line| line.contains("Portfolio Actions")).unwrap();
+        let summary_row = all_text.lines().position(|line| line.contains("Assets (") && line.contains("Total:")).unwrap();
+        let native_table_row = all_text.lines().position(|line| line.contains("Native Assets")).unwrap();
+        let contract_table_row = all_text.lines().position(|line| line.contains("Contract Tokens")).unwrap();
+        assert!(actions_row < summary_row);
+        assert!(summary_row < native_table_row);
+        assert!(native_table_row < contract_table_row);
+        assert!(all_text.contains("BONK (Bonk)"));
 
         let has_green = (0..buffer.area.height).any(|y| (0..buffer.area.width).any(|x| buffer[(x, y)].fg == SUCCESS));
         let has_red = (0..buffer.area.height).any(|y| (0..buffer.area.width).any(|x| buffer[(x, y)].fg == DANGER));
@@ -2000,6 +2065,13 @@ mod tests {
         let backend = TestBackend::new(120, 20);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
+
+        let nodes_text = buffer_text(terminal.backend().buffer());
+        let chains_pos = nodes_text.lines().enumerate().find_map(|(y, line)| line.find("Chains (").map(|x| (x, y))).expect("expected Chains pane");
+        let rpc_pos = nodes_text.lines().enumerate().find_map(|(y, line)| line.find("Global RPC Endpoints").map(|x| (x, y))).expect("expected RPC pane");
+        let explorer_pos = nodes_text.lines().enumerate().find_map(|(y, line)| line.find("Explorers (").map(|x| (x, y))).expect("expected Explorers pane");
+        assert!(chains_pos.0 < rpc_pos.0 && chains_pos.0 < explorer_pos.0, "expected Chains on left of RPC & Explorers");
+        assert!(rpc_pos.1 < explorer_pos.1, "expected RPC above Explorers");
 
         let buffer = terminal.backend().buffer();
         let robinhood_y = (0..buffer.area.height)
