@@ -202,7 +202,11 @@ impl WalletNetwork {
         let url = self.active_url(chain);
         if chain == Chain::Near {
             let client = NearClient::new(JsonRpcClient::new(ReqwestClient::new(url, reqwest_client())));
-            let indexer = NearIndexer::new(ReqwestClient::new(FASTNEAR_TRANSFERS_URL.to_string(), reqwest_client()), ReqwestClient::new(FASTNEAR_TX_URL.to_string(), reqwest_client()));
+            let indexer = NearIndexer::new(
+                ReqwestClient::new(FASTNEAR_TRANSFERS_URL.to_string(), reqwest_client()),
+                ReqwestClient::new(FASTNEAR_TX_URL.to_string(), reqwest_client()),
+                ReqwestClient::new(FASTNEAR_API_URL.to_string(), reqwest_client()),
+            );
             return Ok(Arc::new(NearProvider::new(client, Box::new(indexer))));
         }
         self.chain_factory.create_with_url(chain, url).map_err(|error| error.to_string())
@@ -316,6 +320,47 @@ impl WalletNetwork {
         let effective_accounts = merge_discovered_accounts(&wallet.accounts, &discovered_near);
         let (balances, errors) = self.fetch_wallet_balances(&effective_accounts, assets, progress_tx).await;
         (balances, discovered_near, errors)
+    }
+
+    pub async fn fetch_staking_balances(&self, wallet: &Wallet, assets: &[Asset]) -> (Vec<(String, AssetBalance)>, Vec<String>) {
+        let target_accounts: Vec<Account> = wallet
+            .accounts
+            .iter()
+            .filter(|account| account.chain.supports_staking_balance() && assets.iter().any(|asset| asset.chain() == account.chain && asset.id.is_native()))
+            .cloned()
+            .collect();
+        let mut tasks = FuturesUnordered::new();
+        for account in target_accounts {
+            tasks.push(async move {
+                let result = match self.provider(account.chain) {
+                    Ok(provider) => {
+                        let mut retry = 0;
+                        loop {
+                            match provider.get_balance_staking(account.address.clone()).await {
+                                Err(error) if account.chain == Chain::Tron && error.to_string().contains("429") && retry < 3 => {
+                                    tokio::time::sleep(Duration::from_secs(1u64 << retry)).await;
+                                    retry += 1;
+                                }
+                                result => break result.map_err(|error| format!("{} ({}): {error}", account.chain, account.address)),
+                            }
+                        }
+                    }
+                    Err(error) => Err(format!("{} ({}): {error}", account.chain, account.address)),
+                };
+                (account.address, result)
+            });
+        }
+
+        let mut balances = Vec::new();
+        let mut errors = Vec::new();
+        while let Some((address, result)) = tasks.next().await {
+            match result {
+                Ok(Some(balance)) => balances.push((address, balance)),
+                Ok(None) => {}
+                Err(error) => errors.push(error),
+            }
+        }
+        (balances, errors)
     }
 
     async fn fetch_wallet_balances(&self, accounts: &[Account], assets: &[Asset], progress_tx: Option<mpsc::UnboundedSender<Vec<BalanceFetchUpdate>>>) -> (Vec<(String, AssetBalance)>, Vec<String>) {

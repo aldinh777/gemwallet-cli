@@ -8,7 +8,7 @@ use primitives::{Asset, AssetBalance, Chain, ChainAsset, Price, TransactionInput
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
@@ -191,6 +191,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             let balance_status = app.group_balance_status(group);
             let price_status = app.group_price_status(group);
             let asset_status = app.group_fetch_status(group);
+            let (staked_amount, frozen_amount, locked_amount, component_decimals) = app.combined_holdings_balance_components(&group.holdings);
 
             let asset_label = format!("{} ({})", group.symbol, group.display_name);
             let asset_cell = match fetch_status_span(&asset_status, app.spinner_tick) {
@@ -203,7 +204,16 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
                 balance_spans.push(Span::raw(" "));
                 balance_spans.push(indicator);
             }
-            let balance_cell = Cell::from(Line::from(balance_spans));
+            let mut balance_lines = vec![Line::from(balance_spans)];
+            for (label, amount) in [("Staked", &staked_amount), ("Frozen", &frozen_amount), ("Locked", &locked_amount)] {
+                if amount > &num_bigint::BigUint::ZERO {
+                    let amount_text = format_unit_amount(Some(amount), component_decimals);
+                    let component_color = if index == app.portfolio_selected { Color::LightBlue } else { Color::Blue };
+                    balance_lines.push(Line::from(Span::styled(format!("{label}: {amount_text}"), Style::default().fg(component_color))));
+                }
+            }
+            let balance_height = balance_lines.len() as u16;
+            let balance_cell = Cell::from(Text::from(balance_lines));
 
             let price_cell = format_usd_price_cell(group.representative_price.as_ref(), &price_status, app.spinner_tick);
             let usd_balance_text = group.total_usd.map(format_usd_balance).unwrap_or_else(|| "-".to_string());
@@ -214,7 +224,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
                 Style::default()
             };
 
-            Row::new(vec![asset_cell, Cell::from(chain_label), balance_cell, price_cell, Cell::from(usd_balance_text)]).style(style)
+            Row::new(vec![asset_cell, Cell::from(chain_label), balance_cell, price_cell, Cell::from(usd_balance_text)]).height(balance_height).style(style)
         })
         .collect();
     let token_rows = rows.split_off(native_group_count);
@@ -1675,7 +1685,13 @@ mod tests {
             .unwrap();
         let wallet = wallet_service.enable_chain(&wallet, Chain::Arbitrum).unwrap();
 
-        let eth_bal = primitives::AssetBalance::new(Chain::Ethereum.as_asset_id(), 1_000_000_000_000_000_000u128.into());
+        let eth_bal = primitives::AssetBalance::new_balance(
+            Chain::Ethereum.as_asset_id(),
+            primitives::Balance {
+                staked: 250_000_000_000_000_000u128.into(),
+                ..primitives::Balance::coin_balance(1_000_000_000_000_000_000u128.into())
+            },
+        );
         let arb_bal = primitives::AssetBalance::new(Chain::Arbitrum.as_asset_id(), 500_000_123_456_789_012u128.into());
         store.save_balances(&wallet.id, vec![eth_bal, arb_bal]).unwrap();
 
@@ -1687,6 +1703,7 @@ mod tests {
         let network = Arc::new(WalletNetwork::new(store.clone()));
         let (tx, _rx) = mpsc::unbounded_channel();
         let mut app = App::new(store, wallet_service, network, tx);
+        app.portfolio_selected = app.portfolio_groups().iter().position(|group| group.symbol == "ETH").unwrap();
 
         let backend = TestBackend::new(140, 32);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -1695,7 +1712,11 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let portfolio_text: String = (0..buffer.area.height).map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n");
         assert!(portfolio_text.contains("4 chains"), "expected combined ETH chains count in:\n{portfolio_text}");
-        assert!(portfolio_text.contains("$3,000.00"), "expected combined $3,000.00 ETH balance in:\n{portfolio_text}");
+        assert!(portfolio_text.contains("Staked: 0.25"), "expected staked ETH balance in:\n{portfolio_text}");
+        assert!(portfolio_text.contains("$3,500.00"), "expected combined $3,500.00 ETH balance including staked ETH in:\n{portfolio_text}");
+        let staked_row = portfolio_text.lines().position(|line| line.contains("Staked: 0.25")).unwrap();
+        let staked_column = portfolio_text.lines().nth(staked_row).unwrap().find("Staked: 0.25").unwrap();
+        assert_eq!(buffer[(staked_column as u16, staked_row as u16)].fg, Color::LightBlue);
 
         app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "ETH".to_string(), chain_index: 1 };
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
@@ -1793,10 +1814,20 @@ mod tests {
         let eth_bal = primitives::AssetBalance::new(Chain::Ethereum.as_asset_id(), 1_000_000_000_000_000_000u128.into());
         let sol_bal = primitives::AssetBalance::new(Chain::Solana.as_asset_id(), 1_000_000_000u64.into());
         let bonk_bal = primitives::AssetBalance::new(bonk.id.clone(), 100_000u64.into());
-        store.save_balances(&wallet.id, vec![eth_bal, sol_bal, bonk_bal]).unwrap();
+        let tron_bal = primitives::AssetBalance::new_balance(
+            Chain::Tron.as_asset_id(),
+            primitives::Balance {
+                staked: 1_000_000u32.into(),
+                frozen: 1_000_000u32.into(),
+                locked: 2_000_000u32.into(),
+                ..primitives::Balance::coin_balance(4_000_000u32.into())
+            },
+        );
+        store.save_balances(&wallet.id, vec![eth_bal, sol_bal, bonk_bal, tron_bal]).unwrap();
         let mut prices = std::collections::HashMap::new();
         prices.insert(Chain::Ethereum.as_asset_id().to_string(), Price::new(2100.0, 5.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
         prices.insert(Chain::Solana.as_asset_id().to_string(), Price::new(90.0, -10.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        prices.insert(Chain::Tron.as_asset_id().to_string(), Price::new(0.25, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
         prices.insert(bonk.id.to_string(), Price::new(0.00002, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
         store.save_prices(prices).unwrap();
         app.reload_active_wallet_data();
@@ -1811,6 +1842,15 @@ mod tests {
         assert!(all_text.contains("USD Price"));
         assert!(all_text.contains("USD Balance"));
         assert!(all_text.contains("$2,100"));
+        assert!(all_text.contains("Staked: 1"));
+        assert!(all_text.contains("Frozen: 1"));
+        assert!(all_text.contains("Locked: 2"));
+        assert!(all_text.contains("$2.00"));
+        for component in ["Staked: 1", "Frozen: 1", "Locked: 2"] {
+            let row = all_text.lines().position(|line| line.contains(component)).unwrap();
+            let column = all_text.lines().nth(row).unwrap().find(component).unwrap();
+            assert_eq!(buffer[(column as u16, row as u16)].fg, Color::Blue);
+        }
         assert!(all_text.contains("+5.00%"));
         assert!(all_text.contains("-10.00%"));
         let actions_row = all_text.lines().position(|line| line.contains("Portfolio Actions")).unwrap();
@@ -1826,6 +1866,16 @@ mod tests {
         let has_red = (0..buffer.area.height).any(|y| (0..buffer.area.width).any(|x| buffer[(x, y)].fg == DANGER));
         assert!(has_green, "expected green profit PnL cells");
         assert!(has_red, "expected red loss PnL cells");
+
+        app.portfolio_selected = app.portfolio_groups().iter().position(|group| group.symbol == "TRX").unwrap();
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let selected_buffer = terminal.backend().buffer();
+        let selected_text = buffer_text(selected_buffer);
+        for component in ["Staked: 1", "Frozen: 1", "Locked: 2"] {
+            let row = selected_text.lines().position(|line| line.contains(component)).unwrap();
+            let column = selected_text.lines().nth(row).unwrap().find(component).unwrap();
+            assert_eq!(selected_buffer[(column as u16, row as u16)].fg, Color::LightBlue);
+        }
 
         let _ = fs::remove_dir_all(dir);
     }

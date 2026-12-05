@@ -136,7 +136,8 @@ impl ProviderFactory {
                 NearClient::new(JsonRpcClient::new(gem_client.clone())),
                 Box::new(NearIndexer::new(
                     gem_client.clone().with_base_url(config.indexers.fastnear.transfers.url),
-                    gem_client.with_base_url(config.indexers.fastnear.tx.url),
+                    gem_client.clone().with_base_url(config.indexers.fastnear.tx.url),
+                    gem_client.with_base_url(config.indexers.fastnear.api.url),
                 )),
             )),
             ChainType::Polkadot if chain == Chain::Bittensor => Box::new(BittensorProvider::new(JsonRpcClient::new(gem_client))),

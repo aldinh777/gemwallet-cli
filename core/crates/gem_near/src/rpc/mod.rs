@@ -7,4 +7,4 @@ mod provider;
 pub use client::NearClient;
 pub use error::NearRpcError;
 pub use indexer::NearIndexer;
-pub use provider::NearProvider;
+pub use provider::{NearIndexerProvider, NearProvider};

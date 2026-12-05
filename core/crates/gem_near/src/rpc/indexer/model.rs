@@ -33,6 +33,17 @@ pub(super) struct TransfersResponse {
 }
 
 #[derive(Debug, Deserialize)]
+pub(super) struct StakingPoolsResponse {
+    pub pools: Vec<StakingPool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct StakingPool {
+    pub pool_id: String,
+    pub last_update_block_height: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
 pub(super) struct FastNearTransfer {
     pub account_id: String,
     #[serde(deserialize_with = "deserialize_bigint_from_str")]

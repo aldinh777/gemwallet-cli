@@ -5,24 +5,43 @@ use chain_traits::{ChainAccount, ChainBlockTransactions, ChainPerpetual, ChainPr
 use gem_client::Client;
 use primitives::{Chain, Transaction, TransactionIdRequest};
 
-use super::NearClient;
+use super::{NearClient, NearIndexer};
 
-pub trait NearTransactionProvider: ChainTransactions + ChainTransaction {}
+#[async_trait]
+pub trait NearIndexerProvider: ChainTransactions + ChainTransaction {
+    async fn get_staking_pools(&self, address: &str) -> Result<Vec<String>, Box<dyn Error + Sync + Send>>;
+}
 
-impl<T: ChainTransactions + ChainTransaction> NearTransactionProvider for T {}
+#[async_trait]
+impl<C: Client> NearIndexerProvider for NearIndexer<C> {
+    async fn get_staking_pools(&self, address: &str) -> Result<Vec<String>, Box<dyn Error + Sync + Send>> {
+        NearIndexer::get_staking_pools(self, address).await
+    }
+}
+
+#[async_trait]
+impl NearIndexerProvider for EmptyTransactionsProvider {
+    async fn get_staking_pools(&self, _address: &str) -> Result<Vec<String>, Box<dyn Error + Sync + Send>> {
+        Ok(Vec::new())
+    }
+}
 
 pub struct NearProvider<C: Client + Clone> {
     client: NearClient<C>,
-    transaction_provider: Box<dyn NearTransactionProvider>,
+    transaction_provider: Box<dyn NearIndexerProvider>,
 }
 
 impl<C: Client + Clone> NearProvider<C> {
-    pub fn new(client: NearClient<C>, transaction_provider: Box<dyn NearTransactionProvider>) -> Self {
+    pub fn new(client: NearClient<C>, transaction_provider: Box<dyn NearIndexerProvider>) -> Self {
         Self { client, transaction_provider }
     }
 
     pub fn new_rpc_only(client: NearClient<C>) -> Self {
         Self::new(client, Box::new(EmptyTransactionsProvider))
+    }
+
+    pub(crate) async fn get_staking_pools(&self, address: &str) -> Result<Vec<String>, Box<dyn Error + Sync + Send>> {
+        self.transaction_provider.get_staking_pools(address).await
     }
 }
 

@@ -15,7 +15,7 @@ use num_bigint::BigUint;
 use primitives::{Transaction, TransactionIdRequest};
 
 use self::mapper::{map_address_transfer, map_asset_id, map_raw_transaction};
-use self::model::{FastNearTransaction, FastNearTransfer, TransactionsRequest, TransactionsResponse, TransferDirection, TransfersRequest, TransfersResponse};
+use self::model::{FastNearTransaction, FastNearTransfer, StakingPoolsResponse, TransactionsRequest, TransactionsResponse, TransferDirection, TransfersRequest, TransfersResponse};
 use self::target::FastNearTarget;
 
 const MAX_TRANSFERS_LIMIT: usize = 100;
@@ -25,11 +25,16 @@ const TRANSACTIONS_BATCH_SIZE: usize = 20;
 pub struct NearIndexer<C: Client> {
     transfers_client: C,
     transactions_client: C,
+    staking_client: C,
 }
 
 impl<C: Client> NearIndexer<C> {
-    pub fn new(transfers_client: C, transactions_client: C) -> Self {
-        Self { transfers_client, transactions_client }
+    pub fn new(transfers_client: C, transactions_client: C, staking_client: C) -> Self {
+        Self {
+            transfers_client,
+            transactions_client,
+            staking_client,
+        }
     }
 
     async fn get_transfers(&self, address: &str, direction: TransferDirection, from_timestamp_ms: Option<u64>) -> Result<Vec<FastNearTransfer>, Box<dyn Error + Send + Sync>> {
@@ -42,6 +47,11 @@ impl<C: Client> NearIndexer<C> {
         };
         let response: TransfersResponse = self.transfers_client.post(FastNearTarget::Transfers, &request).await?;
         Ok(response.transfers)
+    }
+
+    pub(crate) async fn get_staking_pools(&self, address: &str) -> Result<Vec<String>, Box<dyn Error + Send + Sync>> {
+        let response: StakingPoolsResponse = self.staking_client.get(FastNearTarget::Staking { account_id: address.to_string() }).await?;
+        Ok(response.pools.into_iter().filter(|pool| pool.last_update_block_height.is_some()).map(|pool| pool.pool_id).collect())
     }
 
     async fn get_transaction_fees<'a>(&self, transfers: impl IntoIterator<Item = &'a FastNearTransfer>, address: &str) -> Result<HashMap<String, BigUint>, Box<dyn Error + Send + Sync>> {
@@ -175,7 +185,7 @@ mod tests {
                 transactions: Some(include_str!("../../../testdata/fastnear_transactions.json")),
             },
         );
-        let indexer = NearIndexer::new(client.clone(), client);
+        let indexer = NearIndexer::new(client.clone(), client.clone(), client);
 
         let transactions = indexer.get_transactions_by_address("address.near", 3, Some(1_700_000_000)).await.unwrap();
         let expected_sender_request: Value = serde_json::from_str(include_str!("../../../testdata/fastnear_sender_transfers_request.json")).unwrap();
@@ -205,7 +215,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let indexer = NearIndexer::new(client.clone(), client);
+        let indexer = NearIndexer::new(client.clone(), client.clone(), client);
         let token_transactions = indexer.get_transactions_by_address("bb90f7cd3f611466d4e8aaee55541d5da6881e01a4155bca49041c1d692b4ff8", 1, None).await.unwrap();
         let token_transaction = token_transactions.first().unwrap();
         assert_eq!(token_transaction.hash(), "DXUp65qSLjpbMrMVubtH1YY13fDHLA5av7q7skJ8kx5E");
@@ -223,7 +233,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let indexer = NearIndexer::new(client.clone(), client);
+        let indexer = NearIndexer::new(client.clone(), client.clone(), client);
         let transactions = indexer.get_transactions_by_address("bb90f7cd3f611466d4e8aaee55541d5da6881e01a4155bca49041c1d692b4ff8", 1, None).await.unwrap();
         assert_eq!(transactions.len(), 1);
         assert_eq!(transactions[0].asset_id, NEAR_USDT_ASSET_ID.clone());
@@ -239,7 +249,7 @@ mod tests {
                 transactions: Some(include_str!("../../../testdata/fastnear_empty_transactions.json")),
             },
         );
-        let error = NearIndexer::new(client.clone(), client).get_transactions_by_address("address.near", 3, Some(1_700_000_000)).await.unwrap_err();
+        let error = NearIndexer::new(client.clone(), client.clone(), client).get_transactions_by_address("address.near", 3, Some(1_700_000_000)).await.unwrap_err();
 
         assert_eq!(error.to_string(), "missing FastNear sender transaction details");
     }
@@ -254,7 +264,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let indexer = NearIndexer::new(client.clone(), client);
+        let indexer = NearIndexer::new(client.clone(), client.clone(), client);
         let hash = "DXUp65qSLjpbMrMVubtH1YY13fDHLA5av7q7skJ8kx5E";
         let transaction = ChainTransaction::get_transaction_by_hash(&indexer, TransactionIdRequest::new(Chain::Near, hash.to_string(), Some(211048907)))
             .await

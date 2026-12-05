@@ -53,6 +53,12 @@ mod tests {
     }
 
     #[test]
+    fn test_near_supports_staking_balance_without_stake_actions() {
+        assert!(Chain::Near.supports_staking_balance());
+        assert!(!Chain::Near.is_stake_supported());
+    }
+
+    #[test]
     fn test_ethereum_min_stake_amount() {
         assert_eq!(Chain::Ethereum.stake_config().map(|config| config.min_stake_amount), Some(10u64.pow(16)));
     }

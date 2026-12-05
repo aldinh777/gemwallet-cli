@@ -21,7 +21,8 @@ pub fn create_near_test_client() -> NearProvider<ReqwestClient> {
         NearClient::new(JsonRpcClient::new(client.clone().with_base_url(url))),
         Box::new(NearIndexer::new(
             client.clone().with_base_url(settings.indexer.fastnear.transfers.remote_provider_config().url),
-            client.with_base_url(settings.indexer.fastnear.tx.remote_provider_config().url),
+            client.clone().with_base_url(settings.indexer.fastnear.tx.remote_provider_config().url),
+            client.with_base_url(settings.indexer.fastnear.api.remote_provider_config().url),
         )),
     )
 }

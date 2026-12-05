@@ -60,6 +60,7 @@ pub struct Indexer {
 pub struct FastNearIndexer {
     pub transfers: ProviderSettings,
     pub tx: ProviderSettings,
+    pub api: ProviderSettings,
 }
 
 #[derive(Debug, Deserialize, Clone)]

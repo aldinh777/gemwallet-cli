@@ -9,6 +9,11 @@ pub fn map_native_balance(account: &Account) -> AssetBalance {
     AssetBalance::new_balance(Chain::Near.as_asset_id(), Balance::with_reserved(available, reserved))
 }
 
+pub fn map_balance_staking(balances: Vec<BigUint>) -> AssetBalance {
+    let staked = balances.into_iter().sum();
+    AssetBalance::new_balance(Chain::Near.as_asset_id(), Balance::stake_balance(staked, BigUint::ZERO, None))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

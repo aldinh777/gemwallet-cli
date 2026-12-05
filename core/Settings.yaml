@@ -471,6 +471,10 @@ indexer:
       url: "https://tx.main.fastnear.com"
       key:
         secret: ""
+    api:
+      url: "https://api.fastnear.com"
+      key:
+        secret: ""
   subscan:
     url: "https://assethub-polkadot.api.subscan.io"
     key:

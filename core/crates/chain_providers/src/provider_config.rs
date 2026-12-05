@@ -21,6 +21,7 @@ pub(crate) struct IndexerProvidersConfig {
 pub(crate) struct FastNearProvidersConfig {
     pub(crate) transfers: RemoteProviderConfig,
     pub(crate) tx: RemoteProviderConfig,
+    pub(crate) api: RemoteProviderConfig,
 }
 
 #[derive(Clone)]
@@ -57,6 +58,7 @@ impl ProviderConfig {
                 fastnear: FastNearProvidersConfig {
                     transfers: settings.indexer.fastnear.transfers.remote_provider_config(),
                     tx: settings.indexer.fastnear.tx.remote_provider_config(),
+                    api: settings.indexer.fastnear.api.remote_provider_config(),
                 },
                 subscan: settings.indexer.subscan.remote_provider_config(),
                 sui: settings.indexer.sui.remote_provider_config(),

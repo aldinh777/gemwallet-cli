@@ -31,6 +31,7 @@ flowchart LR
 | The user switches wallet | the screen is rebuilt for the new wallet | |
 | NFTs answer after the rest of a refresh | the loading row and the pull-to-refresh spinner end without them, and Collections appears when they arrive | a slow NFT lookup never holds back balances, tokens or transactions |
 | Search finds more assets than its preview shows | the Assets header opens the full list, also when some of the found assets are pinned | pinned rows share the fetched window, so they count toward more |
+| A native asset has staked, frozen or locked balances | the CLI portfolio shows each nonzero amount on its own line, includes them in USD Balance and the portfolio total, and keeps its fetch indicator loading until staking data returns | those funds are not available to send |
 
 Asset logos and charts follow the shared [Asset logos](../PRODUCT.md#asset-logos) and [Charts](../PRODUCT.md#charts) sections.
 
@@ -121,7 +122,7 @@ Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.
 | When | iOS | Android | CLI | Expected |
 |---|---|---|---|
 | The user finishes a search | no extra sync | syncs the balances of the assets the search found | — | Intentional: a one-sided feature, added to iOS only when required |
-| The portfolio lists assets | pinned assets first, then the rest by value | pinned assets first, then the rest by value | a separate summary row, then Native Assets and Contract Tokens tables; each table by USD value | Native coins stay distinct from contract tokens |
+| The portfolio lists assets | pinned assets first, then the rest by value | pinned assets first, then the rest by value | a separate summary row, then Native Assets and Contract Tokens tables; each table by USD value, with nonzero staked amounts shown separately | Native coins stay distinct from contract tokens |
 
 ## Rules
 

@@ -467,6 +467,12 @@ pub enum BackgroundEvent {
         prices: HashMap<String, Price>,
         errors: Vec<String>,
     },
+    StakingBalancesLoaded {
+        wallet_id: WalletId,
+        refresh_id: u64,
+        balances: Vec<(String, AssetBalance)>,
+        errors: Vec<String>,
+    },
     ImportChainProgress {
         wallet_id: WalletId,
         chain: Chain,
@@ -515,6 +521,18 @@ pub enum BackgroundEvent {
         results: Vec<(String, Result<NodeCheckSummary, String>)>,
     },
     NodeUpdated(Result<String, String>),
+}
+
+fn merge_staking_balance(balance: &mut AssetBalance, staking: AssetBalance) {
+    balance.balance.frozen = staking.balance.frozen;
+    balance.balance.locked = staking.balance.locked;
+    balance.balance.staked = staking.balance.staked;
+    balance.balance.pending = staking.balance.pending;
+    balance.balance.rewards = staking.balance.rewards;
+    if staking.balance.metadata.is_some() {
+        balance.balance.metadata = staking.balance.metadata;
+    }
+    balance.is_active = staking.is_active;
 }
 
 #[derive(Debug, Default)]
@@ -575,6 +593,7 @@ pub struct App {
     pub spinner_tick: usize,
     pub scroll: UiScrollState,
     pub balance_statuses: HashMap<(String, String), FetchStatus>,
+    pending_staking_balances: HashSet<(String, String)>,
     pub price_statuses: HashMap<String, FetchStatus>,
     pub starknet_status: HashMap<String, Result<bool, String>>,
     pub balance_refresh_id: u64,
@@ -636,6 +655,7 @@ impl App {
             spinner_tick: 0,
             scroll: UiScrollState::default(),
             balance_statuses: HashMap::new(),
+            pending_staking_balances: HashSet::new(),
             price_statuses: HashMap::new(),
             starknet_status: HashMap::new(),
             balance_refresh_id: 0,
@@ -657,6 +677,7 @@ impl App {
         if self.active_wallet.as_ref().map(|w| &w.id) != prev_wallet_id.as_ref() {
             self.portfolio_screen = PortfolioScreen::Overview;
             self.balance_statuses.clear();
+            self.pending_staking_balances.clear();
             self.price_statuses.clear();
             self.starknet_status.clear();
             self.last_price_errors.clear();
@@ -684,7 +705,12 @@ impl App {
     }
 
     pub fn holding_balance_status(&self, asset: &Asset, address: &str) -> FetchStatus {
-        self.balance_statuses.get(&(asset.id.to_string(), address.to_string())).cloned().unwrap_or(FetchStatus::Idle)
+        let key = (asset.id.to_string(), address.to_string());
+        if self.pending_staking_balances.contains(&key) {
+            FetchStatus::Pending
+        } else {
+            self.balance_statuses.get(&key).cloned().unwrap_or(FetchStatus::Idle)
+        }
     }
 
     pub fn asset_price_status(&self, asset_id: &AssetId) -> FetchStatus {
@@ -715,6 +741,7 @@ impl App {
 
     fn mark_active_balances_pending(&mut self) {
         self.balance_statuses.clear();
+        self.pending_staking_balances.clear();
         let Some(wallet) = &self.active_wallet else {
             return;
         };
@@ -724,6 +751,18 @@ impl App {
                 self.balance_statuses.insert((asset_key.clone(), account.address.clone()), FetchStatus::Pending);
             }
         }
+    }
+
+    fn mark_active_staking_balances_pending(&mut self) {
+        let Some(wallet) = &self.active_wallet else {
+            return;
+        };
+        self.pending_staking_balances = wallet
+            .accounts
+            .iter()
+            .filter(|account| account.chain.supports_staking_balance() && self.assets.iter().any(|asset| asset.chain() == account.chain && asset.id.is_native()))
+            .map(|account| (account.chain.as_asset_id().to_string(), account.address.clone()))
+            .collect();
     }
 
     fn mark_active_prices_pending(&mut self) {
@@ -1052,6 +1091,22 @@ impl App {
         has_any.then_some((sum, target_decimals))
     }
 
+    pub fn combined_holdings_balance_components(&self, holdings: &[ChainHolding]) -> (num_bigint::BigUint, num_bigint::BigUint, num_bigint::BigUint, u32) {
+        let target_decimals = holdings.iter().map(|holding| holding.asset.decimals).max().unwrap_or(0);
+        let mut staked = num_bigint::BigUint::from(0u32);
+        let mut frozen = num_bigint::BigUint::from(0u32);
+        let mut locked = num_bigint::BigUint::from(0u32);
+        for holding in holdings {
+            if let Some(balance) = self.holding_balance(&holding.asset, &holding.address) {
+                let scale = num_bigint::BigUint::from(10u32).pow(target_decimals.saturating_sub(holding.asset.decimals));
+                staked += &balance.balance.staked * &scale;
+                frozen += &balance.balance.frozen * &scale;
+                locked += &balance.balance.locked * scale;
+            }
+        }
+        (staked, frozen, locked, target_decimals)
+    }
+
     pub fn group_representative_price(&self, symbol: &str) -> Option<&Price> {
         let items = self.group_holdings(symbol);
         items.into_iter().filter_map(|holding| self.prices.get(&holding.asset.id.to_string())).find(|p| p.price.is_finite() && p.price > 0.0)
@@ -1198,6 +1253,46 @@ impl App {
                         self.set_status(format!("Balances refreshed; {} price error(s): {}", price_error_count, first_price_err), true);
                     } else {
                         self.set_status("Balances & prices refreshed", false);
+                    }
+                }
+            }
+            BackgroundEvent::StakingBalancesLoaded { wallet_id, refresh_id, balances, errors } => {
+                if !balances.is_empty() {
+                    let current_balances = self.store.wallet_account_balances(&wallet_id);
+                    let balances = balances
+                        .into_iter()
+                        .map(|(address, staking)| {
+                            let asset_key = staking.asset_id.to_string();
+                            let mut balance = current_balances
+                                .get(&address)
+                                .and_then(|address_balances| address_balances.get(&asset_key))
+                                .cloned()
+                                .unwrap_or_else(|| AssetBalance::new_zero_balance(staking.asset_id.clone()));
+                            merge_staking_balance(&mut balance, staking);
+                            (address, balance)
+                        })
+                        .collect();
+                    let _ = self.store.save_account_balances(&wallet_id, balances);
+                    if self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) {
+                        self.reload_active_wallet_data();
+                    }
+                }
+                let is_current_refresh = refresh_id == 0 || refresh_id == self.balance_refresh_id;
+                if self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) && is_current_refresh {
+                    for key in std::mem::take(&mut self.pending_staking_balances) {
+                        if self.balance_statuses.get(&key) == Some(&FetchStatus::Pending) {
+                            self.balance_statuses.insert(key, FetchStatus::Success);
+                        }
+                    }
+                    if let Some(wallet) = &self.active_wallet {
+                        for error in &errors {
+                            if let Some(account) = wallet.accounts.iter().find(|account| error.contains(&account.address)) {
+                                self.balance_statuses.insert((account.chain.as_asset_id().to_string(), account.address.clone()), FetchStatus::Failed(error.clone()));
+                            }
+                        }
+                    }
+                    if !errors.is_empty() {
+                        self.set_status(format!("Refreshed with {} staking balance warning(s): {}", errors.len(), errors[0]), true);
                     }
                 }
             }
@@ -3194,6 +3289,7 @@ impl App {
         let balance_refresh_id = self.balance_refresh_id;
         let price_refresh_id = self.price_refresh_id;
         self.mark_active_balances_pending();
+        self.mark_active_staking_balances_pending();
         self.mark_active_prices_pending();
         self.last_price_errors.clear();
         self.busy_label = Some("Refreshing balances & prices...".to_string());
@@ -3238,12 +3334,19 @@ impl App {
             let _ = forward_handle.await;
 
             let _ = tx.send(BackgroundEvent::BalancesLoaded {
-                wallet_id: wallet.id,
+                wallet_id: wallet.id.clone(),
                 refresh_id: balance_refresh_id,
                 balances,
                 discovered_accounts,
                 prices: HashMap::new(),
                 errors,
+            });
+            let (staking_balances, staking_errors) = network.fetch_staking_balances(&wallet, &assets).await;
+            let _ = tx.send(BackgroundEvent::StakingBalancesLoaded {
+                wallet_id: wallet.id,
+                refresh_id: balance_refresh_id,
+                balances: staking_balances,
+                errors: staking_errors,
             });
         });
     }
@@ -3435,7 +3538,10 @@ pub fn asset_usd_value(asset: &Asset, balance: Option<&AssetBalance>, price: Opt
         return None;
     }
     let qty = match balance {
-        Some(balance) => BigNumberFormatter::f64_value(&balance.balance.available, asset.decimals),
+        Some(balance) => {
+            let total = &balance.balance.available + &balance.balance.staked + &balance.balance.frozen + &balance.balance.locked;
+            BigNumberFormatter::f64_value(&total, asset.decimals)
+        }
         None => 0.0,
     };
     Some(qty * price.price)
@@ -3516,6 +3622,20 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn test_merge_staking_balance_preserves_available_amount() {
+        let asset_id = Chain::Ethereum.as_asset_id();
+        let mut balance = AssetBalance::new(asset_id.clone(), 42u32.into());
+        let staking = AssetBalance::new_balance(asset_id, primitives::Balance::stake_balance(7u32.into(), 2u32.into(), Some(1u32.into())));
+
+        merge_staking_balance(&mut balance, staking);
+
+        assert_eq!(balance.balance.available, 42u32.into());
+        assert_eq!(balance.balance.staked, 7u32.into());
+        assert_eq!(balance.balance.pending, 2u32.into());
+        assert_eq!(balance.balance.rewards, 1u32.into());
+    }
 
     fn test_app(name: &str) -> (App, std::path::PathBuf) {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -3671,14 +3791,34 @@ mod tests {
     #[test]
     fn test_portfolio_usd_and_pnl_math() {
         let eth = Asset::from_chain(Chain::Ethereum);
-        let bal = AssetBalance::new(eth.id.clone(), 2_000_000_000_000_000_000u128.into());
+        let bal = AssetBalance::new_balance(
+            eth.id.clone(),
+            primitives::Balance {
+                staked: 500_000_000_000_000_000u128.into(),
+                ..primitives::Balance::coin_balance(2_000_000_000_000_000_000u128.into())
+            },
+        );
         let price = Price::new(1100.0, 10.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko);
 
         let usd = asset_usd_value(&eth, Some(&bal), Some(&price)).unwrap();
-        assert!((usd - 2200.0).abs() < 1e-6);
+        assert!((usd - 2750.0).abs() < 1e-6);
 
         let pnl = asset_24h_pnl_usd(usd, price.price_change_percentage_24h);
-        assert!((pnl - 200.0).abs() < 1e-6);
+        assert!((pnl - 250.0).abs() < 1e-6);
+
+        let trx = Asset::from_chain(Chain::Tron);
+        let trx_balance = AssetBalance::new_balance(
+            trx.id.clone(),
+            primitives::Balance {
+                staked: 1_000_000u32.into(),
+                frozen: 1_000_000u32.into(),
+                locked: 2_000_000u32.into(),
+                ..primitives::Balance::coin_balance(4_000_000u32.into())
+            },
+        );
+        let trx_price = Price::new(0.25, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko);
+        let trx_usd = asset_usd_value(&trx, Some(&trx_balance), Some(&trx_price)).unwrap();
+        assert!((trx_usd - 2.0).abs() < 1e-6);
     }
 
     #[tokio::test]
@@ -4369,10 +4509,10 @@ mod tests {
                 result: Ok(Some(sol_bal)),
             }],
         });
-        assert_eq!(app.holding_balance_status(&sol_asset, &sol_addr), FetchStatus::Success);
+        assert_eq!(app.holding_balance_status(&sol_asset, &sol_addr), FetchStatus::Pending);
         assert_eq!(app.holding_balance_status(&btc_asset, &btc_addr), FetchStatus::Pending);
 
-        // Prices arrive before remaining RPCs: SOL becomes Success overall, ETH still Pending on balance
+        // Prices arrive before remaining RPCs; both stake-enabled coins stay Pending until staking completes
         let mut second_prices = PriceFetchOutcome::default();
         second_prices
             .prices
@@ -4389,7 +4529,7 @@ mod tests {
             outcome: second_prices,
         });
         let groups = app.portfolio_groups();
-        assert_eq!(app.group_fetch_status(groups.iter().find(|g| g.symbol == "SOL").unwrap()), FetchStatus::Success);
+        assert_eq!(app.group_fetch_status(groups.iter().find(|g| g.symbol == "SOL").unwrap()), FetchStatus::Pending);
         assert_eq!(app.group_fetch_status(groups.iter().find(|g| g.symbol == "ETH").unwrap()), FetchStatus::Pending);
 
         // Stale refresh_id must be ignored
@@ -4429,6 +4569,15 @@ mod tests {
             refresh_id: app.balance_refresh_id,
             updates,
         });
+        assert_eq!(app.holding_balance_status(&eth_asset, &eth_addr), FetchStatus::Pending);
+        app.handle_background(BackgroundEvent::StakingBalancesLoaded {
+            wallet_id: wallet.id.clone(),
+            refresh_id: app.balance_refresh_id,
+            balances: Vec::new(),
+            errors: Vec::new(),
+        });
+        assert_eq!(app.holding_balance_status(&eth_asset, &eth_addr), FetchStatus::Success);
+        assert_eq!(app.holding_balance_status(&sol_asset, &sol_addr), FetchStatus::Success);
         let groups = app.portfolio_groups();
         assert_eq!(app.group_fetch_status(groups.iter().find(|g| g.symbol == "BTC").unwrap()), FetchStatus::Failed("bitcoin rpc timeout".to_string()));
 

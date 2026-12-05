@@ -165,6 +165,10 @@ impl Chain {
         self.stake_config().is_some()
     }
 
+    pub fn supports_staking_balance(&self) -> bool {
+        self.is_stake_supported() || matches!(self, Self::Near)
+    }
+
     pub fn is_nft_supported(&self) -> bool {
         self.config().is_nft_supported
     }
