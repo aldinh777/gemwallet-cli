@@ -9,9 +9,10 @@ use gem_keystore::{FileKeystore, Keystore, Mnemonic};
 use gem_near::address::is_implicit_address;
 use gemstone::keystore::{GemImportType, GemKeystore, GemKeystoreAccount};
 use gemstone::signer::ChainTransactionSigner;
-use primitives::{Account, Asset, Chain, SignerInput, Wallet, WalletId, WalletSource, WalletType};
+use primitives::{Account, Asset, Chain, ChainType, SignerInput, Wallet, WalletId, WalletSource, WalletType};
 use zeroize::Zeroizing;
 
+use crate::message::MessageFormat;
 use crate::storage::{DerivedWalletOrigin, LocalStore};
 
 pub fn is_bitcoin_address_chain(chain: Chain) -> bool {
@@ -53,7 +54,6 @@ pub enum WalletImportKind {
     PrivateKey { value: Zeroizing<String>, chain: Chain },
 }
 
-#[derive(Debug)]
 pub struct ExportedSecret {
     pub secret: Zeroizing<String>,
     pub bip39_passphrase: Option<Zeroizing<String>>,
@@ -598,6 +598,64 @@ impl WalletService {
             }
             WalletType::View => Err("view wallets do not hold secret keys".to_string()),
         }
+    }
+
+    pub fn export_account_key(&self, wallet: &Wallet, account: &Account, password: Zeroizing<String>) -> Result<ExportedSecret, String> {
+        if !gemstone::services::wallet::rules::private_key_chains(wallet).contains(&account.chain) {
+            return Err("Private-key export is unavailable for this network".into());
+        }
+        let password = self.verify_passphrase(wallet, password)?;
+        let key = self.account_key(wallet, account, &password)?;
+        let secret = signer::encode_private_key(&account.chain, &key).map_err(|_| "Could not encode the private key for this network")?;
+        Ok(ExportedSecret {
+            secret: Zeroizing::new(secret),
+            bip39_passphrase: None,
+        })
+    }
+
+    pub fn sign_text(&self, wallet: &Wallet, account: &Account, message: &str) -> Result<String, String> {
+        let format = MessageFormat::for_chain(account.chain).ok_or("Message signing is unavailable for this network")?;
+        let password = self.current_passphrase().ok_or("Unlock the wallet before signing")?;
+        let key = self.account_key(wallet, account, &password)?;
+        format.sign(message, &key)
+    }
+
+    fn account_key(&self, wallet: &Wallet, account: &Account, password: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+        let current = self.store.wallets().into_iter().find(|item| item.id == wallet.id).ok_or("Wallet no longer exists")?;
+        if !current.accounts.iter().any(|item| item == account) {
+            return Err("Account no longer belongs to this wallet".into());
+        }
+        let keystore_id = self.keystore.keystore_id(wallet.id.id());
+        let chain = account.chain;
+        let key = match current.wallet_type {
+            WalletType::View => return Err("Watch-only wallets have no private keys".into()),
+            WalletType::PrivateKey => self.raw_keystore.decrypt_private_key(&keystore_id, password).map_err(|error| error.to_string())?,
+            WalletType::Single | WalletType::Multicoin => {
+                let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, password).map_err(|error| error.to_string())?;
+                let bip39 = self.load_bip39_passphrase(&keystore_id, password)?.unwrap_or_default();
+                if supports_sibling_account_derivation(chain) {
+                    derive_private_key_from_mnemonic_with_passphrase_for_account_path(&phrase, bip39.as_str(), chain, &account.derivation_path)
+                } else if chain == Chain::Polkadot && account.derivation_path != "substrate" {
+                    derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), chain)
+                } else {
+                    derive_private_key_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), chain)
+                }
+                .map_err(|_| "Could not derive the selected account key")?
+            }
+        };
+        let derived = derive_account_from_private_key(&key, chain).map_err(|_| "Could not verify the selected account key")?;
+        let matches = match chain.chain_type() {
+            ChainType::Ethereum => account.address.eq_ignore_ascii_case(&derived.address),
+            ChainType::Near if !is_implicit_address(&account.address) => {
+                let public_key = gem_near::address::address_to_public_key(&derived.address).ok();
+                public_key.is_some() && account.extended_public_key.as_deref() == public_key.as_deref()
+            }
+            _ => account.address == derived.address,
+        };
+        if !matches {
+            return Err("The derived key does not match the selected account".into());
+        }
+        Ok(key)
     }
 
     pub fn delete_wallet(&self, wallet: &Wallet) -> Result<(), String> {

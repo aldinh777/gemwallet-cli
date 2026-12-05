@@ -229,6 +229,23 @@ impl WalletNetwork {
         self.chain_factory.create_with_url(chain, url).map_err(|error| error.to_string())
     }
 
+    pub async fn verify_near_full_access(&self, account: &Account) -> Result<(), String> {
+        let public_key = address_to_public_key(&account.address)
+            .ok()
+            .or_else(|| account.extended_public_key.clone())
+            .filter(|key| key.starts_with("ed25519:"))
+            .ok_or("No public key is recorded for this NEAR account")?;
+        let client = NearClient::new(JsonRpcClient::new(ReqwestClient::new(self.active_url(Chain::Near), reqwest_client())));
+        let access_key = client
+            .get_account_access_key(&account.address, &public_key)
+            .await
+            .map_err(|_| "Could not confirm this account's full-access key with the NEAR node")?;
+        if !matches!(access_key.permission, AccountAccessKeyPermission::FullAccess) {
+            return Err("NEAR message signing requires a full-access key".into());
+        }
+        Ok(())
+    }
+
     async fn discover_near_accounts_in(&self, accounts: &[Account]) -> Vec<Account> {
         self.discover_near_accounts(accounts).await.unwrap_or_default()
     }

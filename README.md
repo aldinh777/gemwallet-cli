@@ -31,6 +31,12 @@ Or directly with Cargo:
 cargo run --manifest-path tui/Cargo.toml
 ```
 
+## Wallet Actions and Export
+
+On the Wallets tab, select a wallet and press `x` for Sign Message or Verify Message. These actions support EVM personal messages (EIP-191), Solana Ed25519, Stellar SEP-53, NEAR NEP-413, and the Gem XRP message format. Verify Message works while locked and preserves the original message bytes, including spaces and line breaks. For NEAR, paste a JSON payload with `message`, `recipient`, a 32-byte base64 `nonce`, and an optional `callbackUrl`. Verify using the implicit address or the displayed Ed25519 public key. Gem XRP message signatures are hex-encoded compact secp256k1 signatures with the recovery byte appended. The signed digest is SHA-256 over the UTF-8 prefix `Gem Wallet XRPL Signed Message v1:\n` (ending in a line feed) followed by the message bytes.
+
+Press `e` to export the seed phrase or choose an account for private-key export. Re-enter the wallet password to reveal the secret. Private-key export is offered for the networks with an importable key format.
+
 ## Monero Preview
 
 Unlock and select an existing BIP39 multicoin wallet. Open Portfolio, press `c` for Add Chain, and check Monero. After the mainnet node check, enter a restore block height or a UTC date in `YYYY-MM-DD` format. Use a restore point at or before your first XMR payment.

@@ -1,5 +1,6 @@
 mod app;
 mod debug_log;
+mod message;
 mod network;
 mod qr;
 mod statistics;
