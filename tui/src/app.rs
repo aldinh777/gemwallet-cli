@@ -12,8 +12,10 @@ use ratatui::widgets::{ListState, TableState};
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
+use crate::debug_log::{DebugLog, LogLevel, error_reason};
 use crate::network::{BalanceFetchUpdate, ChainScanStatus, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, WalletNetwork};
 use crate::qr::{osc52_sequence, render_qr_lines};
+use crate::statistics::{Statistics, StatisticsUpdate};
 use crate::storage::LocalStore;
 use crate::wallet_service::{WalletImportKind, WalletService, is_bitcoin_address_chain, next_default_wallet_name};
 
@@ -22,16 +24,20 @@ pub enum Tab {
     Wallets,
     Portfolio,
     Nodes,
+    Statistics,
+    Debug,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Wallets, Tab::Portfolio, Tab::Nodes];
+    pub const ALL: [Tab; 5] = [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Debug];
 
     pub fn label(self) -> &'static str {
         match self {
             Tab::Wallets => "1:Wallets",
             Tab::Portfolio => "2:Portfolio",
             Tab::Nodes => "3:Nodes",
+            Tab::Statistics => "4:Statistics",
+            Tab::Debug => "0:Debug",
         }
     }
 }
@@ -454,6 +460,10 @@ pub enum Modal {
 
 #[derive(Debug)]
 pub enum BackgroundEvent {
+    StatisticsLoaded {
+        refresh_id: u64,
+        update: StatisticsUpdate,
+    },
     BalanceFetchProgress {
         wallet_id: WalletId,
         refresh_id: u64,
@@ -523,7 +533,7 @@ pub enum BackgroundEvent {
     NodeUpdated(Result<String, String>),
 }
 
-fn merge_staking_balance(balance: &mut AssetBalance, staking: AssetBalance) {
+pub(crate) fn merge_staking_balance(balance: &mut AssetBalance, staking: AssetBalance) {
     balance.balance.frozen = staking.balance.frozen;
     balance.balance.locked = staking.balance.locked;
     balance.balance.staked = staking.balance.staked;
@@ -569,6 +579,8 @@ pub struct App {
     pub nodes: Vec<NodeOverview>,
     pub node_checks: HashMap<(Chain, String), Result<NodeCheckSummary, String>>,
 
+    pub statistics: Statistics,
+    pub debug_log: DebugLog,
     pub portfolio_selected: usize,
     pub portfolio_filter: String,
     pub portfolio_filtering: bool,
@@ -636,6 +648,8 @@ impl App {
             transactions: Vec::new(),
             nodes: Vec::new(),
             node_checks: HashMap::new(),
+            statistics: Statistics::default(),
+            debug_log: DebugLog::default(),
             portfolio_selected: 0,
             portfolio_filter: String::new(),
             portfolio_filtering: false,
@@ -1187,6 +1201,7 @@ impl App {
 
     pub fn handle_background(&mut self, event: BackgroundEvent) {
         match event {
+            BackgroundEvent::StatisticsLoaded { refresh_id, update } => self.statistics.update(refresh_id, update, &mut self.debug_log),
             BackgroundEvent::BalanceFetchProgress { wallet_id, refresh_id, updates } => {
                 let mut updated_balances = Vec::new();
                 let is_active = self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) && (refresh_id == 0 || refresh_id == self.balance_refresh_id);
@@ -1203,6 +1218,7 @@ impl App {
                         }
                         Err(err) => {
                             if is_active {
+                                self.debug_log.record(LogLevel::Error, format!("Portfolio · {} balance · {}", update.asset_id.chain, error_reason(&err)));
                                 self.balance_statuses.insert(key, FetchStatus::Failed(err));
                             }
                         }
@@ -1245,6 +1261,8 @@ impl App {
                         self.apply_price_outcome(&PriceFetchOutcome { prices, errors: HashMap::new() });
                     }
                     let price_error_count = self.last_price_errors.len();
+                    self.debug_log
+                        .record(LogLevel::Info, format!("Portfolio refresh finished · {} balance warnings · {price_error_count} prices unavailable", errors.len()));
                     if !errors.is_empty() && price_error_count > 0 {
                         self.set_status(format!("Refreshed with {} balance warning(s) and {} price error(s): {}", errors.len(), price_error_count, errors[0]), true);
                     } else if !errors.is_empty() {
@@ -1381,6 +1399,7 @@ impl App {
                 if matches_wallet && is_current_refresh {
                     self.prices = self.store.prices();
                     self.apply_price_outcome(&outcome);
+                    self.debug_log.record_prices("Portfolio", &outcome.errors);
                     self.sort_by_usd_balance();
                     self.clamp_selections();
                     if self.busy_label.is_none()
@@ -1517,6 +1536,7 @@ impl App {
                             fastest_ms = Some(fastest_ms.map_or(summary.latency_ms, |best| best.min(summary.latency_ms)));
                         }
                         Err(err) => {
+                            self.debug_log.record(LogLevel::Error, format!("Nodes · {chain} RPC check · {}", error_reason(err)));
                             fail_count += 1;
                             if first_error.is_none() {
                                 first_error = Some(err.clone());
@@ -1530,6 +1550,7 @@ impl App {
                     self.node_url_index = 0;
                 }
                 self.clamp_selections();
+                self.debug_log.record(LogLevel::Info, format!("Nodes · {chain} · {ok_count}/{total} RPC checks passed"));
                 if let Some(fastest) = fastest_ms {
                     if fail_count == 0 {
                         self.set_status(format!("Tested {ok_count}/{total} {chain} RPC(s) (fastest: {fastest} ms)"), false);
@@ -1711,6 +1732,7 @@ impl App {
                     });
                 }
             }
+            KeyCode::Char('0') => self.tab = Tab::Debug,
             KeyCode::Char('1') => self.tab = Tab::Wallets,
             KeyCode::Char('2') => {
                 self.tab = Tab::Portfolio;
@@ -1720,12 +1742,34 @@ impl App {
                 self.tab = Tab::Nodes;
                 self.spawn_refresh_nodes();
             }
+            KeyCode::Char('4') => {
+                if self.tab != Tab::Statistics {
+                    self.tab = Tab::Statistics;
+                    self.statistics.detail = None;
+                    if !self.statistics.has_started_refresh() {
+                        self.refresh_statistics();
+                    }
+                }
+            }
             _ => match self.tab {
                 Tab::Wallets => self.handle_wallets_key(key),
                 Tab::Portfolio => self.handle_portfolio_key(key),
                 Tab::Nodes => self.handle_nodes_key(key),
+                Tab::Debug => self.debug_log.handle_key(key.code),
+                Tab::Statistics => {
+                    if key.code == KeyCode::Char('r') {
+                        self.refresh_statistics();
+                    } else {
+                        self.statistics.handle_key(key, &self.wallets);
+                    }
+                }
             },
         }
+    }
+
+    fn refresh_statistics(&mut self) {
+        self.debug_log.record(LogLevel::Info, "Statistics refresh started");
+        self.statistics.refresh(&self.wallets, &self.store, self.network.clone(), self.event_tx.clone());
     }
 
     fn lock_wallet(&mut self) {
@@ -3230,6 +3274,9 @@ impl App {
                         match self.wallet_service.reset_all_data() {
                             Ok(()) => {
                                 self.reload_active_wallet_data();
+                                if self.statistics.has_started_refresh() {
+                                    self.statistics.refresh(&[], &self.store, self.network.clone(), self.event_tx.clone());
+                                }
                                 self.onboarding = Some(OnboardingState::default());
                                 self.set_status("Local keystore reset. Re-import using your recovery phrase.", false);
                                 return;
@@ -3523,7 +3570,7 @@ fn validate_new_passphrase(passphrase: &Zeroizing<String>, confirm: &Zeroizing<S
     Ok(())
 }
 
-fn compare_usd_desc(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
+pub(crate) fn compare_usd_desc(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
     match (a, b) {
         (Some(av), Some(bv)) => bv.total_cmp(&av),
         (Some(_), None) => std::cmp::Ordering::Less,
@@ -3532,16 +3579,17 @@ fn compare_usd_desc(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
     }
 }
 
+pub(crate) fn total_asset_quantity(balance: &AssetBalance) -> num_bigint::BigUint {
+    &balance.balance.available + &balance.balance.staked + &balance.balance.frozen + &balance.balance.locked
+}
+
 pub fn asset_usd_value(asset: &Asset, balance: Option<&AssetBalance>, price: Option<&Price>) -> Option<f64> {
     let price = price?;
     if !price.price.is_finite() || price.price <= 0.0 {
         return None;
     }
     let qty = match balance {
-        Some(balance) => {
-            let total = &balance.balance.available + &balance.balance.staked + &balance.balance.frozen + &balance.balance.locked;
-            BigNumberFormatter::f64_value(&total, asset.decimals)
-        }
+        Some(balance) => BigNumberFormatter::f64_value(total_asset_quantity(balance), asset.decimals),
         None => 0.0,
     };
     Some(qty * price.price)
@@ -4910,7 +4958,7 @@ mod tests {
         app.onboarding = None;
         app.reload_active_wallet_data();
 
-        assert_eq!(Tab::ALL, [Tab::Wallets, Tab::Portfolio, Tab::Nodes]);
+        assert_eq!(Tab::ALL, [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Debug]);
         assert_eq!(Tab::Wallets.label(), "1:Wallets");
         assert_eq!(Tab::Portfolio.label(), "2:Portfolio");
         assert_eq!(Tab::Nodes.label(), "3:Nodes");

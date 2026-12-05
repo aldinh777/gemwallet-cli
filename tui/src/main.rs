@@ -1,6 +1,8 @@
 mod app;
+mod debug_log;
 mod network;
 mod qr;
+mod statistics;
 mod storage;
 mod ui;
 mod wallet_service;
@@ -11,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
+use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, EventStream, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
 use crossterm::execute;
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement};
 use futures::StreamExt;
@@ -19,7 +21,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use tokio::sync::mpsc;
 
-use crate::app::App;
+use crate::app::{App, Tab};
 use crate::network::WalletNetwork;
 use crate::storage::LocalStore;
 use crate::wallet_service::WalletService;
@@ -52,7 +54,7 @@ impl Drop for TerminalGuard {
             let _ = execute!(self.terminal.backend_mut(), PopKeyboardEnhancementFlags);
         }
         let _ = disable_raw_mode();
-        let _ = execute!(self.terminal.backend_mut(), DisableBracketedPaste, LeaveAlternateScreen);
+        let _ = execute!(self.terminal.backend_mut(), DisableMouseCapture, DisableBracketedPaste, LeaveAlternateScreen);
         let _ = self.terminal.show_cursor();
     }
 }
@@ -109,7 +111,7 @@ async fn main() {
             let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
         }
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), DisableBracketedPaste, LeaveAlternateScreen);
+        let _ = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste, LeaveAlternateScreen);
         default_hook(info);
     }));
 
@@ -126,7 +128,15 @@ async fn main() {
     let mut reader = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
 
+    let mut mouse_capture = false;
     loop {
+        let wants_mouse = matches!(app.tab, Tab::Statistics | Tab::Debug);
+        if wants_mouse != mouse_capture {
+            let result = if wants_mouse { execute!(io::stdout(), EnableMouseCapture) } else { execute!(io::stdout(), DisableMouseCapture) };
+            if result.is_ok() {
+                mouse_capture = wants_mouse;
+            }
+        }
         if let Some(osc52) = app.pending_osc52.take() {
             let _ = write!(io::stdout(), "{osc52}");
             let _ = io::stdout().flush();
@@ -145,6 +155,7 @@ async fn main() {
             maybe_event = reader.next() => {
                 match maybe_event {
                     Some(Ok(Event::Key(key))) => app.handle_key(key),
+                    Some(Ok(Event::Mouse(mouse))) if mouse_capture => ui::handle_mouse(&mut app, mouse),
                     Some(Ok(Event::Paste(text))) => app.handle_paste(&text),
                     Some(Ok(Event::Resize(_, _))) => {}
                     Some(Err(_)) | None => break,

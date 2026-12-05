@@ -35,6 +35,16 @@ flowchart LR
 
 Asset logos and charts follow the shared [Asset logos](../PRODUCT.md#asset-logos) and [Charts](../PRODUCT.md#charts) sections.
 
+## CLI statistics
+
+Press `4` to open Statistics. Balances and prices refresh automatically on the first visit of the session. Press `r` to refresh manually on later visits. The summary shows the total USD value of priced balances and their 24-hour market PnL when market changes are available. The Native Assets and Contract Tokens tables show total units, USD value, current price and 24-hour market PnL per asset across local wallets. Combined balances include available, staked, frozen and locked amounts. Native ETH across networks shares one row and prefers the Ethereum price. Native HYPE across HyperCore and HyperEVM shares one row and prefers the HyperEVM price. The same address on the same network counts once in the combined balance.
+
+Press `v` to sort by USD value, `p` to sort by price, or `n` to sort by 24-hour PnL in USD. Press `s` to toggle ascending or descending order within each table. Assets with a missing sort value appear last.
+
+Clicking an asset or pressing Enter opens its detail. The detail shows the combined balance at full asset precision, the price with its 24-hour change, and the USD value with its 24-hour PnL. A table lists each wallet’s balance and USD value. Esc returns to the asset list. The tab is read-only. It queries provider token discovery where available and checks tracked token contracts when discovery is unavailable. Missing prices and incomplete refreshes are visible in the tab. If Gem API identifies an unsupported asset in a price batch, the remaining assets still get a price update.
+
+Press `0` to open Debug. Press `a` for all session logs, `i` for informational logs, or `e` for errors. Use the mouse wheel or up and down arrows to scroll and the left and right arrows to read long lines. Statistics logs identify the network and operation that failed. Price errors identify the pricing provider and whether the request failed or the provider omitted the quote. Provider errors include HTTP status or JSON-RPC code when available. Logs are kept in memory for the current session.
+
 ## Balances
 
 ```mermaid

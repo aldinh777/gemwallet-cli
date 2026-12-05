@@ -8,7 +8,7 @@ use chain_traits::{ChainTraits, TransactionsRequest, TransactionsResult};
 use coingecko::{CoinGeckoClient, get_coingecko_market_id_for_chain};
 use futures::stream::{FuturesUnordered, StreamExt};
 use gem_api::GemApiClient;
-use gem_client::{ClientExt, RemoteProviderConfig};
+use gem_client::{Client, ClientError, ClientExt, RemoteProviderConfig};
 use gem_jsonrpc::client::JsonRpcClient;
 use gem_jsonrpc::rpc::RpcProvider as GenericRpcProvider;
 use gem_near::address::{address_to_public_key, is_implicit_address};
@@ -31,6 +31,7 @@ use primitives::{
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
+use crate::debug_log::{client_error_reason, error_reason, provider_error_reason};
 use crate::storage::LocalStore;
 
 const FASTNEAR_API_URL: &str = "https://api.fastnear.com";
@@ -131,6 +132,20 @@ pub struct BalanceFetchUpdate {
 pub struct PriceFetchOutcome {
     pub prices: HashMap<String, Price>,
     pub errors: HashMap<String, String>,
+}
+
+#[derive(Debug)]
+pub struct StatisticsTokenBalances {
+    pub balances: Vec<AssetBalance>,
+    pub discovered: bool,
+    pub discovery_error: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct StatisticsAccountBalances {
+    pub coin: Result<AssetBalance, String>,
+    pub staking: Result<Option<AssetBalance>, String>,
+    pub tokens: Result<StatisticsTokenBalances, String>,
 }
 
 struct AccountBalanceFetchResult {
@@ -309,6 +324,60 @@ impl WalletNetwork {
             return Err(format!("unknown explorer {name} for {chain}"));
         }
         gemstone::services::preferences::GemPreferencesStore::set(self.store.as_ref(), format!("explorer_{}", chain.as_ref()), name).map_err(|error| error.to_string())
+    }
+
+    pub async fn fetch_statistics_account(&self, account: &Account, token_ids: Vec<String>) -> StatisticsAccountBalances {
+        let provider = match self.provider(account.chain) {
+            Ok(provider) => provider,
+            Err(error) => {
+                let error = format!("RPC provider setup failed · {}", error_reason(&error));
+                return StatisticsAccountBalances {
+                    coin: Err(error.clone()),
+                    staking: Err(error.clone()),
+                    tokens: Err(error),
+                };
+            }
+        };
+        let address = &account.address;
+        let coin = async { provider.get_balance_coin(address.clone()).await.map_err(|error| provider_error_reason(error.as_ref())) };
+        let staking = async {
+            if account.chain.supports_staking_balance() {
+                provider.get_balance_staking(address.clone()).await.map_err(|error| provider_error_reason(error.as_ref()))
+            } else {
+                Ok(None)
+            }
+        };
+        let tokens = async {
+            let discovery_error = match provider.get_balance_assets(address.clone()).await {
+                Ok(Some(balances)) => {
+                    return Ok(StatisticsTokenBalances {
+                        balances,
+                        discovered: true,
+                        discovery_error: None,
+                    });
+                }
+                Ok(None) => None,
+                Err(error) => Some(provider_error_reason(error.as_ref())),
+            };
+            let balances = if token_ids.is_empty() {
+                Vec::new()
+            } else {
+                provider.get_balance_tokens(address.clone(), token_ids.clone()).await.map_err(|error| {
+                    let reason = provider_error_reason(error.as_ref());
+                    match &discovery_error {
+                        Some(discovery) => format!("{reason} · Discovery also failed: {discovery}"),
+                        None => reason,
+                    }
+                })?
+            };
+            Ok(StatisticsTokenBalances {
+                balances,
+                discovered: false,
+                discovery_error,
+            })
+        };
+        let (coin, staking, tokens) = tokio::join!(coin, staking, tokens);
+        StatisticsAccountBalances { coin, staking, tokens }
     }
 
     pub async fn fetch_balances(&self, wallet: &Wallet, assets: &[Asset], progress_tx: Option<mpsc::UnboundedSender<Vec<BalanceFetchUpdate>>>) -> (Vec<(String, AssetBalance)>, Vec<String>) {
@@ -534,29 +603,13 @@ impl WalletNetwork {
     }
 
     pub async fn fetch_prices(&self, assets: &[Asset]) -> PriceFetchOutcome {
-        let mut outcome = PriceFetchOutcome::default();
         if assets.is_empty() {
-            return outcome;
+            return PriceFetchOutcome::default();
         }
 
         let asset_ids = assets.iter().map(|asset| asset.id.clone()).collect();
         let api_client = GemApiClient::new(ReqwestClient::new(API_URL.to_string(), reqwest_client()));
-        let mut api_error: Option<String> = None;
-        match api_client.get_assets(asset_ids, Some("USD".to_string())).await {
-            Ok(items) => {
-                for item in items {
-                    if let Some(price) = item.price
-                        && price.price.is_finite()
-                        && price.price > 0.0
-                    {
-                        outcome.prices.insert(item.asset.id.to_string(), price);
-                    }
-                }
-            }
-            Err(error) => {
-                api_error = Some(error.to_string());
-            }
-        }
+        let mut outcome = fetch_gem_usd_prices(&api_client, asset_ids).await;
 
         let missing_native: Vec<(&Asset, &str)> = assets
             .iter()
@@ -587,7 +640,7 @@ impl WalletNetwork {
                     }
                 }
                 Err(error) => {
-                    cg_error = Some(error.to_string());
+                    cg_error = Some(provider_error_reason(error.as_ref()));
                 }
             }
         }
@@ -615,23 +668,31 @@ impl WalletNetwork {
                     }
                 }
                 Err(error) => {
-                    xbt_error = Some(error.to_string());
+                    xbt_error = Some(client_error_reason(&error));
                 }
             }
         }
 
         for asset in assets {
             let key = asset.id.to_string();
-            if !outcome.prices.contains_key(&key) {
-                let reason = if !asset.id.is_token() && asset.chain() == Chain::BitcoinBlake2b {
-                    xbt_error.clone().or_else(|| api_error.clone())
-                } else if !asset.id.is_token() && get_coingecko_market_id_for_chain(asset.chain()).is_some() {
-                    cg_error.clone().or_else(|| api_error.clone())
-                } else {
-                    api_error.clone()
+            if outcome.prices.contains_key(&key) {
+                outcome.errors.remove(&key);
+            } else {
+                let reason = outcome.errors.entry(key).or_insert_with(|| "asset missing from response".into());
+                *reason = format!("Gem API /v1/assets · {reason}");
+                if !asset.id.is_token() {
+                    let fallback = if asset.chain() == Chain::BitcoinBlake2b {
+                        Some(("XBT Live", xbt_error.as_deref()))
+                    } else {
+                        get_coingecko_market_id_for_chain(asset.chain()).map(|_| ("CoinGecko", cg_error.as_deref()))
+                    };
+                    if let Some((source, error)) = fallback {
+                        reason.push_str(&format!(" · {source} · {}", error.unwrap_or("no usable USD quote")));
+                    }
                 }
-                .unwrap_or_else(|| "Price unavailable".to_string());
-                outcome.errors.insert(key, reason);
+                if !asset.symbol.is_empty() && asset.symbol.len() <= 16 && asset.symbol.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+                    *reason = format!("{} · {reason}", asset.symbol);
+                }
             }
         }
 
@@ -961,10 +1022,84 @@ pub fn resolve_transfer_amount(asset: &Asset, value: &BigUint, available_value: 
     transfer_amount.value.to_biguint().filter(|amount| *amount > BigUint::ZERO).ok_or_else(|| "insufficient balance after network fee".to_string())
 }
 
+async fn fetch_gem_usd_prices<C: Client>(client: &GemApiClient<C>, mut pending: Vec<AssetId>) -> PriceFetchOutcome {
+    let mut outcome = PriceFetchOutcome::default();
+    while !pending.is_empty() {
+        match client.get_assets(pending.clone(), Some("USD".to_string())).await {
+            Ok(items) => {
+                for item in items {
+                    let key = item.asset.id.to_string();
+                    match item.price {
+                        Some(price) if price.price.is_finite() && price.price > 0.0 => {
+                            outcome.prices.insert(key, price);
+                        }
+                        price => {
+                            let reason = if price.is_some() { "returned an invalid USD quote" } else { "returned the asset without a USD quote" };
+                            outcome.errors.insert(key, reason.into());
+                        }
+                    }
+                }
+                break;
+            }
+            Err(error) => {
+                if let Some(index) = rejected_price_asset_index(&error).filter(|index| *index < pending.len()) {
+                    let rejected = pending.remove(index);
+                    outcome.errors.insert(rejected.to_string(), "HTTP 422 · Asset ID rejected by Gem API".into());
+                } else {
+                    let reason = client_error_reason(&error);
+                    outcome.errors.extend(pending.into_iter().map(|id| (id.to_string(), reason.clone())));
+                    break;
+                }
+            }
+        }
+    }
+    outcome
+}
+
+fn rejected_price_asset_index(error: &ClientError) -> Option<usize> {
+    let ClientError::Response { status: 422, message, .. } = error else {
+        return None;
+    };
+    let detail = message.strip_prefix("Failed to deserialize the JSON body into the target type: [")?;
+    let (index, _) = detail.split_once("]: Invalid AssetId at line ")?;
+    index.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use primitives::{AssetType, GasPriceType, TransactionFee, TransactionLoadMetadata};
+
+    #[tokio::test]
+    async fn test_gem_price_batch_keeps_supported_assets_after_invalid_id() {
+        use gem_client::testkit::MockClient;
+
+        let client = GemApiClient::new(MockClient::new().with_post(|path, body| {
+            assert_eq!(path, "/v1/assets?currency=USD");
+            let ids: Vec<String> = serde_json::from_slice(body).unwrap();
+            if let Some(index) = ids.iter().position(|id| matches!(id.as_str(), "bittensor" | "bitcoinblake2b")) {
+                return Err(ClientError::Response {
+                    status: 422,
+                    message: format!("Failed to deserialize the JSON body into the target type: [{index}]: Invalid AssetId at line 1 column 13"),
+                    body: Vec::new(),
+                });
+            }
+            assert_eq!(ids, ["solana"]);
+            let asset = Asset::from_chain(Chain::Solana);
+            let properties = primitives::AssetProperties::default(asset.id.clone());
+            let mut quote = primitives::AssetBasic::new(asset, properties, primitives::AssetScore::default());
+            quote.price = Some(Price::new(120.0, 0.0, DateTime::now(), PriceProvider::Coingecko));
+            Ok(serde_json::to_vec(&[quote]).unwrap())
+        }));
+        let ids = [Chain::Bittensor, Chain::Solana, Chain::BitcoinBlake2b].map(|chain| chain.as_asset_id()).to_vec();
+
+        let outcome = fetch_gem_usd_prices(&client, ids).await;
+
+        assert_eq!(outcome.prices["solana"].price, 120.0);
+        assert_eq!(outcome.errors.len(), 2);
+        assert_eq!(outcome.errors["bittensor"], "HTTP 422 · Asset ID rejected by Gem API");
+        assert_eq!(outcome.errors["bitcoinblake2b"], "HTTP 422 · Asset ID rejected by Gem API");
+    }
 
     #[test]
     fn test_resolve_transfer_amount_deducts_fee_for_max_native_send() {
