@@ -1,4 +1,5 @@
 mod bulk;
+pub mod transfer;
 
 use futures::{StreamExt, TryStreamExt, stream};
 use gem_client::{Client, ClientError, ClientExt};

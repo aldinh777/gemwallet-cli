@@ -70,6 +70,20 @@ impl BlockScanner {
         Ok(Self { scanner, spend_key })
     }
 
+    #[cfg(feature = "rpc")]
+    pub(crate) fn view_pair(&self) -> Result<ViewPair, BlockScanError> {
+        let spend_bytes = Zeroizing::new(<[u8; 32]>::from(*self.spend_key));
+        let spend = Zeroizing::new(curve25519_dalek::scalar::Scalar::from_bytes_mod_order(*spend_bytes));
+        let public_spend = (&*spend * ED25519_BASEPOINT_TABLE).compress().to_bytes();
+        let public_spend = CompressedPoint::from(public_spend).decompress().ok_or(BlockScanError::InvalidWalletKey)?;
+        ViewPair::new(public_spend, Zeroizing::new(Scalar::hash(spend_bytes.as_slice()))).map_err(|_| BlockScanError::InvalidWalletKey)
+    }
+
+    #[cfg(feature = "rpc")]
+    pub(crate) fn sign_transaction(&self, transaction: monero_wallet::send::SignableTransaction) -> Result<Transaction, monero_wallet::send::SendError> {
+        transaction.sign(&mut rand_core::OsRng, &self.spend_key)
+    }
+
     pub fn scan(&mut self, block: Block, transactions: Vec<Transaction>, first_ringct_index: Option<u64>) -> Result<ScannedBlock, BlockScanError> {
         if block.header.hardfork_version > 16 {
             return Err(BlockScanError::UnsupportedProtocol(block.header.hardfork_version));

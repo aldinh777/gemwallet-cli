@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gem_keystore::Mnemonic;
+use gem_monero::rpc::transfer::{self as monero_transfer, PreparedTransfer as PreparedMoneroTransfer, SignedTransfer as SignedMoneroTransfer};
 use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
 use gemstone::services::chain::rules::chain_matches_query;
@@ -71,6 +72,7 @@ pub enum PortfolioScreen {
     #[default]
     Overview,
     MoneroReceive,
+    MoneroSend,
     MoneroHistory,
     AssetReceive {
         symbol: String,
@@ -406,9 +408,16 @@ impl Default for SendFormState {
     }
 }
 
+pub enum MoneroSendState {
+    Preparing { request: u64, task: tokio::task::JoinHandle<()> },
+    Confirm { prepared: Box<PreparedMoneroTransfer>, node_url: String },
+    Signing { request: u64 },
+    Pending { hash: [u8; 32], sending: bool, status: Option<Result<(), String>> },
+}
+
 pub enum Modal {
     Help,
-    MoneroSendUnavailable,
+    MoneroSend(MoneroSendState),
     Monero {
         wallet_id: WalletId,
         restore: String,
@@ -484,6 +493,22 @@ pub enum Modal {
 
 #[derive(Debug)]
 pub enum BackgroundEvent {
+    MoneroTransferPrepared {
+        request: u64,
+        node_url: String,
+        result: Result<Box<PreparedMoneroTransfer>, String>,
+    },
+    MoneroTransferSigned {
+        request: u64,
+        wallet_id: WalletId,
+        node_url: String,
+        result: Result<SignedMoneroTransfer, String>,
+    },
+    MoneroTransferBroadcast {
+        wallet_id: WalletId,
+        hash: [u8; 32],
+        result: Result<(), String>,
+    },
     MoneroNodeChecked {
         request: u64,
         result: Result<usize, String>,
@@ -646,6 +671,7 @@ pub struct App {
 
     monero_task: Option<tokio::task::JoinHandle<()>>,
     monero_request: u64,
+    monero_send_request: u64,
     monero_dirty_wallet: Option<WalletId>,
     pub monero_error: Option<String>,
     pub monero_tip: Option<usize>,
@@ -1085,6 +1111,7 @@ impl App {
             wallets_selected: 0,
             monero_task: None,
             monero_request: 0,
+            monero_send_request: 0,
             monero_dirty_wallet: None,
             monero_error: None,
             monero_tip: None,
@@ -1656,7 +1683,7 @@ impl App {
         match &self.portfolio_screen {
             PortfolioScreen::AssetReceive { symbol, chain_index } => self.group_holdings(symbol).into_iter().nth(*chain_index),
             PortfolioScreen::History { symbol, return_chain_index, .. } | PortfolioScreen::Send { symbol, return_chain_index } => self.group_holdings(symbol).into_iter().nth(*return_chain_index),
-            PortfolioScreen::Overview | PortfolioScreen::MoneroReceive | PortfolioScreen::MoneroHistory => None,
+            PortfolioScreen::Overview | PortfolioScreen::MoneroReceive | PortfolioScreen::MoneroSend | PortfolioScreen::MoneroHistory => None,
         }
     }
 
@@ -1676,7 +1703,7 @@ impl App {
     }
 
     pub fn is_in_send_view(&self) -> bool {
-        self.tab == Tab::Portfolio && matches!(self.portfolio_screen, PortfolioScreen::Send { .. })
+        self.tab == Tab::Portfolio && matches!(self.portfolio_screen, PortfolioScreen::Send { .. } | PortfolioScreen::MoneroSend)
     }
 
     pub fn selected_send_asset(&self) -> Option<&Asset> {
@@ -1814,6 +1841,49 @@ impl App {
 
     pub fn handle_background(&mut self, event: BackgroundEvent) {
         match event {
+            BackgroundEvent::MoneroTransferPrepared { request, node_url, result } => {
+                if !matches!(&self.modal, Some(Modal::MoneroSend(MoneroSendState::Preparing { request: current, .. })) if request == *current) {
+                    return;
+                }
+                self.modal = None;
+                match result {
+                    Ok(prepared) => self.modal = Some(Modal::MoneroSend(MoneroSendState::Confirm { prepared, node_url })),
+                    Err(error) => self.set_status(error, true),
+                }
+            }
+            BackgroundEvent::MoneroTransferSigned { request, wallet_id, node_url, result } => {
+                if !matches!(&self.modal, Some(Modal::MoneroSend(MoneroSendState::Signing { request: current })) if request == *current)
+                    || !self.wallet_service.is_unlocked()
+                    || self.active_wallet.as_ref().is_none_or(|wallet| wallet.id != wallet_id)
+                {
+                    return;
+                }
+                self.modal = None;
+                match result.and_then(|signed| {
+                    let saved = self.active_monero_wallet().ok_or("No enabled Monero wallet")?;
+                    if node_url != self.monero_node_url() || !self.monero_synchronized(&saved) || !signed.spends_unspent_outputs(&saved.scan).map_err(|error| error.to_string())? {
+                        return Err("Monero sync or spendable outputs changed. Review the transfer again.".into());
+                    }
+                    self.store.save_pending_monero_transfer(&wallet_id, signed.clone())?;
+                    Ok(signed)
+                }) {
+                    Ok(signed) => {
+                        let hash = signed.hash;
+                        self.broadcast_monero_send(wallet_id, signed, node_url);
+                        self.modal = Some(Modal::MoneroSend(MoneroSendState::Pending { hash, sending: true, status: None }));
+                    }
+                    Err(error) => self.set_status(error, true),
+                }
+            }
+            BackgroundEvent::MoneroTransferBroadcast { wallet_id, hash, result } => {
+                if self.active_wallet.as_ref().is_some_and(|wallet| wallet.id == wallet_id)
+                    && let Some(Modal::MoneroSend(MoneroSendState::Pending { hash: pending, sending, status })) = self.modal.as_mut()
+                    && *pending == hash
+                {
+                    *sending = false;
+                    *status = Some(result);
+                }
+            }
             BackgroundEvent::MoneroNodeChecked { request, result } => {
                 if request != self.monero_request || !self.wallet_service.is_unlocked() {
                     return;
@@ -2495,6 +2565,11 @@ impl App {
         match screen {
             PortfolioScreen::Overview => self.handle_portfolio_overview_key(key),
             PortfolioScreen::MoneroReceive => self.handle_monero_receive_key(key),
+            PortfolioScreen::MoneroSend => {
+                if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) {
+                    self.portfolio_screen = PortfolioScreen::MoneroReceive;
+                }
+            }
             PortfolioScreen::MoneroHistory => self.handle_monero_history_key(key),
             PortfolioScreen::AssetReceive { symbol, chain_index } => self.handle_asset_receive_key(key, &symbol, chain_index),
             PortfolioScreen::Send { symbol, return_chain_index } => {
@@ -2589,7 +2664,7 @@ impl App {
         };
         match key.code {
             KeyCode::Esc | KeyCode::Char('h') => self.portfolio_screen = PortfolioScreen::Overview,
-            KeyCode::Enter | KeyCode::Char('l') => self.modal = Some(Modal::MoneroSendUnavailable),
+            KeyCode::Enter | KeyCode::Char('l') => self.open_monero_send(),
             KeyCode::Char('y') => {
                 self.pending_osc52 = Some(osc52_sequence(&saved.address));
                 self.set_status("Copied address via OSC 52", false);
@@ -2631,6 +2706,153 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn open_monero_send(&mut self) {
+        let Some(wallet) = self.active_wallet.as_ref().filter(|_| self.wallet_service.is_unlocked()) else {
+            self.set_status("Unlock your wallet to send XMR", true);
+            return;
+        };
+        self.send = SendFormState::default();
+        self.portfolio_screen = PortfolioScreen::MoneroSend;
+        if let Some(pending) = self.store.pending_monero_transfer(&wallet.id) {
+            self.modal = Some(Modal::MoneroSend(MoneroSendState::Pending {
+                hash: pending.hash,
+                sending: false,
+                status: None,
+            }));
+        }
+    }
+
+    fn prepare_monero_send(&mut self) -> Result<MoneroSendState, String> {
+        let wallet = self.active_wallet.as_ref().ok_or("No active wallet")?;
+        if self.store.pending_monero_transfer(&wallet.id).is_some() {
+            return Err("A previous Monero transaction is still pending".into());
+        }
+        let recipient = self.send.recipient.trim().to_owned();
+        if !monero_transfer::validate_recipient(&recipient) {
+            return Err("Enter a valid Monero mainnet address".into());
+        }
+        let amount = if self.send.is_max {
+            monero_transfer::TransferAmount::Max
+        } else {
+            let amount = BigNumberFormatter::value_from_amount_exact(self.send.amount.trim(), 12)
+                .ok()
+                .and_then(|value| u64::try_from(value).ok())
+                .filter(|amount| *amount > 0)
+                .ok_or("Enter a positive amount with at most 12 decimal places")?;
+            monero_transfer::TransferAmount::Exact(amount)
+        };
+        let saved = self.active_monero_wallet().ok_or("No enabled Monero wallet")?;
+        if !self.monero_synchronized(&saved) {
+            return Err("Monero must finish syncing before sending".into());
+        }
+        let (address, scanner) = self.wallet_service.monero_account(wallet)?;
+        if saved.address != address {
+            return Err("Stored Monero address does not match this wallet".into());
+        }
+        let node_url = self.monero_node_url();
+        self.monero_send_request = self.monero_send_request.wrapping_add(1);
+        let request = self.monero_send_request;
+        let tx = self.event_tx.clone();
+        let task = tokio::spawn(async move {
+            let result = monero_transfer::prepare_transfer(&monero_client(&node_url), scanner, &saved.scan, recipient, amount)
+                .await
+                .map(Box::new)
+                .map_err(|error| error.to_string());
+            let _ = tx.send(BackgroundEvent::MoneroTransferPrepared { request, node_url, result });
+        });
+        Ok(MoneroSendState::Preparing { request, task })
+    }
+
+    fn sign_monero_send(&mut self, prepared: PreparedMoneroTransfer, node_url: String) -> Result<MoneroSendState, String> {
+        let wallet = self.active_wallet.as_ref().ok_or("No active wallet")?;
+        let saved = self.active_monero_wallet().ok_or("No enabled Monero wallet")?;
+        if node_url != self.monero_node_url() || !self.monero_synchronized(&saved) {
+            return Err("Monero sync or node changed. Review the transfer again.".into());
+        }
+        let (address, scanner) = self.wallet_service.monero_account(wallet)?;
+        if saved.address != address {
+            return Err("Stored Monero address does not match this wallet".into());
+        }
+        self.monero_send_request = self.monero_send_request.wrapping_add(1);
+        let request = self.monero_send_request;
+        let wallet_id = wallet.id.clone();
+        let tx = self.event_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = prepared.sign(&scanner, &saved.scan).map_err(|error| error.to_string());
+            let _ = tx.send(BackgroundEvent::MoneroTransferSigned { request, wallet_id, node_url, result });
+        });
+        Ok(MoneroSendState::Signing { request })
+    }
+
+    fn broadcast_monero_send(&self, wallet_id: WalletId, signed: SignedMoneroTransfer, node_url: String) {
+        let tx = self.event_tx.clone();
+        tokio::spawn(async move {
+            let client = monero_client(&node_url);
+            let result = monero_transfer::broadcast(&client, &signed).await.map_err(|error| error.to_string());
+            let _ = tx.send(BackgroundEvent::MoneroTransferBroadcast { wallet_id, hash: signed.hash, result });
+        });
+    }
+
+    fn handle_monero_send_key(&mut self, key: KeyEvent, state: MoneroSendState) {
+        if key.code == KeyCode::Char('l') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            if let MoneroSendState::Preparing { task, .. } = state {
+                task.abort();
+            }
+            self.lock_wallet();
+            return;
+        }
+        let state = match state {
+            MoneroSendState::Preparing { request, task } => {
+                if key.code == KeyCode::Esc {
+                    task.abort();
+                    return;
+                }
+                MoneroSendState::Preparing { request, task }
+            }
+            MoneroSendState::Confirm { prepared, node_url } => match key.code {
+                KeyCode::Esc => return,
+                KeyCode::Enter => match self.sign_monero_send(*prepared, node_url) {
+                    Ok(state) => state,
+                    Err(error) => {
+                        self.set_status(error, true);
+                        return;
+                    }
+                },
+                _ => MoneroSendState::Confirm { prepared, node_url },
+            },
+            MoneroSendState::Signing { request } => {
+                if key.code == KeyCode::Esc {
+                    return;
+                }
+                MoneroSendState::Signing { request }
+            }
+            MoneroSendState::Pending { hash, mut sending, mut status } => {
+                match key.code {
+                    KeyCode::Esc if !sending => {
+                        self.portfolio_screen = PortfolioScreen::MoneroReceive;
+                        return;
+                    }
+                    KeyCode::Char('y') => self.pending_osc52 = Some(osc52_sequence(&gem_encoding::encode_hex(hash))),
+                    KeyCode::Char('r') if !sending => {
+                        let Some(wallet) = self.active_wallet.as_ref().filter(|_| self.wallet_service.is_unlocked()) else { return };
+                        if let Some(signed) = self.store.pending_monero_transfer(&wallet.id).filter(|signed| signed.hash == hash) {
+                            self.broadcast_monero_send(wallet.id.clone(), signed, self.monero_node_url());
+                            sending = true;
+                            status = None;
+                        } else {
+                            self.set_status("Monero transaction is confirmed", false);
+                            self.portfolio_screen = PortfolioScreen::MoneroReceive;
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+                MoneroSendState::Pending { hash, sending, status }
+            }
+        };
+        self.modal = Some(Modal::MoneroSend(state));
     }
 
     fn remove_selected_asset(&mut self) {
@@ -2878,13 +3100,24 @@ impl App {
     }
 
     fn handle_send_key(&mut self, key: KeyEvent) -> bool {
-        if matches!(key.code, KeyCode::Char('m' | 'M')) && (key.modifiers.contains(KeyModifiers::ALT) || key.modifiers.contains(KeyModifiers::CONTROL)) {
-            self.fill_max_send_amount();
-            return true;
-        }
-
+        let monero = self.portfolio_screen == PortfolioScreen::MoneroSend;
+        let next = |field: SendField| if monero && field == SendField::Amount { SendField::Submit } else { field.next() };
+        let prev = |field: SendField| if monero && field == SendField::Submit { SendField::Amount } else { field.prev() };
         let is_text_field = matches!(self.send.focused, SendField::Recipient | SendField::Amount | SendField::Memo);
         let plain_key = key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT;
+        let clear_field = key.code == KeyCode::Char('u') && key.modifiers == KeyModifiers::CONTROL;
+        if clear_field && is_text_field {
+            match self.send.focused {
+                SendField::Recipient => self.send.recipient.clear(),
+                SendField::Amount => {
+                    self.send.amount.clear();
+                    self.send.is_max = false;
+                }
+                SendField::Memo => self.send.memo.clear(),
+                _ => {}
+            }
+            return true;
+        }
 
         if is_text_field && plain_key {
             match key.code {
@@ -2892,7 +3125,7 @@ impl App {
                     match self.send.focused {
                         SendField::Recipient => self.send.recipient.push(ch),
                         SendField::Amount => {
-                            if ch.eq_ignore_ascii_case(&'m') {
+                            if ch == 'm' && key.modifiers.is_empty() {
                                 self.fill_max_send_amount();
                             } else if ch.is_ascii_digit() || ch == '.' {
                                 self.send.amount.push(ch);
@@ -2906,12 +3139,16 @@ impl App {
                 }
                 KeyCode::Backspace => {
                     match self.send.focused {
-                        SendField::Recipient => backspace_string(&mut self.send.recipient, key),
+                        SendField::Recipient => {
+                            self.send.recipient.pop();
+                        }
                         SendField::Amount => {
-                            backspace_string(&mut self.send.amount, key);
+                            self.send.amount.pop();
                             self.send.is_max = false;
                         }
-                        SendField::Memo => backspace_string(&mut self.send.memo, key),
+                        SendField::Memo => {
+                            self.send.memo.pop();
+                        }
                         _ => {}
                     }
                     return true;
@@ -2922,11 +3159,11 @@ impl App {
 
         match key.code {
             KeyCode::Tab | KeyCode::Down => {
-                self.send.focused = self.send.focused.next();
+                self.send.focused = next(self.send.focused);
                 true
             }
             KeyCode::BackTab | KeyCode::Up => {
-                self.send.focused = self.send.focused.prev();
+                self.send.focused = prev(self.send.focused);
                 true
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if self.send.focused == SendField::Priority => {
@@ -2936,7 +3173,7 @@ impl App {
                 };
                 true
             }
-            KeyCode::Char('m' | 'M') if self.send.focused == SendField::Priority || self.send.focused == SendField::Submit => {
+            KeyCode::Char('m') if key.modifiers.is_empty() && matches!(self.send.focused, SendField::Priority | SendField::Submit) => {
                 self.fill_max_send_amount();
                 true
             }
@@ -2944,7 +3181,7 @@ impl App {
                 if self.send.focused == SendField::Submit {
                     self.submit_send_form();
                 } else {
-                    self.send.focused = self.send.focused.next();
+                    self.send.focused = next(self.send.focused);
                 }
                 true
             }
@@ -2953,6 +3190,11 @@ impl App {
     }
 
     fn fill_max_send_amount(&mut self) {
+        if self.portfolio_screen == PortfolioScreen::MoneroSend {
+            self.send.amount.clear();
+            self.send.is_max = true;
+            return;
+        }
         if let Some(asset) = self.selected_send_asset().cloned() {
             let formatted = self.format_send_balance(&asset);
             if formatted != "-" {
@@ -2963,6 +3205,13 @@ impl App {
     }
 
     fn submit_send_form(&mut self) {
+        if self.portfolio_screen == PortfolioScreen::MoneroSend {
+            match self.prepare_monero_send() {
+                Ok(state) => self.modal = Some(Modal::MoneroSend(state)),
+                Err(error) => self.set_status(error, true),
+            }
+            return;
+        }
         let Some(wallet) = self.active_wallet.clone() else {
             self.set_status("No active wallet", true);
             return;
@@ -3763,15 +4012,16 @@ impl App {
             return;
         };
 
+        if let Modal::MoneroSend(state) = modal {
+            self.handle_monero_send_key(key, state);
+            return;
+        }
         match &mut modal {
             Modal::Help => match key.code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') | KeyCode::Char('q') => return,
                 _ => {}
             },
-            Modal::MoneroSendUnavailable => match key.code {
-                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('h') => return,
-                _ => {}
-            },
+            Modal::MoneroSend(_) => unreachable!(),
             Modal::Monero {
                 wallet_id,
                 restore,
@@ -4783,10 +5033,26 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
         assert_eq!(app.pending_osc52.take(), Some(osc52_sequence(&address)));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(matches!(app.modal, Some(Modal::MoneroSendUnavailable)));
+        assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroSend);
+        assert!(app.modal.is_none());
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
-        assert!(rendered.contains("Send is currently unavailable in this wallet."));
+        assert!(rendered.contains("Send Transaction"));
+        assert!(rendered.contains("XMR (Monero)"));
+        assert!(rendered.contains("Review & Prepare Transaction"));
+        app.handle_paste(&address);
+        assert_eq!(app.send.recipient, address);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.send.focused, SendField::Amount);
+        app.handle_key(KeyEvent::from(KeyCode::Char('m')));
+        assert!(app.send.is_max && app.send.amount.is_empty());
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert!(!app.send.is_max);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.send.focused, SendField::Submit);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.status_message.as_ref().is_some_and(|(message, error)| *error && message.contains("positive amount")));
+        assert!(app.modal.is_none());
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroReceive);
         app.handle_key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
@@ -4864,6 +5130,15 @@ mod tests {
             result: Ok((Some(crate::storage::MoneroWalletState { address, scan, disabled: false }), 102)),
         });
         assert_eq!(app.store.monero_wallet(&wallet.id).unwrap().scan.next_height().unwrap(), 50);
+        let signed = SignedMoneroTransfer {
+            hash: [17; 32],
+            hex: "signed-transaction-fixture".into(),
+        };
+        app.store.save_pending_monero_transfer(&wallet.id, signed.clone()).unwrap();
+        assert!(app.store.save_pending_monero_transfer(&wallet.id, signed.clone()).is_err());
+        let stored = LocalStore::open(Some(dir.clone())).unwrap().pending_monero_transfer(&wallet.id).unwrap();
+        assert_eq!(stored.hash, signed.hash);
+        assert_eq!(stored.hex, signed.hex);
         app.store.delete_wallet(&wallet.id).unwrap();
         assert!(LocalStore::open(Some(dir.clone())).unwrap().monero_wallet(&wallet.id).is_none());
         let _ = fs::remove_dir_all(dir);
@@ -5485,17 +5760,20 @@ mod tests {
         assert_eq!(app.send.amount, "2.5");
         assert!(app.send.is_max);
 
-        // Clear amount and verify Alt+M also fills Max from any field (e.g., Memo with uppercase typing)
         app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert!(!app.send.is_max);
+        assert_eq!(app.send.amount, "2.");
+        app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT));
+        app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL));
+        assert_eq!(app.send.amount, "2.");
         assert!(!app.send.is_max);
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         assert_eq!(app.send.focused, SendField::Memo);
         app.handle_key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
         app.handle_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         assert_eq!(app.send.memo, "Hi");
-        app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT));
-        assert_eq!(app.send.amount, "2.5");
-        assert!(app.send.is_max);
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert!(app.send.memo.is_empty());
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -6341,13 +6619,15 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
         assert!(app.is_in_send_view());
 
-        // In Send text fields, 'h' and 'q' type characters and Shift+Backspace clears the field
+        // In Send text fields, 'h' and 'q' type characters and Ctrl+U clears the field
         app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
         assert_eq!(app.send.recipient, "hq");
         assert!(app.is_in_send_view());
         assert!(!app.should_quit);
         app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
+        assert_eq!(app.send.recipient, "h");
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         assert!(app.send.recipient.is_empty());
 
         // Move to non-text field (Priority): Backspace remains input editing; 'h' or Esc returns to Receive
@@ -6388,7 +6668,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_shift_backspace_clears_input_fields() {
+    async fn test_clear_shortcuts_for_send_and_other_screens() {
         let (mut app, dir) = test_app("shift_bksp");
         let words = app.wallet_service.generate_mnemonic(12).unwrap();
         let wallet = app
@@ -6412,12 +6692,12 @@ mod tests {
         app.send.focused = SendField::Amount;
         app.handle_paste("12.34");
         app.send.is_max = true;
-        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         assert!(app.send.amount.is_empty());
         assert!(!app.send.is_max);
         app.send.focused = SendField::Memo;
         app.handle_paste("hello");
-        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         assert!(app.send.memo.is_empty());
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));

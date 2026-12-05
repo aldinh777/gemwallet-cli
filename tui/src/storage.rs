@@ -42,6 +42,8 @@ pub struct LocalState {
     pub prices: HashMap<String, Price>,
     #[serde(default)]
     monero: HashMap<String, MoneroWalletState>,
+    #[serde(default)]
+    pending_monero: HashMap<String, gem_monero::rpc::transfer::SignedTransfer>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -137,6 +139,42 @@ impl LocalStore {
 
     pub fn monero_enabled(&self, wallet_id: &WalletId) -> bool {
         self.lock_state().monero.get(&wallet_id.id()).is_some_and(|state| !state.disabled)
+    }
+
+    pub fn pending_monero_hash(&self, wallet_id: &WalletId) -> Option<[u8; 32]> {
+        let state = self.lock_state();
+        let key = wallet_id.id();
+        let hash = state.pending_monero.get(&key)?.hash;
+        (!state.monero.get(&key)?.scan.transaction_is_settled(hash)).then_some(hash)
+    }
+
+    pub fn pending_monero_transfer(&self, wallet_id: &WalletId) -> Option<gem_monero::rpc::transfer::SignedTransfer> {
+        let state = self.lock_state();
+        let key = wallet_id.id();
+        let pending = state.pending_monero.get(&key)?;
+        if state.monero.get(&key).is_some_and(|wallet| wallet.scan.transaction_is_settled(pending.hash)) {
+            return None;
+        }
+        Some(pending.clone())
+    }
+
+    pub fn save_pending_monero_transfer(&self, wallet_id: &WalletId, signed: gem_monero::rpc::transfer::SignedTransfer) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let key = wallet_id.id();
+        let wallet = state.monero.get(&key).filter(|wallet| !wallet.disabled).ok_or("No enabled Monero wallet")?;
+        if state.pending_monero.get(&key).is_some_and(|pending| !wallet.scan.transaction_is_settled(pending.hash)) {
+            return Err("A previous Monero transaction is still pending".into());
+        }
+        let previous = state.pending_monero.insert(key.clone(), signed);
+        if let Err(error) = self.persist_locked(&state) {
+            if let Some(previous) = previous {
+                state.pending_monero.insert(key, previous);
+            } else {
+                state.pending_monero.remove(&key);
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn monero_scanned_balance(&self, wallet_id: &WalletId) -> Option<Result<u64, gem_monero::ScanStateError>> {
@@ -298,6 +336,7 @@ impl LocalStore {
         state.account_balances.remove(&key);
         state.transactions.remove(&key);
         state.monero.remove(&key);
+        state.pending_monero.remove(&key);
         if state.current_wallet_id.as_ref() == Some(wallet_id) {
             state.current_wallet_id = state.wallets.first().map(|wallet| wallet.id.clone());
         }
@@ -314,6 +353,7 @@ impl LocalStore {
         state.account_balances.clear();
         state.transactions.clear();
         state.monero.clear();
+        state.pending_monero.clear();
         self.persist_locked(&state)
     }
 

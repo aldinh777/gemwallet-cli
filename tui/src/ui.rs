@@ -13,8 +13,8 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
-    App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, Modal, NodeChain, NodeFocus, NodeGroup, OnboardingMode,
-    OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, portfolio_totals,
+    App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, Modal, MoneroSendState, NodeChain, NodeFocus, NodeGroup,
+    OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, portfolio_totals,
 };
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::network::{ChainScanStatus, MONERO_PRICE_KEY};
@@ -48,7 +48,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             PortfolioScreen::Overview => render_portfolio(frame, chunks[2], app),
             PortfolioScreen::MoneroReceive => render_monero_receive(frame, chunks[2], app),
             PortfolioScreen::AssetReceive { symbol, chain_index } => render_receive(frame, chunks[2], app, &symbol, chain_index),
-            PortfolioScreen::Send { .. } => render_send(frame, chunks[2], app),
+            PortfolioScreen::Send { .. } | PortfolioScreen::MoneroSend => render_send(frame, chunks[2], app),
             PortfolioScreen::History { .. } | PortfolioScreen::MoneroHistory => render_history(frame, chunks[2], app),
         },
         Tab::Nodes => render_nodes(frame, chunks[2], app),
@@ -830,14 +830,41 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
 }
 
 fn render_send(frame: &mut Frame, area: Rect, app: &App) {
-    let Some(asset) = app.selected_send_asset() else {
+    let monero = app.portfolio_screen == PortfolioScreen::MoneroSend;
+    let recipient = app.send.recipient.trim();
+    let (symbol, asset_label, recipient_valid) = if monero {
+        let balance = app
+            .active_monero_wallet()
+            .filter(|wallet| app.monero_synchronized(wallet))
+            .and_then(|wallet| {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+                wallet.scan.balance(now).ok()
+            })
+            .and_then(|balance| BigNumberFormatter::plain_value(num_bigint::BigUint::from(balance.spendable), 12).ok())
+            .unwrap_or_else(|| "-".into());
+        ("XMR", format!(" XMR (Monero) on monero  |  Available: {balance} XMR"), gem_monero::rpc::transfer::validate_recipient(recipient))
+    } else if let Some(asset) = app.selected_send_asset() {
+        let chain = asset.chain();
+        let balance = app.format_send_balance(asset);
+        let from_label = if app.send.from_address.is_empty() {
+            String::new()
+        } else if is_bitcoin_address_chain(chain)
+            && let Some(kind) = bitcoin_address_type_for_account(app.active_wallet.as_ref(), chain, &app.send.from_address)
+        {
+            format!("  |  From: {} ({})", shorten_mid(&app.send.from_address, 6, 4), kind.label())
+        } else {
+            format!("  |  From: {}", shorten_mid(&app.send.from_address, 6, 4))
+        };
+        (
+            asset.symbol.as_str(),
+            format!(" {} ({}) on {}  |  Available: {} {}{from_label}", asset.symbol, asset.name, chain, balance, asset.symbol),
+            validate_address(recipient, chain),
+        )
+    } else {
         frame.render_widget(Paragraph::new("No assets available in this wallet.").block(Block::default().borders(Borders::ALL).title("Send")), area);
         return;
     };
 
-    let chain = asset.chain();
-    let balance = app.format_send_balance(asset);
-    let recipient_valid = !app.send.recipient.trim().is_empty() && validate_address(app.send.recipient.trim(), chain);
     let recipient_badge = if app.send.recipient.trim().is_empty() {
         Span::styled(" (enter address)", Style::default().fg(MUTED))
     } else if recipient_valid {
@@ -854,48 +881,46 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         }
     };
 
-    let from_label = if app.send.from_address.is_empty() {
-        String::new()
-    } else if is_bitcoin_address_chain(chain)
-        && let Some(kind) = bitcoin_address_type_for_account(app.active_wallet.as_ref(), chain, &app.send.from_address)
-    {
-        format!("  |  From: {} ({})", shorten_mid(&app.send.from_address, 6, 4), kind.label())
+    let amount_text = if monero && app.send.is_max {
+        " MAX (network fee deducted at review)".into()
     } else {
-        format!("  |  From: {}", shorten_mid(&app.send.from_address, 6, 4))
+        format!(" {} {symbol}{}", app.send.amount, if app.send.is_max { " [MAX]" } else { "" })
     };
+    let amount = vec![Span::styled(" Amount    : ", row_style(SendField::Amount)), Span::raw(amount_text), Span::styled("   [m] Max", Style::default().fg(MUTED))];
 
-    let lines = vec![
-        Line::from(Span::styled("Send Transaction  (Tab / Up / Down to navigate, Shift+Bksp clear field, h / Bksp / Esc to go back)", Style::default().fg(MUTED))),
+    let mut lines = vec![
+        Line::from(Span::styled("Send Transaction  [Tab/↑/↓] Navigate  [Ctrl+U] Clear field  [Esc] Back", Style::default().fg(MUTED))),
         Line::from(""),
-        Line::from(vec![
-            Span::styled(" Asset     : ", Style::default().fg(MUTED)),
-            Span::raw(format!(" {} ({}) on {}  |  Available: {} {}{from_label}", asset.symbol, asset.name, chain, balance, asset.symbol)),
-        ]),
+        Line::from(vec![Span::styled(" Asset     : ", Style::default().fg(MUTED)), Span::raw(asset_label)]),
         Line::from(""),
         Line::from(vec![Span::styled(" Recipient : ", row_style(SendField::Recipient)), Span::raw(format!(" {}", app.send.recipient)), recipient_badge]),
         Line::from(""),
-        Line::from(vec![
-            Span::styled(" Amount    : ", row_style(SendField::Amount)),
-            Span::raw(format!(" {} {}{}", app.send.amount, asset.symbol, if app.send.is_max { " [MAX]" } else { "" })),
-            Span::styled("   (Press 'm' or Alt+M for Max)", Style::default().fg(MUTED)),
-        ]),
+        Line::from(amount),
         Line::from(""),
-        Line::from(vec![
-            Span::styled(" Memo/Tag  : ", row_style(SendField::Memo)),
-            Span::raw(format!(" {}", if app.send.memo.is_empty() { "<optional>" } else { app.send.memo.as_str() })),
-        ]),
+    ];
+    if monero {
+        lines.push(Line::from("Use a trusted Monero node. It supplies funding blocks and decoys."));
+    } else {
+        lines.extend([
+            Line::from(vec![
+                Span::styled(" Memo/Tag  : ", row_style(SendField::Memo)),
+                Span::raw(format!(" {}", if app.send.memo.is_empty() { "<optional>" } else { app.send.memo.as_str() })),
+            ]),
+            Line::from(""),
+            Line::from(vec![Span::styled(" Fee Speed : ", row_style(SendField::Priority)), Span::raw(format!(" {:?}", app.send.priority))]),
+        ]);
+    }
+    lines.extend([
         Line::from(""),
-        Line::from(vec![Span::styled(" Fee Speed : ", row_style(SendField::Priority)), Span::raw(format!(" {:?}", app.send.priority))]),
-        Line::from(""),
-        Line::from(vec![Span::styled(
+        Line::from(Span::styled(
             " [ Review & Prepare Transaction (Enter) ] ",
             if app.send.focused == SendField::Submit {
                 Style::default().fg(Color::Black).bg(SUCCESS).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD)
             },
-        )]),
-    ];
+        )),
+    ]);
 
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Send")), area);
 }
@@ -1034,7 +1059,13 @@ fn monero_history_content(app: &App) -> (Vec<Row<'static>>, Vec<Line<'static>>) 
             history_row(direction.into(), amount, "Confirmed".into(), &hash, index == selected)
         })
         .collect();
-    let mut details = vec![monero_sync_status(app, &wallet), Line::from("")];
+    let mut details = vec![monero_sync_status(app, &wallet)];
+    if let Some(hash) = app.active_wallet.as_ref().and_then(|wallet| app.store.pending_monero_hash(&wallet.id))
+        && !history.iter().any(|transfer| transfer.transaction == hash)
+    {
+        details.push(Line::from(format!("Pending send: {}", gem_encoding::encode_hex(hash))));
+    }
+    details.push(Line::from(""));
     if let Some(transfer) = history.get(selected) {
         let (direction, amount, hash) = display(transfer);
         details.extend([
@@ -1774,13 +1805,43 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             lines.push(Line::from(Span::styled("[y] Copy Link (OSC 52)   [Enter / Esc] Close", Style::default().fg(MUTED))));
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Broadcast Success")), box_area);
         }
-        Modal::MoneroSendUnavailable => {
-            frame.render_widget(
-                Paragraph::new(vec![Line::from("Send is currently unavailable in this wallet."), Line::from(""), Line::from("[Enter/Esc] Close")])
-                    .wrap(Wrap { trim: false })
-                    .block(Block::default().borders(Borders::ALL).title("Send XMR")),
-                box_area,
-            );
+        Modal::MoneroSend(state) => {
+            let xmr = |amount: u64| format!("{} XMR", BigNumberFormatter::plain_value(num_bigint::BigUint::from(amount), 12).unwrap_or_else(|_| amount.to_string()));
+            let (title, lines) = match state {
+                MoneroSendState::Preparing { .. } => ("Send XMR", vec![Line::from("Preparing Monero transfer…"), Line::from("[Esc] Cancel")]),
+                MoneroSendState::Confirm { prepared, .. } => {
+                    let total = u128::from(prepared.amount()) + u128::from(prepared.fee());
+                    let total = BigNumberFormatter::plain_value(num_bigint::BigUint::from(total), 12).unwrap_or_else(|_| total.to_string());
+                    (
+                        "Confirm Monero Send",
+                        vec![
+                            Line::from("Network: Monero mainnet"),
+                            Line::from(format!("Recipient: {}", prepared.recipient())),
+                            Line::from(format!("Amount: {}", xmr(prepared.amount()))),
+                            Line::from(format!("Network fee: {}", xmr(prepared.fee()))),
+                            Line::from(format!("Total: {total} XMR")),
+                            Line::from(""),
+                            Line::from("[Enter] Sign and send   [Esc] Back"),
+                        ],
+                    )
+                }
+                MoneroSendState::Signing { .. } => ("Send XMR", vec![Line::from("Signing Monero transaction locally…"), Line::from("[Esc] Cancel")]),
+                MoneroSendState::Pending { hash, sending, status } => {
+                    let mut lines = vec![Line::from(format!("Transaction: {}", gem_encoding::encode_hex(hash)))];
+                    if *sending {
+                        lines.push(Line::from("Broadcasting signed transaction…"));
+                    } else {
+                        lines.push(match status {
+                            Some(Ok(())) => Line::from(Span::styled("Broadcast accepted. Waiting for confirmations.", Style::default().fg(SUCCESS))),
+                            Some(Err(error)) => Line::from(Span::styled(format!("Broadcast could not be confirmed: {error}"), Style::default().fg(DANGER))),
+                            None => Line::from("Waiting for the scan to confirm this transaction."),
+                        });
+                        lines.push(Line::from("[r] Resend signed transaction   [y] Copy hash   [Esc] Close"));
+                    }
+                    ("Monero Transaction", lines)
+                }
+            };
+            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(title)), box_area);
         }
         Modal::Monero {
             restore,

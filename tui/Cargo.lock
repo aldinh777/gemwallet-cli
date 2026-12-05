@@ -2079,6 +2079,7 @@ dependencies = [
  "gem_jsonrpc",
  "monero-epee",
  "monero-wallet",
+ "rand_core 0.6.4",
  "serde",
  "serde_json",
  "thiserror",

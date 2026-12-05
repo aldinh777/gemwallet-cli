@@ -51,6 +51,17 @@ struct WalletOutput {
     spent: Option<OutputSpend>,
 }
 
+impl WalletOutput {
+    fn is_unlocked(&self, height: usize, chain_time: u64) -> bool {
+        height.saturating_sub(self.height) >= MINIMUM_OUTPUT_AGE
+            && match self.unlock {
+                OutputUnlock::Standard => true,
+                OutputUnlock::Block(unlock_height) => height >= unlock_height,
+                OutputUnlock::Time(unlock_time) => chain_time >= unlock_time,
+            }
+    }
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize)]
 enum OutputUnlock {
     Standard,
@@ -151,18 +162,39 @@ impl ScanState {
         Ok(())
     }
 
+    #[cfg(feature = "rpc")]
+    pub(crate) fn spendable_outputs(&self, chain_time: u64) -> Result<Vec<(usize, [u8; 32], u64)>, ScanStateError> {
+        let height = self.next_height()?;
+        let mut outputs: Vec<_> = self
+            .outputs
+            .iter()
+            .filter(|output| output.spent.is_none() && output.is_unlocked(height, chain_time))
+            .map(|output| (output.height, output.key_image, output.amount))
+            .collect();
+        outputs.sort_by_key(|(_, _, amount)| std::cmp::Reverse(*amount));
+        Ok(outputs)
+    }
+
+    #[cfg(feature = "rpc")]
+    pub fn transaction_is_settled(&self, hash: [u8; 32]) -> bool {
+        let Ok(next_height) = self.next_height() else { return false };
+        self.outputs.iter().any(|output| {
+            (output.transaction == hash && next_height.saturating_sub(output.height) >= MINIMUM_OUTPUT_AGE)
+                || output.spent.as_ref().is_some_and(|spend| spend.transaction == hash && next_height.saturating_sub(spend.height) >= MINIMUM_OUTPUT_AGE)
+        })
+    }
+
+    #[cfg(feature = "rpc")]
+    pub(crate) fn is_unspent(&self, key_image: [u8; 32]) -> bool {
+        self.outputs.iter().any(|output| output.key_image == key_image && output.spent.is_none())
+    }
+
     pub fn balance(&self, chain_time: u64) -> Result<MoneroBalance, ScanStateError> {
         let height = self.next_height()?;
         let mut balance = MoneroBalance { total: 0, spendable: 0 };
         for output in self.outputs.iter().filter(|output| output.spent.is_none()) {
             balance.total = balance.total.checked_add(output.amount).ok_or(ScanStateError::Overflow)?;
-            let old_enough = height.saturating_sub(output.height) >= MINIMUM_OUTPUT_AGE;
-            let unlocked = match output.unlock {
-                OutputUnlock::Standard => true,
-                OutputUnlock::Block(unlock_height) => height >= unlock_height,
-                OutputUnlock::Time(unlock_time) => chain_time >= unlock_time,
-            };
-            if old_enough && unlocked {
+            if output.is_unlocked(height, chain_time) {
                 balance.spendable = balance.spendable.checked_add(output.amount).ok_or(ScanStateError::Overflow)?;
             }
         }
