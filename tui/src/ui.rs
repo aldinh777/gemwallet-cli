@@ -13,12 +13,12 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
-    App, ChangePasswordField, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, Modal, NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup,
-    PortfolioScreen, SendField, Tab, asset_usd_value, enabled_chain_set, portfolio_totals, total_asset_quantity,
+    App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, Modal, NodeChain, NodeFocus, NodeGroup, OnboardingMode,
+    OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, portfolio_totals,
 };
 use crate::debug_log::{DebugLog, LogLevel};
-use crate::network::ChainScanStatus;
-use crate::statistics::StatisticsAsset;
+use crate::network::{ChainScanStatus, MONERO_PRICE_KEY};
+use crate::statistics::{StatisticsAsset, StatisticsAssetId};
 use crate::wallet_service::is_bitcoin_address_chain;
 
 const ACCENT: Color = Color::Cyan;
@@ -46,9 +46,10 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     match app.tab {
         Tab::Portfolio => match app.portfolio_screen.clone() {
             PortfolioScreen::Overview => render_portfolio(frame, chunks[2], app),
+            PortfolioScreen::MoneroReceive => render_monero_receive(frame, chunks[2], app),
             PortfolioScreen::AssetReceive { symbol, chain_index } => render_receive(frame, chunks[2], app, &symbol, chain_index),
             PortfolioScreen::Send { .. } => render_send(frame, chunks[2], app),
-            PortfolioScreen::History { .. } => render_history(frame, chunks[2], app),
+            PortfolioScreen::History { .. } | PortfolioScreen::MoneroHistory => render_history(frame, chunks[2], app),
         },
         Tab::Nodes => render_nodes(frame, chunks[2], app),
         Tab::Debug => render_debug(frame, chunks[2], &mut app.debug_log),
@@ -62,7 +63,8 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     if let Some(Modal::ManageChains { filter, filtering, selected }) = &app.modal {
         let chains = app.manage_chains_list(filter);
         let enabled = enabled_chain_set(app.active_wallet.as_ref());
-        render_manage_chains_modal(frame, area, filter, *filtering, *selected, &chains, &enabled, &mut app.scroll.manage_chains);
+        let monero = app.monero_chain_index(filter, &chains).map(|index| (index, app.monero_enabled()));
+        render_manage_chains_modal(frame, area, filter, *filtering, *selected, &chains, &enabled, monero, &mut app.scroll.manage_chains);
     } else if let Some(modal) = &app.modal {
         render_modal(frame, area, app, modal);
     }
@@ -229,36 +231,31 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     if let Some(detail) = statistics.detail.as_ref().and_then(|id| statistics.asset(id)) {
         frame.render_widget(Paragraph::new("[h/Esc] Assets  [r] Refresh"), actions);
         let [summary, wallets] = Layout::vertical([Constraint::Length(5), Constraint::Fill(1)]).areas(content);
-        let title = Span::styled(format!("{} ({})", detail.asset.symbol, detail.asset.name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+        let title = Span::styled(format!("{} ({})", detail.symbol, detail.name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
         let summary_block = Block::default().borders(Borders::ALL).title(title);
         frame.render_widget(Paragraph::new(statistics_asset_summary(&detail)).block(summary_block), summary);
 
         let rows = statistics
-            .wallet_rows(detail.asset, &app.wallets)
+            .wallet_rows(&detail.id, &app.wallets)
             .into_iter()
-            .map(|(name, row)| {
-                Row::new([
-                    name.to_string(),
-                    format!("{} {}", row.asset.symbol, statistics_exact_balance(&row)),
-                    row.usd.map_or_else(|| "-".to_string(), format_usd_balance),
-                ])
-            })
+            .map(|(name, row)| Row::new([name.to_string(), format!("{} {}", row.symbol, statistics_exact_balance(&row)), row.usd.map_or_else(|| "-".to_string(), format_usd_balance)]))
             .collect::<Vec<_>>();
         let len = rows.len();
+        let wallet_title = if detail.id == StatisticsAssetId::Monero { "Wallets · Scanned balances" } else { "Wallets" };
         let table = Table::new(rows, [Constraint::Fill(3), Constraint::Fill(4), Constraint::Fill(2)])
             .header(Row::new(["Wallet", "Balance", "USD Value"]).style(Style::default().fg(ACCENT)))
-            .block(Block::default().borders(Borders::ALL).title("Wallets"))
+            .block(Block::default().borders(Borders::ALL).title(wallet_title))
             .row_highlight_style(Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD));
         render_stateful_table(frame, wallets, table, Some(statistics.wallet_selected.min(len.saturating_sub(1))), len, &mut statistics.wallet_scroll);
         return;
     }
 
-    let actions_text = "[Enter] Wallets  [r] Refresh  Sort [v] Value [p] Price [n] PnL [s] Direction";
+    let actions_text = "[Enter] Wallets [r] Refresh [v] Value [p] Price [n] PnL $ [N] PnL % [s] Order";
     frame.render_widget(Paragraph::new(actions_text), actions);
     let [summary, tables] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(content);
     let rows = statistics.rows();
     frame.render_widget(Paragraph::new(statistics_summary(&rows, &statistics.sort_label())), summary);
-    let native_count = rows.partition_point(|row| row.asset.id.is_native());
+    let native_count = rows.partition_point(|row| row.id.is_native());
     let (native, tokens) = rows.split_at(native_count);
     let mut sections = Vec::new();
     match (native.is_empty(), tokens.is_empty()) {
@@ -280,8 +277,8 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     let sections: Vec<_> = sections
         .into_iter()
         .map(|(rows, area, start, title)| {
-            let ids = rows.iter().map(|row| row.asset.id.clone()).collect::<Vec<_>>();
-            let table = statistics_table(rows.iter().map(|row| statistics_row(row.asset.symbol.clone(), row)).collect(), title.into());
+            let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+            let table = statistics_table(rows.iter().map(|row| statistics_row(row)).collect(), title.into());
             (ids, table, area, start)
         })
         .collect();
@@ -310,9 +307,7 @@ fn statistics_asset_summary(row: &StatisticsAsset<'_>) -> Vec<Line<'static>> {
 }
 
 fn statistics_exact_balance(row: &StatisticsAsset<'_>) -> String {
-    row.balance
-        .as_ref()
-        .map_or_else(|| "-".to_string(), |balance| Decimal::new(total_asset_quantity(balance), i64::from(row.asset.decimals)).to_plain_string())
+    row.quantity.as_ref().map_or_else(|| "-".to_string(), |quantity| Decimal::new(quantity.clone(), i64::from(row.decimals)).to_plain_string())
 }
 
 fn statistics_summary(rows: &[StatisticsAsset<'_>], sort_label: &str) -> Line<'static> {
@@ -341,8 +336,7 @@ fn statistics_table(rows: Vec<Row<'static>>, title: String) -> Table<'static> {
         .row_highlight_style(Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD))
 }
 
-fn statistics_row(label: String, row: &StatisticsAsset<'_>) -> Row<'static> {
-    let quantity = row.balance.as_ref().map(total_asset_quantity);
+fn statistics_row(row: &StatisticsAsset<'_>) -> Row<'static> {
     let pnl = row.pnl().map_or_else(
         || Span::raw("-"),
         |(amount, percentage)| {
@@ -352,8 +346,8 @@ fn statistics_row(label: String, row: &StatisticsAsset<'_>) -> Row<'static> {
     );
     let price = row.price.map_or_else(|| "-".to_string(), |price| ValueFormatter::format_f64_currency(ValueStyle::Auto, price.price, "$"));
     Row::new([
-        Cell::from(label),
-        Cell::from(format_unit_amount(quantity.as_ref(), row.asset.decimals)),
+        Cell::from(row.symbol.to_string()),
+        Cell::from(format_unit_amount(row.quantity.as_ref(), row.decimals)),
         Cell::from(row.usd.map(format_usd_balance).unwrap_or_else(|| "-".to_string())),
         Cell::from(price),
         Cell::from(Line::from(pnl)),
@@ -363,18 +357,24 @@ fn statistics_row(label: String, row: &StatisticsAsset<'_>) -> Row<'static> {
 fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Length(1), Constraint::Min(6)]).split(area);
     let groups = app.filtered_portfolio_groups();
-    let native_group_count = groups.iter().take_while(|group| group.holdings.iter().any(|holding| holding.asset.id.is_native())).count();
+    let monero = app.portfolio_monero_wallet();
+    let monero_count = usize::from(monero.is_some());
+    let monero_balance = monero.as_ref().and_then(|wallet| synchronized_monero_balance(app, wallet));
+    let monero_price = app.prices.get(MONERO_PRICE_KEY);
+    let monero_usd = monero_usd_value(monero_balance, monero_price);
+    let native_group_count = groups.iter().take_while(|group| group.holdings.iter().any(|holding| holding.asset.id.is_native())).count() + monero_count;
+    let total_count = groups.len() + monero_count;
 
     let filter_label = if app.portfolio_filtering {
         format!("Filter (typing): {}_", app.portfolio_filter)
     } else if app.portfolio_filter.is_empty() {
-        "[/] Filter  [l/Enter] Open  [r] Refresh  [c] Chains  [t] Add Token  [d] Remove  [h/Esc] Wallets".to_string()
+        "[/] Filter  [l/Enter] Open  [r] Refresh  [c] Add Chain  [t] Add Token  [d] Remove  [h/Esc] Wallets".to_string()
     } else {
         format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [l/Enter] Open  [r] Refresh", app.portfolio_filter)
     };
     let bar = Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Portfolio Actions"));
     frame.render_widget(bar, chunks[0]);
-    frame.render_widget(Paragraph::new(portfolio_title(&groups, &app.prices)), chunks[1]);
+    frame.render_widget(Paragraph::new(portfolio_title(&groups, &app.prices, monero_count, monero_usd.zip(monero_price))), chunks[1]);
 
     let mut rows: Vec<Row> = groups
         .iter()
@@ -413,7 +413,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             for (label, amount) in [("Staked", &staked_amount), ("Frozen", &frozen_amount), ("Locked", &locked_amount)] {
                 if amount > &num_bigint::BigUint::ZERO {
                     let amount_text = format_unit_amount(Some(amount), component_decimals);
-                    let component_color = if index == app.portfolio_selected { Color::LightBlue } else { Color::Blue };
+                    let component_color = if index + monero_count == app.portfolio_selected { Color::LightBlue } else { Color::Blue };
                     balance_lines.push(Line::from(Span::styled(format!("{label}: {amount_text}"), Style::default().fg(component_color))));
                 }
             }
@@ -423,7 +423,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             let price_cell = format_usd_price_cell(group.representative_price.as_ref(), &price_status, app.spinner_tick);
             let usd_balance_text = group.total_usd.map(format_usd_balance).unwrap_or_else(|| "-".to_string());
 
-            let style = if index == app.portfolio_selected {
+            let style = if index + monero_count == app.portfolio_selected {
                 Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
@@ -432,13 +432,40 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             Row::new(vec![asset_cell, Cell::from(chain_label), balance_cell, price_cell, Cell::from(usd_balance_text)]).height(balance_height).style(style)
         })
         .collect();
+    if let Some(wallet) = monero {
+        let height = wallet.scan.next_height();
+        let (label, balance) = if app.monero_error.is_some() {
+            ("! XMR (Monero)".into(), "Sync paused [r]".into())
+        } else if let Some(balance) = monero_balance {
+            ("✓ XMR (Monero)".into(), format_unit_amount(Some(&balance.into()), 12))
+        } else {
+            let progress = match (height, app.monero_tip) {
+                (Ok(next), Some(tip)) => format!("Syncing {} / {}", next.saturating_sub(1), tip.saturating_sub(1)),
+                _ => "Syncing…".into(),
+            };
+            (format!("{} XMR (Monero)", spinner_glyph(app.spinner_tick)), progress)
+        };
+        let row = Row::new([
+            Cell::from(label),
+            Cell::from("Monero"),
+            Cell::from(balance),
+            format_usd_price_cell(monero_price, &app.monero_price_status(), app.spinner_tick),
+            Cell::from(monero_usd.map(format_usd_balance).unwrap_or_else(|| "-".into())),
+        ]);
+        let row = if app.portfolio_selected == 0 {
+            row.style(Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD))
+        } else {
+            row
+        };
+        rows.insert(0, row);
+    }
     let token_rows = rows.split_off(native_group_count);
     let native_table = portfolio_table(rows, "Native Assets");
     let token_table = portfolio_table(token_rows, "Contract Tokens");
     let selected_native = (app.portfolio_selected < native_group_count).then_some(app.portfolio_selected);
     let selected_token = if app.portfolio_selected >= native_group_count { Some(app.portfolio_selected - native_group_count) } else { None };
 
-    match (native_group_count, groups.len() - native_group_count) {
+    match (native_group_count, total_count - native_group_count) {
         (0, 0) => {
             let table = portfolio_table(Vec::new(), "Assets");
             render_stateful_table(frame, chunks[2], table, None, 0, &mut app.scroll.portfolio_native);
@@ -450,7 +477,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             render_stateful_table(frame, chunks[2], native_table, selected_native, native_count, &mut app.scroll.portfolio_native);
         }
         (native_count, token_count) => {
-            let native_percent = (native_count * 100 / groups.len()).clamp(25, 75) as u16;
+            let native_percent = (native_count * 100 / total_count).clamp(25, 75) as u16;
             let sections = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([Constraint::Percentage(native_percent), Constraint::Percentage(100 - native_percent)])
@@ -584,9 +611,14 @@ fn format_pnl_amount(pnl_usd: f64, pct: f64) -> (String, Color) {
     (signed_usd, color)
 }
 
-fn portfolio_title(groups: &[PortfolioGroup], prices: &std::collections::HashMap<String, Price>) -> Line<'static> {
-    let mut spans = vec![Span::raw(format!("Assets ({})", groups.len()))];
-    if let Some((total_usd, total_pnl)) = portfolio_totals(groups, prices) {
+fn portfolio_title(groups: &[PortfolioGroup], prices: &std::collections::HashMap<String, Price>, monero_count: usize, monero: Option<(f64, &Price)>) -> Line<'static> {
+    let mut spans = vec![Span::raw(format!("Assets ({})", groups.len() + monero_count))];
+    let totals = portfolio_totals(groups, prices);
+    if totals.is_some() || monero.is_some() {
+        let (base_usd, base_pnl) = totals.unwrap_or_default();
+        let (monero_usd, monero_pnl) = monero.map_or((0.0, 0.0), |(usd, price)| (usd, asset_24h_pnl_usd(usd, price.price_change_percentage_24h)));
+        let total_usd = base_usd + monero_usd;
+        let total_pnl = base_pnl + monero_pnl;
         let total_text = format_usd_balance(total_usd);
         let prev = total_usd - total_pnl;
         let pct = if prev > 0.0 { (total_pnl / prev) * 100.0 } else { 0.0 };
@@ -595,6 +627,68 @@ fn portfolio_title(groups: &[PortfolioGroup], prices: &std::collections::HashMap
         spans.push(Span::styled(pnl_text, Style::default().fg(pnl_color).add_modifier(Modifier::BOLD)));
     }
     Line::from(spans)
+}
+
+fn render_receive_layout(frame: &mut Frame, area: Rect, symbol: &str, actions: &str) -> [Rect; 2] {
+    let [header, content] = Layout::vertical([Constraint::Length(3), Constraint::Min(6)]).areas(area);
+    frame.render_widget(Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title(format!("Receive — {symbol}"))), header);
+    Layout::horizontal([Constraint::Length(48), Constraint::Min(30)]).areas(content)
+}
+
+fn synchronized_monero_balance(app: &App, wallet: &crate::storage::MoneroWalletState) -> Option<u64> {
+    if !app.monero_synchronized(wallet) {
+        return None;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    wallet.scan.balance(now).ok().map(|balance| balance.total)
+}
+
+fn monero_usd_value(balance: Option<u64>, price: Option<&Price>) -> Option<f64> {
+    let price = price?.price;
+    if !price.is_finite() || price <= 0.0 {
+        return None;
+    }
+    let usd = balance? as f64 / 1_000_000_000_000.0 * price;
+    usd.is_finite().then_some(usd)
+}
+
+fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
+    let [chains, details] = render_receive_layout(frame, area, "XMR", "[l/Enter] Send  [H] History  [r] Refresh  [R] Rescan  [y] Copy Address  [d] Remove  [h/Esc] Back");
+    let Some(wallet) = app.active_monero_wallet() else { return };
+    let price = app.prices.get(MONERO_PRICE_KEY);
+    let balance = synchronized_monero_balance(app, &wallet);
+    let units = balance.map_or_else(|| "-".into(), |balance| format_unit_amount(Some(&balance.into()), 12));
+    let usd = monero_usd_value(balance, price).map_or_else(|| "-".into(), format_usd_balance);
+    let list = List::new([ListItem::new(format!("   Monero  {units} XMR ({usd})")).style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))]).block(Block::default().borders(Borders::ALL).title("Chains (1) [j/k]"));
+    render_stateful_list(frame, chains, list, 0, 1, &mut app.scroll.receive_chains);
+
+    let mut price_spans = vec![Span::styled("Price   : ", Style::default().fg(MUTED))];
+    price_spans.extend(format_price_spans(price));
+    append_detail_fetch_status(&mut price_spans, &app.monero_price_status(), app.spinner_tick);
+    let mut balance_spans = vec![Span::styled("Balance : ", Style::default().fg(MUTED)), Span::raw(format!("{units} XMR  |  {usd}"))];
+    let balance_status = match &app.monero_error {
+        Some(error) => FetchStatus::Failed(error.clone()),
+        None if balance.is_some() => FetchStatus::Success,
+        None => FetchStatus::Pending,
+    };
+    append_detail_fetch_status(&mut balance_spans, &balance_status, app.spinner_tick);
+    let lines = [
+        Line::from(Span::styled("Receive XMR on Monero (monero)", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
+        Line::from(""),
+        Line::from(price_spans),
+        Line::from(balance_spans),
+        monero_sync_status(app, &wallet),
+        Line::from(vec![
+            Span::styled("Address : ", Style::default().fg(MUTED)),
+            Span::styled(wallet.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
+        ]),
+        Line::from(Span::styled("[y] Copy Address   [l/Enter] Send   [H] History", Style::default().fg(SUCCESS))),
+        Line::from(""),
+    ]
+    .into_iter()
+    .chain(crate::qr::render_qr_lines(&wallet.address).unwrap_or_default().into_iter().map(Line::from))
+    .collect::<Vec<_>>();
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Address, Balance & QR")), details);
 }
 
 fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, chain_index: usize) {
@@ -614,11 +708,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     hint_parts.extend(["[y] Copy Address", "[d] Remove", "[h/Esc] Back"]);
     let action_hint = hint_parts.join("  ");
 
-    let outer = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
-    let action_bar = Paragraph::new(action_hint).block(Block::default().borders(Borders::ALL).title(format!("Receive — {symbol}")));
-    frame.render_widget(action_bar, outer[0]);
-
-    let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(48), Constraint::Min(30)]).split(outer[1]);
+    let chunks = render_receive_layout(frame, area, symbol, &action_hint);
 
     let holding_len = holdings.len();
     let multi_same_chain = holdings.iter().any(|h| holdings.iter().filter(|other| other.asset.chain() == h.asset.chain()).count() > 1);
@@ -810,54 +900,71 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Send")), area);
 }
 
+fn monero_sync_status(app: &App, wallet: &crate::storage::MoneroWalletState) -> Line<'static> {
+    if app.monero_synchronized(wallet) {
+        Line::from(Span::styled("✓ Synced", Style::default().fg(SUCCESS)))
+    } else if app.monero_error.is_some() {
+        Line::from(Span::styled("Sync paused [r]", Style::default().fg(DANGER)))
+    } else {
+        let progress = match (wallet.scan.next_height(), app.monero_tip) {
+            (Ok(next), Some(tip)) => format!("Syncing · {} blocks remaining", tip.saturating_sub(next)),
+            _ => "Syncing…".into(),
+        };
+        Line::from(progress)
+    }
+}
+
 fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(8)]).split(area);
 
-    let chain_label = app
-        .history_selected_chain()
-        .map(|chain| format!("Chain: {} ({})   [r] Fetch On-Chain History   [y] Copy Explorer Link   [h/Esc] Back", ChainAsset::from_chain(chain).network_name, chain))
-        .unwrap_or_else(|| "No chain selected   [h/Esc] Back".to_string());
+    let (chain_label, rows, detail_lines) = if app.portfolio_screen == PortfolioScreen::MoneroHistory {
+        let (rows, details) = monero_history_content(app);
+        ("Chain: Monero (XMR)   [r] Refresh   [y] Copy Transaction Hash   [h/Esc] Back".to_string(), rows, details)
+    } else {
+        let chain_label = app
+            .history_selected_chain()
+            .map(|chain| format!("Chain: {} ({})   [r] Fetch On-Chain History   [y] Copy Explorer Link   [h/Esc] Back", ChainAsset::from_chain(chain).network_name, chain))
+            .unwrap_or_else(|| "No chain selected   [h/Esc] Back".to_string());
+        let (rows, details) = asset_history_content(app);
+        (chain_label, rows, details)
+    };
     frame.render_widget(Paragraph::new(chain_label).block(Block::default().borders(Borders::ALL).title("Transaction History")), chunks[0]);
 
     let body = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(55), Constraint::Percentage(45)]).split(chunks[1]);
+    let tx_len = rows.len();
+    let header = Row::new(["Direction", "Amount", "State", "Hash"]).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+    let table = Table::new(rows, [Constraint::Percentage(22), Constraint::Percentage(26), Constraint::Percentage(20), Constraint::Percentage(32)])
+        .header(header)
+        .block(Block::default().borders(Borders::ALL).title(format!("Transactions ({tx_len})")));
+    render_stateful_table(frame, body[0], table, Some(app.history_selected.min(tx_len.saturating_sub(1))), tx_len, &mut app.scroll.history);
+    frame.render_widget(Paragraph::new(detail_lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Details")), body[1]);
+}
 
-    let (table, tx_len) = {
-        let txs = app.visible_transactions();
-        let header = Row::new(vec!["Direction", "Amount", "State", "Hash"]).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
-        let rows: Vec<Row> = txs
-            .iter()
-            .enumerate()
-            .map(|(index, tx)| {
-                let decimals = app
-                    .assets
-                    .iter()
-                    .find(|asset| asset.id == tx.asset_id)
-                    .map(|asset| asset.decimals)
-                    .unwrap_or_else(|| Asset::from_chain(tx.asset_id.chain).decimals);
-                let amount = BigNumberFormatter::plain_value(&tx.value, decimals).unwrap_or_else(|_| tx.value.to_string());
-                let style = if index == app.history_selected {
-                    Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default()
-                };
-                Row::new(vec![
-                    Cell::from(format!("{:?}", tx.direction)),
-                    Cell::from(amount),
-                    Cell::from(format!("{:?}", tx.state)),
-                    Cell::from(shorten_mid(tx.hash(), 8, 6)),
-                ])
-                .style(style)
-            })
-            .collect();
-
-        let table = Table::new(rows, [Constraint::Percentage(22), Constraint::Percentage(26), Constraint::Percentage(20), Constraint::Percentage(32)])
-            .header(header)
-            .block(Block::default().borders(Borders::ALL).title(format!("Transactions ({})", txs.len())));
-        (table, txs.len())
+fn history_row(direction: String, amount: String, state: String, hash: &str, selected: bool) -> Row<'static> {
+    let style = if selected {
+        Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
     };
-    render_stateful_table(frame, body[0], table, Some(app.history_selected), tx_len, &mut app.scroll.history);
+    Row::new([direction, amount, state, shorten_mid(hash, 8, 6)]).style(style)
+}
 
+fn asset_history_content(app: &App) -> (Vec<Row<'static>>, Vec<Line<'static>>) {
     let txs = app.visible_transactions();
+    let rows = txs
+        .iter()
+        .enumerate()
+        .map(|(index, tx)| {
+            let decimals = app
+                .assets
+                .iter()
+                .find(|asset| asset.id == tx.asset_id)
+                .map(|asset| asset.decimals)
+                .unwrap_or_else(|| Asset::from_chain(tx.asset_id.chain).decimals);
+            let amount = BigNumberFormatter::plain_value(&tx.value, decimals).unwrap_or_else(|_| tx.value.to_string());
+            history_row(format!("{:?}", tx.direction), amount, format!("{:?}", tx.state), tx.hash(), index == app.history_selected)
+        })
+        .collect();
 
     let detail_lines = if let Some(tx) = txs.get(app.history_selected).copied() {
         let chain = tx.asset_id.chain;
@@ -898,7 +1005,52 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
         vec![Line::from("No transactions cached yet. Press [r] to fetch from RPC.")]
     };
 
-    frame.render_widget(Paragraph::new(detail_lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Details")), body[1]);
+    (rows, detail_lines)
+}
+
+fn monero_history_content(app: &App) -> (Vec<Row<'static>>, Vec<Line<'static>>) {
+    let Some(wallet) = app.active_monero_wallet() else {
+        return (Vec::new(), vec![Line::from("No active Monero account.")]);
+    };
+    let history = match wallet.scan.history() {
+        Ok(history) => history,
+        Err(error) => return (Vec::new(), vec![Line::from(format!("Monero history unavailable: {error}"))]),
+    };
+    let selected = app.history_selected.min(history.len().saturating_sub(1));
+    let display = |transfer: &gem_monero::WalletTransfer| {
+        let direction = match transfer.received.cmp(&transfer.spent) {
+            std::cmp::Ordering::Greater => "Incoming",
+            std::cmp::Ordering::Less => "Outgoing",
+            std::cmp::Ordering::Equal => "Self",
+        };
+        let amount = format_unit_amount(Some(&transfer.received.abs_diff(transfer.spent).into()), 12);
+        (direction, format!("{amount} XMR"), gem_encoding::encode_hex(transfer.transaction))
+    };
+    let rows = history
+        .iter()
+        .enumerate()
+        .map(|(index, transfer)| {
+            let (direction, amount, hash) = display(transfer);
+            history_row(direction.into(), amount, "Confirmed".into(), &hash, index == selected)
+        })
+        .collect();
+    let mut details = vec![monero_sync_status(app, &wallet), Line::from("")];
+    if let Some(transfer) = history.get(selected) {
+        let (direction, amount, hash) = display(transfer);
+        details.extend([
+            Line::from(format!("Hash      : {hash}")),
+            Line::from("Chain     : Monero"),
+            Line::from("State     : Confirmed"),
+            Line::from(format!("Direction : {direction}")),
+            Line::from(format!("Amount    : {amount}")),
+            Line::from(format!("Block     : {}", transfer.height)),
+            Line::from(format!("Received  : {} XMR", format_unit_amount(Some(&transfer.received.into()), 12))),
+            Line::from(format!("Spent     : {} XMR", format_unit_amount(Some(&transfer.spent.into()), 12))),
+        ]);
+    } else {
+        details.push(Line::from("No Monero transactions found in scanned blocks."));
+    }
+    (rows, details)
 }
 
 fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
@@ -906,9 +1058,9 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     let filter_label = if app.node_filtering {
         format!("Filter (typing): {}_", app.node_filter)
     } else if app.node_filter.is_empty() {
-        "[/] Filter  [l/Enter] Open/Select  [h/Esc] Back  [t] Test All  [a] Add RPC  [d] Delete RPC".to_string()
+        "[/] Filter  [l/Enter] Open/Select  [h/Esc] Back".to_string()
     } else {
-        format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [l/Enter] Open/Select  [t] Test All", app.node_filter)
+        format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [l/Enter] Open/Select", app.node_filter)
     };
     frame.render_widget(Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Nodes & Explorers")), outer[0]);
 
@@ -916,14 +1068,17 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     let right_chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Percentage(55), Constraint::Percentage(45)]).split(chunks[1]);
 
     let active_chains = app.active_wallet_chains();
-    let (chain_items, url_items, explorer_items) = {
+    let (chain_items, url_items, explorer_items, selected_monero) = {
         let filtered_nodes = app.filtered_nodes();
         let chain_items: Vec<ListItem> = filtered_nodes
             .iter()
             .enumerate()
-            .map(|(index, overview)| {
+            .map(|(index, node)| {
                 let selected = index == app.node_chain_index;
-                let in_portfolio = active_chains.contains(&overview.chain);
+                let (label, in_portfolio) = match node {
+                    NodeChain::Standard(overview) => (format!(" {} ({})", ChainAsset::from_chain(overview.chain).network_name, overview.chain), active_chains.contains(&overview.chain)),
+                    NodeChain::Monero => (" Monero (monero)".into(), app.monero_enabled()),
+                };
                 let style = if selected && app.node_focus == NodeFocus::Chains {
                     Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
                 } else if selected {
@@ -933,14 +1088,26 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
                 } else {
                     Style::default()
                 };
-                ListItem::new(format!(" {} ({})", ChainAsset::from_chain(overview.chain).network_name, overview.chain)).style(style)
+                ListItem::new(label).style(style)
             })
             .collect();
 
-        let selected_overview = filtered_nodes.get(app.node_chain_index).copied();
+        let selected_node = filtered_nodes.get(app.node_chain_index).copied();
+        let selected_monero = matches!(selected_node, Some(NodeChain::Monero));
         let mut url_items = Vec::new();
         let mut explorer_items = Vec::new();
-        if let Some(overview) = selected_overview {
+        if selected_monero {
+            let setting_style = |focus| {
+                if app.node_focus == focus {
+                    Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(SUCCESS)
+                }
+            };
+            url_items.push(ListItem::new(format!(" * {}", app.monero_node_url())).style(setting_style(NodeFocus::RpcList)));
+            explorer_items.push(ListItem::new(format!(" * Cake Wallet · {MONERO_EXPLORER_URL}")).style(setting_style(NodeFocus::ExplorerList)));
+        }
+        if let Some(NodeChain::Standard(overview)) = selected_node {
             for (index, node) in overview.available_nodes.iter().enumerate() {
                 let active = node.url == overview.active_url;
                 let prefix = if active { "*" } else { " " };
@@ -976,7 +1143,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
                 explorer_items.push(ListItem::new(format!(" {prefix} {explorer}")).style(style));
             }
         }
-        (chain_items, url_items, explorer_items)
+        (chain_items, url_items, explorer_items, selected_monero)
     };
 
     let border_style = |focused: bool| {
@@ -1001,6 +1168,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     let url_len = url_items.len();
     let rpc_title = match app.node_focus {
         NodeFocus::Group(NodeGroup::Rpc) => "▶ Global RPC Endpoints ([l/Enter] open, [h] back)",
+        _ if selected_monero => "Global RPC Endpoints ([Enter/a] edit, [t] test, [d] reset)",
         _ => "Global RPC Endpoints ([Enter] select, [t] test all, [a] add, [d] delete)",
     };
     render_stateful_list(
@@ -1020,6 +1188,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     let explorer_len = explorer_items.len();
     let explorer_title = match app.node_focus {
         NodeFocus::Group(NodeGroup::Explorer) => "▶ Explorers ([l/Enter] open, [h] back)",
+        _ if selected_monero => "Explorers ([Enter] copy URL)",
         _ => "Explorers ([Enter] select)",
     };
     render_stateful_list(
@@ -1605,6 +1774,66 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             lines.push(Line::from(Span::styled("[y] Copy Link (OSC 52)   [Enter / Esc] Close", Style::default().fg(MUTED))));
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Broadcast Success")), box_area);
         }
+        Modal::MoneroSendUnavailable => {
+            frame.render_widget(
+                Paragraph::new(vec![Line::from("Send is currently unavailable in this wallet."), Line::from(""), Line::from("[Enter/Esc] Close")])
+                    .wrap(Wrap { trim: false })
+                    .block(Block::default().borders(Borders::ALL).title("Send XMR")),
+                box_area,
+            );
+        }
+        Modal::Monero {
+            restore,
+            checking,
+            rescan,
+            error,
+            node_height,
+            ..
+        } => {
+            let mut lines = Vec::new();
+            if let Some(error) = error {
+                lines.push(Line::from(Span::styled(error.as_str(), Style::default().fg(DANGER))));
+            }
+            if *checking {
+                lines.extend([Line::from("Checking Monero mainnet…"), Line::from("[Esc] Cancel")]);
+            } else {
+                if let Some(height) = node_height {
+                    lines.push(Line::from(format!("Mainnet height: {height}")));
+                }
+                lines.push(Line::from(format!("Node: {}", app.monero_node_url())));
+                if *rescan || node_height.is_some() {
+                    lines.extend([
+                        Line::from("Restore height or UTC date (YYYY-MM-DD)"),
+                        Line::from(format!("> {restore}")),
+                        Line::from("Use a restore point at or before your first XMR payment. Enter 0 to scan from genesis."),
+                    ]);
+                    if *rescan {
+                        lines.extend([Line::from("Rebuilds the local XMR balance and history from the new restore point."), Line::from("[Enter] Start rescan   [Esc] Cancel")]);
+                    } else {
+                        lines.push(Line::from("[Enter] Enable Monero   [n] Node   [Esc] Cancel"));
+                    }
+                } else {
+                    lines.push(Line::from("[n] Change node   [Esc] Close and reopen Monero to retry"));
+                }
+            }
+            let title = if *rescan { "Rescan Monero" } else { "Monero" };
+            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(title)), box_area);
+        }
+        Modal::MoneroNode { url, error, .. } => {
+            let mut lines = vec![
+                Line::from("Monero Daemon RPC Endpoint"),
+                Line::from(format!("Default: {DEFAULT_MONERO_NODE_URL}")),
+                Line::from(""),
+                Line::from(format!("URL: {url}")),
+                Line::from(""),
+                Line::from(Span::styled("[Enter] Save (empty = default)   [Esc] Cancel", Style::default().fg(MUTED))),
+            ];
+            if let Some(err) = error {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(err.as_str(), Style::default().fg(DANGER))));
+            }
+            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Monero Node")), box_area);
+        }
         Modal::ManageChains { .. } => {}
         Modal::AddToken {
             chain_index,
@@ -1760,11 +1989,12 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     }
 }
 
-fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filtering: bool, selected: usize, chains: &[Chain], enabled: &std::collections::HashSet<Chain>, scroll_state: &mut ListState) {
+fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filtering: bool, selected: usize, chains: &[Chain], enabled: &std::collections::HashSet<Chain>, monero: Option<(usize, bool)>, scroll_state: &mut ListState) {
     let box_area = centered_rect(72, 72, area);
     frame.render_widget(Clear, box_area);
 
-    let chain_len = chains.len();
+    let monero_count = usize::from(monero.is_some());
+    let chain_len = chains.len() + monero_count;
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(5)]).split(box_area);
 
     let top = if filtering {
@@ -1772,14 +2002,14 @@ fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filte
     } else {
         format!("Filter: '{filter}'  ([/] filter, [Space/Enter] toggle, [Esc] close)")
     };
-    frame.render_widget(Paragraph::new(top).block(Block::default().borders(Borders::ALL).title("Manage Chains")), chunks[0]);
+    frame.render_widget(Paragraph::new(top).block(Block::default().borders(Borders::ALL).title("Add Chain")), chunks[0]);
 
-    let items: Vec<ListItem> = chains
+    let mut items: Vec<ListItem> = chains
         .iter()
         .enumerate()
         .map(|(idx, chain)| {
             let check = if enabled.contains(chain) { "[x]" } else { "[ ]" };
-            let style = if idx == selected {
+            let style = if idx + usize::from(monero.is_some_and(|(index, _)| idx >= index)) == selected {
                 Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
             } else if enabled.contains(chain) {
                 Style::default().fg(SUCCESS)
@@ -1789,6 +2019,17 @@ fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filte
             ListItem::new(format!(" {check} {} ({chain})", ChainAsset::from_chain(*chain).network_name)).style(style)
         })
         .collect();
+    if let Some((index, enabled)) = monero {
+        let check = if enabled { "[x]" } else { "[ ]" };
+        let style = if selected == index {
+            Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+        } else if enabled {
+            Style::default().fg(SUCCESS)
+        } else {
+            Style::default()
+        };
+        items.insert(index, ListItem::new(format!(" {check} Monero (XMR)")).style(style));
+    }
     render_stateful_list(frame, chunks[1], List::new(items).block(Block::default().borders(Borders::ALL)), selected, chain_len, scroll_state);
 }
 
@@ -1853,6 +2094,35 @@ mod tests {
             .save_prices([(id.to_string(), Price::new(2_000.0, 25.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko))].into())
             .unwrap();
 
+        for (wallet, quantity) in [(&first, 1_000_000_000_000u64), (&second, 2_000_000_000_000u64)] {
+            let scan = serde_json::from_value(serde_json::json!({
+                "restore_height": 100,
+                "blocks": [{"height": 100, "hash": ([1u8; 32])}],
+                "outputs": [{
+                    "height": 100,
+                    "transaction": ([2u8; 32]),
+                    "key_image": ([3u8; 32]),
+                    "amount": quantity,
+                    "unlock": "Standard",
+                    "spent": null
+                }]
+            }))
+            .unwrap();
+            store
+                .save_monero_wallet(
+                    &wallet.id,
+                    crate::storage::MoneroWalletState {
+                        address: wallet.id.id(),
+                        scan,
+                        disabled: false,
+                    },
+                )
+                .unwrap();
+        }
+        store
+            .save_prices([(MONERO_PRICE_KEY.into(), Price::new(300.0, 25.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko))].into())
+            .unwrap();
+
         let token_id = primitives::AssetId::from_token(Chain::Ethereum, "0x0000000000000000000000000000000000000001");
         store.add_asset(&first.id, Asset::new(token_id.clone(), "Test Token".into(), "TEST".into(), 0, primitives::AssetType::ERC20)).unwrap();
         store
@@ -1875,7 +2145,9 @@ mod tests {
         assert!(eth_row.contains("3.5") && eth_row.contains("$7,000.00") && eth_row.contains("+$1,400.00 +25.00%"));
         assert!(!eth_row.contains("Ethereum") && !eth_row.contains("Base"));
 
-        assert!(overview.contains("Total $7,000.00  |  24h PnL +$1,400.00 +25.00%"));
+        assert!(overview.contains("Total $7,900.00  |  24h PnL +$1,580.00 +25.00%"));
+        let xmr_row = overview.lines().find(|line| line.starts_with("│XMR ")).unwrap();
+        assert!(xmr_row.contains("$900.00") && xmr_row.contains("$300.00") && xmr_row.contains("+$180.00 +25.00%"));
         let native_header = overview.lines().position(|line| line.contains("Native Assets")).unwrap();
         let token_header = overview.lines().position(|line| line.contains("Contract Tokens")).unwrap();
         let token_row = overview.lines().position(|line| line.starts_with("│TEST ")).unwrap();
@@ -1905,6 +2177,24 @@ mod tests {
         assert_eq!(app.active_wallet.as_ref().unwrap().id, active_wallet_id);
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.statistics.detail.is_none());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let xmr_row = overview.lines().position(|line| line.starts_with("│XMR ")).unwrap();
+        handle_mouse(&mut app, MouseEvent { row: xmr_row as u16, ..click });
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let monero = buffer_text(terminal.backend().buffer());
+        assert!(monero.contains("XMR (Monero)"));
+        assert!(monero.contains("Total: 3.000000000000"));
+        assert!(monero.lines().any(|line| line.contains(&first.name) && line.contains("XMR 1.000000000000") && line.contains("$300.00")));
+        assert!(monero.lines().any(|line| line.contains(&second.name) && line.contains("XMR 2.000000000000") && line.contains("$600.00")));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        let mut disabled = app.store.monero_wallet(&second.id).unwrap();
+        disabled.disabled = true;
+        app.store.save_monero_wallet(&second.id, disabled).unwrap();
+        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('4')));
+        let monero = app.statistics.asset(&StatisticsAssetId::Monero).unwrap();
+        assert_eq!(monero.usd, Some(300.0));
+        assert_eq!(app.statistics.wallet_rows(&StatisticsAssetId::Monero, &app.wallets).len(), 1);
         app.handle_background(crate::app::BackgroundEvent::StatisticsLoaded {
             refresh_id: 1,
             update: crate::statistics::StatisticsUpdate::Account {
@@ -2134,7 +2424,7 @@ mod tests {
         app.modal = Some(Modal::ManageChains {
             filter: String::new(),
             filtering: false,
-            selected: last_index,
+            selected: last_index + usize::from(app.monero_chain_index("", &chains).is_some_and(|index| index <= last_index)),
         });
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
 

@@ -31,6 +31,12 @@ Or directly with Cargo:
 cargo run --manifest-path tui/Cargo.toml
 ```
 
+## Monero Preview
+
+Unlock and select an existing BIP39 multicoin wallet. Open Portfolio, press `c` for Add Chain, and check Monero. After the mainnet node check, enter a restore block height or a UTC date in `YYYY-MM-DD` format. Use a restore point at or before your first XMR payment.
+
+Gem scans locally while the selected wallet is unlocked and saves completed batches to disk. It resumes from the saved checkpoint when you return to the wallet. Portfolio shows the XMR price from CoinGecko and scan progress, then displays the balance once caught up. Open the XMR row to see the receive address and QR code. A checkmark marks XMR when the scan reaches the node’s current block height. Statistics includes the locally scanned XMR balance for each Monero-enabled wallet and values it at the latest available quote. Press `H` for the Transaction History page or `R` on Receive to rebuild the local balance and history from a block height or UTC date. Selecting Send shows that sending is currently unavailable. To edit or test the daemon RPC or copy the Cake Wallet explorer URL, select Monero in Nodes & Explorers.
+
 ## Developer Shortcuts
 
 ```bash

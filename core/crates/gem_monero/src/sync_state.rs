@@ -1,0 +1,194 @@
+use std::collections::{BTreeMap, HashMap, VecDeque};
+
+use monero_wallet::transaction::Timelock;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::ScannedBlock;
+
+const REORG_WINDOW: usize = 128;
+const MINIMUM_OUTPUT_AGE: usize = 10;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ScanCheckpoint {
+    pub height: usize,
+    pub hash: [u8; 32],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MoneroBalance {
+    pub total: u64,
+    pub spendable: u64,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct WalletTransfer {
+    pub height: usize,
+    pub transaction: [u8; 32],
+    pub received: u64,
+    pub spent: u64,
+}
+
+#[derive(Debug, Error, Eq, PartialEq)]
+pub enum ScanStateError {
+    #[error("expected Monero block {expected}, got {actual}")]
+    UnexpectedHeight { expected: usize, actual: usize },
+    #[error("Monero block does not extend the current checkpoint")]
+    WrongParent,
+    #[error("Monero checkpoint is outside the retained reorg window")]
+    UnknownCheckpoint,
+    #[error("Monero height or amount overflow")]
+    Overflow,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct WalletOutput {
+    height: usize,
+    transaction: [u8; 32],
+    key_image: [u8; 32],
+    amount: u64,
+    unlock: OutputUnlock,
+    spent: Option<OutputSpend>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+enum OutputUnlock {
+    Standard,
+    Block(usize),
+    Time(u64),
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct OutputSpend {
+    height: usize,
+    transaction: [u8; 32],
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ScanState {
+    restore_height: usize,
+    blocks: VecDeque<ScanCheckpoint>,
+    outputs: Vec<WalletOutput>,
+}
+
+impl ScanState {
+    pub fn new(restore_height: usize) -> Self {
+        Self {
+            restore_height,
+            blocks: VecDeque::new(),
+            outputs: Vec::new(),
+        }
+    }
+
+    pub fn checkpoints(&self) -> impl DoubleEndedIterator<Item = ScanCheckpoint> + '_ {
+        self.blocks.iter().copied()
+    }
+
+    pub fn next_height(&self) -> Result<usize, ScanStateError> {
+        self.blocks.back().map_or(Ok(self.restore_height), |tip| tip.height.checked_add(1).ok_or(ScanStateError::Overflow))
+    }
+
+    pub fn activity_counts(&self) -> (usize, usize) {
+        (self.outputs.len(), self.outputs.iter().filter(|output| output.spent.is_some()).count())
+    }
+
+    pub fn apply_block(&mut self, block: ScannedBlock) -> Result<(), ScanStateError> {
+        let expected = self.next_height()?;
+        if block.height != expected {
+            return Err(ScanStateError::UnexpectedHeight { expected, actual: block.height });
+        }
+        if self.blocks.back().is_some_and(|tip| tip.hash != block.previous_hash) {
+            return Err(ScanStateError::WrongParent);
+        }
+
+        for received in block.received {
+            if self.outputs.iter().any(|output| output.key_image == received.key_image) {
+                continue;
+            }
+            let unlock = match received.output.additional_timelock() {
+                Timelock::None => OutputUnlock::Standard,
+                Timelock::Block(height) => OutputUnlock::Block(height),
+                Timelock::Time(time) => OutputUnlock::Time(time),
+            };
+            self.outputs.push(WalletOutput {
+                height: block.height,
+                transaction: received.output.transaction(),
+                key_image: received.key_image,
+                amount: received.output.commitment().amount,
+                unlock,
+                spent: None,
+            });
+        }
+
+        if !block.spent.is_empty() && self.outputs.iter().any(|output| output.spent.is_none()) {
+            let spent = block.spent.into_iter().collect::<HashMap<_, _>>();
+            for output in self.outputs.iter_mut().filter(|output| output.spent.is_none()) {
+                if let Some(transaction) = spent.get(&output.key_image) {
+                    output.spent = Some(OutputSpend {
+                        height: block.height,
+                        transaction: *transaction,
+                    });
+                }
+            }
+        }
+
+        self.blocks.push_back(ScanCheckpoint { height: block.height, hash: block.hash });
+        if self.blocks.len() > REORG_WINDOW {
+            self.blocks.pop_front();
+        }
+        Ok(())
+    }
+
+    pub fn rewind(&mut self, checkpoint: ScanCheckpoint) -> Result<(), ScanStateError> {
+        let index = self.blocks.iter().position(|entry| *entry == checkpoint).ok_or(ScanStateError::UnknownCheckpoint)?;
+        self.blocks.truncate(index + 1);
+        self.outputs.retain(|output| output.height <= checkpoint.height);
+        for output in &mut self.outputs {
+            if output.spent.as_ref().is_some_and(|spent| spent.height > checkpoint.height) {
+                output.spent = None;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn balance(&self, chain_time: u64) -> Result<MoneroBalance, ScanStateError> {
+        let height = self.next_height()?;
+        let mut balance = MoneroBalance { total: 0, spendable: 0 };
+        for output in self.outputs.iter().filter(|output| output.spent.is_none()) {
+            balance.total = balance.total.checked_add(output.amount).ok_or(ScanStateError::Overflow)?;
+            let old_enough = height.saturating_sub(output.height) >= MINIMUM_OUTPUT_AGE;
+            let unlocked = match output.unlock {
+                OutputUnlock::Standard => true,
+                OutputUnlock::Block(unlock_height) => height >= unlock_height,
+                OutputUnlock::Time(unlock_time) => chain_time >= unlock_time,
+            };
+            if old_enough && unlocked {
+                balance.spendable = balance.spendable.checked_add(output.amount).ok_or(ScanStateError::Overflow)?;
+            }
+        }
+        Ok(balance)
+    }
+
+    pub fn history(&self) -> Result<Vec<WalletTransfer>, ScanStateError> {
+        let mut history = BTreeMap::new();
+        for output in &self.outputs {
+            let received = history.entry((output.height, output.transaction)).or_insert_with(|| WalletTransfer {
+                height: output.height,
+                transaction: output.transaction,
+                received: 0,
+                spent: 0,
+            });
+            received.received = received.received.checked_add(output.amount).ok_or(ScanStateError::Overflow)?;
+            if let Some(spend) = &output.spent {
+                let transfer = history.entry((spend.height, spend.transaction)).or_insert_with(|| WalletTransfer {
+                    height: spend.height,
+                    transaction: spend.transaction,
+                    received: 0,
+                    spent: 0,
+                });
+                transfer.spent = transfer.spent.checked_add(output.amount).ok_or(ScanStateError::Overflow)?;
+            }
+        }
+        Ok(history.into_values().rev().collect())
+    }
+}

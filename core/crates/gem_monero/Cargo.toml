@@ -1,0 +1,27 @@
+[package]
+name = "gem_monero"
+version = { workspace = true }
+edition = { workspace = true }
+
+[dependencies]
+curve25519-dalek = { workspace = true, features = ["zeroize"] }
+futures = { workspace = true, optional = true }
+gem_client = { path = "../gem_client", optional = true }
+gem_encoding = { path = "../gem_encoding", default-features = false, features = ["base58"] }
+gem_hash = { path = "../gem_hash" }
+gem_jsonrpc = { path = "../gem_jsonrpc", features = ["client"], optional = true }
+monero-epee = { version = "=0.2.1", optional = true }
+monero-wallet = "=0.2.0"
+serde = { workspace = true }
+serde_json = { workspace = true, optional = true }
+thiserror = "2"
+zeroize = { workspace = true }
+
+[features]
+rpc = ["dep:futures", "dep:gem_client", "dep:gem_jsonrpc", "dep:monero-epee", "dep:serde_json"]
+chain_integration_tests = ["rpc"]
+
+[dev-dependencies]
+serde_json = { workspace = true }
+gem_reqwest = { path = "../gem_reqwest" }
+tokio = { workspace = true, features = ["macros", "rt"] }

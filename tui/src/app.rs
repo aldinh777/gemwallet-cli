@@ -6,6 +6,8 @@ use gem_keystore::Mnemonic;
 use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
 use gemstone::services::chain::rules::chain_matches_query;
+use gemstone::services::node::rules::node_url;
+use gemstone::services::preferences::GemPreferencesStore;
 use number_formatter::BigNumberFormatter;
 use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, FeePriority, Price, Transaction, TransactionInputType, Wallet, WalletId, WalletSource, WalletType};
 use ratatui::widgets::{ListState, TableState};
@@ -13,7 +15,7 @@ use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
 use crate::debug_log::{DebugLog, LogLevel, error_reason};
-use crate::network::{BalanceFetchUpdate, ChainScanStatus, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, WalletNetwork};
+use crate::network::{BalanceFetchUpdate, ChainScanStatus, MONERO_PRICE_KEY, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, WalletNetwork};
 use crate::qr::{osc52_sequence, render_qr_lines};
 use crate::statistics::{Statistics, StatisticsUpdate};
 use crate::storage::LocalStore;
@@ -58,10 +60,18 @@ pub enum NodeFocus {
     ExplorerList,
 }
 
+#[derive(Clone, Copy)]
+pub enum NodeChain<'a> {
+    Standard(&'a NodeOverview),
+    Monero,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum PortfolioScreen {
     #[default]
     Overview,
+    MoneroReceive,
+    MoneroHistory,
     AssetReceive {
         symbol: String,
         chain_index: usize,
@@ -398,6 +408,20 @@ impl Default for SendFormState {
 
 pub enum Modal {
     Help,
+    MoneroSendUnavailable,
+    Monero {
+        wallet_id: WalletId,
+        restore: String,
+        checking: bool,
+        rescan: bool,
+        error: Option<String>,
+        node_height: Option<usize>,
+    },
+    MoneroNode {
+        setup_wallet_id: Option<WalletId>,
+        url: String,
+        error: Option<String>,
+    },
     Unlock {
         passphrase: Zeroizing<String>,
         error: Option<String>,
@@ -460,6 +484,26 @@ pub enum Modal {
 
 #[derive(Debug)]
 pub enum BackgroundEvent {
+    MoneroNodeChecked {
+        request: u64,
+        result: Result<usize, String>,
+    },
+    MoneroPrepared {
+        wallet_id: WalletId,
+        request: u64,
+        result: Result<crate::storage::MoneroWalletState, String>,
+    },
+    MoneroProgress {
+        wallet_id: WalletId,
+        request: u64,
+        state: crate::storage::MoneroWalletState,
+        tip: usize,
+    },
+    MoneroScanned {
+        wallet_id: WalletId,
+        request: u64,
+        result: Result<(Option<crate::storage::MoneroWalletState>, usize), String>,
+    },
     StatisticsLoaded {
         refresh_id: u64,
         update: StatisticsUpdate,
@@ -531,6 +575,7 @@ pub enum BackgroundEvent {
         results: Vec<(String, Result<NodeCheckSummary, String>)>,
     },
     NodeUpdated(Result<String, String>),
+    MoneroNodeTested(Result<String, String>),
 }
 
 pub(crate) fn merge_staking_balance(balance: &mut AssetBalance, staking: AssetBalance) {
@@ -599,6 +644,11 @@ pub struct App {
 
     pub wallets_selected: usize,
 
+    monero_task: Option<tokio::task::JoinHandle<()>>,
+    monero_request: u64,
+    monero_dirty_wallet: Option<WalletId>,
+    pub monero_error: Option<String>,
+    pub monero_tip: Option<usize>,
     pub busy_label: Option<String>,
     pub status_message: Option<(String, bool)>,
     pub pending_osc52: Option<String>,
@@ -611,6 +661,376 @@ pub struct App {
     pub balance_refresh_id: u64,
     pub price_refresh_id: u64,
     pub last_price_errors: HashMap<String, String>,
+}
+
+pub const MONERO_EXPLORER_URL: &str = "https://explorer.monero.com/";
+pub const DEFAULT_MONERO_NODE_URL: &str = "https://xmr-node.cakewallet.com:18081";
+const MONERO_NODE_PREFERENCE_KEY: &str = "node_monero";
+const MONERO_MIN_BATCH_LIMIT: usize = 1;
+const MONERO_MAX_BATCH_LIMIT: usize = 1024;
+const MONERO_FALLBACK_BATCH_LIMIT: usize = 32;
+const MONERO_BATCH_GROWTH_THRESHOLD: u8 = 8;
+const MONERO_PERSIST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+const MONERO_TIP_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+const MONERO_CAUGHT_UP_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[derive(Debug, Clone)]
+struct AdaptiveBatchSize {
+    current: usize,
+    consecutive_successes: u8,
+    max: usize,
+}
+
+impl AdaptiveBatchSize {
+    fn new() -> Self {
+        Self {
+            current: MONERO_MAX_BATCH_LIMIT,
+            consecutive_successes: 0,
+            max: MONERO_MAX_BATCH_LIMIT,
+        }
+    }
+
+    fn current(&self) -> usize {
+        self.current
+    }
+
+    fn cap_max(&mut self, max: usize) {
+        self.max = max.clamp(MONERO_MIN_BATCH_LIMIT, MONERO_MAX_BATCH_LIMIT);
+        if self.current > self.max {
+            self.current = self.max;
+            self.consecutive_successes = 0;
+        }
+    }
+
+    fn record_success(&mut self, attempted: usize) {
+        if attempted < self.current || self.current >= self.max {
+            return;
+        }
+        self.consecutive_successes += 1;
+        if self.consecutive_successes >= MONERO_BATCH_GROWTH_THRESHOLD {
+            self.current = (self.current * 2).min(self.max);
+            self.consecutive_successes = 0;
+        }
+    }
+
+    fn shrink_from(&mut self, attempted: usize) -> bool {
+        let ceiling = attempted.min(self.current);
+        if ceiling <= MONERO_MIN_BATCH_LIMIT {
+            return false;
+        }
+        let target = ceiling / 2;
+        self.current = (1usize << target.ilog2()).clamp(MONERO_MIN_BATCH_LIMIT, self.max);
+        self.consecutive_successes = 0;
+        true
+    }
+}
+
+fn monero_client(url: &str) -> gem_reqwest::ReqwestClient {
+    gem_reqwest::ReqwestClient::new(url.to_string(), gem_reqwest::reqwest_client())
+}
+
+fn is_local_http_monero_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    if rest.contains('/') {
+        return false;
+    }
+    let host = if let Some(after_bracket) = rest.strip_prefix("[::1]") {
+        if after_bracket.is_empty() || after_bracket.strip_prefix(':').is_some_and(|port| port.parse::<u16>().is_ok()) {
+            "[::1]"
+        } else {
+            return false;
+        }
+    } else {
+        match rest.split_once(':') {
+            Some((host, port)) if port.parse::<u16>().is_ok() => host,
+            Some(_) => return false,
+            None => rest,
+        }
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+pub fn validate_monero_node_url(raw: &str) -> Result<Option<String>, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if let Some(url) = node_url(trimmed) {
+        return Ok(Some(url));
+    }
+    if is_local_http_monero_url(trimmed) {
+        return Ok(Some(trimmed.to_string()));
+    }
+    Err("Enter an https:// URL, a local http://127.0.0.1:18081 URL, or leave empty for default".to_string())
+}
+
+async fn run_monero_sync_loop(client: gem_reqwest::ReqwestClient, scanner: gem_monero::BlockScanner, mut saved: crate::storage::MoneroWalletState, wallet_id: WalletId, request: u64, tx: mpsc::UnboundedSender<BackgroundEvent>) {
+    let mut bulk_supported = true;
+    let mut batch_size = AdaptiveBatchSize::new();
+    let mut last_persisted = tokio::time::Instant::now();
+
+    loop {
+        let mut tip = match gem_monero::rpc::mainnet_height(&client).await {
+            Ok(tip) => tip,
+            Err(error) => {
+                let _ = tx.send(BackgroundEvent::MoneroScanned {
+                    wallet_id,
+                    request,
+                    result: Err(error.to_string()),
+                });
+                return;
+            }
+        };
+        let mut last_tip_refresh = tokio::time::Instant::now();
+
+        if saved.scan.checkpoints().next_back().is_some_and(|checkpoint| checkpoint.height >= tip) {
+            let _ = tx.send(BackgroundEvent::MoneroScanned {
+                wallet_id,
+                request,
+                result: Err("invalid Monero daemon response: node is behind the wallet checkpoint".into()),
+            });
+            return;
+        }
+
+        let mut prefetched: Option<(usize, gem_monero::rpc::FetchedBatch)> = None;
+        let mut scanned_any_batch = false;
+
+        loop {
+            let start = match saved.scan.next_height() {
+                Ok(start) => start,
+                Err(error) => {
+                    let _ = tx.send(BackgroundEvent::MoneroScanned {
+                        wallet_id,
+                        request,
+                        result: Err(error.to_string()),
+                    });
+                    return;
+                }
+            };
+
+            if start >= tip {
+                if last_tip_refresh.elapsed() >= MONERO_TIP_REFRESH_INTERVAL {
+                    match gem_monero::rpc::mainnet_height(&client).await {
+                        Ok(new_tip) => {
+                            tip = new_tip;
+                            last_tip_refresh = tokio::time::Instant::now();
+                        }
+                        Err(error) => {
+                            let _ = tx.send(BackgroundEvent::MoneroScanned {
+                                wallet_id,
+                                request,
+                                result: Err(error.to_string()),
+                            });
+                            return;
+                        }
+                    }
+                }
+                if start >= tip {
+                    break;
+                }
+            }
+
+            let (attempted_count, batch) = match prefetched.take() {
+                Some(entry) => entry,
+                None => {
+                    let count = batch_size.current().min(tip.saturating_sub(start));
+                    let result = gem_monero::rpc::fetch_batch(&client, start, count, &mut bulk_supported).await;
+                    if !bulk_supported {
+                        batch_size.cap_max(MONERO_FALLBACK_BATCH_LIMIT);
+                    }
+                    match result {
+                        Ok(batch) => (count, batch),
+                        Err(error) => {
+                            if error.is_retryable_batch_error() && batch_size.shrink_from(count) {
+                                continue;
+                            }
+                            let _ = tx.send(BackgroundEvent::MoneroScanned {
+                                wallet_id,
+                                request,
+                                result: Err(error.to_string()),
+                            });
+                            return;
+                        }
+                    }
+                }
+            };
+
+            if batch.is_empty() {
+                break;
+            }
+
+            let tip_hash = saved.scan.checkpoints().next_back().map(|checkpoint| checkpoint.hash);
+            if let Some(tip_hash) = tip_hash
+                && batch.previous_hash() != Some(tip_hash)
+            {
+                if let Err(error) = gem_monero::rpc::rewind_stale_tip(&client, &mut saved.scan).await {
+                    let _ = tx.send(BackgroundEvent::MoneroScanned {
+                        wallet_id,
+                        request,
+                        result: Err(error.to_string()),
+                    });
+                    return;
+                }
+                continue;
+            }
+
+            let next_start = start + batch.len();
+            let next_count = batch_size.current().min(tip.saturating_sub(next_start));
+
+            let scanner_clone = scanner.clone();
+            let scan_handle = tokio::task::spawn_blocking(move || batch.scan(&scanner_clone));
+
+            let (scan_result, prefetch_result) = if next_count > 0 {
+                let (scan_join, prefetch_res) = tokio::join!(scan_handle, gem_monero::rpc::fetch_batch(&client, next_start, next_count, &mut bulk_supported),);
+                if !bulk_supported {
+                    batch_size.cap_max(MONERO_FALLBACK_BATCH_LIMIT);
+                }
+                (scan_join, Some(prefetch_res))
+            } else {
+                (scan_handle.await, None)
+            };
+
+            let scanned = match scan_result {
+                Ok(Ok(scanned)) => scanned,
+                Ok(Err(error)) => {
+                    let _ = tx.send(BackgroundEvent::MoneroScanned {
+                        wallet_id,
+                        request,
+                        result: Err(error.to_string()),
+                    });
+                    return;
+                }
+                Err(error) => {
+                    let _ = tx.send(BackgroundEvent::MoneroScanned {
+                        wallet_id,
+                        request,
+                        result: Err(error.to_string()),
+                    });
+                    return;
+                }
+            };
+
+            let previous_activity = saved.scan.activity_counts();
+            if let Err(error) = gem_monero::rpc::apply_scanned_blocks(&mut saved.scan, scanned) {
+                let _ = tx.send(BackgroundEvent::MoneroScanned {
+                    wallet_id,
+                    request,
+                    result: Err(error.to_string()),
+                });
+                return;
+            }
+            batch_size.record_success(attempted_count);
+            scanned_any_batch = true;
+
+            if last_tip_refresh.elapsed() >= MONERO_TIP_REFRESH_INTERVAL
+                && let Ok(new_tip) = gem_monero::rpc::mainnet_height(&client).await
+            {
+                tip = tip.max(new_tip);
+                last_tip_refresh = tokio::time::Instant::now();
+            }
+
+            let activity_changed = saved.scan.activity_counts() != previous_activity;
+            let caught_up = saved.scan.next_height().is_ok_and(|next| next >= tip);
+            let persist_due = last_persisted.elapsed() >= MONERO_PERSIST_INTERVAL;
+
+            let event = if activity_changed || caught_up || persist_due {
+                last_persisted = tokio::time::Instant::now();
+                BackgroundEvent::MoneroScanned {
+                    wallet_id: wallet_id.clone(),
+                    request,
+                    result: Ok((Some(saved.clone()), tip)),
+                }
+            } else {
+                BackgroundEvent::MoneroProgress {
+                    wallet_id: wallet_id.clone(),
+                    request,
+                    state: saved.clone(),
+                    tip,
+                }
+            };
+            if tx.send(event).is_err() {
+                return;
+            }
+
+            if let Some(prefetch_result) = prefetch_result {
+                match prefetch_result {
+                    Ok(next_batch) => prefetched = Some((next_count, next_batch)),
+                    Err(error) => {
+                        if error.is_retryable_batch_error() && batch_size.shrink_from(next_count) {
+                            continue;
+                        }
+                        let _ = tx.send(BackgroundEvent::MoneroScanned {
+                            wallet_id,
+                            request,
+                            result: Err(error.to_string()),
+                        });
+                        return;
+                    }
+                }
+            }
+        }
+
+        let started = tokio::time::Instant::now();
+        if scanned_any_batch {
+            if tx
+                .send(BackgroundEvent::MoneroScanned {
+                    wallet_id: wallet_id.clone(),
+                    request,
+                    result: Ok((None, tip)),
+                })
+                .is_err()
+            {
+                return;
+            }
+        } else {
+            match gem_monero::rpc::verify_or_rewind_tip(&client, &mut saved.scan).await {
+                Ok(true) => {
+                    last_persisted = tokio::time::Instant::now();
+                    if tx
+                        .send(BackgroundEvent::MoneroScanned {
+                            wallet_id: wallet_id.clone(),
+                            request,
+                            result: Ok((Some(saved.clone()), tip)),
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    continue;
+                }
+                Ok(false) => {
+                    if tx
+                        .send(BackgroundEvent::MoneroScanned {
+                            wallet_id: wallet_id.clone(),
+                            request,
+                            result: Ok((None, tip)),
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                Err(error) => {
+                    let _ = tx.send(BackgroundEvent::MoneroScanned {
+                        wallet_id,
+                        request,
+                        result: Err(error.to_string()),
+                    });
+                    return;
+                }
+            }
+        }
+
+        tokio::time::sleep_until(started + MONERO_CAUGHT_UP_POLL_INTERVAL).await;
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        self.stop_monero();
+    }
 }
 
 impl App {
@@ -663,6 +1083,11 @@ impl App {
             node_filter: String::new(),
             node_filtering: false,
             wallets_selected: 0,
+            monero_task: None,
+            monero_request: 0,
+            monero_dirty_wallet: None,
+            monero_error: None,
+            monero_tip: None,
             busy_label: None,
             status_message: None,
             pending_osc52: None,
@@ -678,9 +1103,7 @@ impl App {
         };
         app.reload_active_wallet_data();
         app.spawn_refresh_nodes();
-        if !app.assets.is_empty() {
-            app.spawn_refresh_prices();
-        }
+        app.spawn_refresh_prices();
         app
     }
 
@@ -688,6 +1111,9 @@ impl App {
         let prev_wallet_id = self.active_wallet.as_ref().map(|w| w.id.clone());
         self.wallets = self.store.wallets();
         self.active_wallet = self.store.current_wallet();
+        if prev_wallet_id.as_ref() != self.active_wallet.as_ref().map(|wallet| &wallet.id) {
+            self.stop_monero();
+        }
         if self.active_wallet.as_ref().map(|w| &w.id) != prev_wallet_id.as_ref() {
             self.portfolio_screen = PortfolioScreen::Overview;
             self.balance_statuses.clear();
@@ -703,7 +1129,8 @@ impl App {
             self.account_balances = self.store.wallet_account_balances(&wallet.id);
             self.transactions = self.store.wallet_transactions(&wallet.id);
             let active_asset_keys: HashSet<String> = self.assets.iter().map(|a| a.id.to_string()).collect();
-            self.price_statuses.retain(|asset_key, _| active_asset_keys.contains(asset_key));
+            let monero_enabled = self.monero_enabled();
+            self.price_statuses.retain(|asset_key, _| active_asset_keys.contains(asset_key) || (monero_enabled && asset_key == MONERO_PRICE_KEY));
             self.balance_statuses.retain(|(asset_key, _), _| active_asset_keys.contains(asset_key));
         } else {
             self.assets.clear();
@@ -779,17 +1206,25 @@ impl App {
             .collect();
     }
 
-    fn mark_active_prices_pending(&mut self) {
-        self.price_statuses.clear();
-        for asset in &self.assets {
-            self.price_statuses.insert(asset.id.to_string(), FetchStatus::Pending);
+    fn active_price_keys(&self) -> Vec<String> {
+        let mut keys: Vec<_> = self.assets.iter().map(|asset| asset.id.to_string()).collect();
+        if self.monero_enabled() {
+            keys.push(MONERO_PRICE_KEY.to_string());
         }
+        keys
+    }
+
+    pub fn monero_price_status(&self) -> FetchStatus {
+        self.price_statuses.get(MONERO_PRICE_KEY).cloned().unwrap_or_default()
+    }
+
+    fn mark_active_prices_pending(&mut self) {
+        self.price_statuses = self.active_price_keys().into_iter().map(|key| (key, FetchStatus::Pending)).collect();
     }
 
     fn apply_price_outcome(&mut self, outcome: &PriceFetchOutcome) {
         self.last_price_errors = outcome.errors.clone();
-        for asset in &self.assets {
-            let key = asset.id.to_string();
+        for key in self.active_price_keys() {
             if let Some(err) = outcome.errors.get(&key) {
                 self.price_statuses.insert(key, FetchStatus::Failed(err.clone()));
             } else if outcome.prices.get(&key).is_some_and(|p| p.price.is_finite() && p.price > 0.0) {
@@ -921,20 +1356,83 @@ impl App {
 
     pub fn manage_chains_list(&self, filter: &str) -> Vec<Chain> {
         let mut chains = filtered_chains(filter);
-        chains.sort_by(|a, b| compare_usd_desc(self.chain_usd_value(*a), self.chain_usd_value(*b)));
+        let enabled = |chain| self.active_wallet.as_ref().is_some_and(|wallet| wallet.account(chain).is_some());
+        chains.sort_by(|a, b| enabled(*b).cmp(&enabled(*a)).then_with(|| compare_usd_desc(self.chain_usd_value(*a), self.chain_usd_value(*b))));
         chains
     }
 
-    pub fn filtered_nodes(&self) -> Vec<&NodeOverview> {
-        self.nodes.iter().filter(|overview| chain_matches_query(overview.chain, &self.node_filter)).collect()
+    pub fn monero_chain_index(&self, filter: &str, chains: &[Chain]) -> Option<usize> {
+        let wallet = self.active_wallet.as_ref()?;
+        if wallet.wallet_type != WalletType::Multicoin || !monero_matches(filter) {
+            return None;
+        }
+        let enabled_count = chains.iter().take_while(|chain| wallet.account(**chain).is_some()).count();
+        let index = if self.monero_enabled() {
+            enabled_count
+        } else {
+            chains.iter().skip(enabled_count).position(|chain| *chain == Chain::Zcash).map_or(enabled_count, |index| enabled_count + index + 1)
+        };
+        Some(index)
+    }
+
+    pub fn active_monero_wallet(&self) -> Option<crate::storage::MoneroWalletState> {
+        let wallet = self.active_wallet.as_ref()?;
+        self.store.monero_wallet(&wallet.id).filter(|state| !state.disabled)
+    }
+
+    pub fn monero_enabled(&self) -> bool {
+        self.active_wallet.as_ref().is_some_and(|wallet| self.store.monero_enabled(&wallet.id))
+    }
+
+    pub fn portfolio_monero_wallet(&self) -> Option<crate::storage::MoneroWalletState> {
+        if !monero_matches(&self.portfolio_filter) {
+            return None;
+        }
+        self.active_monero_wallet()
+    }
+
+    fn toggle_monero(&mut self, wallet: Wallet) -> bool {
+        let Some(mut saved) = self.store.monero_wallet(&wallet.id) else {
+            self.open_monero(wallet);
+            return true;
+        };
+        saved.disabled = !saved.disabled;
+        match self.store.save_monero_wallet(&wallet.id, saved) {
+            Ok(()) => {
+                self.stop_monero();
+                self.clamp_selections();
+                if self.monero_enabled() {
+                    self.spawn_refresh_prices();
+                }
+            }
+            Err(error) => self.set_status(error, true),
+        }
+        false
+    }
+
+    pub fn filtered_nodes(&self) -> Vec<NodeChain<'_>> {
+        let mut nodes: Vec<_> = self.nodes.iter().filter(|overview| chain_matches_query(overview.chain, &self.node_filter)).map(NodeChain::Standard).collect();
+        if monero_matches(&self.node_filter) {
+            let index = if self.monero_enabled() {
+                let active = self.active_wallet_chains();
+                nodes.iter().take_while(|node| matches!(node, NodeChain::Standard(overview) if active.contains(&overview.chain))).count()
+            } else {
+                nodes.len()
+            };
+            nodes.insert(index, NodeChain::Monero);
+        }
+        nodes
     }
 
     pub fn selected_node_overview(&self) -> Option<&NodeOverview> {
-        self.filtered_nodes().get(self.node_chain_index).copied()
+        match self.filtered_nodes().get(self.node_chain_index).copied()? {
+            NodeChain::Standard(overview) => Some(overview),
+            NodeChain::Monero => None,
+        }
     }
 
     fn clamp_selections(&mut self) {
-        let filtered_len = self.filtered_portfolio_groups().len();
+        let filtered_len = self.filtered_portfolio_groups().len() + usize::from(self.portfolio_monero_wallet().is_some());
         if filtered_len == 0 {
             self.portfolio_selected = 0;
         } else if self.portfolio_selected >= filtered_len {
@@ -950,7 +1448,14 @@ impl App {
             }
         }
 
-        let node_counts: Vec<(usize, usize)> = self.filtered_nodes().into_iter().map(|n| (n.available_nodes.len(), n.available_explorers.len())).collect();
+        let node_counts: Vec<_> = self
+            .filtered_nodes()
+            .into_iter()
+            .map(|node| match node {
+                NodeChain::Standard(overview) => (overview.available_nodes.len(), overview.available_explorers.len()),
+                NodeChain::Monero => (1, 1),
+            })
+            .collect();
         if !node_counts.is_empty() {
             self.node_chain_index = self.node_chain_index.min(node_counts.len() - 1);
             let (url_len, explorer_len) = node_counts[self.node_chain_index];
@@ -972,7 +1477,10 @@ impl App {
             self.send.asset_index = 0;
         }
 
-        let tx_count = self.visible_transactions().len();
+        let tx_count = match self.portfolio_screen {
+            PortfolioScreen::MoneroHistory => self.monero_history().map_or(0, |history| history.len()),
+            _ => self.visible_transactions().len(),
+        };
         if tx_count == 0 {
             self.history_selected = 0;
         } else if self.history_selected >= tx_count {
@@ -1148,8 +1656,16 @@ impl App {
         match &self.portfolio_screen {
             PortfolioScreen::AssetReceive { symbol, chain_index } => self.group_holdings(symbol).into_iter().nth(*chain_index),
             PortfolioScreen::History { symbol, return_chain_index, .. } | PortfolioScreen::Send { symbol, return_chain_index } => self.group_holdings(symbol).into_iter().nth(*return_chain_index),
-            PortfolioScreen::Overview => None,
+            PortfolioScreen::Overview | PortfolioScreen::MoneroReceive | PortfolioScreen::MoneroHistory => None,
         }
+    }
+
+    pub fn monero_history(&self) -> Result<Vec<gem_monero::WalletTransfer>, gem_monero::ScanStateError> {
+        self.active_monero_wallet().map_or_else(|| Ok(Vec::new()), |wallet| wallet.scan.history())
+    }
+
+    pub fn monero_synchronized(&self, wallet: &crate::storage::MoneroWalletState) -> bool {
+        self.monero_error.is_none() && matches!((wallet.scan.next_height(), self.monero_tip), (Ok(next), Some(tip)) if next >= tip)
     }
 
     pub fn history_selected_chain(&self) -> Option<Chain> {
@@ -1191,8 +1707,105 @@ impl App {
         render_qr_lines(&holding.address).unwrap_or_default()
     }
 
+    pub fn monero_node_url(&self) -> String {
+        GemPreferencesStore::get(self.store.as_ref(), MONERO_NODE_PREFERENCE_KEY.to_string())
+            .filter(|url| !url.is_empty())
+            .unwrap_or_else(|| DEFAULT_MONERO_NODE_URL.to_string())
+    }
+
+    fn edit_monero_node(&mut self) {
+        self.modal = Some(Modal::MoneroNode {
+            setup_wallet_id: None,
+            url: self.monero_node_url(),
+            error: None,
+        });
+    }
+
+    fn save_monero_node(&mut self, url: Option<String>) -> Result<(), String> {
+        let key = MONERO_NODE_PREFERENCE_KEY.to_string();
+        match url {
+            Some(url) => GemPreferencesStore::set(self.store.as_ref(), key, url),
+            None => GemPreferencesStore::remove(self.store.as_ref(), key),
+        }
+        .map_err(|error| error.to_string())?;
+        self.stop_monero();
+        Ok(())
+    }
+
+    fn flush_pending_monero(&mut self) {
+        if let Some(wallet_id) = self.monero_dirty_wallet.take() {
+            let _ = self.store.flush_monero_wallet(&wallet_id);
+        }
+    }
+
+    fn stop_monero(&mut self) {
+        self.flush_pending_monero();
+        if let Some(task) = self.monero_task.take() {
+            task.abort();
+        }
+        self.monero_request = self.monero_request.wrapping_add(1);
+        self.monero_error = None;
+        self.monero_tip = None;
+    }
+
+    fn start_monero_scan(&mut self) {
+        if self.monero_task.is_some() || self.monero_error.is_some() || !self.wallet_service.is_unlocked() {
+            return;
+        }
+        let Some(wallet) = self.active_wallet.as_ref() else { return };
+        let Some(saved) = self.active_monero_wallet() else { return };
+        let (address, scanner) = match self.wallet_service.monero_account(wallet) {
+            Ok(account) => account,
+            Err(error) => {
+                self.monero_error = Some(error);
+                return;
+            }
+        };
+        if address != saved.address {
+            self.monero_error = Some("Stored Monero address does not match this wallet".into());
+            return;
+        }
+        let wallet_id = wallet.id.clone();
+        let request = self.monero_request;
+        let tx = self.event_tx.clone();
+        let node_url = self.monero_node_url();
+        self.monero_task = Some(tokio::spawn(async move {
+            let client = monero_client(&node_url);
+            run_monero_sync_loop(client, scanner, saved, wallet_id, request, tx).await;
+        }));
+    }
+
+    fn open_monero(&mut self, wallet: Wallet) {
+        if wallet.wallet_type != WalletType::Multicoin || !self.wallet_service.is_unlocked() {
+            self.set_status("Select and unlock a multicoin wallet to use Monero", true);
+            return;
+        }
+        if self.active_wallet.as_ref().is_none_or(|active| active.id != wallet.id) {
+            self.set_status("Switch to this wallet before opening Monero", true);
+            return;
+        }
+        self.stop_monero();
+        let tx = self.event_tx.clone();
+        let request = self.monero_request;
+        let node_url = self.monero_node_url();
+        self.monero_task = Some(tokio::spawn(async move {
+            let client = monero_client(&node_url);
+            let result = gem_monero::rpc::mainnet_height(&client).await.map_err(|error| error.to_string());
+            let _ = tx.send(BackgroundEvent::MoneroNodeChecked { request, result });
+        }));
+        self.modal = Some(Modal::Monero {
+            wallet_id: wallet.id,
+            restore: String::new(),
+            checking: true,
+            rescan: false,
+            error: None,
+            node_height: None,
+        });
+    }
+
     pub fn on_tick(&mut self) {
         self.spinner_tick = self.spinner_tick.wrapping_add(1);
+        self.start_monero_scan();
     }
 
     pub fn set_status(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -1201,6 +1814,79 @@ impl App {
 
     pub fn handle_background(&mut self, event: BackgroundEvent) {
         match event {
+            BackgroundEvent::MoneroNodeChecked { request, result } => {
+                if request != self.monero_request || !self.wallet_service.is_unlocked() {
+                    return;
+                }
+                self.monero_task.take();
+                if let Some(Modal::Monero { checking, node_height, error, .. }) = self.modal.as_mut() {
+                    *checking = false;
+                    match result {
+                        Ok(height) => *node_height = Some(height),
+                        Err(reason) => *error = Some(reason),
+                    }
+                }
+            }
+            BackgroundEvent::MoneroPrepared { wallet_id, request, result } => {
+                if request != self.monero_request || !self.wallet_service.is_unlocked() {
+                    return;
+                }
+                self.monero_task.take();
+                let Some(Modal::Monero { checking, rescan, error, .. }) = self.modal.as_mut() else { return };
+                *checking = false;
+                let rescan = *rescan;
+                match result.and_then(|saved| self.store.save_monero_wallet(&wallet_id, saved)) {
+                    Ok(()) => {
+                        self.modal = None;
+                        if rescan {
+                            self.set_status("Monero rescan started", false);
+                        } else {
+                            self.tab = Tab::Portfolio;
+                            self.portfolio_screen = PortfolioScreen::Overview;
+                            self.portfolio_filter.clear();
+                            self.portfolio_selected = 0;
+                            self.spawn_refresh_prices();
+                        }
+                        self.start_monero_scan();
+                    }
+                    Err(reason) => *error = Some(reason),
+                }
+            }
+            BackgroundEvent::MoneroProgress { wallet_id, request, state, tip } => {
+                if request != self.monero_request || !self.wallet_service.is_unlocked() {
+                    return;
+                }
+                self.monero_tip = Some(tip);
+                match self.store.cache_monero_wallet(&wallet_id, state) {
+                    Ok(()) => self.monero_dirty_wallet = Some(wallet_id),
+                    Err(error) => {
+                        self.stop_monero();
+                        self.monero_error = Some(error);
+                    }
+                }
+            }
+            BackgroundEvent::MoneroScanned { wallet_id, request, result } => {
+                if request != self.monero_request || !self.wallet_service.is_unlocked() {
+                    return;
+                }
+                if let Err(error) = result.and_then(|(state, tip)| {
+                    self.monero_tip = Some(tip);
+                    match state {
+                        Some(state) => {
+                            self.monero_dirty_wallet = None;
+                            self.store.save_monero_wallet(&wallet_id, state)?;
+                            if self.tab == Tab::Statistics {
+                                self.statistics.update_monero_balance(&wallet_id, &self.store);
+                            }
+                            Ok(())
+                        }
+                        None => Ok(()),
+                    }
+                }) {
+                    self.stop_monero();
+                    self.monero_error = Some(error);
+                }
+            }
             BackgroundEvent::StatisticsLoaded { refresh_id, update } => self.statistics.update(refresh_id, update, &mut self.debug_log),
             BackgroundEvent::BalanceFetchProgress { wallet_id, refresh_id, updates } => {
                 let mut updated_balances = Vec::new();
@@ -1393,6 +2079,7 @@ impl App {
                 }
             }
             BackgroundEvent::PricesLoaded { wallet_id, refresh_id, outcome } => {
+                self.statistics.update_monero_price(outcome.prices.get(MONERO_PRICE_KEY).cloned());
                 let _ = self.store.save_prices(outcome.prices.clone());
                 let matches_wallet = wallet_id.is_none() || wallet_id.as_ref() == self.active_wallet.as_ref().map(|w| &w.id);
                 let is_current_refresh = refresh_id == 0 || refresh_id == self.price_refresh_id;
@@ -1561,6 +2248,13 @@ impl App {
                     self.set_status(format!("All {total} {chain} RPC check(s) failed: {err}"), true);
                 }
             }
+            BackgroundEvent::MoneroNodeTested(result) => {
+                self.busy_label = None;
+                match result {
+                    Ok(message) => self.set_status(message, false),
+                    Err(error) => self.set_status(format!("Monero RPC test failed: {error}"), true),
+                }
+            }
             BackgroundEvent::NodeUpdated(result) => {
                 self.busy_label = None;
                 match result {
@@ -1633,6 +2327,17 @@ impl App {
                     ChangePasswordField::New => new_password.push_str(&sanitized),
                     ChangePasswordField::Confirm => confirm_password.push_str(&sanitized),
                 },
+                Modal::Monero {
+                    restore,
+                    checking: false,
+                    rescan,
+                    node_height,
+                    ..
+                } if *rescan || node_height.is_some() => restore.push_str(sanitized.trim()),
+                Modal::MoneroNode { url, error, .. } => {
+                    url.push_str(sanitized.trim());
+                    *error = None;
+                }
                 Modal::RenameWallet { name, error, .. } => {
                     name.push_str(&sanitized);
                     *error = None;
@@ -1748,6 +2453,8 @@ impl App {
                     self.statistics.detail = None;
                     if !self.statistics.has_started_refresh() {
                         self.refresh_statistics();
+                    } else {
+                        self.statistics.load_monero_wallets(&self.wallets, &self.store);
                     }
                 }
             }
@@ -1773,6 +2480,7 @@ impl App {
     }
 
     fn lock_wallet(&mut self) {
+        self.stop_monero();
         self.wallet_service.lock();
         self.modal = Some(Modal::Unlock {
             passphrase: Zeroizing::new(String::new()),
@@ -1786,6 +2494,8 @@ impl App {
         let screen = self.portfolio_screen.clone();
         match screen {
             PortfolioScreen::Overview => self.handle_portfolio_overview_key(key),
+            PortfolioScreen::MoneroReceive => self.handle_monero_receive_key(key),
+            PortfolioScreen::MoneroHistory => self.handle_monero_history_key(key),
             PortfolioScreen::AssetReceive { symbol, chain_index } => self.handle_asset_receive_key(key, &symbol, chain_index),
             PortfolioScreen::Send { symbol, return_chain_index } => {
                 if key.code == KeyCode::Esc || key.code == KeyCode::Char('h') {
@@ -1798,7 +2508,9 @@ impl App {
 
     fn handle_portfolio_overview_key(&mut self, key: KeyEvent) {
         let groups = self.filtered_portfolio_groups();
-        let len = groups.len();
+        let monero = usize::from(self.portfolio_monero_wallet().is_some());
+        let selected_monero = monero == 1 && self.portfolio_selected == 0;
+        let len = groups.len() + monero;
         match key.code {
             KeyCode::Down | KeyCode::Char('j') if len > 0 => {
                 self.portfolio_selected = (self.portfolio_selected + 1).min(len - 1);
@@ -1806,7 +2518,13 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => {
                 self.portfolio_selected = self.portfolio_selected.saturating_sub(1);
             }
-            KeyCode::Char('r') => self.spawn_refresh_balances(),
+            KeyCode::Char('r') => {
+                if self.monero_error.is_some() {
+                    self.stop_monero();
+                }
+                self.spawn_refresh_balances();
+            }
+
             KeyCode::Char('/') => self.portfolio_filtering = true,
             KeyCode::Esc if !self.portfolio_filter.is_empty() => {
                 self.portfolio_filter.clear();
@@ -1841,9 +2559,15 @@ impl App {
                     });
                 }
             }
+            KeyCode::Char('d') if selected_monero => {
+                if let Some(wallet) = self.active_wallet.clone() {
+                    self.toggle_monero(wallet);
+                }
+            }
             KeyCode::Char('d') => self.remove_selected_asset(),
+            KeyCode::Enter | KeyCode::Char('l') if selected_monero => self.portfolio_screen = PortfolioScreen::MoneroReceive,
             KeyCode::Enter | KeyCode::Char('l') => {
-                if let Some(group) = groups.get(self.portfolio_selected) {
+                if let Some(group) = self.portfolio_selected.checked_sub(monero).and_then(|index| groups.get(index)) {
                     self.portfolio_screen = PortfolioScreen::AssetReceive {
                         symbol: group.symbol.clone(),
                         chain_index: 0,
@@ -1858,8 +2582,60 @@ impl App {
         }
     }
 
+    fn handle_monero_receive_key(&mut self, key: KeyEvent) {
+        let Some(saved) = self.active_monero_wallet() else {
+            self.portfolio_screen = PortfolioScreen::Overview;
+            return;
+        };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('h') => self.portfolio_screen = PortfolioScreen::Overview,
+            KeyCode::Enter | KeyCode::Char('l') => self.modal = Some(Modal::MoneroSendUnavailable),
+            KeyCode::Char('y') => {
+                self.pending_osc52 = Some(osc52_sequence(&saved.address));
+                self.set_status("Copied address via OSC 52", false);
+            }
+            KeyCode::Char('H') => {
+                self.history_selected = 0;
+                self.scroll.history = TableState::default();
+                self.portfolio_screen = PortfolioScreen::MoneroHistory;
+            }
+            KeyCode::Char('R') => {
+                if let Some(wallet) = &self.active_wallet
+                    && self.wallet_service.is_unlocked()
+                {
+                    self.modal = Some(Modal::Monero {
+                        wallet_id: wallet.id.clone(),
+                        restore: String::new(),
+                        checking: false,
+                        rescan: true,
+                        error: None,
+                        node_height: None,
+                    });
+                } else {
+                    self.set_status("Unlock your wallet to rescan Monero", true);
+                }
+            }
+            KeyCode::Char('r') => {
+                if self.monero_error.is_some() {
+                    self.stop_monero();
+                }
+                self.spawn_refresh_prices();
+            }
+            KeyCode::Char('d') => {
+                if let Some(wallet) = self.active_wallet.clone() {
+                    self.toggle_monero(wallet);
+                    if !self.monero_enabled() {
+                        self.portfolio_screen = PortfolioScreen::Overview;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn remove_selected_asset(&mut self) {
-        let Some(group) = self.filtered_portfolio_groups().get(self.portfolio_selected).cloned() else {
+        let monero = usize::from(self.portfolio_monero_wallet().is_some());
+        let Some(group) = self.portfolio_selected.checked_sub(monero).and_then(|index| self.filtered_portfolio_groups().into_iter().nth(index)) else {
             return;
         };
         let mut removed_count = 0usize;
@@ -2223,6 +2999,31 @@ impl App {
         });
     }
 
+    fn handle_monero_history_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('h') => self.portfolio_screen = PortfolioScreen::MoneroReceive,
+            KeyCode::Down | KeyCode::Char('j') => {
+                if let Ok(history) = self.monero_history() {
+                    self.history_selected = (self.history_selected + 1).min(history.len().saturating_sub(1));
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => self.history_selected = self.history_selected.saturating_sub(1),
+            KeyCode::Char('r') => {
+                self.stop_monero();
+                self.start_monero_scan();
+            }
+            KeyCode::Char('y') => {
+                if let Ok(history) = self.monero_history()
+                    && let Some(transfer) = history.get(self.history_selected.min(history.len().saturating_sub(1)))
+                {
+                    self.pending_osc52 = Some(osc52_sequence(&gem_encoding::encode_hex(transfer.transaction)));
+                    self.set_status("Copied Monero transaction hash via OSC 52", false);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn handle_history_key(&mut self, key: KeyEvent, symbol: String, return_chain_index: usize, chain: Chain, address: String) {
         let tx_len = self.visible_transactions().len();
         match key.code {
@@ -2248,10 +3049,9 @@ impl App {
     }
 
     fn handle_nodes_key(&mut self, key: KeyEvent) {
-        if self.nodes.is_empty() {
-            return;
-        }
-        let filtered_len = self.filtered_nodes().len();
+        let nodes = self.filtered_nodes();
+        let selected_monero = matches!(nodes.get(self.node_chain_index), Some(NodeChain::Monero));
+        let filtered_len = nodes.len();
         match key.code {
             KeyCode::Char('/') => self.node_filtering = true,
             KeyCode::Esc if !self.node_filter.is_empty() => {
@@ -2315,6 +3115,7 @@ impl App {
                 NodeFocus::Chains => self.node_focus = NodeFocus::Group(NodeGroup::Rpc),
                 NodeFocus::Group(NodeGroup::Rpc) => self.node_focus = NodeFocus::RpcList,
                 NodeFocus::Group(NodeGroup::Explorer) => self.node_focus = NodeFocus::ExplorerList,
+                NodeFocus::RpcList if selected_monero => self.edit_monero_node(),
                 NodeFocus::RpcList => {
                     if let Some(overview) = self.selected_node_overview()
                         && let Some(node) = overview.available_nodes.get(self.node_url_index)
@@ -2329,6 +3130,10 @@ impl App {
                             let _ = tx.send(BackgroundEvent::NodeUpdated(res));
                         });
                     }
+                }
+                NodeFocus::ExplorerList if selected_monero => {
+                    self.pending_osc52 = Some(osc52_sequence(MONERO_EXPLORER_URL));
+                    self.set_status("Copied Monero explorer URL via OSC 52", false);
                 }
                 NodeFocus::ExplorerList => {
                     if let Some(overview) = self.selected_node_overview()
@@ -2345,6 +3150,24 @@ impl App {
                         });
                     }
                 }
+            },
+            KeyCode::Char('t') if selected_monero => {
+                let url = self.monero_node_url();
+                let tx = self.event_tx.clone();
+                self.busy_label = Some("Testing Monero RPC...".into());
+                tokio::spawn(async move {
+                    let started = std::time::Instant::now();
+                    let result = gem_monero::rpc::mainnet_height(&monero_client(&url))
+                        .await
+                        .map(|height| format!("Monero RPC at block #{height} ({} ms)", started.elapsed().as_millis()))
+                        .map_err(|error| error.to_string());
+                    let _ = tx.send(BackgroundEvent::MoneroNodeTested(result));
+                });
+            }
+            KeyCode::Char('a') if selected_monero && matches!(self.node_focus, NodeFocus::RpcList | NodeFocus::Group(NodeGroup::Rpc)) => self.edit_monero_node(),
+            KeyCode::Char('d') if selected_monero && self.node_focus == NodeFocus::RpcList => match self.save_monero_node(None) {
+                Ok(()) => self.set_status("Restored default Monero RPC", false),
+                Err(error) => self.set_status(error, true),
             },
             KeyCode::Char('t') => {
                 if let Some(overview) = self.selected_node_overview() {
@@ -2945,6 +3768,108 @@ impl App {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') | KeyCode::Char('q') => return,
                 _ => {}
             },
+            Modal::MoneroSendUnavailable => match key.code {
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('h') => return,
+                _ => {}
+            },
+            Modal::Monero {
+                wallet_id,
+                restore,
+                checking,
+                rescan,
+                error,
+                node_height,
+            } => {
+                if key.code == KeyCode::Esc {
+                    if *checking {
+                        self.stop_monero();
+                    }
+                    return;
+                }
+                if key.code == KeyCode::Char('l') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    self.lock_wallet();
+                    return;
+                }
+                if !*checking {
+                    match key.code {
+                        KeyCode::Char('n') if !*rescan => {
+                            self.modal = Some(Modal::MoneroNode {
+                                setup_wallet_id: Some(wallet_id.clone()),
+                                url: self.monero_node_url(),
+                                error: None,
+                            });
+                            return;
+                        }
+                        KeyCode::Backspace if *rescan || node_height.is_some() => backspace_string(restore, key),
+                        KeyCode::Char(ch) if (*rescan || node_height.is_some()) && (ch.is_ascii_digit() || ch == '-') => restore.push(ch),
+                        KeyCode::Enter if *rescan || node_height.is_some() => match monero_restore_point(restore) {
+                            Some(point) => {
+                                let Some(wallet) = self.active_wallet.as_ref().filter(|wallet| wallet.id == *wallet_id) else { return };
+                                let address = match self.wallet_service.monero_account(wallet) {
+                                    Ok((address, _)) => address,
+                                    Err(reason) => {
+                                        *error = Some(reason);
+                                        self.modal = Some(modal);
+                                        return;
+                                    }
+                                };
+                                if *rescan && self.active_monero_wallet().is_none_or(|saved| saved.address != address) {
+                                    *error = Some("Stored Monero address does not match this wallet".into());
+                                    self.modal = Some(modal);
+                                    return;
+                                }
+                                self.stop_monero();
+                                *checking = true;
+                                *error = None;
+                                let wallet_id = wallet_id.clone();
+                                let request = self.monero_request;
+                                let tx = self.event_tx.clone();
+                                let node_url = self.monero_node_url();
+                                self.monero_task = Some(tokio::spawn(async move {
+                                    let client = monero_client(&node_url);
+                                    let result = gem_monero::rpc::prepare_scan(&client, point)
+                                        .await
+                                        .map(|scan| crate::storage::MoneroWalletState { address, scan, disabled: false })
+                                        .map_err(|error| error.to_string());
+                                    let _ = tx.send(BackgroundEvent::MoneroPrepared { wallet_id, request, result });
+                                }));
+                            }
+                            None => *error = Some("Enter a block height or a date in YYYY-MM-DD format".into()),
+                        },
+                        _ => {}
+                    }
+                }
+            }
+            Modal::MoneroNode { setup_wallet_id, url, error } => match key.code {
+                KeyCode::Esc => {
+                    if let Some(wallet) = self.active_wallet.clone().filter(|wallet| Some(&wallet.id) == setup_wallet_id.as_ref()) {
+                        self.open_monero(wallet);
+                    }
+                    return;
+                }
+                KeyCode::Backspace => {
+                    backspace_string(url, key);
+                    *error = None;
+                }
+                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
+                    url.push(ch);
+                    *error = None;
+                }
+                KeyCode::Enter => match validate_monero_node_url(url) {
+                    Ok(maybe_url) => match self.save_monero_node(maybe_url) {
+                        Ok(()) => {
+                            self.set_status(format!("Monero node set to {}", self.monero_node_url()), false);
+                            if let Some(wallet) = self.active_wallet.clone().filter(|wallet| Some(&wallet.id) == setup_wallet_id.as_ref()) {
+                                self.open_monero(wallet);
+                            }
+                            return;
+                        }
+                        Err(err) => *error = Some(err),
+                    },
+                    Err(err) => *error = Some(err),
+                },
+                _ => {}
+            },
             Modal::Unlock { passphrase, error, pending_sign } => match key.code {
                 KeyCode::Esc => {
                     *passphrase = Zeroizing::new(String::new());
@@ -3010,6 +3935,9 @@ impl App {
             },
             Modal::ManageChains { filter, filtering, selected } => {
                 let chains = self.manage_chains_list(filter);
+                let monero_index = self.monero_chain_index(filter, &chains);
+                let count = chains.len() + usize::from(monero_index.is_some());
+                *selected = (*selected).min(count.saturating_sub(1));
                 if *filtering {
                     match key.code {
                         KeyCode::Esc | KeyCode::Enter => *filtering = false,
@@ -3027,14 +3955,21 @@ impl App {
                     match key.code {
                         KeyCode::Esc => return,
                         KeyCode::Char('/') => *filtering = true,
-                        KeyCode::Down | KeyCode::Char('j') if !chains.is_empty() => {
-                            *selected = (*selected + 1).min(chains.len() - 1);
+                        KeyCode::Down | KeyCode::Char('j') if count > 0 => {
+                            *selected = (*selected + 1).min(count - 1);
                         }
                         KeyCode::Up | KeyCode::Char('k') => {
                             *selected = selected.saturating_sub(1);
                         }
                         KeyCode::Enter | KeyCode::Char(' ') => {
-                            if let Some(&chain) = chains.get(*selected)
+                            if monero_index == Some(*selected) {
+                                if let Some(wallet) = self.active_wallet.clone() {
+                                    if self.toggle_monero(wallet) {
+                                        return;
+                                    }
+                                    *selected = self.monero_chain_index(filter, &chains).unwrap_or(*selected);
+                                }
+                            } else if let Some(&chain) = chains.get(*selected - usize::from(monero_index.is_some_and(|index| index < *selected)))
                                 && let Some(wallet) = self.active_wallet.clone()
                             {
                                 let enabling = wallet.account(chain).is_none();
@@ -3329,6 +4264,7 @@ impl App {
             return;
         };
         let assets = self.assets.clone();
+        let include_monero = self.monero_enabled();
         let network = self.network.clone();
         let tx = self.event_tx.clone();
         self.balance_refresh_id = self.balance_refresh_id.wrapping_add(1);
@@ -3360,7 +4296,7 @@ impl App {
             let tx_prices = tx.clone();
             let price_wallet_id = wallet.id.clone();
             let price_fut = async move {
-                let outcome = network_prices.fetch_prices(&assets_prices).await;
+                let outcome = network_prices.fetch_prices(&assets_prices, include_monero).await;
                 let _ = tx_prices.send(BackgroundEvent::PricesLoaded {
                     wallet_id: Some(price_wallet_id),
                     refresh_id: price_refresh_id,
@@ -3406,6 +4342,7 @@ impl App {
         };
         let scan_state = ImportScanState::new(&wallet);
         let fallback_assets = self.assets.clone();
+        let include_monero = self.monero_enabled();
         let network = self.network.clone();
         let tx = self.event_tx.clone();
         self.balance_refresh_id = self.balance_refresh_id.wrapping_add(1);
@@ -3433,7 +4370,7 @@ impl App {
                 let mut seen = HashSet::new();
                 active_accounts.iter().filter(|acc| seen.insert(acc.chain)).map(|acc| Asset::from_chain(acc.chain)).collect()
             };
-            let price_outcome = network.fetch_prices(&price_assets).await;
+            let price_outcome = network.fetch_prices(&price_assets, include_monero).await;
             let _ = tx.send(BackgroundEvent::ImportedChainsScanned {
                 wallet_id: wallet.id,
                 accounts: active_accounts,
@@ -3448,7 +4385,8 @@ impl App {
 
     pub fn spawn_refresh_prices(&mut self) {
         let assets = self.assets.clone();
-        if assets.is_empty() {
+        let include_monero = self.monero_enabled();
+        if assets.is_empty() && !include_monero {
             return;
         }
         self.price_refresh_id = self.price_refresh_id.wrapping_add(1);
@@ -3459,7 +4397,7 @@ impl App {
         let network = self.network.clone();
         let tx = self.event_tx.clone();
         tokio::spawn(async move {
-            let outcome = network.fetch_prices(&assets).await;
+            let outcome = network.fetch_prices(&assets, include_monero).await;
             let _ = tx.send(BackgroundEvent::PricesLoaded { wallet_id, refresh_id, outcome });
         });
     }
@@ -3623,7 +4561,21 @@ pub fn portfolio_totals(groups: &[PortfolioGroup], prices: &HashMap<String, Pric
     has_any_price.then_some((total_usd, total_pnl))
 }
 
-pub fn filtered_chains(filter: &str) -> Vec<Chain> {
+fn monero_restore_point(input: &str) -> Option<gem_monero::rpc::RestorePoint> {
+    let input = input.trim();
+    if let Ok(height) = input.parse() {
+        return Some(gem_monero::rpc::RestorePoint::Height(height));
+    }
+    let midnight = chrono::NaiveDate::parse_from_str(input, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0)?;
+    u64::try_from(midnight.and_utc().timestamp()).ok().map(gem_monero::rpc::RestorePoint::UnixTimestamp)
+}
+
+pub fn monero_matches(filter: &str) -> bool {
+    let filter = filter.trim().to_ascii_lowercase();
+    "monero".contains(&filter) || "xmr".contains(&filter)
+}
+
+fn filtered_chains(filter: &str) -> Vec<Chain> {
     Chain::all().into_iter().filter(|chain| chain_matches_query(*chain, filter)).collect()
 }
 
@@ -3694,6 +4646,387 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let app = App::new(store, wallet_service, network, tx);
         (app, dir)
+    }
+
+    #[tokio::test]
+    async fn test_monero_checkpoint_persists_and_lock_rejects_late_scan() {
+        let (mut app, dir) = test_app("monero_checkpoint");
+        let words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about".split_whitespace().map(str::to_owned).collect();
+        let wallet = app
+            .wallet_service
+            .create_wallet("Monero test".into(), Zeroizing::new(words), Zeroizing::new(String::new()), Some(Zeroizing::new("test-password".into())))
+            .unwrap();
+        app.wallet_service.unlock(Zeroizing::new("test-password".into())).unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        assert!(app.store.monero_wallet(&wallet.id).is_none());
+        app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(rendered.find("[x]").unwrap() < rendered.find("[ ] Monero (XMR)").unwrap());
+        let chains = app.manage_chains_list("");
+        assert_eq!(chains[app.monero_chain_index("", &chains).unwrap() - 1], Chain::Zcash);
+        app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        app.handle_paste("xmr");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Monero { checking: true, .. })));
+        app.monero_task.take().unwrap().abort();
+        app.handle_background(BackgroundEvent::MoneroNodeChecked {
+            request: app.monero_request,
+            result: Ok(102),
+        });
+        app.handle_paste("100");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.monero_task.take().unwrap().abort();
+        let (address, _scanner) = app.wallet_service.monero_account(&wallet).unwrap();
+        app.handle_background(BackgroundEvent::MoneroPrepared {
+            wallet_id: wallet.id.clone(),
+            request: app.monero_request,
+            result: Ok(crate::storage::MoneroWalletState {
+                address: address.clone(),
+                scan: gem_monero::ScanState::new(100),
+                disabled: false,
+            }),
+        });
+        assert!(app.modal.is_none());
+        assert!(app.portfolio_monero_wallet().is_some());
+        assert!(app.monero_task.is_some());
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let pending = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(pending.contains("XMR (Monero)"));
+        assert!(pending.contains("Syncing"));
+        assert!(!pending.contains("0 XMR"));
+        app.spinner_tick += 1;
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let animated = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert_ne!(pending, animated);
+        let mut scan = gem_monero::ScanState::new(100);
+        scan.apply_block(gem_monero::ScannedBlock {
+            height: 100,
+            hash: [1; 32],
+            previous_hash: [0; 32],
+            received: vec![],
+            spent: vec![],
+        })
+        .unwrap();
+
+        let mut saved_scan = serde_json::to_value(&scan).unwrap();
+        saved_scan["outputs"] = serde_json::json!([{
+            "height": 100,
+            "transaction": ([3u8; 32]),
+            "key_image": ([4u8; 32]),
+            "amount": 1_000_000_000_000u64,
+            "unlock": "Standard",
+            "spent": null
+        }]);
+        scan = serde_json::from_value(saved_scan).unwrap();
+        let request = app.monero_request;
+        app.handle_background(BackgroundEvent::MoneroScanned {
+            wallet_id: wallet.id.clone(),
+            request,
+            result: Ok((
+                Some(crate::storage::MoneroWalletState {
+                    address: address.clone(),
+                    scan: scan.clone(),
+                    disabled: false,
+                }),
+                102,
+            )),
+        });
+        let reopened = LocalStore::open(Some(dir.clone())).unwrap();
+        let saved = reopened.monero_wallet(&wallet.id).unwrap();
+        assert_eq!(saved.address, address);
+        assert_eq!(saved.scan.next_height().unwrap(), 101);
+
+        app.handle_background(BackgroundEvent::MoneroScanned {
+            wallet_id: wallet.id.clone(),
+            request,
+            result: Ok((None, 101)),
+        });
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let synchronized = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(synchronized.contains("✓ XMR (Monero)"));
+        assert!(!synchronized.contains("Syncing"));
+        assert_eq!(app.monero_price_status(), FetchStatus::Pending);
+        app.handle_background(BackgroundEvent::PricesLoaded {
+            wallet_id: Some(wallet.id.clone()),
+            refresh_id: app.price_refresh_id,
+            outcome: PriceFetchOutcome {
+                prices: [(MONERO_PRICE_KEY.to_string(), Price::new(297.0, 2.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko))].into(),
+                errors: HashMap::new(),
+            },
+        });
+        assert_eq!(app.monero_price_status(), FetchStatus::Success);
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = buffer
+            .content
+            .chunks(usize::from(buffer.area.width))
+            .map(|cells| cells.iter().map(|cell| cell.symbol()).collect::<String>())
+            .find(|row| row.contains("XMR (Monero)"))
+            .unwrap();
+        assert!(row.contains("$297"));
+        assert!(row.contains("+2.00%"));
+
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroReceive);
+        assert!(app.modal.is_none());
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(rendered.contains("Address, Balance & QR"));
+        assert!(rendered.contains("✓ Synced"));
+        assert!(rendered.contains("[R] Rescan"));
+        assert!(rendered.contains(&address));
+        assert!(rendered.contains("▀"));
+        app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        assert_eq!(app.pending_osc52.take(), Some(osc52_sequence(&address)));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::MoneroSendUnavailable)));
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(rendered.contains("Send is currently unavailable in this wallet."));
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroReceive);
+        app.handle_key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
+        assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroHistory);
+        assert!(app.modal.is_none());
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let history = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(history.contains("Transaction History"));
+        assert!(history.contains("Transactions (1)"));
+        assert!(history.contains("Incoming"));
+        assert!(history.contains("1 XMR"));
+        assert!(history.contains("✓ Synced"));
+        app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        assert_eq!(app.pending_osc52.take(), Some(osc52_sequence(&gem_encoding::encode_hex([3u8; 32]))));
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroReceive);
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('R'), KeyModifiers::SHIFT));
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let reset_prompt = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(reset_prompt.contains("Restore height or UTC date"));
+        assert!(reset_prompt.contains("[Enter] Start rescan"));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Monero { error: Some(_), checking: false, .. })));
+        app.handle_paste("2025-01-01");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Monero { checking: true, .. })));
+        let canceled_request = app.monero_request;
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        let replacement = crate::storage::MoneroWalletState {
+            address: address.clone(),
+            scan: gem_monero::ScanState::new(50),
+            disabled: false,
+        };
+        app.handle_background(BackgroundEvent::MoneroPrepared {
+            wallet_id: wallet.id.clone(),
+            request: canceled_request,
+            result: Ok(replacement.clone()),
+        });
+        assert_eq!(app.monero_history().unwrap().len(), 1);
+        assert_eq!(app.store.monero_wallet(&wallet.id).unwrap().scan.next_height().unwrap(), 101);
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('R'), KeyModifiers::SHIFT));
+        app.handle_paste("50");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.monero_task.take().unwrap().abort();
+        app.handle_background(BackgroundEvent::MoneroPrepared {
+            wallet_id: wallet.id.clone(),
+            request: app.monero_request,
+            result: Ok(replacement),
+        });
+        assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroReceive);
+        assert!(app.modal.is_none());
+        assert!(app.monero_history().unwrap().is_empty());
+        assert!(app.monero_tip.is_none());
+        let reset = LocalStore::open(Some(dir.clone())).unwrap().monero_wallet(&wallet.id).unwrap();
+        assert_eq!(reset.scan.next_height().unwrap(), 50);
+        assert_eq!(reset.address, address);
+        app.on_tick();
+        assert!(app.monero_task.is_some());
+
+        app.lock_wallet();
+        assert!(app.monero_task.is_none());
+        scan.apply_block(gem_monero::ScannedBlock {
+            height: 101,
+            hash: [2; 32],
+            previous_hash: [1; 32],
+            received: vec![],
+            spent: vec![],
+        })
+        .unwrap();
+        app.handle_background(BackgroundEvent::MoneroScanned {
+            wallet_id: wallet.id.clone(),
+            request,
+            result: Ok((Some(crate::storage::MoneroWalletState { address, scan, disabled: false }), 102)),
+        });
+        assert_eq!(app.store.monero_wallet(&wallet.id).unwrap().scan.next_height().unwrap(), 50);
+        app.store.delete_wallet(&wallet.id).unwrap();
+        assert!(LocalStore::open(Some(dir.clone())).unwrap().monero_wallet(&wallet.id).is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_adaptive_batch_size_halves_and_grows_after_eight_successes() {
+        let mut batch = AdaptiveBatchSize::new();
+        assert_eq!(batch.current(), 1024);
+
+        for expected in [512, 256, 128, 64, 32, 16, 8, 4, 2, 1] {
+            assert!(batch.shrink_from(batch.current()));
+            assert_eq!(batch.current(), expected);
+        }
+        assert!(!batch.shrink_from(1));
+        assert_eq!(batch.current(), 1);
+
+        for _ in 0..8 {
+            batch.record_success(0);
+        }
+        assert_eq!(batch.current(), 1);
+
+        for expected in [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024] {
+            for _ in 0..7 {
+                batch.record_success(batch.current());
+                assert_eq!(batch.current(), expected / 2);
+            }
+            batch.record_success(batch.current());
+            assert_eq!(batch.current(), expected);
+        }
+
+        assert!(batch.shrink_from(1024));
+        assert_eq!(batch.current(), 512);
+        for _ in 0..5 {
+            batch.record_success(512);
+        }
+        assert!(batch.shrink_from(512));
+        assert_eq!(batch.current(), 256);
+        for _ in 0..7 {
+            batch.record_success(256);
+        }
+        assert_eq!(batch.current(), 256);
+        batch.record_success(256);
+        assert_eq!(batch.current(), 512);
+
+        let mut near_tip = AdaptiveBatchSize::new();
+        assert!(near_tip.shrink_from(300));
+        assert_eq!(near_tip.current(), 128);
+    }
+
+    #[test]
+    fn test_validate_monero_node_url() {
+        assert_eq!(validate_monero_node_url("").unwrap(), None);
+        assert_eq!(validate_monero_node_url("   ").unwrap(), None);
+        assert_eq!(validate_monero_node_url("https://xmr-node.cakewallet.com:18081/").unwrap(), Some("https://xmr-node.cakewallet.com:18081".to_string()));
+        assert_eq!(validate_monero_node_url("http://127.0.0.1:18081/").unwrap(), Some("http://127.0.0.1:18081".to_string()));
+        assert_eq!(validate_monero_node_url("http://localhost:18081").unwrap(), Some("http://localhost:18081".to_string()));
+        assert!(validate_monero_node_url("http://remote-node.example.com:18081").is_err());
+        assert!(validate_monero_node_url("ftp://127.0.0.1:18081").is_err());
+    }
+
+    #[tokio::test]
+    async fn test_monero_progress_caches_and_flushes_on_lock_and_node_updates() {
+        let (mut app, dir) = test_app("monero_progress");
+        let words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about".split_whitespace().map(str::to_owned).collect();
+        let wallet = app
+            .wallet_service
+            .create_wallet("Monero progress".into(), Zeroizing::new(words), Zeroizing::new(String::new()), Some(Zeroizing::new("test-password".into())))
+            .unwrap();
+        app.wallet_service.unlock(Zeroizing::new("test-password".into())).unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+
+        let (address, _scanner) = app.wallet_service.monero_account(&wallet).unwrap();
+        let mut scan = gem_monero::ScanState::new(100);
+        app.store
+            .save_monero_wallet(
+                &wallet.id,
+                crate::storage::MoneroWalletState {
+                    address: address.clone(),
+                    scan: scan.clone(),
+                    disabled: false,
+                },
+            )
+            .unwrap();
+
+        let request = app.monero_request;
+        scan.apply_block(gem_monero::ScannedBlock {
+            height: 100,
+            hash: [1; 32],
+            previous_hash: [0; 32],
+            received: vec![],
+            spent: vec![],
+        })
+        .unwrap();
+
+        app.handle_background(BackgroundEvent::MoneroProgress {
+            wallet_id: wallet.id.clone(),
+            request,
+            state: crate::storage::MoneroWalletState {
+                address: address.clone(),
+                scan: scan.clone(),
+                disabled: false,
+            },
+            tip: 150,
+        });
+
+        assert_eq!(app.store.monero_wallet(&wallet.id).unwrap().scan.next_height().unwrap(), 101);
+        assert_eq!(LocalStore::open(Some(dir.clone())).unwrap().monero_wallet(&wallet.id).unwrap().scan.next_height().unwrap(), 100);
+
+        app.tab = Tab::Nodes;
+        let overview = |chain| NodeOverview {
+            chain,
+            active_url: format!("https://{chain}.example"),
+            available_nodes: Vec::new(),
+            active_explorer: String::new(),
+            available_explorers: Vec::new(),
+        };
+        app.handle_background(BackgroundEvent::NodesLoaded(vec![overview(Chain::Zcash), overview(Chain::Ethereum)]));
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        let ethereum_row = rendered.find("Ethereum (ethereum)").unwrap();
+        let monero_row = rendered.find("Monero (monero)").unwrap();
+        let zcash_row = rendered.find("Zcash (zcash)").unwrap();
+        assert!(ethereum_row < monero_row && monero_row < zcash_row);
+        assert_eq!(app.selected_node_overview().map(|node| node.chain), Some(Chain::Ethereum));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(rendered.contains(DEFAULT_MONERO_NODE_URL));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        assert_eq!(app.selected_node_overview().map(|node| node.chain), Some(Chain::Zcash));
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        for ch in "xmr".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(ch)));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(rendered.contains(DEFAULT_MONERO_NODE_URL));
+        assert!(rendered.contains(MONERO_EXPLORER_URL));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        let Some(Modal::MoneroNode { setup_wallet_id: None, url, .. }) = &mut app.modal else {
+            panic!("expected the Monero RPC editor");
+        };
+        *url = "http://127.0.0.1:18081".into();
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.monero_node_url(), "http://127.0.0.1:18081");
+        if let Some(task) = app.monero_task.take() {
+            task.abort();
+        }
+        assert_eq!(LocalStore::open(Some(dir.clone())).unwrap().monero_wallet(&wallet.id).unwrap().scan.next_height().unwrap(), 101);
+
+        let mut disabled = app.store.monero_wallet(&wallet.id).unwrap();
+        disabled.disabled = true;
+        app.store.save_monero_wallet(&wallet.id, disabled).unwrap();
+        app.node_filter.clear();
+        assert!(matches!(app.filtered_nodes().last(), Some(NodeChain::Monero)));
+
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
@@ -4766,7 +6099,14 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(!app.node_filtering);
-        let filtered: Vec<Chain> = app.filtered_nodes().into_iter().map(|n| n.chain).collect();
+        let filtered: Vec<Chain> = app
+            .filtered_nodes()
+            .into_iter()
+            .filter_map(|node| match node {
+                NodeChain::Standard(overview) => Some(overview.chain),
+                NodeChain::Monero => None,
+            })
+            .collect();
         assert_eq!(filtered, vec![Chain::Polkadot, Chain::Kusama]);
         assert_eq!(app.selected_node_overview().map(|n| n.chain), Some(Chain::Polkadot));
 
@@ -4812,7 +6152,8 @@ mod tests {
         // Esc clears active filter
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.node_filter.is_empty());
-        assert_eq!(app.filtered_nodes().len(), 3);
+        assert_eq!(app.filtered_nodes().len(), 4);
+        assert!(matches!(app.filtered_nodes().last(), Some(NodeChain::Monero)));
 
         let _ = fs::remove_dir_all(dir);
     }

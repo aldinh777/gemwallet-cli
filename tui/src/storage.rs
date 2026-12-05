@@ -40,6 +40,22 @@ pub struct LocalState {
     pub custom_nodes: HashMap<String, Vec<Node>>,
     #[serde(default)]
     pub prices: HashMap<String, Price>,
+    #[serde(default)]
+    monero: HashMap<String, MoneroWalletState>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct MoneroWalletState {
+    pub address: String,
+    pub scan: gem_monero::ScanState,
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+impl std::fmt::Debug for MoneroWalletState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("MoneroWalletState").finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,6 +128,59 @@ impl LocalStore {
         }
 
         fs::rename(&tmp_path, &self.state_path).map_err(|error| format!("failed to replace {}: {error}", self.state_path.display()))?;
+        Ok(())
+    }
+
+    pub fn monero_wallet(&self, wallet_id: &WalletId) -> Option<MoneroWalletState> {
+        self.lock_state().monero.get(&wallet_id.id()).cloned()
+    }
+
+    pub fn monero_enabled(&self, wallet_id: &WalletId) -> bool {
+        self.lock_state().monero.get(&wallet_id.id()).is_some_and(|state| !state.disabled)
+    }
+
+    pub fn monero_scanned_balance(&self, wallet_id: &WalletId) -> Option<Result<u64, gem_monero::ScanStateError>> {
+        let state = self.lock_state();
+        let wallet = state.monero.get(&wallet_id.id()).filter(|wallet| !wallet.disabled)?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        Some(wallet.scan.balance(now).map(|balance| balance.total))
+    }
+
+    pub fn cache_monero_wallet(&self, wallet_id: &WalletId, monero: MoneroWalletState) -> Result<(), String> {
+        let mut state = self.lock_state();
+        if !state.wallets.iter().any(|wallet| wallet.id == *wallet_id) {
+            return Err("Wallet no longer exists".into());
+        }
+        state.monero.insert(wallet_id.id(), monero);
+        Ok(())
+    }
+
+    pub fn flush_monero_wallet(&self, wallet_id: &WalletId) -> Result<(), String> {
+        let state = self.lock_state();
+        if !state.monero.contains_key(&wallet_id.id()) {
+            return Ok(());
+        }
+        self.persist_locked(&state)
+    }
+
+    pub fn save_monero_wallet(&self, wallet_id: &WalletId, monero: MoneroWalletState) -> Result<(), String> {
+        let mut state = self.lock_state();
+        if !state.wallets.iter().any(|wallet| wallet.id == *wallet_id) {
+            return Err("Wallet no longer exists".into());
+        }
+        let key = wallet_id.id();
+        let previous = state.monero.insert(key.clone(), monero);
+        if let Err(error) = self.persist_locked(&state) {
+            match previous {
+                Some(previous) => {
+                    state.monero.insert(key, previous);
+                }
+                None => {
+                    state.monero.remove(&key);
+                }
+            }
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -228,6 +297,7 @@ impl LocalStore {
         state.balances.remove(&key);
         state.account_balances.remove(&key);
         state.transactions.remove(&key);
+        state.monero.remove(&key);
         if state.current_wallet_id.as_ref() == Some(wallet_id) {
             state.current_wallet_id = state.wallets.first().map(|wallet| wallet.id.clone());
         }
@@ -243,6 +313,7 @@ impl LocalStore {
         state.balances.clear();
         state.account_balances.clear();
         state.transactions.clear();
+        state.monero.clear();
         self.persist_locked(&state)
     }
 

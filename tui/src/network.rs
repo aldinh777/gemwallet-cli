@@ -128,6 +128,8 @@ pub struct BalanceFetchUpdate {
     pub result: Result<Option<AssetBalance>, String>,
 }
 
+pub const MONERO_PRICE_KEY: &str = "monero";
+
 #[derive(Debug, Clone, Default)]
 pub struct PriceFetchOutcome {
     pub prices: HashMap<String, Price>,
@@ -602,20 +604,24 @@ impl WalletNetwork {
         (balances, errors)
     }
 
-    pub async fn fetch_prices(&self, assets: &[Asset]) -> PriceFetchOutcome {
-        if assets.is_empty() {
+    pub async fn fetch_prices(&self, assets: &[Asset], include_monero: bool) -> PriceFetchOutcome {
+        if assets.is_empty() && !include_monero {
             return PriceFetchOutcome::default();
         }
 
         let asset_ids = assets.iter().map(|asset| asset.id.clone()).collect();
         let api_client = GemApiClient::new(ReqwestClient::new(API_URL.to_string(), reqwest_client()));
-        let mut outcome = fetch_gem_usd_prices(&api_client, asset_ids).await;
+        let mut outcome = if assets.is_empty() { PriceFetchOutcome::default() } else { fetch_gem_usd_prices(&api_client, asset_ids).await };
 
-        let missing_native: Vec<(&Asset, &str)> = assets
+        let mut missing_native: Vec<(String, &str)> = assets
             .iter()
             .filter(|asset| !asset.id.is_token() && !outcome.prices.contains_key(&asset.id.to_string()))
-            .filter_map(|asset| get_coingecko_market_id_for_chain(asset.chain()).map(|cg_id| (asset, cg_id)))
+            .filter_map(|asset| get_coingecko_market_id_for_chain(asset.chain()).map(|cg_id| (asset.id.to_string(), cg_id)))
             .collect();
+
+        if include_monero {
+            missing_native.push((MONERO_PRICE_KEY.to_string(), "monero"));
+        }
 
         let mut cg_error: Option<String> = None;
         if !missing_native.is_empty() {
@@ -627,15 +633,13 @@ impl WalletNetwork {
             match cg_client.get_coin_markets_ids(cg_ids, 250).await {
                 Ok(markets) => {
                     let by_id: HashMap<&str, _> = markets.iter().map(|market| (market.id.as_str(), market)).collect();
-                    for (asset, cg_id) in missing_native {
+                    for (key, cg_id) in missing_native {
                         if let Some(market) = by_id.get(cg_id)
                             && let Some(price) = market.current_price
                             && price.is_finite()
                             && price > 0.0
                         {
-                            outcome
-                                .prices
-                                .insert(asset.id.to_string(), Price::new(price, market.price_change_percentage_24h.unwrap_or(0.0), DateTime::now(), PriceProvider::Coingecko));
+                            outcome.prices.insert(key, Price::new(price, market.price_change_percentage_24h.unwrap_or(0.0), DateTime::now(), PriceProvider::Coingecko));
                         }
                     }
                 }
@@ -643,6 +647,11 @@ impl WalletNetwork {
                     cg_error = Some(provider_error_reason(error.as_ref()));
                 }
             }
+        }
+
+        if include_monero && !outcome.prices.contains_key(MONERO_PRICE_KEY) {
+            let reason = cg_error.as_deref().unwrap_or("no usable USD quote");
+            outcome.errors.insert(MONERO_PRICE_KEY.to_string(), format!("XMR · CoinGecko · {reason}"));
         }
 
         let mut xbt_error: Option<String> = None;

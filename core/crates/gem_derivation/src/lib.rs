@@ -6,6 +6,7 @@ mod wallet_id;
 
 pub use error::AccountDerivationError;
 pub use gem_bitcoin::BitcoinAddressType;
+pub use mnemonic::monero::{derive_monero_address_from_mnemonic, monero_scanner_from_mnemonic};
 pub use mnemonic::{
     account_index_from_derivation_path, derive_accounts_from_mnemonic, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index, derive_bitcoin_account_from_mnemonic_with_passphrase,
     derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_bitcoin_accounts_from_mnemonic_with_passphrase, derive_bitcoin_private_key_from_mnemonic_with_passphrase,

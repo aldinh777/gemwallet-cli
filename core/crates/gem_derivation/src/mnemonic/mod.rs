@@ -3,6 +3,7 @@ mod bitcoin;
 mod cardano;
 mod crypto;
 mod derivation;
+pub(super) mod monero;
 mod path;
 mod scheme;
 mod slip10;

@@ -243,6 +243,20 @@ impl WalletService {
         Ok(Some(Zeroizing::new(text)))
     }
 
+    pub fn monero_account(&self, wallet: &Wallet) -> Result<(String, gem_monero::BlockScanner), String> {
+        if wallet.wallet_type != WalletType::Multicoin {
+            return Err("Monero requires a multicoin wallet".into());
+        }
+        let password = self.current_passphrase().ok_or("Unlock your wallet to use Monero")?;
+        let id = self.keystore.keystore_id(wallet.id.id());
+        let phrase = self.raw_keystore.decrypt_mnemonic(&id, &password).map_err(|error| error.to_string())?;
+        let passphrase = self.load_bip39_passphrase(&id, &password)?.unwrap_or_default();
+        let index = sibling_wallet_account_index(wallet).unwrap_or_default();
+        let address = gem_derivation::derive_monero_address_from_mnemonic(&phrase, &passphrase, index).map_err(|error| error.to_string())?;
+        let scanner = gem_derivation::monero_scanner_from_mnemonic(&phrase, &passphrase, index, []).map_err(|error| error.to_string())?;
+        Ok((address, scanner))
+    }
+
     pub fn enable_chain(&self, wallet: &Wallet, chain: Chain) -> Result<Wallet, String> {
         let account_index = sibling_wallet_account_index(wallet);
         if let Some(index) = account_index
