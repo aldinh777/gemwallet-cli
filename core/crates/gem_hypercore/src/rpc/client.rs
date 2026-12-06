@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::models::{
-    balance::{Balances, DelegationBalance, StakeBalance, Validator},
+    balance::{Balances, BorrowLendUserState, DelegationBalance, StakeBalance, Validator},
     candlestick::Candlestick,
     metadata::HypercoreMetadataResponse,
     order::{OpenOrder, UserFill},
@@ -185,6 +185,10 @@ impl<C: Client> HyperCoreClient<C> {
         self.info(InfoRequest::FrontendOpenOrders { user: user.to_string(), dex: dex.name() }).await
     }
 
+    pub async fn get_borrow_lend_user_state(&self, user: &str) -> Result<BorrowLendUserState, Box<dyn Error + Send + Sync>> {
+        self.info(InfoRequest::BorrowLendUserState { user: user.to_string() }).await
+    }
+
     pub async fn get_perpetual_portfolio(&self, user: &str) -> Result<HypercorePortfolioResponse, Box<dyn Error + Send + Sync>> {
         self.info(InfoRequest::Portfolio { user: user.to_string() }).await
     }
@@ -251,6 +255,23 @@ mod tests {
         assert_eq!(report.checks.len(), 1);
         assert_eq!(report.checks[0].method, "all_mids");
         assert_eq!(report.checks[0].status, NodeCheckStatus::Passed { result: "available".to_string() });
+    }
+
+    #[tokio::test]
+    async fn test_get_borrow_lend_user_state() {
+        let client = MockClient::new().with_post(|path, body| {
+            assert_eq!(path, "/info");
+            let request: serde_json::Value = serde_json::from_slice(body).unwrap();
+            assert_eq!(request["type"], "borrowLendUserState");
+            assert_eq!(request["user"], "0x123");
+            Ok(br#"{"tokenToState":[[0,{"borrow":{"value":"2.0"},"supply":{"basis":"44.69","value":"44.69692314"}}]]}"#.to_vec())
+        });
+
+        let state = HyperCoreClient::new(client).get_borrow_lend_user_state("0x123").await.unwrap();
+
+        assert_eq!(state.token_to_state.len(), 1);
+        assert_eq!(state.token_to_state[0].0, 0);
+        assert_eq!(state.token_to_state[0].1.supply.value, "44.69692314");
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::debug_log::{DebugLog, LogLevel, error_reason};
 use crate::message::MessageFormat;
-use crate::network::{BalanceFetchUpdate, ChainScanStatus, MONERO_PRICE_KEY, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, WalletNetwork};
+use crate::network::{BalanceFetchUpdate, ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, WalletNetwork};
 use crate::qr::{osc52_sequence, render_qr_lines};
 use crate::statistics::{Statistics, StatisticsUpdate};
 use crate::storage::LocalStore;
@@ -638,6 +638,10 @@ pub enum BackgroundEvent {
         prices: HashMap<String, Price>,
         errors: Vec<String>,
     },
+    HypercoreBalancesLoaded {
+        request: u64,
+        balances: HypercoreBalances,
+    },
     StakingBalancesLoaded {
         wallet_id: WalletId,
         refresh_id: u64,
@@ -715,6 +719,7 @@ fn merge_staking_fields(balance: &mut primitives::Balance, staking: primitives::
 pub struct UiScrollState {
     pub portfolio_native: TableState,
     pub portfolio_tokens: TableState,
+    pub portfolio_defi: TableState,
     pub receive_chains: ListState,
     pub history: TableState,
     pub node_chains: ListState,
@@ -781,6 +786,8 @@ pub struct App {
     pending_staking_balances: HashSet<(String, String)>,
     pub price_statuses: HashMap<String, FetchStatus>,
     pub starknet_status: HashMap<String, Result<bool, String>>,
+    pub hypercore_balances: Option<HypercoreBalances>,
+    hypercore_balance_request: u64,
     pub balance_refresh_id: u64,
     pub price_refresh_id: u64,
     pub last_price_errors: HashMap<String, String>,
@@ -1222,6 +1229,8 @@ impl App {
             pending_staking_balances: HashSet::new(),
             price_statuses: HashMap::new(),
             starknet_status: HashMap::new(),
+            hypercore_balances: None,
+            hypercore_balance_request: 0,
             balance_refresh_id: 0,
             price_refresh_id: 0,
             last_price_errors: HashMap::new(),
@@ -1229,11 +1238,13 @@ impl App {
         app.reload_active_wallet_data();
         app.spawn_refresh_nodes();
         app.spawn_refresh_prices();
+        app.spawn_refresh_hypercore_balances();
         app
     }
 
     pub fn reload_active_wallet_data(&mut self) {
         let prev_wallet_id = self.active_wallet.as_ref().map(|w| w.id.clone());
+        let previous_hypercore_addresses = self.hypercore_addresses();
         self.wallets = self.store.wallets();
         self.active_wallet = self.store.current_wallet();
         if prev_wallet_id.as_ref() != self.active_wallet.as_ref().map(|wallet| &wallet.id) {
@@ -1265,6 +1276,10 @@ impl App {
             self.balance_statuses.clear();
             self.price_statuses.clear();
             self.starknet_status.clear();
+        }
+        if previous_hypercore_addresses != self.hypercore_addresses() {
+            self.hypercore_balances = None;
+            self.spawn_refresh_hypercore_balances();
         }
         self.sort_by_usd_balance();
         self.clamp_selections();
@@ -1585,7 +1600,7 @@ impl App {
     }
 
     fn clamp_selections(&mut self) {
-        let filtered_len = self.filtered_portfolio_groups().len() + usize::from(self.portfolio_monero_wallet().is_some());
+        let filtered_len = self.filtered_portfolio_groups().len() + usize::from(self.portfolio_monero_wallet().is_some()) + self.filtered_hypercore_tokens().count();
         if filtered_len == 0 {
             self.portfolio_selected = 0;
         } else if self.portfolio_selected >= filtered_len {
@@ -2178,6 +2193,17 @@ impl App {
                     }
                 }
             }
+            BackgroundEvent::HypercoreBalancesLoaded { request, balances } => {
+                if request == self.hypercore_balance_request {
+                    for (category, error) in [("Spot", &balances.spot_error), ("Earn", &balances.earn_error), ("Prices", &balances.price_error)] {
+                        if let Some(error) = error {
+                            self.debug_log.record(LogLevel::Error, format!("Hyperliquid · {category} · {error}"));
+                        }
+                    }
+                    self.hypercore_balances = Some(balances);
+                    self.clamp_selections();
+                }
+            }
             BackgroundEvent::StakingBalancesLoaded { wallet_id, refresh_id, balances, errors } => {
                 if refresh_id != 0 && refresh_id != self.balance_refresh_id {
                     return;
@@ -2755,7 +2781,7 @@ impl App {
         });
         let selected_monero = monero_index == Some(self.portfolio_selected);
         let selected_group_index = self.portfolio_selected - usize::from(monero_index.is_some_and(|index| index < self.portfolio_selected));
-        let len = groups.len() + usize::from(monero_index.is_some());
+        let len = groups.len() + usize::from(monero_index.is_some()) + self.filtered_hypercore_tokens().count();
         match key.code {
             KeyCode::Down | KeyCode::Char('j') if len > 0 => {
                 self.portfolio_selected = (self.portfolio_selected + 1).min(len - 1);
@@ -4904,10 +4930,75 @@ impl App {
         self.spawn_refresh_balances_inner(false);
     }
 
+    pub fn filtered_hypercore_tokens(&self) -> impl Iterator<Item = &HypercoreTokenBalance> {
+        let query = self.portfolio_filter.trim().to_ascii_lowercase();
+        self.hypercore_balances
+            .iter()
+            .flat_map(|balances| &balances.tokens)
+            .filter(move |token| "hyperliquid defi".contains(&query) || token.symbol.to_ascii_lowercase().contains(&query))
+    }
+
+    pub fn hypercore_portfolio_value(&self, groups: &[PortfolioGroup]) -> Option<(f64, f64, f64)> {
+        let balances = self.hypercore_balances.as_ref()?;
+        let gross_usd = self.filtered_hypercore_tokens().filter_map(HypercoreTokenBalance::usd_value).reduce(|total, value| total + value);
+        let gross_pnl: f64 = self.filtered_hypercore_tokens().map(HypercoreTokenBalance::market_pnl).sum();
+        let gross_usd = match gross_usd {
+            Some(usd) => usd,
+            None if balances.tokens.is_empty() && balances.spot_error.is_none() && balances.earn_error.is_none() => 0.0,
+            None => return None,
+        };
+
+        let mut overlap_usd = 0.0;
+        let mut overlap_pnl = 0.0;
+        for holding in groups.iter().flat_map(|group| &group.holdings).filter(|holding| holding.asset.chain() == Chain::HyperCore) {
+            let asset = &holding.asset;
+            if !self.filtered_hypercore_tokens().any(|token| token.includes_priced_spot(&asset.id)) {
+                continue;
+            }
+            if let Some((balance, price)) = self.holding_balance(asset, &holding.address).zip(self.prices.get(&asset.id.to_string()))
+                && holding.usd_value.is_some()
+            {
+                let spot_usd = BigNumberFormatter::f64_value(balance.balance.available.clone(), asset.decimals) * price.price;
+                overlap_usd += spot_usd;
+                overlap_pnl += asset_24h_pnl_usd(spot_usd, price.price_change_percentage_24h);
+            }
+        }
+        Some((gross_usd, gross_usd - overlap_usd, gross_pnl - overlap_pnl))
+    }
+
+    pub fn has_hypercore_account(&self) -> bool {
+        self.active_wallet.as_ref().is_some_and(|wallet| wallet.account(Chain::HyperCore).is_some())
+    }
+
+    fn hypercore_addresses(&self) -> BTreeSet<String> {
+        self.active_wallet
+            .iter()
+            .flat_map(|wallet| &wallet.accounts)
+            .filter(|account| account.chain == Chain::HyperCore)
+            .map(|account| account.address.to_ascii_lowercase())
+            .collect()
+    }
+
+    fn spawn_refresh_hypercore_balances(&mut self) {
+        self.hypercore_balance_request = self.hypercore_balance_request.wrapping_add(1);
+        let addresses = self.hypercore_addresses();
+        if addresses.is_empty() {
+            return;
+        }
+        let network = self.network.clone();
+        let tx = self.event_tx.clone();
+        let request = self.hypercore_balance_request;
+        tokio::spawn(async move {
+            let balances = network.fetch_hypercore_balances(addresses.into_iter().collect()).await;
+            let _ = tx.send(BackgroundEvent::HypercoreBalancesLoaded { request, balances });
+        });
+    }
+
     fn spawn_refresh_balances_inner(&mut self, discover_near: bool) {
         let Some(wallet) = self.active_wallet.clone() else {
             return;
         };
+        self.spawn_refresh_hypercore_balances();
         let assets = self.assets.clone();
         let include_monero = self.monero_enabled();
         let network = self.network.clone();

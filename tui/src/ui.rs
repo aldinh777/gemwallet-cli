@@ -19,7 +19,7 @@ use crate::app::{
 };
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::message::MessageFormat;
-use crate::network::{ChainScanStatus, MONERO_PRICE_KEY};
+use crate::network::{ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY};
 use crate::statistics::{StatisticsAsset, StatisticsAssetId};
 use crate::wallet_service::is_bitcoin_address_chain;
 
@@ -256,14 +256,26 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     frame.render_widget(Paragraph::new(actions_text), actions);
     let [summary, tables] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(content);
     let rows = statistics.rows();
-    frame.render_widget(Paragraph::new(statistics_summary(&rows, &statistics.sort_label())), summary);
+    frame.render_widget(Paragraph::new(statistics_summary(&rows, &statistics.sort_label(), statistics.hypercore_totals_adjustment())), summary);
+    let defi_tokens = statistics.sorted_hypercore_tokens();
+    let defi_count = defi_tokens.len();
+    let asset_count = rows.len();
+    let selected = statistics.selected.min((asset_count + defi_count).saturating_sub(1));
+    let (tables, defi) = if statistics.has_hypercore_defi() {
+        let [assets, area] = hyperliquid_defi_areas(tables, asset_count, defi_count);
+        let table = hyperliquid_defi_table(defi_tokens, statistics.hypercore_balances.as_ref());
+        (assets, Some((area, table)))
+    } else {
+        (tables, None)
+    };
     let native_count = rows.partition_point(|row| row.id.is_native());
     let (native, tokens) = rows.split_at(native_count);
     let mut sections = Vec::new();
     match (native.is_empty(), tokens.is_empty()) {
-        (true, true) => {
+        (true, true) if defi.is_none() => {
             frame.render_widget(statistics_table(Vec::new(), "No assets".into()), tables);
         }
+        (true, true) => {}
         (false, true) => sections.push((native, tables, 0, "Native Assets")),
         (true, false) => sections.push((tokens, tables, 0, "Contract Tokens")),
         (false, false) => {
@@ -275,7 +287,6 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
             sections.extend([(native, native_area, 0, "Native Assets"), (tokens, token_area, native_count, "Contract Tokens")]);
         }
     }
-    let selected = statistics.selected.min(rows.len().saturating_sub(1));
     let sections: Vec<_> = sections
         .into_iter()
         .map(|(rows, area, start, title)| {
@@ -293,6 +304,9 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
             let rect = Rect::new(area.left().saturating_add(1), area.top() + 2 + index as u16, area.width.saturating_sub(2), 1);
             statistics.asset_click_targets.push((rect, id));
         }
+    }
+    if let Some((area, table)) = defi {
+        render_stateful_table(frame, area, table, selected.checked_sub(asset_count), defi_count, &mut statistics.defi_scroll);
     }
 }
 
@@ -312,9 +326,9 @@ fn statistics_exact_balance(row: &StatisticsAsset<'_>) -> String {
     row.quantity.as_ref().map_or_else(|| "-".to_string(), |quantity| Decimal::new(quantity.clone(), i64::from(row.decimals)).to_plain_string())
 }
 
-fn statistics_summary(rows: &[StatisticsAsset<'_>], sort_label: &str) -> Line<'static> {
-    let usd = rows.iter().filter_map(|row| row.usd).reduce(|total, usd| total + usd);
-    let pnl = rows.iter().filter_map(|row| row.pnl().zip(row.usd)).fold(None, |total, ((pnl, _), usd)| {
+fn statistics_summary(rows: &[StatisticsAsset<'_>], sort_label: &str, defi: Option<(f64, f64)>) -> Line<'static> {
+    let usd = rows.iter().filter_map(|row| row.usd).chain(defi.map(|(usd, _)| usd)).reduce(|total, usd| total + usd);
+    let pnl = rows.iter().filter_map(|row| row.pnl().zip(row.usd).map(|((pnl, _), usd)| (usd, pnl))).chain(defi).fold(None, |total, (usd, pnl)| {
         let (total_pnl, previous_value) = total.unwrap_or((0.0, 0.0));
         Some((total_pnl + pnl, previous_value + usd - pnl))
     });
@@ -366,6 +380,9 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let monero_usd = monero_usd_value(monero_balance, monero_price);
     let monero_index = monero.as_ref().map(|_| monero_portfolio_index(&groups, monero_usd));
     let native_group_count = groups.iter().take_while(|group| group.holdings.iter().any(|holding| holding.asset.id.is_native())).count() + monero_count;
+    let defi_count = app.filtered_hypercore_tokens().count();
+    let show_defi = app.has_hypercore_account() && (app.portfolio_filter.trim().is_empty() || defi_count > 0);
+    let defi_value = show_defi.then(|| app.hypercore_portfolio_value(&groups)).flatten();
     let total_count = groups.len() + monero_count;
 
     let filter_label = if app.portfolio_filtering {
@@ -377,7 +394,8 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     };
     let bar = Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Portfolio Actions"));
     frame.render_widget(bar, chunks[0]);
-    frame.render_widget(Paragraph::new(portfolio_title(&groups, &app.prices, monero_count, monero_usd.zip(monero_price))), chunks[1]);
+    let defi_adjustment = defi_value.map(|(_, usd, pnl)| (usd, pnl));
+    frame.render_widget(Paragraph::new(portfolio_title(&groups, &app.prices, monero_count, monero_usd.zip(monero_price), defi_adjustment)), chunks[1]);
 
     let mut rows: Vec<Row> = groups
         .iter()
@@ -463,33 +481,97 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         };
         rows.insert(index, row);
     }
+    let asset_area = if show_defi {
+        let [assets, defi] = hyperliquid_defi_areas(chunks[2], total_count, defi_count);
+        let table = hyperliquid_defi_table(app.filtered_hypercore_tokens(), app.hypercore_balances.as_ref());
+        render_stateful_table(frame, defi, table, app.portfolio_selected.checked_sub(total_count), defi_count, &mut app.scroll.portfolio_defi);
+        if total_count == 0 {
+            return;
+        }
+        assets
+    } else {
+        chunks[2]
+    };
+    let selected_native = (app.portfolio_selected < native_group_count).then_some(app.portfolio_selected);
+    let selected_token = app.portfolio_selected.checked_sub(native_group_count);
     let token_rows = rows.split_off(native_group_count);
     let native_table = portfolio_table(rows, "Native Assets");
     let token_table = portfolio_table(token_rows, "Contract Tokens");
-    let selected_native = (app.portfolio_selected < native_group_count).then_some(app.portfolio_selected);
-    let selected_token = if app.portfolio_selected >= native_group_count { Some(app.portfolio_selected - native_group_count) } else { None };
 
     match (native_group_count, total_count - native_group_count) {
         (0, 0) => {
             let table = portfolio_table(Vec::new(), "Assets");
-            render_stateful_table(frame, chunks[2], table, None, 0, &mut app.scroll.portfolio_native);
+            render_stateful_table(frame, asset_area, table, None, 0, &mut app.scroll.portfolio_native);
         }
         (0, token_count) => {
-            render_stateful_table(frame, chunks[2], token_table, selected_token, token_count, &mut app.scroll.portfolio_tokens);
+            render_stateful_table(frame, asset_area, token_table, selected_token, token_count, &mut app.scroll.portfolio_tokens);
         }
         (native_count, 0) => {
-            render_stateful_table(frame, chunks[2], native_table, selected_native, native_count, &mut app.scroll.portfolio_native);
+            render_stateful_table(frame, asset_area, native_table, selected_native, native_count, &mut app.scroll.portfolio_native);
         }
         (native_count, token_count) => {
             let native_percent = (native_count * 100 / total_count).clamp(25, 75) as u16;
-            let sections = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Percentage(native_percent), Constraint::Percentage(100 - native_percent)])
-                .split(chunks[2]);
+            let constraints = if show_defi && asset_area.height >= 8 {
+                let native_height = (u32::from(asset_area.height) * u32::from(native_percent) / 100) as u16;
+                [Constraint::Length(native_height.clamp(4, asset_area.height - 4)), Constraint::Fill(1)]
+            } else {
+                [Constraint::Percentage(native_percent), Constraint::Percentage(100 - native_percent)]
+            };
+            let sections = Layout::vertical(constraints).split(asset_area);
             render_stateful_table(frame, sections[0], native_table, selected_native, native_count, &mut app.scroll.portfolio_native);
             render_stateful_table(frame, sections[1], token_table, selected_token, token_count, &mut app.scroll.portfolio_tokens);
         }
     }
+}
+
+fn hyperliquid_defi_areas(area: Rect, asset_count: usize, defi_count: usize) -> [Rect; 2] {
+    if asset_count == 0 {
+        return [Rect::default(), area];
+    }
+    let max_defi_height = (area.height / 3).max(4);
+    let defi_height = (defi_count.saturating_add(3).max(4)).min(usize::from(max_defi_height)) as u16;
+    Layout::vertical([Constraint::Fill(1), Constraint::Length(defi_height)]).areas(area)
+}
+
+fn hyperliquid_defi_table<'a>(tokens: impl IntoIterator<Item = &'a HypercoreTokenBalance>, balances: Option<&HypercoreBalances>) -> Table<'static> {
+    let format_amount = |amount: Option<&Decimal>| amount.map_or_else(|| "—".to_string(), |amount| amount.normalized().to_plain_string());
+    let mut subtotal = None;
+    let mut unpriced = false;
+    let rows: Vec<_> = tokens
+        .into_iter()
+        .map(|token| {
+            let usd = token.usd_value();
+            if let Some(usd) = usd {
+                *subtotal.get_or_insert(0.0) += usd;
+            } else {
+                unpriced = true;
+            }
+            Row::new([
+                token.symbol.clone(),
+                format_amount(token.spot.as_ref()),
+                format_amount(token.earn.as_ref()),
+                usd.map_or_else(|| "—".to_string(), format_usd_balance),
+            ])
+        })
+        .collect();
+    let len = rows.len();
+    let status = match balances {
+        None => Some("Loading…"),
+        Some(balances) if balances.spot_error.is_some() || balances.earn_error.is_some() || unpriced => Some(if subtotal.is_some() { "Partial" } else { "USD balance unavailable" }),
+        Some(_) if len == 0 => Some("No Spot or Earn balances"),
+        Some(_) => None,
+    };
+    let mut title = "Hyperliquid DeFi".to_string();
+    if let Some(subtotal) = subtotal {
+        title.push_str(&format!(" · {}", format_usd_balance(subtotal)));
+    }
+    if let Some(status) = status {
+        title.push_str(&format!(" · {status}"));
+    }
+    Table::new(rows, [Constraint::Fill(1), Constraint::Fill(2), Constraint::Fill(2), Constraint::Fill(2)])
+        .header(Row::new(["Asset", "Spot", "Earn", "USD Balance"]).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)))
+        .block(Block::default().borders(Borders::ALL).title(title))
+        .row_highlight_style(Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD))
 }
 
 fn portfolio_table(rows: Vec<Row<'static>>, title: &'static str) -> Table<'static> {
@@ -615,14 +697,15 @@ fn format_pnl_amount(pnl_usd: f64, pct: f64) -> (String, Color) {
     (signed_usd, color)
 }
 
-fn portfolio_title(groups: &[PortfolioGroup], prices: &std::collections::HashMap<String, Price>, monero_count: usize, monero: Option<(f64, &Price)>) -> Line<'static> {
+fn portfolio_title(groups: &[PortfolioGroup], prices: &std::collections::HashMap<String, Price>, monero_count: usize, monero: Option<(f64, &Price)>, defi: Option<(f64, f64)>) -> Line<'static> {
     let mut spans = vec![Span::raw(format!("Assets ({})", groups.len() + monero_count))];
     let totals = portfolio_totals(groups, prices);
-    if totals.is_some() || monero.is_some() {
+    if totals.is_some() || monero.is_some() || defi.is_some() {
         let (base_usd, base_pnl) = totals.unwrap_or_default();
         let (monero_usd, monero_pnl) = monero.map_or((0.0, 0.0), |(usd, price)| (usd, asset_24h_pnl_usd(usd, price.price_change_percentage_24h)));
-        let total_usd = base_usd + monero_usd;
-        let total_pnl = base_pnl + monero_pnl;
+        let (defi_usd, defi_pnl) = defi.unwrap_or_default();
+        let total_usd = base_usd + monero_usd + defi_usd;
+        let total_pnl = base_pnl + monero_pnl + defi_pnl;
         let total_text = format_usd_balance(total_usd);
         let prev = total_usd - total_pnl;
         let pct = if prev > 0.0 { (total_pnl / prev) * 100.0 } else { 0.0 };
@@ -2362,6 +2445,37 @@ mod tests {
         assert!(!eth_row.contains("Ethereum") && !eth_row.contains("Base"));
 
         assert!(overview.contains("Total $7,900.00  |  24h PnL +$1,580.00 +25.00%"));
+        app.handle_background(crate::app::BackgroundEvent::StatisticsLoaded {
+            refresh_id: 1,
+            update: crate::statistics::StatisticsUpdate::Hypercore(crate::network::HypercoreBalances {
+                tokens: vec![crate::network::HypercoreTokenBalance {
+                    index: 0,
+                    symbol: "USDC".into(),
+                    price: Some((1.0, Some(1.0))),
+                    spot: Some(Decimal::from(20)),
+                    earn: Some(Decimal::from(5)),
+                }],
+                spot_error: None,
+                earn_error: None,
+                price_error: None,
+            }),
+        });
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let with_defi = buffer_text(terminal.backend().buffer());
+        assert!(with_defi.contains("Total $7,925.00  |  24h PnL +$1,580.00 +24.90%"));
+        let token_group = with_defi.lines().position(|line| line.contains("Contract Tokens")).unwrap();
+        let defi_group = with_defi.lines().position(|line| line.contains("Hyperliquid DeFi") && line.contains("$25.00")).unwrap();
+        assert!(token_group < defi_group);
+        let mut defi_lines = with_defi.lines().skip(defi_group + 1);
+        let columns = defi_lines.next().unwrap();
+        assert!(columns.contains("Spot") && columns.contains("Earn") && columns.contains("USD Balance"));
+        let usdc = defi_lines.next().unwrap();
+        assert_eq!(usdc.trim_matches('│').split_whitespace().collect::<Vec<_>>(), ["USDC", "20", "5", "$25.00"]);
+        app.statistics.selected = app.statistics.rows().len() - 1;
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert_eq!(app.statistics.defi_scroll.selected(), Some(0));
+        app.statistics.selected = 0;
         let xmr_row = overview.lines().find(|line| line.starts_with("│XMR ")).unwrap();
         assert!(xmr_row.contains("$900.00") && xmr_row.contains("$300.00") && xmr_row.contains("+$180.00 +25.00%"));
         let native_header = overview.lines().position(|line| line.contains("Native Assets")).unwrap();
@@ -2762,6 +2876,56 @@ mod tests {
             let column = selected_text.lines().nth(row).unwrap().find(component).unwrap();
             assert_eq!(selected_buffer[(column as u16, row as u16)].fg, Color::LightBlue);
         }
+
+        let active_wallet = app.active_wallet.as_mut().unwrap();
+        let mut hypercore = active_wallet.account(Chain::Ethereum).unwrap().clone();
+        hypercore.chain = Chain::HyperCore;
+        active_wallet.accounts.push(hypercore);
+        let hype = Asset::from_chain(Chain::HyperCore);
+        let hype_id = hype.id.to_string();
+        app.balances.insert(hype_id.clone(), AssetBalance::new(hype.id.clone(), num_bigint::BigUint::from(10u32).pow(hype.decimals)));
+        app.prices.insert(hype_id, Price::new(40.0, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        app.assets.push(hype);
+        app.hypercore_balances = Some(crate::network::HypercoreBalances {
+            tokens: vec![
+                crate::network::HypercoreTokenBalance {
+                    index: 150,
+                    symbol: "HYPE".to_string(),
+                    price: Some((50.0, Some(50.0))),
+                    spot: Some(Decimal::from(1)),
+                    earn: Some(Decimal::zero()),
+                },
+                crate::network::HypercoreTokenBalance {
+                    index: 0,
+                    symbol: "USDC".to_string(),
+                    price: Some((1.0, Some(1.0))),
+                    spot: Some(Decimal::from(25)),
+                    earn: Some(Decimal::from(10)),
+                },
+            ],
+            spot_error: None,
+            earn_error: None,
+            price_error: None,
+        });
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let portfolio = buffer_text(terminal.backend().buffer());
+        let native_row = portfolio.lines().position(|line| line.contains("Native Assets")).unwrap();
+        let token_row = portfolio.lines().position(|line| line.contains("Contract Tokens")).unwrap();
+        let defi_row = portfolio.lines().position(|line| line.contains("Hyperliquid DeFi") && line.contains("$85.00")).unwrap();
+        assert!(native_row < token_row && token_row < defi_row, "{portfolio}");
+        let defi_lines: Vec<_> = portfolio.lines().skip(defi_row + 1).take(3).collect();
+        assert!(defi_lines[0].contains("Spot") && defi_lines[0].contains("Earn") && defi_lines[0].contains("USD Balance"), "{portfolio}");
+        assert!(defi_lines[1].contains("HYPE") && defi_lines[1].contains("$50.00"), "{portfolio}");
+        assert!(
+            defi_lines[2].contains("USDC") && defi_lines[2].contains("25") && defi_lines[2].contains("10") && defi_lines[2].contains("$35.00"),
+            "{portfolio}"
+        );
+        assert!(portfolio.contains("Total: $2,277.00"), "{portfolio}");
+
+        app.portfolio_selected = app.filtered_portfolio_groups().len() - 1;
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert_eq!(app.scroll.portfolio_defi.selected(), Some(0));
 
         let _ = fs::remove_dir_all(dir);
     }

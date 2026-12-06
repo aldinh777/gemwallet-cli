@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -6,9 +6,11 @@ use async_trait::async_trait;
 use block_explorers::{get_block_explorer, get_block_explorers};
 use chain_traits::{ChainTraits, TransactionsRequest, TransactionsResult};
 use coingecko::{CoinGeckoClient, get_coingecko_market_id_for_chain};
+use futures::future::try_join_all;
 use futures::stream::{FuturesUnordered, StreamExt};
 use gem_api::GemApiClient;
 use gem_client::{Client, ClientError, ClientExt, RemoteProviderConfig};
+use gem_hypercore::rpc::client::HyperCoreClient;
 use gem_jsonrpc::client::JsonRpcClient;
 use gem_jsonrpc::rpc::RpcProvider as GenericRpcProvider;
 use gem_near::address::{address_to_public_key, is_implicit_address};
@@ -21,7 +23,7 @@ use gemstone::config::public::API_URL;
 use gemstone::gateway::{ChainClientFactory, GemGateway};
 use gemstone::services::node::{GemNodeService, rules as node_rules};
 use num_bigint::{BigInt, BigUint};
-use number_formatter::BigNumberFormatter;
+use number_formatter::{BigNumberFormatter, Decimal};
 use primitives::node::Node;
 use primitives::node_config::get_nodes_for_chain;
 use primitives::{
@@ -171,6 +173,58 @@ pub struct NodeOverview {
 pub struct NodeCheckSummary {
     pub latest_block: Option<u64>,
     pub latency_ms: u64,
+}
+
+#[derive(Debug)]
+pub struct HypercoreBalances {
+    pub tokens: Vec<HypercoreTokenBalance>,
+    pub spot_error: Option<String>,
+    pub earn_error: Option<String>,
+    pub price_error: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct HypercoreTokenBalance {
+    pub index: i64,
+    pub symbol: String,
+    pub price: Option<(f64, Option<f64>)>,
+    pub spot: Option<Decimal>,
+    pub earn: Option<Decimal>,
+}
+
+impl HypercoreTokenBalance {
+    pub fn includes_priced_spot(&self, id: &AssetId) -> bool {
+        if id.chain != Chain::HyperCore || self.price.is_none() || self.spot.as_ref().is_none_or(Decimal::is_zero) {
+            return false;
+        }
+        let spot_id = if id.is_native() { &*primitives::asset_constants::HYPERCORE_SPOT_HYPE_ASSET_ID } else { id };
+        spot_id.token_components().is_some_and(|(symbol, _, index)| index.map_or(self.symbol == symbol, |index| self.index == i64::from(index)))
+    }
+
+    pub fn usd_value(&self) -> Option<f64> {
+        self.price.map(|(price, _)| self.quantity() * price)
+    }
+
+    pub fn market_pnl(&self) -> f64 {
+        self.price.and_then(|(price, previous)| previous.map(|previous| self.quantity() * (price - previous))).unwrap_or(0.0)
+    }
+
+    fn quantity(&self) -> f64 {
+        [&self.spot, &self.earn].into_iter().filter_map(|amount| amount.as_ref().and_then(Decimal::to_f64)).sum()
+    }
+}
+
+fn sum_hypercore_balances(balances: impl IntoIterator<Item = (i64, String)>) -> Result<BTreeMap<i64, Decimal>, String> {
+    let mut totals = BTreeMap::new();
+    for (token, amount) in balances {
+        if amount.contains(['e', 'E']) {
+            return Err(format!("Invalid Hyperliquid balance for token #{token}"));
+        }
+        let amount = amount.parse::<Decimal>().map_err(|error| error.to_string())?;
+        *totals.entry(token).or_insert_with(Decimal::zero) += amount;
+    }
+    totals.retain(|_, amount| !amount.is_zero());
+    Ok(totals)
 }
 
 pub struct WalletNetwork {
@@ -410,6 +464,58 @@ impl WalletNetwork {
         let effective_accounts = merge_discovered_accounts(&wallet.accounts, &discovered_near);
         let (balances, errors) = self.fetch_wallet_balances(&effective_accounts, assets, progress_tx).await;
         (balances, discovered_near, errors)
+    }
+
+    pub async fn fetch_hypercore_balances(&self, addresses: Vec<String>) -> HypercoreBalances {
+        let client = HyperCoreClient::new(ReqwestClient::new(self.active_url(Chain::HyperCore), reqwest_client()));
+        let mut symbols = HashMap::new();
+        let spot = async {
+            let accounts = try_join_all(addresses.iter().map(|address| client.get_spot_balances(address))).await.map_err(|error| provider_error_reason(error.as_ref()))?;
+            sum_hypercore_balances(accounts.into_iter().flat_map(|account| account.balances).map(|balance| {
+                let token = i64::from(balance.token);
+                symbols.insert(token, balance.coin);
+                (token, balance.total)
+            }))
+        };
+        let earn = async {
+            let accounts = try_join_all(addresses.iter().map(|address| client.get_borrow_lend_user_state(address)))
+                .await
+                .map_err(|error| provider_error_reason(error.as_ref()))?;
+            sum_hypercore_balances(accounts.into_iter().flat_map(|account| account.token_to_state).map(|(token, balance)| (i64::from(token), balance.supply.value)))
+        };
+        let (spot, earn, markets) = tokio::join!(spot, earn, client.get_spot_meta_and_asset_contexts());
+        let (prices, price_error) = match markets {
+            Ok(markets) => {
+                let prices = markets.usdc_prices();
+                symbols.extend(markets.0.tokens.into_iter().map(|token| (i64::from(token.index), token.name)));
+                (prices, None)
+            }
+            Err(error) => (HashMap::from([(0, (1.0, Some(1.0)))]), Some(provider_error_reason(error.as_ref()))),
+        };
+
+        let (spot, spot_error) = match spot {
+            Ok(spot) => (spot, None),
+            Err(error) => (BTreeMap::new(), Some(error)),
+        };
+        let (earn, earn_error) = match earn {
+            Ok(earn) => (earn, None),
+            Err(error) => (BTreeMap::new(), Some(error)),
+        };
+        let mut token_ids: Vec<_> = spot.keys().chain(earn.keys()).copied().collect();
+        token_ids.sort_unstable();
+        token_ids.dedup();
+        let mut tokens: Vec<_> = token_ids
+            .into_iter()
+            .map(|token| HypercoreTokenBalance {
+                index: token,
+                price: i32::try_from(token).ok().and_then(|index| prices.get(&index).copied()),
+                symbol: symbols.remove(&token).unwrap_or_else(|| format!("Token #{token}")),
+                spot: spot_error.is_none().then(|| spot.get(&token).cloned().unwrap_or_else(Decimal::zero)),
+                earn: earn_error.is_none().then(|| earn.get(&token).cloned().unwrap_or_else(Decimal::zero)),
+            })
+            .collect();
+        tokens.sort_by(|left, right| left.symbol.cmp(&right.symbol));
+        HypercoreBalances { tokens, spot_error, earn_error, price_error }
     }
 
     pub async fn fetch_staking_balances(&self, wallet: &Wallet, assets: &[Asset]) -> (Vec<(String, AssetBalance)>, Vec<String>) {
@@ -1099,6 +1205,15 @@ fn rejected_price_asset_index(error: &ClientError) -> Option<usize> {
 mod tests {
     use super::*;
     use primitives::{AssetType, GasPriceType, TransactionFee, TransactionLoadMetadata};
+
+    #[test]
+    fn test_sum_hypercore_balances_preserves_precision_and_token_identity() {
+        let balances = sum_hypercore_balances([(0, "44.69692314".to_string()), (0, "0.00000001".to_string()), (197, "0.00000001".to_string()), (150, "0.0".to_string())]).unwrap();
+
+        assert_eq!(balances.len(), 2);
+        assert_eq!(balances[&0].to_plain_string(), "44.69692315");
+        assert_eq!(balances[&197].to_plain_string(), "0.00000001");
+    }
 
     #[tokio::test]
     async fn test_gem_price_batch_keeps_supported_assets_after_invalid_id() {

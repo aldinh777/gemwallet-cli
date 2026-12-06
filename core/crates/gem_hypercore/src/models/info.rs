@@ -66,6 +66,9 @@ pub enum InfoRequest {
         #[serde(skip_serializing_if = "Option::is_none")]
         dex: Option<String>,
     },
+    BorrowLendUserState {
+        user: String,
+    },
     Portfolio {
         user: String,
     },

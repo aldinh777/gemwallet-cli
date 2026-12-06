@@ -2453,6 +2453,7 @@ dependencies = [
  "gem_encoding",
  "gem_evm",
  "gem_hash",
+ "gem_hypercore",
  "gem_jsonrpc",
  "gem_keystore",
  "gem_monero",

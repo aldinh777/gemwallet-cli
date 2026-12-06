@@ -25,6 +25,22 @@ impl Balances {
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BorrowLendUserState {
+    pub token_to_state: Vec<(u32, BorrowLendTokenState)>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BorrowLendTokenState {
+    pub supply: LendingBalance,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LendingBalance {
+    pub value: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StakeBalance {

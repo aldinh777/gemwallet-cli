@@ -13,7 +13,7 @@ use tokio::task::JoinHandle;
 
 use crate::app::{BackgroundEvent, asset_24h_pnl_usd, asset_usd_value, compare_usd_desc, merge_staking_balance, total_asset_quantity};
 use crate::debug_log::{DebugLog, LogLevel, error_reason};
-use crate::network::{MONERO_PRICE_KEY, PriceFetchOutcome, StatisticsAccountBalances, WalletNetwork};
+use crate::network::{HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, PriceFetchOutcome, StatisticsAccountBalances, WalletNetwork};
 use crate::storage::LocalStore;
 
 type AccountKey = (Chain, String);
@@ -21,6 +21,7 @@ type AccountKey = (Chain, String);
 #[derive(Debug)]
 pub enum StatisticsUpdate {
     Account { key: AccountKey, token_ids: Vec<String>, balances: Box<StatisticsAccountBalances> },
+    Hypercore(HypercoreBalances),
     Market { assets: Vec<Asset>, prices: PriceFetchOutcome, metadata_errors: Vec<(Chain, String)> },
 }
 
@@ -65,6 +66,8 @@ pub struct Statistics {
     without_discovery: usize,
     warnings: usize,
     market_pending: bool,
+    hypercore_pending: bool,
+    pub hypercore_balances: Option<HypercoreBalances>,
     refresh_id: u64,
     task: Option<JoinHandle<()>>,
     pub selected: usize,
@@ -72,6 +75,7 @@ pub struct Statistics {
     pub wallet_selected: usize,
     pub native_scroll: TableState,
     pub token_scroll: TableState,
+    pub defi_scroll: TableState,
     sort_metric: SortMetric,
     ascending: bool,
     pub wallet_scroll: TableState,
@@ -122,6 +126,9 @@ impl Statistics {
         }
         if self.market_pending {
             return "Refreshing token metadata and prices".to_string();
+        }
+        if self.hypercore_pending {
+            return "Refreshing Hyperliquid DeFi".to_string();
         }
         let mut parts = Vec::new();
         if self.warnings > 0 {
@@ -214,6 +221,9 @@ impl Statistics {
         }
         self.load_monero_wallets(wallets, store);
         let include_monero = !self.monero_balances.is_empty();
+        let hypercore_addresses: Vec<_> = self.accounts.keys().filter(|(chain, _)| *chain == Chain::HyperCore).map(|(_, address)| address.clone()).collect();
+        self.hypercore_pending = !hypercore_addresses.is_empty();
+        self.hypercore_balances = None;
         self.pending_accounts = self.accounts.len();
         self.market_pending = !self.accounts.is_empty() || include_monero;
         self.warnings = 0;
@@ -230,68 +240,80 @@ impl Statistics {
             .collect();
         let mut assets = self.assets.clone();
         self.task = Some(tokio::spawn(async move {
-            let mut discovered = HashSet::new();
-            let mut requests = stream::iter(accounts)
-                .map(|account| {
-                    let network = &network;
-                    let token_ids = tracked_assets.values().filter(|asset| asset.chain() == account.chain).filter_map(|asset| asset.id.token_id.clone()).collect::<Vec<_>>();
-                    async move {
-                        let balances = network.fetch_statistics_account(&account, token_ids.clone()).await;
-                        (account_key(&account), token_ids, balances)
-                    }
-                })
-                .buffer_unordered(12);
-            while let Some((key, token_ids, balances)) = requests.next().await {
-                if let Ok(tokens) = &balances.tokens {
-                    discovered.extend(tokens.balances.iter().filter(|item| is_statistics_token(&item.asset_id, key.0)).map(|item| normalized_id(&item.asset_id)));
+            let hypercore = async {
+                if !hypercore_addresses.is_empty() {
+                    let balances = network.fetch_hypercore_balances(hypercore_addresses).await;
+                    let _ = tx.send(BackgroundEvent::StatisticsLoaded {
+                        refresh_id,
+                        update: StatisticsUpdate::Hypercore(balances),
+                    });
                 }
-                let update = StatisticsUpdate::Account {
-                    key,
-                    token_ids,
-                    balances: Box::new(balances),
-                };
-                if tx.send(BackgroundEvent::StatisticsLoaded { refresh_id, update }).is_err() {
-                    return;
-                }
-            }
-
-            let known_ids: HashSet<_> = assets.keys().cloned().collect();
-            let unknown = discovered.difference(&known_ids).cloned().collect::<Vec<_>>();
-            let mut metadata = stream::iter(unknown)
-                .map(|id| {
-                    let network = &network;
-                    async move {
-                        let token = id.token_id.clone().expect("discovered token ID");
-                        let result = network.fetch_token_data(id.chain, token).await;
-                        match result {
-                            Ok(asset) if normalized_id(&asset.id) == id => Ok(asset),
-                            Ok(_) => Err((id.chain, "Metadata returned a different asset".into())),
-                            Err(error) => Err((id.chain, error_reason(&error))),
+            };
+            let assets_and_prices = async {
+                let mut discovered = HashSet::new();
+                let mut requests = stream::iter(accounts)
+                    .map(|account| {
+                        let network = &network;
+                        let token_ids = tracked_assets.values().filter(|asset| asset.chain() == account.chain).filter_map(|asset| asset.id.token_id.clone()).collect::<Vec<_>>();
+                        async move {
+                            let balances = network.fetch_statistics_account(&account, token_ids.clone()).await;
+                            (account_key(&account), token_ids, balances)
                         }
+                    })
+                    .buffer_unordered(12);
+                while let Some((key, token_ids, balances)) = requests.next().await {
+                    if let Ok(tokens) = &balances.tokens {
+                        discovered.extend(tokens.balances.iter().filter(|item| is_statistics_token(&item.asset_id, key.0)).map(|item| normalized_id(&item.asset_id)));
                     }
-                })
-                .buffer_unordered(8);
-            let mut metadata_errors = Vec::new();
-            let mut new_assets = Vec::new();
-            while let Some(result) = metadata.next().await {
-                match result {
-                    Ok(asset) => {
-                        assets.insert(normalized_id(&asset.id), asset.clone());
-                        new_assets.push(asset);
+                    let update = StatisticsUpdate::Account {
+                        key,
+                        token_ids,
+                        balances: Box::new(balances),
+                    };
+                    if tx.send(BackgroundEvent::StatisticsLoaded { refresh_id, update }).is_err() {
+                        return;
                     }
-                    Err(error) => metadata_errors.push(error),
                 }
-            }
-            let assets = assets.into_values().collect::<Vec<_>>();
-            let first_batch_len = assets.len().min(100);
-            let mut prices = network.fetch_prices(&assets[..first_batch_len], include_monero).await;
-            for batch in assets[first_batch_len..].chunks(100) {
-                let outcome = network.fetch_prices(batch, false).await;
-                prices.prices.extend(outcome.prices);
-                prices.errors.extend(outcome.errors);
-            }
-            let update = StatisticsUpdate::Market { assets: new_assets, prices, metadata_errors };
-            let _ = tx.send(BackgroundEvent::StatisticsLoaded { refresh_id, update });
+
+                let known_ids: HashSet<_> = assets.keys().cloned().collect();
+                let unknown = discovered.difference(&known_ids).cloned().collect::<Vec<_>>();
+                let mut metadata = stream::iter(unknown)
+                    .map(|id| {
+                        let network = &network;
+                        async move {
+                            let token = id.token_id.clone().expect("discovered token ID");
+                            let result = network.fetch_token_data(id.chain, token).await;
+                            match result {
+                                Ok(asset) if normalized_id(&asset.id) == id => Ok(asset),
+                                Ok(_) => Err((id.chain, "Metadata returned a different asset".into())),
+                                Err(error) => Err((id.chain, error_reason(&error))),
+                            }
+                        }
+                    })
+                    .buffer_unordered(8);
+                let mut metadata_errors = Vec::new();
+                let mut new_assets = Vec::new();
+                while let Some(result) = metadata.next().await {
+                    match result {
+                        Ok(asset) => {
+                            assets.insert(normalized_id(&asset.id), asset.clone());
+                            new_assets.push(asset);
+                        }
+                        Err(error) => metadata_errors.push(error),
+                    }
+                }
+                let assets = assets.into_values().collect::<Vec<_>>();
+                let first_batch_len = assets.len().min(100);
+                let mut prices = network.fetch_prices(&assets[..first_batch_len], include_monero).await;
+                for batch in assets[first_batch_len..].chunks(100) {
+                    let outcome = network.fetch_prices(batch, false).await;
+                    prices.prices.extend(outcome.prices);
+                    prices.errors.extend(outcome.errors);
+                }
+                let update = StatisticsUpdate::Market { assets: new_assets, prices, metadata_errors };
+                let _ = tx.send(BackgroundEvent::StatisticsLoaded { refresh_id, update });
+            };
+            tokio::join!(assets_and_prices, hypercore);
         }));
     }
 
@@ -373,6 +395,17 @@ impl Statistics {
                     Err(_) => self.warnings += 1,
                 }
             }
+            StatisticsUpdate::Hypercore(balances) => {
+                self.hypercore_pending = false;
+                for (operation, error) in [("Spot", &balances.spot_error), ("Earn", &balances.earn_error), ("prices", &balances.price_error)] {
+                    if let Some(error) = error {
+                        self.warnings += 1;
+                        debug.record(LogLevel::Error, format!("Statistics · Hyperliquid {operation} · {error}"));
+                    }
+                }
+                self.warnings += balances.tokens.iter().filter(|token| token.price.is_none()).count();
+                self.hypercore_balances = Some(balances);
+            }
             StatisticsUpdate::Market { assets, mut prices, metadata_errors } => {
                 self.market_pending = false;
                 self.warnings += metadata_errors.len() + prices.errors.len();
@@ -380,12 +413,59 @@ impl Statistics {
                     debug.record(LogLevel::Error, format!("Statistics · {chain} token metadata · {reason}"));
                 }
                 debug.record_prices("Statistics", &prices.errors);
-                debug.record(LogLevel::Info, format!("Statistics finished · {} unavailable · {} without discovery", self.warnings, self.without_discovery));
+                debug.record(LogLevel::Info, format!("Statistics market data refreshed · {} unavailable · {} without discovery", self.warnings, self.without_discovery));
                 self.update_monero_price(prices.prices.remove(MONERO_PRICE_KEY));
                 self.prices.extend(normalized_price_entries(prices.prices));
                 self.assets.extend(assets.into_iter().map(|asset| (normalized_id(&asset.id), asset)));
             }
         }
+    }
+
+    pub fn has_hypercore_defi(&self) -> bool {
+        self.hypercore_pending || self.hypercore_balances.is_some()
+    }
+
+    pub fn sorted_hypercore_tokens(&self) -> Vec<&HypercoreTokenBalance> {
+        let mut tokens: Vec<_> = self.hypercore_balances.iter().flat_map(|balances| &balances.tokens).collect();
+        let value = |token: &HypercoreTokenBalance| match self.sort_metric {
+            SortMetric::Value => token.usd_value(),
+            SortMetric::Price => token.price.map(|(current, _)| current),
+            SortMetric::PnlUsd => token.price.and_then(|(_, previous)| previous.map(|_| token.market_pnl())),
+            SortMetric::PnlPercentage => token.price.and_then(|(current, previous)| previous.map(|previous| (current / previous - 1.0) * 100.0)),
+        };
+        tokens.sort_by(|a, b| {
+            let order = match (value(a), value(b)) {
+                (Some(a), Some(b)) if self.ascending => a.total_cmp(&b),
+                (a, b) => compare_usd_desc(a, b),
+            };
+            order.then_with(|| a.symbol.cmp(&b.symbol)).then_with(|| a.index.cmp(&b.index))
+        });
+        tokens
+    }
+
+    pub fn hypercore_totals_adjustment(&self) -> Option<(f64, f64)> {
+        let tokens = &self.hypercore_balances.as_ref()?.tokens;
+        let usd = tokens.iter().filter_map(HypercoreTokenBalance::usd_value).reduce(|total, value| total + value)?;
+        let pnl: f64 = tokens.iter().map(HypercoreTokenBalance::market_pnl).sum();
+        let mut counted_usd = 0.0;
+        let mut counted_pnl = 0.0;
+        for ((chain, _), account) in &self.accounts {
+            if *chain != Chain::HyperCore {
+                continue;
+            }
+            for (id, balance) in &account.balances {
+                if tokens.iter().any(|token| token.includes_priced_spot(id))
+                    && let Some(asset) = self.representative_asset(id)
+                    && let Some(price) = self.market_price(asset)
+                {
+                    let decimals = if id.is_native() { ChainAsset::from_chain(*chain).asset.decimals } else { asset.decimals };
+                    let spot_usd = BigNumberFormatter::f64_value(balance.balance.available.clone(), decimals) * price.price;
+                    counted_usd += spot_usd;
+                    counted_pnl += asset_24h_pnl_usd(spot_usd, price.price_change_percentage_24h);
+                }
+            }
+        }
+        Some((usd - counted_usd, pnl - counted_pnl))
     }
 
     pub fn asset(&self, id: &StatisticsAssetId) -> Option<StatisticsAsset<'_>> {
@@ -550,14 +630,16 @@ impl Statistics {
                 self.selected = 0;
                 self.native_scroll = TableState::default();
                 self.token_scroll = TableState::default();
+                self.defi_scroll = TableState::default();
                 return;
             }
             let rows = self.rows();
+            let count = rows.len() + self.hypercore_balances.as_ref().map_or(0, |balances| balances.tokens.len());
             match key.code {
-                KeyCode::Char('j') | KeyCode::Down => self.selected = (self.selected + 1).min(rows.len().saturating_sub(1)),
-                KeyCode::Char('k') | KeyCode::Up => self.selected = self.selected.min(rows.len()).saturating_sub(1),
+                KeyCode::Char('j') | KeyCode::Down => self.selected = (self.selected + 1).min(count.saturating_sub(1)),
+                KeyCode::Char('k') | KeyCode::Up => self.selected = self.selected.min(count).saturating_sub(1),
                 KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => {
-                    if let Some(row) = rows.get(self.selected.min(rows.len().saturating_sub(1))) {
+                    if let Some(row) = rows.get(self.selected.min(count.saturating_sub(1))) {
                         self.open_asset(row.id.clone());
                     }
                 }
@@ -583,7 +665,7 @@ fn asset_includes_chain(asset: &Asset, chain: Chain) -> bool {
 }
 
 fn account_key(account: &Account) -> AccountKey {
-    let address = if account.chain.chain_type() == primitives::ChainType::Ethereum {
+    let address = if matches!(account.chain.chain_type(), primitives::ChainType::Ethereum | primitives::ChainType::HyperCore) {
         account.address.to_ascii_lowercase()
     } else {
         account.address.clone()
@@ -712,6 +794,36 @@ mod tests {
         assert_eq!(hype.id, StatisticsAssetId::Chain(evm));
         assert_eq!(hype.quantity.unwrap(), 1_300_000_000_000_000_000u128.into());
         assert_eq!(hype.usd, Some(130.0));
+
+        statistics.update(
+            0,
+            StatisticsUpdate::Hypercore(HypercoreBalances {
+                tokens: vec![
+                    HypercoreTokenBalance {
+                        index: 150,
+                        symbol: "HYPE".into(),
+                        price: Some((80.0, Some(70.0))),
+                        spot: Some("0.25".parse().unwrap()),
+                        earn: Some("0.1".parse().unwrap()),
+                    },
+                    HypercoreTokenBalance {
+                        index: 0,
+                        symbol: "USDC".into(),
+                        price: Some((1.0, Some(1.0))),
+                        spot: Some("10".parse().unwrap()),
+                        earn: Some("5".parse().unwrap()),
+                    },
+                ],
+                spot_error: None,
+                earn_error: None,
+                price_error: None,
+            }),
+            &mut DebugLog::default(),
+        );
+        let (usd, pnl) = statistics.hypercore_totals_adjustment().unwrap();
+        assert!((usd - 18.0).abs() < 1e-10);
+        assert!((pnl + 1.5).abs() < 1e-10);
+
         assert_eq!(symbols(&statistics), ["HYPE", "ETH", "TEST"]);
 
         for (key, expected) in [
