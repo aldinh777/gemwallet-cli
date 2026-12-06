@@ -277,8 +277,6 @@ chains:
     url: https://evm-rpc.sei-apis.com
   manta:
     url: https://pacific-rpc.manta.network/http
-  blast:
-    url: https://rpc.blastblockchain.com
   noble:
     url: https://rest.cosmos.directory/noble
   zksync:

@@ -40,10 +40,10 @@ mod tests {
         let client = EtherscanClient::new_with_client(
             MockClient::new().with_get(|path| {
                 let response = match path {
-                    "/v2/api?chainid=81457&module=account&action=txlist&address=0x123&page=1&offset=3&sort=desc" => TRANSACTIONS,
-                    "/v2/api?chainid=81457&module=account&action=tokentx&address=0x123&page=1&offset=3&sort=desc" => TOKEN_TRANSFERS,
-                    "/v2/api?chainid=81457&module=account&action=txlist&address=0x456&page=1&offset=3&sort=desc" => NO_TRANSACTIONS,
-                    "/v2/api?chainid=81457&module=account&action=tokentx&address=0x456&page=1&offset=3&sort=desc" => NO_TRANSACTIONS,
+                    "/v2/api?chainid=8453&module=account&action=txlist&address=0x123&page=1&offset=3&sort=desc" => TRANSACTIONS,
+                    "/v2/api?chainid=8453&module=account&action=tokentx&address=0x123&page=1&offset=3&sort=desc" => TOKEN_TRANSFERS,
+                    "/v2/api?chainid=8453&module=account&action=txlist&address=0x456&page=1&offset=3&sort=desc" => NO_TRANSACTIONS,
+                    "/v2/api?chainid=8453&module=account&action=tokentx&address=0x456&page=1&offset=3&sort=desc" => NO_TRANSACTIONS,
                     _ => panic!("unexpected path: {path}"),
                 };
                 Ok(response.as_bytes().to_vec())
@@ -53,13 +53,13 @@ mod tests {
         );
 
         assert_eq!(
-            get_transactions_by_address(&client, EVMChain::Blast, "0x123", 3).await.unwrap(),
+            get_transactions_by_address(&client, EVMChain::Base, "0x123", 3).await.unwrap(),
             vec![
                 TransactionReference::new("0xtoken".to_string(), Some(11)),
                 TransactionReference::new("0xnormal".to_string(), Some(10)),
                 TransactionReference::new("0xshared".to_string(), Some(8))
             ]
         );
-        assert_eq!(get_transactions_by_address(&client, EVMChain::Blast, "0x456", 3).await.unwrap(), vec![]);
+        assert_eq!(get_transactions_by_address(&client, EVMChain::Base, "0x456", 3).await.unwrap(), vec![]);
     }
 }

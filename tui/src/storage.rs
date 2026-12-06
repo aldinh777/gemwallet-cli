@@ -12,8 +12,10 @@ use gemstone::services::preferences::{GemPreferencesStore, GemSecureStore};
 use primitives::node::Node;
 use primitives::{Asset, AssetBalance, AssetId, Chain, Price, Transaction, Wallet, WalletId};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 const STATE_FILE_NAME: &str = "state.json";
+const BLAST_ARCHIVE_PREFIX: &str = "state.before-blast-removal.";
 const KEYSTORE_DIR_NAME: &str = "keystore";
 const BIP39_KEYSTORE_DIR_NAME: &str = "bip39_keystore";
 
@@ -87,20 +89,35 @@ impl LocalStore {
         ensure_private_dir(&bip39_keystore_dir)?;
 
         let state_path = data_dir.join(STATE_FILE_NAME);
-        let state = if state_path.exists() {
+        let (state, backup) = if state_path.exists() {
             let bytes = fs::read(&state_path).map_err(|error| format!("failed to read {}: {error}", state_path.display()))?;
-            serde_json::from_slice::<LocalState>(&bytes).map_err(|error| format!("failed to parse {}: {error}", state_path.display()))?
+            let parse_error = |error| format!("failed to parse {}: {error}", state_path.display());
+            let mut value: Value = serde_json::from_slice(&bytes).map_err(parse_error)?;
+            let migrated = remove_blast_state(&mut value);
+            let state = if migrated { serde_json::from_value(value) } else { serde_json::from_slice(&bytes) }.map_err(parse_error)?;
+            (state, migrated.then_some(bytes))
         } else {
-            LocalState::default()
+            (LocalState::default(), None)
         };
 
-        Ok(Self {
+        let store = Self {
             data_dir,
             keystore_dir,
             bip39_keystore_dir,
             state_path,
             state: Mutex::new(state),
-        })
+        };
+        if let Some(bytes) = backup {
+            let digest = primitives::hex::encode(gem_hash::sha2::sha256(&bytes));
+            let archive = store.data_dir.join(format!("{BLAST_ARCHIVE_PREFIX}{digest}.json"));
+            match fs::hard_link(&store.state_path, &archive) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && fs::read(&archive).is_ok_and(|saved| saved == bytes) => {}
+                Err(error) => return Err(format!("failed to archive {}: {error}", store.state_path.display())),
+            }
+            store.persist_locked(&store.lock_state())?;
+        }
+        Ok(store)
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -354,7 +371,17 @@ impl LocalStore {
         state.transactions.clear();
         state.monero.clear();
         state.pending_monero.clear();
-        self.persist_locked(&state)
+        self.persist_locked(&state)?;
+
+        for entry in fs::read_dir(&self.data_dir).map_err(|error| format!("failed to list wallet data: {error}"))? {
+            let entry = entry.map_err(|error| format!("failed to read wallet data entry: {error}"))?;
+            let name = entry.file_name();
+            let digest = name.to_str().and_then(|name| name.strip_prefix(BLAST_ARCHIVE_PREFIX)).and_then(|name| name.strip_suffix(".json"));
+            if digest.is_some_and(|digest| digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())) {
+                fs::remove_file(entry.path()).map_err(|error| format!("failed to remove wallet archive: {error}"))?;
+            }
+        }
+        Ok(())
     }
 
     pub fn wallet_assets(&self, wallet_id: &WalletId) -> Vec<Asset> {
@@ -628,6 +655,79 @@ pub fn resolve_data_dir(explicit: Option<PathBuf>) -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("gemwallet")
 }
 
+fn remove_blast_state(state: &mut Value) -> bool {
+    let blast_wallet = |id: &str| id.split_once('_').is_some_and(|(kind, rest)| matches!(kind, "single" | "privateKey" | "view") && rest.starts_with("blast_"));
+    let blast_id = |id: &str| id == "blast" || id.starts_with("blast_");
+    let blast_reference = |value: &Value| value.as_str().is_some_and(blast_id) || value.get("chain").and_then(Value::as_str) == Some("blast");
+    let blast_balance = |key: &str, balance: &Value| blast_id(key) || blast_reference(&balance["assetId"]);
+    let mut changed = false;
+
+    if state["currentWalletId"].as_str().is_some_and(blast_wallet) {
+        state["currentWalletId"] = Value::Null;
+        changed = true;
+    }
+    if let Some(wallets) = state.get_mut("wallets").and_then(Value::as_array_mut) {
+        let count = wallets.len();
+        wallets.retain_mut(|wallet| {
+            if wallet["id"].as_str().is_some_and(blast_wallet) {
+                return false;
+            }
+            if let Some(accounts) = wallet.get_mut("accounts").and_then(Value::as_array_mut) {
+                let count = accounts.len();
+                accounts.retain(|account| account["chain"].as_str() != Some("blast"));
+                changed |= count != accounts.len();
+            }
+            true
+        });
+        changed |= count != wallets.len();
+    }
+
+    for field in ["assets", "balances", "accountBalances", "transactions", "derivedWallets", "monero", "pendingMonero"] {
+        let Some(entries) = state.get_mut(field).and_then(Value::as_object_mut) else { continue };
+        let count = entries.len();
+        entries.retain(|key, entry| !blast_wallet(key) && (field != "derivedWallets" || !entry["sourceWalletId"].as_str().is_some_and(blast_wallet)));
+        changed |= count != entries.len();
+
+        for entry in entries.values_mut() {
+            match field {
+                "assets" | "transactions" => {
+                    if let Some(records) = entry.as_array_mut() {
+                        let count = records.len();
+                        records.retain(|record| !["id", "assetId", "feeAssetId"].iter().any(|key| blast_reference(&record[*key])));
+                        changed |= count != records.len();
+                    }
+                }
+                "balances" => changed |= remove_blast_balances(entry, blast_balance),
+                "accountBalances" => {
+                    if let Some(accounts) = entry.as_object_mut() {
+                        for balances in accounts.values_mut() {
+                            changed |= remove_blast_balances(balances, blast_balance);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    for (field, keys) in [("customNodes", &["blast"][..]), ("preferences", &["node_blast", "explorer_blast"][..]), ("prices", &["blast"][..])] {
+        if let Some(entries) = state.get_mut(field).and_then(Value::as_object_mut) {
+            let count = entries.len();
+            entries.retain(|key, _| !keys.contains(&key.as_str()) && (field != "prices" || !blast_id(key)));
+            changed |= count != entries.len();
+        }
+    }
+
+    changed
+}
+
+fn remove_blast_balances(value: &mut Value, is_blast: impl Fn(&str, &Value) -> bool) -> bool {
+    let Some(balances) = value.as_object_mut() else { return false };
+    let count = balances.len();
+    balances.retain(|key, balance| !is_blast(key, balance));
+    count != balances.len()
+}
+
 fn ensure_private_dir(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|error| format!("failed to create {}: {error}", path.display()))?;
     #[cfg(unix)]
@@ -658,6 +758,75 @@ mod tests {
     fn temp_dir(name: &str) -> PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("gemwallet_tui_test_{name}_{nanos}"))
+    }
+
+    #[test]
+    fn test_open_archives_blast_state_and_keeps_other_wallet_data() {
+        let dir = temp_dir("blast_removal");
+        let store = LocalStore::open(Some(dir.clone())).unwrap();
+        let wallet = Wallet {
+            id: WalletId::Multicoin("0x123".to_string()),
+            external_id: None,
+            name: "Blast savings".to_string(),
+            index: 0,
+            wallet_type: WalletType::Multicoin,
+            accounts: vec![Account {
+                chain: Chain::Ethereum,
+                address: "0x123".to_string(),
+                derivation_path: "m/44'/60'/0'/0/0".to_string(),
+                extended_public_key: None,
+            }],
+            is_pinned: false,
+            image_url: None,
+            source: WalletSource::Create,
+        };
+        store.upsert_wallet(wallet.clone(), vec![Asset::from_chain(Chain::Ethereum)]).unwrap();
+        store.save_balances(&wallet.id, vec![AssetBalance::new(Chain::Ethereum.as_asset_id(), 42u32.into())]).unwrap();
+        let state_path = dir.join(STATE_FILE_NAME);
+        let mut legacy: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+        let mut account = legacy["wallets"][0]["accounts"][0].clone();
+        account["chain"] = Value::from("blast");
+        legacy["wallets"][0]["accounts"].as_array_mut().unwrap().push(account);
+        let mut old_wallet = legacy["wallets"][0].clone();
+        let retired_id = "privateKey_blast_0x123";
+        old_wallet["id"] = Value::from(retired_id);
+        old_wallet["type"] = Value::from("privateKey");
+        legacy["wallets"].as_array_mut().unwrap().push(old_wallet);
+        legacy["currentWalletId"] = Value::from(retired_id);
+        legacy["assets"][wallet.id.id()].as_array_mut().unwrap().push(serde_json::json!({ "id": "blast" }));
+        legacy["balances"][wallet.id.id()]["blast_0xtoken"] = serde_json::json!({});
+        legacy["preferences"]["node_blast"] = Value::from("https://legacy.example");
+        let legacy = serde_json::to_vec(&legacy).unwrap();
+        fs::write(&state_path, &legacy).unwrap();
+        let key_file = store.keystore_dir().join("keystore-fixture");
+        fs::write(&key_file, b"test fixture").unwrap();
+        drop(store);
+
+        let store = LocalStore::open(Some(dir.clone())).unwrap();
+        assert_eq!(store.wallets().len(), 1);
+        assert_eq!(store.current_wallet().unwrap().name, "Blast savings");
+        assert_eq!(store.current_wallet().unwrap().chains(), vec![Chain::Ethereum]);
+        assert_eq!(store.wallet_assets(&wallet.id), vec![Asset::from_chain(Chain::Ethereum)]);
+        assert_eq!(store.wallet_balances(&wallet.id).len(), 1);
+        assert_eq!(GemPreferencesStore::get(&store, "node_blast".to_string()), None);
+        assert_eq!(fs::read(&key_file).unwrap(), b"test fixture");
+        let archives = || {
+            fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(BLAST_ARCHIVE_PREFIX))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(archives().len(), 1);
+        assert_eq!(fs::read(archives()[0].path()).unwrap(), legacy);
+
+        let migrated = fs::read(&state_path).unwrap();
+        let reopened = LocalStore::open(Some(dir.clone())).unwrap();
+        assert_eq!(fs::read(state_path).unwrap(), migrated);
+        assert_eq!(archives().len(), 1);
+        reopened.clear_wallets().unwrap();
+        assert!(archives().is_empty());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -130,7 +130,6 @@ pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
             Node::new("https://sei-evm-rpc.publicnode.com", NodePriority::High),
         ],
         Chain::Manta => vec![Node::new("https://pacific-rpc.manta.network/http", NodePriority::High), Node::new("https://manta-pacific.drpc.org", NodePriority::High)],
-        Chain::Blast => vec![Node::new("https://rpc.blast.io", NodePriority::High)],
         Chain::Noble => vec![Node::new("https://rest.cosmos.directory/noble", NodePriority::High), Node::new("https://noble-api.polkachu.com", NodePriority::High)],
         Chain::ZkSync => vec![Node::new("https://zksync.drpc.org", NodePriority::High), Node::new("https://mainnet.era.zksync.io", NodePriority::High)],
         Chain::Linea => vec![Node::new("https://rpc.linea.build", NodePriority::High)],

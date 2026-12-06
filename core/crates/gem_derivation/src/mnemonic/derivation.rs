@@ -162,7 +162,7 @@ fn derive_bitcoin_account_from_seed(seed: &MnemonicSeed, chain: Chain, address_t
 }
 
 pub fn supports_sibling_account_derivation(chain: Chain) -> bool {
-    !chain.is_deprecated() && (chain == Chain::Solana || matches!(derivation_scheme(chain), Ok(DerivationScheme::Bip44 | DerivationScheme::Bip84 | DerivationScheme::Cardano)))
+    chain == Chain::Solana || matches!(derivation_scheme(chain), Ok(DerivationScheme::Bip44 | DerivationScheme::Bip84 | DerivationScheme::Cardano))
 }
 
 pub fn account_index_from_derivation_path(chain: Chain, derivation_path: &str) -> Option<u32> {

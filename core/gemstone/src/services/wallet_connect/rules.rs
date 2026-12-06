@@ -548,7 +548,7 @@ mod tests {
 
     #[test]
     fn test_switch_chain_adds_a_supported_network_to_a_session_that_already_has_the_ethereum_address() {
-        let wallet = Wallet::mock_with_chains(&[Chain::Ethereum, Chain::Base, Chain::Blast, Chain::Solana]);
+        let wallet = Wallet::mock_with_chains(&[Chain::Ethereum, Chain::Base, Chain::Solana]);
         let connection = |chains: &[Chain]| WalletConnection {
             session: WalletConnectionSession::mock("topic", chains),
             wallet: wallet.clone(),
@@ -560,7 +560,7 @@ mod tests {
             GemWalletConnectOutcome::AddSessionAccount { account: "eip155:8453:address".to_string() }
         );
         assert_eq!(switch_chain_outcome(&connection(&[Chain::Ethereum, Chain::Base]), 8453), GemWalletConnectOutcome::respond_null(), "already in the session");
-        assert_eq!(switch_chain_outcome(&connection(&[Chain::Ethereum]), 81457), unrecognized, "deprecated network");
+        assert_eq!(switch_chain_outcome(&connection(&[Chain::Ethereum]), 81457), unrecognized, "removed network");
         assert_eq!(switch_chain_outcome(&connection(&[Chain::Ethereum]), 3_735_928_559), unrecognized, "unknown network");
         assert_eq!(switch_chain_outcome(&connection(&[Chain::Ethereum]), 56), unrecognized, "the wallet has no account there");
         assert_eq!(switch_chain_outcome(&connection(&[Chain::Solana]), 8453), unrecognized, "the dapp never got the Ethereum address");

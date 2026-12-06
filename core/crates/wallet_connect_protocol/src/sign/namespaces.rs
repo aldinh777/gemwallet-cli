@@ -264,14 +264,14 @@ mod tests {
             ),
         ]);
 
-        let updated = adding_account(&namespaces, "eip155:81457:0xabc");
+        let updated = adding_account(&namespaces, "eip155:8453:0xabc");
 
         assert_eq!(
             updated["eip155"],
-            SessionNamespace::mock(&["eip155:1", "eip155:81457"], &["eip155:1:0xabc", "eip155:81457:0xabc"], &["eth_sendTransaction"], &["chainChanged"])
+            SessionNamespace::mock(&["eip155:1", "eip155:8453"], &["eip155:1:0xabc", "eip155:8453:0xabc"], &["eth_sendTransaction"], &["chainChanged"])
         );
         assert_eq!(updated["solana"], namespaces["solana"]);
-        assert_eq!(adding_account(&updated, "eip155:81457:0xabc"), updated, "an account already in the session is not added twice");
+        assert_eq!(adding_account(&updated, "eip155:8453:0xabc"), updated, "an account already in the session is not added twice");
         assert_eq!(adding_account(&namespaces, "cosmos:cosmoshub-4:addr"), namespaces);
     }
 

@@ -13,7 +13,6 @@ pub fn default_derivation_path(chain: Chain) -> &'static str {
         | Chain::Fantom
         | Chain::Gnosis
         | Chain::Manta
-        | Chain::Blast
         | Chain::ZkSync
         | Chain::Linea
         | Chain::Mantle

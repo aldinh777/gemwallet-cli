@@ -321,7 +321,6 @@ pub struct Chains {
     pub sei: Chain,
     pub seievm: Chain,
     pub manta: Chain,
-    pub blast: Chain,
     pub noble: Chain,
     pub zksync: Chain,
     pub linea: Chain,

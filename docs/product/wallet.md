@@ -124,6 +124,8 @@ The Wallets tab opens with the active wallet highlighted in its current position
 
 Choose Sign Message or Verify Message in Wallet Actions, then select the chain. The form opens with that chain’s signature format. Up and Down move between fields. Enter adds a newline in the message or activates the focused action. Use `l` to open or confirm and `h` to go back in menus and on action buttons. Signing requires an unlocked wallet and a review of the account, signature format, and exact message before the user approves. Verification uses only the claimed signer, original message, and signature and is available while locked. Both actions support EVM personal messages, Solana Ed25519, Stellar SEP-53, NEAR NEP-413, and the Gem XRP message format. NEAR signing checks the selected account’s full-access key against the configured node. Offline NEAR verification checks the signature against an implicit address or a supplied public key. Spaces and line breaks are part of the message.
 
+When opening saved state from a version with Blast support, the CLI archives the old state as `state.before-blast-removal.<digest>.json` in the wallet data directory. Blast entries disappear from the active wallet list and caches. The migration leaves the encrypted keystore files in place.
+
 ## Toasts
 
 Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.

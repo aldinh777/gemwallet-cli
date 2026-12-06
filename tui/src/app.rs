@@ -558,6 +558,7 @@ pub enum Modal {
     ExportSecretPrompt {
         wallet: Wallet,
         kind: WalletSecret,
+        chain_selection: Option<usize>,
         passphrase: Zeroizing<String>,
         error: Option<String>,
     },
@@ -3806,10 +3807,11 @@ impl App {
         }
     }
 
-    fn prompt_secret_export(&mut self, wallet: Wallet, kind: WalletSecret) {
+    fn prompt_secret_export(&mut self, wallet: Wallet, kind: WalletSecret, chain_selection: Option<usize>) {
         self.modal = Some(Modal::ExportSecretPrompt {
             wallet,
             kind,
+            chain_selection,
             passphrase: Zeroizing::new(String::new()),
             error: None,
         });
@@ -3819,7 +3821,7 @@ impl App {
         let accounts: Vec<_> = exportable_accounts(&wallet).cloned().collect();
         match accounts.as_slice() {
             [] => self.set_status("This wallet has no accounts with an exportable private key", true),
-            [account] => self.prompt_secret_export(wallet, WalletSecret::PrivateKey(account.clone())),
+            [account] => self.prompt_secret_export(wallet, WalletSecret::PrivateKey(account.clone()), None),
             _ => self.modal = Some(Modal::PickPrivateKey { wallet, selected: 0 }),
         }
     }
@@ -4593,7 +4595,7 @@ impl App {
                 KeyCode::Down | KeyCode::Char('j') => *selected = 1,
                 KeyCode::Up | KeyCode::Char('k') => *selected = 0,
                 KeyCode::Enter if *selected == 0 => {
-                    self.prompt_secret_export(wallet.clone(), WalletSecret::SeedPhrase);
+                    self.prompt_secret_export(wallet.clone(), WalletSecret::SeedPhrase, None);
                     return;
                 }
                 KeyCode::Enter => {
@@ -4603,12 +4605,17 @@ impl App {
                 _ => {}
             },
             Modal::PickPrivateKey { wallet, selected } => match key.code {
-                KeyCode::Esc => return,
+                KeyCode::Esc => {
+                    if wallet.wallet_type != WalletType::PrivateKey {
+                        self.modal = Some(Modal::WalletExport { wallet: wallet.clone(), selected: 1 });
+                    }
+                    return;
+                }
                 KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(exportable_accounts(wallet).count().saturating_sub(1)),
                 KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
                 KeyCode::Enter => {
                     if let Some(account) = exportable_accounts(wallet).nth(*selected) {
-                        self.prompt_secret_export(wallet.clone(), WalletSecret::PrivateKey(account.clone()));
+                        self.prompt_secret_export(wallet.clone(), WalletSecret::PrivateKey(account.clone()), Some(*selected));
                     }
                     return;
                 }
@@ -4822,9 +4829,18 @@ impl App {
                 }
                 _ => {}
             },
-            Modal::ExportSecretPrompt { wallet, kind, passphrase, error } => match key.code {
+            Modal::ExportSecretPrompt {
+                wallet,
+                kind,
+                chain_selection,
+                passphrase,
+                error,
+            } => match key.code {
                 KeyCode::Esc => {
                     *passphrase = Zeroizing::new(String::new());
+                    if let Some(selected) = *chain_selection {
+                        self.modal = Some(Modal::PickPrivateKey { wallet: wallet.clone(), selected });
+                    }
                     return;
                 }
                 KeyCode::Backspace => backspace_secret(passphrase, key),
@@ -5527,11 +5543,22 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         assert!(matches!(app.modal, Some(Modal::PickPrivateKey { .. })));
+        for back in [KeyCode::Char('h'), KeyCode::Esc] {
+            app.handle_key(KeyEvent::from(back));
+            assert!(matches!(&app.modal, Some(Modal::WalletExport { wallet: selected_wallet, selected: 1 }) if selected_wallet.id == wallet.id));
+            app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+            assert!(matches!(app.modal, Some(Modal::PickPrivateKey { .. })));
+        }
         let selected = exportable_accounts(&wallet).position(|account| account.chain == Chain::Solana).unwrap();
         for _ in 0..selected {
             app.handle_key(KeyEvent::from(KeyCode::Down));
         }
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        app.handle_paste("discard this password");
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(matches!(&app.modal, Some(Modal::PickPrivateKey { wallet: selected_wallet, selected: index }) if selected_wallet.id == wallet.id && *index == selected));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        assert!(matches!(&app.modal, Some(Modal::ExportSecretPrompt { passphrase, .. }) if passphrase.is_empty()));
         app.handle_paste("wrong password");
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert!(matches!(app.modal, Some(Modal::ExportSecretPrompt { error: Some(_), .. })));

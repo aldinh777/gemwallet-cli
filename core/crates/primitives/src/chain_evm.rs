@@ -32,7 +32,6 @@ pub enum EVMChain {
     Fantom,
     Gnosis,
     Manta,
-    Blast,
     ZkSync,
     Linea,
     Mantle,
@@ -62,7 +61,7 @@ impl EVMChain {
     }
 
     pub fn all() -> Vec<Self> {
-        Self::iter().filter(|chain| !chain.to_chain().is_deprecated()).collect::<Vec<_>>()
+        Self::iter().collect()
     }
 
     pub fn min_priority_fee(&self) -> u64 {

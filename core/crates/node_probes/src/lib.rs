@@ -44,7 +44,6 @@ fn wallet_probe(chain: Chain) -> WalletProbe {
         Chain::Sei => ("sei1cvh8mpz04az0x7vht6h6ekksg8wd650rufwagn", None),
         Chain::SeiEvm => (DEFAULT_EVM_ADDRESS, Some("0x4fc879341cb99aeb24ef2388176bc0915a412273ff3fe93b905902adb64d949d")),
         Chain::Manta => (DEFAULT_EVM_ADDRESS, Some("0xc8aabd35fc1e43dde16709b2d489569202c47c273e3f59c7cbb5df8f9b0fe65a")),
-        Chain::Blast => (DEFAULT_EVM_ADDRESS, Some("0xf81fffef507b5a18f073f701f4cf0df050cdfab2e0d4869be8a186bb61e626a4")),
         Chain::Noble => ("noble1cvh8mpz04az0x7vht6h6ekksg8wd650rex2rku", None),
         Chain::ZkSync => (DEFAULT_EVM_ADDRESS, Some("0x863aa2a481a309574009c53f2449bb21f9adb9d59bc56b4835d8f785c529fc02")),
         Chain::Linea => (DEFAULT_EVM_ADDRESS, Some("0x4cd8dba40e71cdf21fc6da8020a6e75d98e549ec31c5bb5ce6e8929638cf9c7f")),

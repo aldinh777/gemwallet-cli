@@ -15,7 +15,6 @@ pub fn format_token_id(chain: Chain, token_id: String) -> Option<String> {
         | Chain::Fantom
         | Chain::Gnosis
         | Chain::Manta
-        | Chain::Blast
         | Chain::ZkSync
         | Chain::Linea
         | Chain::Mantle

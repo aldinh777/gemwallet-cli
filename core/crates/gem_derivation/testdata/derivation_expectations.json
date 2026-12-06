@@ -31,7 +31,6 @@
   "sei": { "address": "sei19rl4cm2hmr8afy4kldpxz3fka4jguq0a3vute5", "path": "m/44'/118'/0'/0/0" },
   "seievm": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },
   "manta": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },
-  "blast": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },
   "noble": { "address": "noble19rl4cm2hmr8afy4kldpxz3fka4jguq0a5rc48m", "path": "m/44'/118'/0'/0/0" },
   "zksync": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },
   "linea": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },

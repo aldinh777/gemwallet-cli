@@ -61,12 +61,12 @@ mod tests {
     fn test_path() {
         let target = |api| EtherscanTarget::Transactions {
             api,
-            chain: EVMChain::Blast,
+            chain: EVMChain::Base,
             address: "0x123".to_string(),
             limit: 3,
         };
 
-        assert_eq!(target(EtherscanApi::Etherscan).path(), "/v2/api?chainid=81457&module=account&action=txlist&address=0x123&page=1&offset=3&sort=desc");
-        assert_eq!(target(EtherscanApi::ZkSync).path(), "/api?chainid=81457&module=account&action=txlist&address=0x123&page=1&offset=3&sort=desc");
+        assert_eq!(target(EtherscanApi::Etherscan).path(), "/v2/api?chainid=8453&module=account&action=txlist&address=0x123&page=1&offset=3&sort=desc");
+        assert_eq!(target(EtherscanApi::ZkSync).path(), "/api?chainid=8453&module=account&action=txlist&address=0x123&page=1&offset=3&sort=desc");
     }
 }

@@ -222,9 +222,6 @@ pub static ZKSYNC_WBTC_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::f
 pub const ARBITRUM_WETH_TOKEN_ID: &str = "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1";
 pub static ARBITRUM_WETH_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::from_token(Chain::Arbitrum, ARBITRUM_WETH_TOKEN_ID));
 
-pub const BLAST_WETH_TOKEN_ID: &str = "0x4300000000000000000000000000000000000004";
-pub static BLAST_WETH_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::from_token(Chain::Blast, BLAST_WETH_TOKEN_ID));
-
 pub const ETHEREUM_WETH_TOKEN_ID: &str = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
 pub static ETHEREUM_WETH_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::from_token(Chain::Ethereum, ETHEREUM_WETH_TOKEN_ID));
 

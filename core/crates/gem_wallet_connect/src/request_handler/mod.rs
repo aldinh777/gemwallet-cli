@@ -162,11 +162,11 @@ mod tests {
 
     #[test]
     fn test_chain_operation_add_chain() {
-        let request = WalletConnectRequest::mock("wallet_addEthereumChain", r#"[{"chainId":"0x13e31","chainName":"Blast"}]"#, None);
+        let request = WalletConnectRequest::mock("wallet_addEthereumChain", r#"[{"chainId":"0x2105","chainName":"Base"}]"#, None);
         assert_eq!(
             WalletConnectRequestHandler::parse_request(request).unwrap(),
             WalletConnectAction::ChainOperation {
-                operation: WalletConnectChainOperation::AddChain { chain_id: 81457 },
+                operation: WalletConnectChainOperation::AddChain { chain_id: 8453 },
             }
         );
     }
@@ -185,9 +185,9 @@ mod tests {
             }
         );
         assert_eq!(
-            switch_chain("0x13e31"),
+            switch_chain("0x2105"),
             WalletConnectAction::ChainOperation {
-                operation: WalletConnectChainOperation::SwitchChain { chain_id: 81457 },
+                operation: WalletConnectChainOperation::SwitchChain { chain_id: 8453 },
             }
         );
         assert_eq!(

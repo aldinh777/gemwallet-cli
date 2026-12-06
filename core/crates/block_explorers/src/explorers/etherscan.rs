@@ -20,7 +20,6 @@ impl EtherScan {
             EVMChain::Fantom => Explorer::boxed(Metadata::new("Fantom Explorer", "https://explorer.fantom.network")),
             EVMChain::Gnosis => Explorer::boxed(Metadata::with_token("GnosisScan", "https://gnosisscan.io")),
             EVMChain::Manta => BlockScout::new_manta(),
-            EVMChain::Blast => Explorer::boxed(Metadata::with_token("BlastScan", "https://blastscan.io")),
             EVMChain::Linea => Explorer::boxed(Metadata::with_token("LineaScan", "https://lineascan.build")),
             EVMChain::ZkSync => Explorer::boxed(Metadata::with_token("zkSync Era Explorer", "https://era.zksync.network")),
             EVMChain::Celo => Explorer::boxed(Metadata::with_token("CeloScan", "https://celoscan.io")),

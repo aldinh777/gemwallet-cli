@@ -17,7 +17,6 @@ pub fn alchemy_url(chain: Chain, base_url: &str, api: AlchemyApi) -> String {
         Chain::AvalancheC => "avax-mainnet",
         Chain::OpBNB => "opbnb-mainnet",
         Chain::Gnosis => "gnosis-mainnet",
-        Chain::Blast => "blast-mainnet",
         Chain::ZkSync => "zksync-mainnet",
         Chain::Linea => "linea-mainnet",
         Chain::Mantle => "mantle-mainnet",

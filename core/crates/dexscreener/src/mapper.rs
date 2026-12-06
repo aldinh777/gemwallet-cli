@@ -21,7 +21,6 @@ pub fn chain_id(chain: Chain) -> Option<&'static str> {
         Chain::Fantom => Some("fantom"),
         Chain::Gnosis => Some("gnosischain"),
         Chain::Manta => Some("manta"),
-        Chain::Blast => Some("blast"),
         Chain::Linea => Some("linea"),
         Chain::Mantle => Some("mantle"),
         Chain::Celo => Some("celo"),

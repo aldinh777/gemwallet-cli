@@ -2053,8 +2053,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 .map(|account| ListItem::new(format!("{}  {}", ChainAsset::from_chain(account.chain).network_name, account.address)))
                 .collect::<Vec<_>>();
             let mut state = ListState::default();
+            let back = if wallet.wallet_type == primitives::WalletType::PrivateKey { "Close" } else { "Back" };
             let list = List::new(items)
-                .block(Block::default().borders(Borders::ALL).title("Export Private Key  [↑/↓] Select  [l/Enter] Open  [h/Esc] Close"))
+                .block(Block::default().borders(Borders::ALL).title(format!("Export Private Key  [↑/↓] Select  [l/Enter] Open  [h/Esc] {back}")))
                 .highlight_style(Style::default().bg(ACCENT).fg(Color::Black));
             render_stateful_list(frame, box_area, list, *selected, accounts.len(), &mut state);
         }
@@ -2195,17 +2196,24 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             }
             frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Verify Message")), box_area);
         }
-        Modal::ExportSecretPrompt { wallet, kind, passphrase, error } => {
+        Modal::ExportSecretPrompt {
+            wallet,
+            kind,
+            chain_selection,
+            passphrase,
+            error,
+        } => {
             let (title, target) = match kind {
                 WalletSecret::SeedPhrase => ("Export Seed Phrase", wallet.name.clone()),
                 WalletSecret::PrivateKey(account) => ("Export Private Key", format!("{} · {} · {}", wallet.name, ChainAsset::from_chain(account.chain).network_name, account.address)),
             };
+            let back = if chain_selection.is_some() { "Back to chains" } else { "Cancel" };
             let mut lines = vec![
                 Line::from(Span::styled(target, Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
                 Line::from("Re-enter the lock password to reveal this secret."),
                 Line::from(format!("Lock Password: {}", "*".repeat(passphrase.len()))),
                 Line::from(""),
-                Line::from(Span::styled("[Enter] Reveal   [Esc] Cancel", Style::default().fg(MUTED))),
+                Line::from(Span::styled(format!("[Enter] Reveal   [Esc] {back}"), Style::default().fg(MUTED))),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));

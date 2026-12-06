@@ -112,7 +112,6 @@ impl ChainClientFactory {
                         | EVMChain::Fantom
                         | EVMChain::Gnosis
                         | EVMChain::Manta
-                        | EVMChain::Blast
                         | EVMChain::ZkSync
                         | EVMChain::Linea
                         | EVMChain::Sonic

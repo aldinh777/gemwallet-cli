@@ -205,7 +205,6 @@ impl ProviderFactory {
             Chain::Sei => &settings.chains.sei,
             Chain::SeiEvm => &settings.chains.seievm,
             Chain::Manta => &settings.chains.manta,
-            Chain::Blast => &settings.chains.blast,
             Chain::Noble => &settings.chains.noble,
             Chain::ZkSync => &settings.chains.zksync,
             Chain::Linea => &settings.chains.linea,

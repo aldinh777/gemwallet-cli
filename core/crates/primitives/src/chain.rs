@@ -42,7 +42,6 @@ pub enum Chain {
     Sei,
     SeiEvm,
     Manta,
-    Blast,
     Noble,
     ZkSync,
     Linea,
@@ -184,15 +183,7 @@ impl Chain {
     }
 
     pub fn all() -> Vec<Self> {
-        Self::iter().filter(|chain| !chain.is_deprecated()).collect::<Vec<_>>()
-    }
-
-    pub fn deprecated() -> Vec<Self> {
-        vec![Self::Blast]
-    }
-
-    pub fn is_deprecated(&self) -> bool {
-        Self::deprecated().contains(self)
+        Self::iter().collect()
     }
 
     pub fn stakeable() -> Vec<Self> {
@@ -233,13 +224,6 @@ mod tests {
     #[test]
     fn test_near_token_asset_type() {
         assert_eq!(Chain::Near.default_asset_type(), Some(AssetType::TOKEN));
-    }
-
-    #[test]
-    fn test_deprecated_chains_leave_all() {
-        assert!(Chain::deprecated().iter().all(|chain| !Chain::all().contains(chain)));
-        assert_eq!("blast".parse::<Chain>().unwrap(), Chain::Blast);
-        assert!(Chain::all().contains(&Chain::SeiEvm));
     }
 
     #[test]

@@ -57,7 +57,6 @@ impl ChainAsset {
             Chain::Sei => ChainAsset::new(chain, "Sei", "SEI", 6),
             Chain::SeiEvm => ChainAsset::new(chain, "Sei EVM", "SEI", 18),
             Chain::Manta => ChainAsset::with_network_name(chain, "Manta", "Manta ETH", "ETH", 18),
-            Chain::Blast => ChainAsset::with_network_name(chain, "Blast", "Blast ETH", "ETH", 18),
             Chain::Noble => ChainAsset::new(chain, "Noble", "USDC", 6),
             Chain::ZkSync => ChainAsset::with_network_name(chain, "zkSync", "zkSync ETH", "ETH", 18),
             Chain::Linea => ChainAsset::with_network_name(chain, "Linea", "Linea ETH", "ETH", 18),

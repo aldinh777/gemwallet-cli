@@ -181,7 +181,6 @@ pub static USDE_ASSET_IDS: LazyLock<Vec<AssetId>> = LazyLock::new(|| {
             Chain::AvalancheC,
             Chain::Base,
             Chain::Berachain,
-            Chain::Blast,
             Chain::Hyperliquid,
             Chain::Linea,
             Chain::Manta,

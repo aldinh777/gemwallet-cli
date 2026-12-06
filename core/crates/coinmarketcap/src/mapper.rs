@@ -46,7 +46,6 @@ const COINMARKETCAP_PLATFORM_SLUGS: &[(Chain, &str)] = &[
     (Chain::Injective, "injective"),
     (Chain::Osmosis, "osmosis"),
     (Chain::Manta, "manta-network"),
-    (Chain::Blast, "blast"),
     (Chain::Sonic, "sonic"),
     (Chain::Berachain, "berachain"),
     (Chain::Ink, "ink"),

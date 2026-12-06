@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn test_a_requirement_prints_the_required_and_available_amounts_apart() {
-        let asset = Asset::from_chain(Chain::Blast);
+        let asset = Asset::from_chain(Chain::Ethereum);
         let wei = |value: u64| GemBigInt::from(value);
         let formatted = |value: u64, style: ValueStyle| GemFormattedNumber::asset_amount(&wei(value), &asset, style);
 

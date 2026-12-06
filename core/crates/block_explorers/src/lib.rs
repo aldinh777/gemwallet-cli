@@ -71,7 +71,6 @@ pub fn get_block_explorers(chain: Chain) -> Vec<Box<dyn BlockExplorer>> {
         Chain::Fantom => vec![EtherScan::boxed(EVMChain::Fantom), blockchair::new_fantom()],
         Chain::Gnosis => vec![EtherScan::boxed(EVMChain::Gnosis), blockchair::new_gnosis()],
         Chain::Manta => vec![BlockScout::new_manta()],
-        Chain::Blast => vec![EtherScan::boxed(EVMChain::Blast)],
         Chain::Linea => vec![EtherScan::boxed(EVMChain::Linea), blockchair::new_linea()],
         Chain::Celo => vec![BlockScout::new_celo(), EtherScan::boxed(EVMChain::Celo)],
         Chain::ZkSync => vec![ZkSync::boxed(), EtherScan::boxed(EVMChain::ZkSync)],
