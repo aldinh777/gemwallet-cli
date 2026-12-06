@@ -13,9 +13,9 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
-    App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageField, Modal, MoneroSendState, NodeChain, NodeFocus,
-    NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, WalletSecret, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, exportable_accounts, monero_portfolio_index,
-    monero_usd_value, portfolio_totals, signing_accounts,
+    App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, Modal, MoneroSendState, NodeChain,
+    NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, WalletSecret, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, exportable_accounts,
+    monero_portfolio_index, monero_usd_value, portfolio_totals, signing_accounts,
 };
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::message::MessageFormat;
@@ -1769,14 +1769,14 @@ fn message_text(message: &str, limit: usize) -> String {
     if characters.next().is_some() { format!("\"{text}…\"") } else { format!("\"{text}\"") }
 }
 
-fn render_wallet_menu(frame: &mut Frame, area: Rect, title: &str, wallet: &str, options: [&str; 2], selected: usize) {
+fn render_wallet_menu(frame: &mut Frame, area: Rect, title: &str, wallet: &str, options: [&str; 2], selected: usize, help_text: &str) {
     let block = Block::default().borders(Borders::ALL).title(title);
     let [name, choices, help] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1)]).areas(block.inner(area));
     frame.render_widget(block, area);
     frame.render_widget(Paragraph::new(wallet), name);
     let list = List::new(options).highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD));
     render_stateful_list(frame, choices, list, selected, options.len(), &mut ListState::default());
-    frame.render_widget(Paragraph::new("[↑/↓] Select  [Enter] Open  [Esc] Close").style(Style::default().fg(MUTED)), help);
+    frame.render_widget(Paragraph::new(help_text).style(Style::default().fg(MUTED)), help);
 }
 
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
@@ -2036,7 +2036,15 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Custom RPC")), box_area);
         }
         Modal::WalletExport { wallet, selected } => {
-            render_wallet_menu(frame, box_area, "Export Wallet", &wallet.name, ["Export Seed Phrase", "Export Private Key"], *selected);
+            render_wallet_menu(
+                frame,
+                box_area,
+                "Export Wallet",
+                &wallet.name,
+                ["Export Seed Phrase", "Export Private Key"],
+                *selected,
+                "[↑/↓] Select  [l/Enter] Open  [h/Esc] Close",
+            );
         }
         Modal::PickPrivateKey { wallet, selected } => {
             let accounts: Vec<_> = exportable_accounts(wallet).collect();
@@ -2046,36 +2054,59 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 .collect::<Vec<_>>();
             let mut state = ListState::default();
             let list = List::new(items)
-                .block(Block::default().borders(Borders::ALL).title("Export Private Key  [↑/↓] Select  [Enter] Continue  [Esc] Cancel"))
+                .block(Block::default().borders(Borders::ALL).title("Export Private Key  [↑/↓] Select  [l/Enter] Open  [h/Esc] Close"))
                 .highlight_style(Style::default().bg(ACCENT).fg(Color::Black));
             render_stateful_list(frame, box_area, list, *selected, accounts.len(), &mut state);
         }
         Modal::WalletActions { wallet, selected } => {
-            render_wallet_menu(frame, box_area, "Wallet Actions", &wallet.name, ["Sign Message", "Verify Message"], *selected);
+            render_wallet_menu(frame, box_area, "Wallet Actions", &wallet.name, ["Sign Message", "Verify Message"], *selected, "[↑/↓] Select  [l/Enter] Open  [h/Esc] Close");
         }
-        Modal::SignMessage { wallet, selected, message, field } => {
-            let mut lines = vec![message_field("Wallet", wallet.name.as_str(), false)];
-            if let Some(account) = signing_accounts(wallet).nth(*selected) {
-                lines.push(message_field(
-                    "Account",
-                    format!("{} · {}", ChainAsset::from_chain(account.chain).network_name, account.address),
-                    *field == MessageField::Account,
-                ));
-                if let Some(format) = MessageFormat::for_chain(account.chain) {
-                    lines.push(message_field("Format", format.label(), false));
-                    if let Some(hint) = format.input_hint() {
-                        lines.push(Line::from(hint));
-                    }
+        Modal::PickMessageChain { wallet, action, selected } => {
+            let (title, items) = match action {
+                MessageAction::Sign => (
+                    "Sign Message · Select Chain",
+                    signing_accounts(wallet)
+                        .map(|account| ListItem::new(format!("{}  {}", ChainAsset::from_chain(account.chain).network_name, account.address)))
+                        .collect::<Vec<_>>(),
+                ),
+                MessageAction::Verify => (
+                    "Verify Message · Select Chain",
+                    MessageFormat::verification_chains().map(|(chain, _)| ListItem::new(ChainAsset::from_chain(chain).network_name)).collect::<Vec<_>>(),
+                ),
+            };
+            let block = Block::default().borders(Borders::ALL).title(title);
+            let inner = block.inner(box_area);
+            frame.render_widget(block, box_area);
+            let [choices, footer] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(inner);
+            let count = items.len();
+            let list = List::new(items).highlight_style(Style::default().bg(ACCENT).fg(Color::Black));
+            render_stateful_list(frame, choices, list, *selected, count, &mut ListState::default());
+            frame.render_widget(Paragraph::new("[↑/↓] Select  [l/Enter] Open  [h/Esc] Back").style(Style::default().fg(MUTED)), footer);
+        }
+        Modal::SignMessage { wallet, account, message, field } => {
+            let mut lines = vec![
+                message_field("Wallet", wallet.name.as_str(), false),
+                message_field("Network", ChainAsset::from_chain(account.chain).network_name, false),
+                message_field("Signer", account.address.as_str(), false),
+            ];
+            if let Some(format) = MessageFormat::for_chain(account.chain) {
+                lines.push(message_field("Format", format.label(), false));
+                if let Some(hint) = format.input_hint() {
+                    lines.push(Line::from(hint));
                 }
             }
             lines.extend([
                 message_field("Message", message_text(message, 200), *field == MessageField::Message),
-                message_field("[Enter] Review", "", *field == MessageField::Submit),
+                message_field("[l/Enter] Review", "", *field == MessageField::Submit),
                 Line::from(""),
-                Line::from("[Tab] Next field  [↑/↓] Choose account  [Esc] Cancel"),
+                Line::from(if *field == MessageField::Submit {
+                    "[↑/↓] Move  [h/Esc] Back to chains"
+                } else {
+                    "[↑/↓] Move  [Esc] Back to chains"
+                }),
                 Line::from("In Message: [Enter] New line  [Ctrl+U] Clear"),
             ]);
-            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Sign Message")), box_area);
+            frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Sign Message")), box_area);
         }
         Modal::ReviewMessage {
             wallet,
@@ -2109,9 +2140,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 .collect::<Vec<_>>();
             frame.render_widget(Paragraph::new(lines), text);
             let actions = if near_check.is_some() {
-                "Checking NEAR full-access key…  [Esc] Cancel"
+                "Checking NEAR full-access key…  [h/Esc] Cancel"
             } else {
-                "[↑/↓] Scroll  [Enter] Sign  [Esc] Edit"
+                "[↑/↓] Scroll  [l/Enter] Sign  [h/Esc] Edit"
             };
             let mut footer_lines = vec![Line::from(actions)];
             if let Some(error) = error {
@@ -2128,22 +2159,31 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             {
                 lines.push(message_field("NEAR public key", key, false));
             }
-            lines.extend([message_field("Signature", signature.as_str(), false), Line::from(""), Line::from("[y] Copy signature  [Enter/Esc] Close")]);
+            lines.extend([message_field("Signature", signature.as_str(), false), Line::from(""), Line::from("[y] Copy signature  [h/Esc] Close")]);
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Message Signature")), box_area);
         }
-        Modal::VerifyMessage(form) => {
+        Modal::VerifyMessage { form, .. } => {
             let mut lines = vec![
-                message_field("Format", form.format.label(), form.field == MessageField::Format),
-                message_field("Signer address or NEAR public key", message_text(&form.address, 120), form.field == MessageField::Address),
+                message_field("Network", ChainAsset::from_chain(form.chain).network_name, false),
+                message_field("Format", form.format.label(), false),
+                message_field(
+                    if form.chain == Chain::Near { "Signer address or NEAR public key" } else { "Signer address" },
+                    message_text(&form.address, 120),
+                    form.field == MessageField::Address,
+                ),
                 message_field("Message", message_text(&form.message, 180), form.field == MessageField::Message),
                 message_field("Signature", message_text(&form.signature, 160), form.field == MessageField::Signature),
-                message_field("[Enter] Verify", "", form.field == MessageField::Submit),
+                message_field("[l/Enter] Verify", "", form.field == MessageField::Submit),
                 Line::from(""),
-                Line::from("[Tab] Next field  [←/→] Change format  [Esc] Close"),
+                Line::from(if form.field == MessageField::Submit {
+                    "[↑/↓] Move  [h/Esc] Back to chains"
+                } else {
+                    "[↑/↓] Move  [Esc] Back to chains"
+                }),
                 Line::from("In Message: [Enter] New line  [Ctrl+U] Clear field"),
             ];
             if let Some(hint) = form.format.input_hint() {
-                lines.insert(1, Line::from(hint));
+                lines.insert(2, Line::from(hint));
             }
             if let Some(result) = form.result {
                 let (message, color) = match result {
@@ -2153,7 +2193,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 };
                 lines.insert(0, Line::from(Span::styled(message, Style::default().fg(color))));
             }
-            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Verify Message")), box_area);
+            frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Verify Message")), box_area);
         }
         Modal::ExportSecretPrompt { wallet, kind, passphrase, error } => {
             let (title, target) = match kind {
@@ -2202,7 +2242,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 lines.push(Line::from(bip39.as_str()));
             }
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("[Enter / Esc] Clear from screen & close", Style::default().fg(MUTED))));
+            lines.push(Line::from(Span::styled("[h/Esc] or [l/Enter] Clear & close", Style::default().fg(MUTED))));
             frame.render_widget(
                 Paragraph::new(lines)
                     .wrap(Wrap { trim: false })
@@ -3241,7 +3281,7 @@ mod tests {
             l1_data_gas_price: "0x1".to_string(),
         };
         app.modal = Some(Modal::ConfirmSend {
-            prepared: crate::network::PreparedTransfer {
+            prepared: Box::new(crate::network::PreparedTransfer {
                 chain: Chain::Starknet,
                 asset,
                 from_address: sn_addr,
@@ -3260,7 +3300,7 @@ mod tests {
                     metadata: metadata.clone(),
                 },
                 load_data: primitives::TransactionLoadData { fee, metadata },
-            },
+            }),
         });
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let modal_text = buffer_text(terminal.backend().buffer());

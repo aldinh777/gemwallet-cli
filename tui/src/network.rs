@@ -1369,19 +1369,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires live market data"]
-    async fn test_xbt_live_price_fetch() {
-        let dir = std::env::temp_dir().join(format!("gemwallet_live_xbt_{}", std::process::id()));
-        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
-        let network = WalletNetwork::new(store);
-        let assets = [Asset::from_chain(Chain::BitcoinBlake2b), Asset::from_chain(Chain::Bitcoin)];
-        let outcome = network.fetch_prices(&assets, false).await;
-        let _ = std::fs::remove_dir_all(dir);
-        let xbt = Chain::BitcoinBlake2b.as_asset_id().to_string();
-        assert!(outcome.prices.get(&xbt).is_some_and(|quote| quote.price > 0.0), "{:?}", outcome.errors);
-    }
-
-    #[tokio::test]
     async fn test_xbt_zero_widget_change_uses_price_history() {
         let client = gem_client::testkit::MockClient::new().with_get(|path| {
             let response = match path {

@@ -422,20 +422,18 @@ pub enum WalletSecret {
     PrivateKey(Account),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy)]
+pub enum MessageAction {
+    Sign,
+    Verify,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MessageField {
-    Account,
-    #[default]
-    Format,
     Address,
     Message,
     Signature,
     Submit,
-}
-
-fn move_message_focus(field: MessageField, fields: &[MessageField], backwards: bool) -> MessageField {
-    let index = fields.iter().position(|item| *item == field).unwrap_or(0);
-    fields[(index + if backwards { fields.len() - 1 } else { 1 }) % fields.len()]
 }
 
 pub fn signing_accounts(wallet: &Wallet) -> impl Iterator<Item = &Account> {
@@ -447,8 +445,8 @@ pub fn exportable_accounts(wallet: &Wallet) -> impl Iterator<Item = &Account> {
     wallet.accounts.iter().filter(move |account| chains.contains(&account.chain))
 }
 
-#[derive(Default)]
 pub struct VerifyMessageForm {
+    pub chain: Chain,
     pub format: MessageFormat,
     pub address: String,
     pub message: String,
@@ -466,6 +464,11 @@ impl VerifyMessageForm {
             _ => None,
         }
     }
+}
+
+pub enum UnlockAction {
+    Send(Box<PreparedTransfer>),
+    SignMessage { wallet: Box<Wallet>, account: Account },
 }
 
 pub enum Modal {
@@ -487,10 +490,10 @@ pub enum Modal {
     Unlock {
         passphrase: Zeroizing<String>,
         error: Option<String>,
-        pending_sign: Option<PreparedTransfer>,
+        pending_action: Option<UnlockAction>,
     },
     ConfirmSend {
-        prepared: PreparedTransfer,
+        prepared: Box<PreparedTransfer>,
     },
     SendResult {
         chain: Chain,
@@ -525,16 +528,20 @@ pub enum Modal {
         wallet: Wallet,
         selected: usize,
     },
+    PickMessageChain {
+        wallet: Wallet,
+        action: MessageAction,
+        selected: usize,
+    },
     SignMessage {
         wallet: Wallet,
-        selected: usize,
+        account: Account,
         message: String,
         field: MessageField,
     },
     ReviewMessage {
         wallet: Wallet,
         account: Account,
-        selected: usize,
         message: String,
         scroll: u16,
         near_check: Option<u64>,
@@ -544,7 +551,10 @@ pub enum Modal {
         account: Account,
         signature: String,
     },
-    VerifyMessage(VerifyMessageForm),
+    VerifyMessage {
+        wallet: Wallet,
+        form: VerifyMessageForm,
+    },
     ExportSecretPrompt {
         wallet: Wallet,
         kind: WalletSecret,
@@ -1176,7 +1186,7 @@ impl App {
             modal = Some(Modal::Unlock {
                 passphrase: Zeroizing::new(String::new()),
                 error: None,
-                pending_sign: None,
+                pending_action: None,
             });
         }
 
@@ -2417,7 +2427,7 @@ impl App {
                 self.busy_label = None;
                 match result {
                     Ok(prepared) => {
-                        self.modal = Some(Modal::ConfirmSend { prepared });
+                        self.modal = Some(Modal::ConfirmSend { prepared: Box::new(prepared) });
                     }
                     Err(error) => self.set_status(error, true),
                 }
@@ -2531,7 +2541,7 @@ impl App {
                 message.push_str(text);
                 return;
             }
-            Some(Modal::VerifyMessage(form)) => {
+            Some(Modal::VerifyMessage { form, .. }) => {
                 let is_message = form.field == MessageField::Message;
                 if let Some(input) = form.input() {
                     input.push_str(if is_message { text } else { text.trim() });
@@ -2695,12 +2705,12 @@ impl App {
                     self.modal = Some(Modal::Unlock {
                         passphrase: Zeroizing::new(String::new()),
                         error: None,
-                        pending_sign: None,
+                        pending_action: None,
                     });
                 }
             }
             KeyCode::Char('0') => self.tab = Tab::Debug,
-            KeyCode::Char('1') => self.tab = Tab::Wallets,
+            KeyCode::Char('1') => self.open_wallets(),
             KeyCode::Char('2') => {
                 self.tab = Tab::Portfolio;
                 self.portfolio_screen = PortfolioScreen::Overview;
@@ -2747,7 +2757,7 @@ impl App {
         self.modal = Some(Modal::Unlock {
             passphrase: Zeroizing::new(String::new()),
             error: None,
-            pending_sign: None,
+            pending_action: None,
         });
         self.set_status("Wallet locked", false);
     }
@@ -2809,7 +2819,7 @@ impl App {
                         self.modal = Some(Modal::Unlock {
                             passphrase: Zeroizing::new(String::new()),
                             error: Some("Unlock wallet to manage chains".to_string()),
-                            pending_sign: None,
+                            pending_action: None,
                         });
                     } else {
                         self.modal = Some(Modal::ManageChains {
@@ -2850,9 +2860,7 @@ impl App {
                     self.spawn_check_starknet_status(false);
                 }
             }
-            KeyCode::Char('h') | KeyCode::Esc => {
-                self.tab = Tab::Wallets;
-            }
+            KeyCode::Char('h') | KeyCode::Esc => self.open_wallets(),
             _ => {}
         }
     }
@@ -3218,7 +3226,7 @@ impl App {
         self.modal = Some(Modal::Unlock {
             passphrase: Zeroizing::new(String::new()),
             error: Some(message.into()),
-            pending_sign: None,
+            pending_action: None,
         });
     }
 
@@ -3668,6 +3676,11 @@ impl App {
         }
     }
 
+    fn open_wallets(&mut self) {
+        self.tab = Tab::Wallets;
+        self.wallets_selected = self.active_wallet.as_ref().and_then(|active| self.wallets.iter().position(|wallet| wallet.id == active.id)).unwrap_or_default();
+    }
+
     fn handle_wallets_key(&mut self, key: KeyEvent) {
         let len = self.wallets.len();
         match key.code {
@@ -3695,7 +3708,7 @@ impl App {
                             self.modal = Some(Modal::Unlock {
                                 passphrase: Zeroizing::new(String::new()),
                                 error: None,
-                                pending_sign: None,
+                                pending_action: None,
                             });
                         } else {
                             self.spawn_refresh_balances();
@@ -4245,6 +4258,30 @@ impl App {
             self.handle_monero_send_key(key, state);
             return;
         }
+        let key = if key.modifiers.is_empty()
+            && matches!(
+                &modal,
+                Modal::WalletExport { .. }
+                    | Modal::PickPrivateKey { .. }
+                    | Modal::ExportSecretReveal { .. }
+                    | Modal::WalletActions { .. }
+                    | Modal::PickMessageChain { .. }
+                    | Modal::SignMessage { field: MessageField::Submit, .. }
+                    | Modal::VerifyMessage {
+                        form: VerifyMessageForm { field: MessageField::Submit, .. },
+                        ..
+                    }
+                    | Modal::ReviewMessage { .. }
+                    | Modal::MessageSignature { .. }
+            ) {
+            match key.code {
+                KeyCode::Char('l') => KeyEvent { code: KeyCode::Enter, ..key },
+                KeyCode::Char('h') => KeyEvent { code: KeyCode::Esc, ..key },
+                _ => key,
+            }
+        } else {
+            key
+        };
         match &mut modal {
             Modal::Help => match key.code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') | KeyCode::Char('q') => return,
@@ -4349,7 +4386,7 @@ impl App {
                 },
                 _ => {}
             },
-            Modal::Unlock { passphrase, error, pending_sign } => match key.code {
+            Modal::Unlock { passphrase, error, pending_action } => match key.code {
                 KeyCode::Esc => {
                     *passphrase = Zeroizing::new(String::new());
                     return;
@@ -4368,10 +4405,17 @@ impl App {
                     match self.wallet_service.unlock(attempt) {
                         Ok(()) => {
                             self.set_status("Wallet unlocked", false);
-                            if let Some(prepared) = pending_sign.take() {
-                                self.sign_and_broadcast(prepared);
-                            } else {
-                                self.spawn_refresh_balances();
+                            match pending_action.take() {
+                                Some(UnlockAction::Send(prepared)) => self.sign_and_broadcast(*prepared),
+                                Some(UnlockAction::SignMessage { wallet, account }) => {
+                                    self.modal = Some(Modal::SignMessage {
+                                        wallet: *wallet,
+                                        account,
+                                        message: String::new(),
+                                        field: MessageField::Message,
+                                    });
+                                }
+                                None => self.spawn_refresh_balances(),
                             }
                             return;
                         }
@@ -4390,13 +4434,13 @@ impl App {
                 KeyCode::Enter | KeyCode::Char('y') => {
                     let prepared = prepared.clone();
                     if self.wallet_service.is_unlocked() {
-                        self.sign_and_broadcast(prepared);
+                        self.sign_and_broadcast(*prepared);
                         return;
                     }
                     self.modal = Some(Modal::Unlock {
                         passphrase: Zeroizing::new(String::new()),
                         error: Some("Unlock wallet to sign transaction".to_string()),
-                        pending_sign: Some(prepared),
+                        pending_action: Some(UnlockAction::Send(prepared)),
                     });
                     return;
                 }
@@ -4574,70 +4618,113 @@ impl App {
                 KeyCode::Esc => return,
                 KeyCode::Down | KeyCode::Char('j') => *selected = 1,
                 KeyCode::Up | KeyCode::Char('k') => *selected = 0,
-                KeyCode::Enter if *selected == 0 => {
-                    if wallet.wallet_type == WalletType::View || signing_accounts(wallet).next().is_none() {
+                KeyCode::Enter => {
+                    let action = if *selected == 0 { MessageAction::Sign } else { MessageAction::Verify };
+                    if matches!(action, MessageAction::Sign) && (wallet.wallet_type == WalletType::View || signing_accounts(wallet).next().is_none()) {
                         self.set_status("This wallet has no accounts that support message signing", true);
-                    } else if !self.wallet_service.is_unlocked() {
-                        self.prompt_unlock_modal("Unlock the wallet to sign a message");
                     } else {
-                        self.modal = Some(Modal::SignMessage {
-                            wallet: wallet.clone(),
-                            selected: 0,
-                            message: String::new(),
-                            field: MessageField::Account,
-                        });
+                        self.modal = Some(Modal::PickMessageChain { wallet: wallet.clone(), action, selected: 0 });
+                        return;
                     }
+                }
+                _ => {}
+            },
+            Modal::PickMessageChain { wallet, action, selected } => match key.code {
+                KeyCode::Esc => {
+                    self.modal = Some(Modal::WalletActions {
+                        wallet: wallet.clone(),
+                        selected: usize::from(matches!(action, MessageAction::Verify)),
+                    });
                     return;
                 }
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => {
+                    let count = match action {
+                        MessageAction::Sign => signing_accounts(wallet).count(),
+                        MessageAction::Verify => MessageFormat::verification_chains().count(),
+                    };
+                    *selected = (*selected + 1).min(count.saturating_sub(1));
+                }
                 KeyCode::Enter => {
-                    self.modal = Some(Modal::VerifyMessage(VerifyMessageForm::default()));
+                    self.modal = match action {
+                        MessageAction::Sign => {
+                            let Some(account) = signing_accounts(wallet).nth(*selected).cloned() else { return };
+                            if !self.wallet_service.is_unlocked() {
+                                self.modal = Some(Modal::Unlock {
+                                    passphrase: Zeroizing::new(String::new()),
+                                    error: Some("Unlock the wallet to sign a message".to_string()),
+                                    pending_action: Some(UnlockAction::SignMessage { wallet: Box::new(wallet.clone()), account }),
+                                });
+                                return;
+                            }
+                            Some(Modal::SignMessage {
+                                wallet: wallet.clone(),
+                                account,
+                                message: String::new(),
+                                field: MessageField::Message,
+                            })
+                        }
+                        MessageAction::Verify => MessageFormat::verification_chains().nth(*selected).map(|(chain, format)| Modal::VerifyMessage {
+                            wallet: wallet.clone(),
+                            form: VerifyMessageForm {
+                                chain,
+                                format,
+                                address: String::new(),
+                                message: String::new(),
+                                signature: String::new(),
+                                field: MessageField::Address,
+                                result: None,
+                            },
+                        }),
+                    };
                     return;
                 }
                 _ => {}
             },
-            Modal::SignMessage { wallet, selected, message, field } => {
-                let fields = [MessageField::Account, MessageField::Message, MessageField::Submit];
-                match key.code {
-                    KeyCode::Esc => return,
-                    KeyCode::Tab | KeyCode::BackTab => *field = move_message_focus(*field, &fields, key.code == KeyCode::BackTab),
-                    KeyCode::Down | KeyCode::Char('j') if *field == MessageField::Account => *selected = (*selected + 1).min(signing_accounts(wallet).count().saturating_sub(1)),
-                    KeyCode::Up | KeyCode::Char('k') if *field == MessageField::Account => *selected = selected.saturating_sub(1),
-                    KeyCode::Enter if *field == MessageField::Submit => {
-                        if message.is_empty() {
-                            self.set_status("Enter a message to sign", true);
-                        } else if let Some(account) = signing_accounts(wallet).nth(*selected) {
-                            let validation = MessageFormat::for_chain(account.chain).ok_or("Unsupported message format").and_then(|format| format.validate_message(message));
-                            match validation {
-                                Ok(()) => {
-                                    self.modal = Some(Modal::ReviewMessage {
-                                        wallet: wallet.clone(),
-                                        account: account.clone(),
-                                        selected: *selected,
-                                        message: std::mem::take(message),
-                                        scroll: 0,
-                                        near_check: None,
-                                        error: None,
-                                    });
-                                    return;
-                                }
-                                Err(reason) => self.set_status(reason, true),
+            Modal::SignMessage { wallet, account, message, field } => match key.code {
+                KeyCode::Esc => {
+                    let selected = signing_accounts(wallet).position(|candidate| candidate == account).unwrap_or_default();
+                    self.modal = Some(Modal::PickMessageChain {
+                        wallet: wallet.clone(),
+                        action: MessageAction::Sign,
+                        selected,
+                    });
+                    return;
+                }
+                KeyCode::Up => *field = MessageField::Message,
+                KeyCode::Down => *field = MessageField::Submit,
+                KeyCode::Enter if *field == MessageField::Submit => {
+                    if message.is_empty() {
+                        self.set_status("Enter a message to sign", true);
+                    } else {
+                        let validation = MessageFormat::for_chain(account.chain).ok_or("Unsupported message format").and_then(|format| format.validate_message(message));
+                        match validation {
+                            Ok(()) => {
+                                self.modal = Some(Modal::ReviewMessage {
+                                    wallet: wallet.clone(),
+                                    account: account.clone(),
+                                    message: std::mem::take(message),
+                                    scroll: 0,
+                                    near_check: None,
+                                    error: None,
+                                });
+                                return;
                             }
+                            Err(reason) => self.set_status(reason, true),
                         }
                     }
-                    KeyCode::Enter if *field == MessageField::Account => *field = MessageField::Message,
-                    KeyCode::Enter if *field == MessageField::Message => message.push('\n'),
-                    KeyCode::Backspace if *field == MessageField::Message => {
-                        message.pop();
-                    }
-                    KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL && *field == MessageField::Message => message.clear(),
-                    KeyCode::Char(ch) if *field == MessageField::Message && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) => message.push(ch),
-                    _ => {}
                 }
-            }
+                KeyCode::Enter if *field == MessageField::Message => message.push('\n'),
+                KeyCode::Backspace if *field == MessageField::Message => {
+                    message.pop();
+                }
+                KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL && *field == MessageField::Message => message.clear(),
+                KeyCode::Char(ch) if *field == MessageField::Message && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) => message.push(ch),
+                _ => {}
+            },
             Modal::ReviewMessage {
                 wallet,
                 account,
-                selected,
                 message,
                 scroll,
                 near_check,
@@ -4646,7 +4733,7 @@ impl App {
                 KeyCode::Esc => {
                     self.modal = Some(Modal::SignMessage {
                         wallet: wallet.clone(),
-                        selected: *selected,
+                        account: account.clone(),
                         message: std::mem::take(message),
                         field: MessageField::Message,
                     });
@@ -4686,42 +4773,55 @@ impl App {
                 }
                 _ => {}
             },
-            Modal::VerifyMessage(form) => {
-                let fields = [MessageField::Format, MessageField::Address, MessageField::Message, MessageField::Signature, MessageField::Submit];
-                match key.code {
-                    KeyCode::Esc => return,
-                    KeyCode::Tab | KeyCode::BackTab => form.field = move_message_focus(form.field, &fields, key.code == KeyCode::BackTab),
-                    KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if form.field == MessageField::Format => {
-                        form.format = form.format.cycle(key.code == KeyCode::Left);
-                        form.result = None;
-                    }
-                    KeyCode::Enter if form.field == MessageField::Submit => form.result = Some(form.format.verify(&form.address, &form.message, &form.signature)),
-                    KeyCode::Enter if form.field == MessageField::Message => {
-                        form.message.push('\n');
-                        form.result = None;
-                    }
-                    KeyCode::Enter => form.field = move_message_focus(form.field, &fields, false),
-                    KeyCode::Backspace => {
-                        if let Some(input) = form.input() {
-                            input.pop();
-                            form.result = None;
-                        }
-                    }
-                    KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
-                        if let Some(input) = form.input() {
-                            input.clear();
-                            form.result = None;
-                        }
-                    }
-                    KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
-                        if let Some(input) = form.input() {
-                            input.push(ch);
-                            form.result = None;
-                        }
-                    }
-                    _ => {}
+            Modal::VerifyMessage { wallet, form } => match key.code {
+                KeyCode::Esc => {
+                    let selected = MessageFormat::verification_chains().position(|(chain, _)| chain == form.chain).unwrap_or_default();
+                    self.modal = Some(Modal::PickMessageChain {
+                        wallet: wallet.clone(),
+                        action: MessageAction::Verify,
+                        selected,
+                    });
+                    return;
                 }
-            }
+                KeyCode::Up => {
+                    form.field = match form.field {
+                        MessageField::Address | MessageField::Message => MessageField::Address,
+                        MessageField::Signature => MessageField::Message,
+                        MessageField::Submit => MessageField::Signature,
+                    }
+                }
+                KeyCode::Down => {
+                    form.field = match form.field {
+                        MessageField::Address => MessageField::Message,
+                        MessageField::Message => MessageField::Signature,
+                        MessageField::Signature | MessageField::Submit => MessageField::Submit,
+                    }
+                }
+                KeyCode::Enter if form.field == MessageField::Submit => form.result = Some(form.format.verify(&form.address, &form.message, &form.signature)),
+                KeyCode::Enter if form.field == MessageField::Message => {
+                    form.message.push('\n');
+                    form.result = None;
+                }
+                KeyCode::Backspace => {
+                    if let Some(input) = form.input() {
+                        input.pop();
+                        form.result = None;
+                    }
+                }
+                KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
+                    if let Some(input) = form.input() {
+                        input.clear();
+                        form.result = None;
+                    }
+                }
+                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
+                    if let Some(input) = form.input() {
+                        input.push(ch);
+                        form.result = None;
+                    }
+                }
+                _ => {}
+            },
             Modal::ExportSecretPrompt { wallet, kind, passphrase, error } => match key.code {
                 KeyCode::Esc => {
                     *passphrase = Zeroizing::new(String::new());
@@ -5400,7 +5500,7 @@ mod tests {
     #[tokio::test]
     async fn wallet_actions_sign_verify_and_export_selected_account() {
         let (mut app, dir) = test_app("wallet_message_actions");
-        let password = "wallet-test-password";
+        let password = "wallet-test-phrase";
         let wallet = app
             .wallet_service
             .create_wallet(
@@ -5416,23 +5516,28 @@ mod tests {
 
         app.handle_key(KeyEvent::from(KeyCode::Char('e')));
         assert!(matches!(app.modal, Some(Modal::WalletExport { .. })));
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
+        assert!(app.modal.is_none());
+        app.handle_key(KeyEvent::from(KeyCode::Char('e')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         assert!(matches!(app.modal, Some(Modal::ExportSecretPrompt { kind: WalletSecret::SeedPhrase, .. })));
         app.handle_key(KeyEvent::from(KeyCode::Esc));
 
         app.handle_key(KeyEvent::from(KeyCode::Char('e')));
         app.handle_key(KeyEvent::from(KeyCode::Down));
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         assert!(matches!(app.modal, Some(Modal::PickPrivateKey { .. })));
         let selected = exportable_accounts(&wallet).position(|account| account.chain == Chain::Solana).unwrap();
         for _ in 0..selected {
             app.handle_key(KeyEvent::from(KeyCode::Down));
         }
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         app.handle_paste("wrong password");
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert!(matches!(app.modal, Some(Modal::ExportSecretPrompt { error: Some(_), .. })));
-        app.handle_paste(password);
+        for character in password.chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(character)));
+        }
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         let Some(Modal::ExportSecretReveal {
             kind: WalletSecret::PrivateKey(account),
@@ -5447,39 +5552,60 @@ mod tests {
         let derived = gem_derivation::derive_account_from_private_key_value(secret, account.chain).unwrap();
         assert_eq!(derived.address, account.address);
         assert!(app.pending_osc52.is_none());
-        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
+        assert!(app.modal.is_none());
 
-        let message = "  two lines\r\nwith trailing spaces  \n";
+        let message = "hl  two lines\r\nwith trailing spaces  \n";
         app.handle_key(KeyEvent::from(KeyCode::Char('x')));
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
-        app.handle_paste(message);
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        assert!(matches!(app.modal, Some(Modal::PickMessageChain { action: MessageAction::Sign, .. })));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        app.handle_paste(&message[2..]);
         app.handle_key(KeyEvent::from(KeyCode::Tab));
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(&app.modal, Some(Modal::SignMessage { field: MessageField::Message, .. })));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         assert!(matches!(&app.modal, Some(Modal::ReviewMessage { message: reviewed, .. }) if reviewed == message));
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
+        assert!(matches!(&app.modal, Some(Modal::SignMessage { message: draft, .. }) if draft == message));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         let Some(Modal::MessageSignature { account, signature }) = &app.modal else {
             panic!("expected a signature");
         };
         let (address, signature) = (account.address.clone(), signature.clone());
-        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
 
         app.lock_wallet();
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         assert!(!app.wallet_service.is_unlocked());
         app.handle_key(KeyEvent::from(KeyCode::Char('x')));
         app.handle_key(KeyEvent::from(KeyCode::Char('j')));
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
-        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        assert!(matches!(app.modal, Some(Modal::PickMessageChain { action: MessageAction::Verify, .. })));
+        let index = MessageFormat::verification_chains().position(|(chain, _)| chain == signing_accounts(&wallet).next().unwrap().chain).unwrap();
+        for _ in 0..index {
+            app.handle_key(KeyEvent::from(KeyCode::Down));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         app.handle_paste(&address);
-        app.handle_key(KeyEvent::from(KeyCode::Tab));
-        app.handle_paste(message);
-        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        app.handle_paste(&message[2..]);
+        app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_paste(&signature);
-        app.handle_key(KeyEvent::from(KeyCode::Tab));
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
-        assert!(matches!(&app.modal, Some(Modal::VerifyMessage(form)) if form.result == Some(Ok(true))));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        assert!(matches!(&app.modal, Some(Modal::VerifyMessage { form, .. }) if form.result == Some(Ok(true))));
         assert!(!app.wallet_service.is_unlocked());
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
+        assert!(matches!(app.modal, Some(Modal::PickMessageChain { action: MessageAction::Verify, .. })));
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
+        assert!(matches!(app.modal, Some(Modal::WalletActions { selected: 1, .. })));
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -5495,10 +5621,17 @@ mod tests {
         app.onboarding = None;
         app.reload_active_wallet_data();
         app.tab = Tab::Wallets;
+        app.lock_wallet();
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
         app.handle_key(KeyEvent::from(KeyCode::Char('x')));
         app.handle_key(KeyEvent::from(KeyCode::Enter));
-        let Some(Modal::SignMessage { wallet: selected_wallet, .. }) = &app.modal else {
-            panic!("expected the message signer");
+        let Some(Modal::PickMessageChain {
+            wallet: selected_wallet,
+            action: MessageAction::Sign,
+            ..
+        }) = &app.modal
+        else {
+            panic!("expected the signing chain picker");
         };
         for chain in [Chain::Xrp, Chain::Stellar, Chain::Near] {
             assert!(signing_accounts(selected_wallet).any(|account| account.chain == chain));
@@ -5508,9 +5641,13 @@ mod tests {
             app.handle_key(KeyEvent::from(KeyCode::Down));
         }
         app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(&app.modal, Some(Modal::Unlock { pending_action: Some(UnlockAction::SignMessage { account, .. }), .. }) if account.chain == Chain::Near));
+        app.handle_paste("test-password");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(&app.modal, Some(Modal::SignMessage { account, field: MessageField::Message, .. }) if account.chain == Chain::Near));
         let message = serde_json::json!({"message": "hello", "recipient": "example.com", "nonce": gem_encoding::encode_base64(&[8; 32])}).to_string();
         app.handle_paste(&message);
-        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         let Some(Modal::ReviewMessage { account, near_check, .. }) = &mut app.modal else {
             panic!("expected NEAR review");
@@ -6733,8 +6870,16 @@ mod tests {
             .unwrap();
         app.onboarding = None;
         app.reload_active_wallet_data();
-        app.tab = Tab::Wallets;
-        app.wallets_selected = 1;
+        app.handle_key(KeyEvent::from(KeyCode::Char('1')));
+        assert_eq!(app.tab, Tab::Wallets);
+        assert_eq!(app.wallets_selected, 1);
+
+        app.handle_key(KeyEvent::from(KeyCode::Up));
+        assert_eq!(app.wallets_selected, 0);
+        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
+        assert_eq!(app.tab, Tab::Wallets);
+        assert_eq!(app.wallets_selected, 1);
 
         app.handle_key(KeyEvent::new(KeyCode::Char('K'), KeyModifiers::SHIFT));
         assert_eq!(app.wallets.iter().map(|wallet| wallet.id.clone()).collect::<Vec<_>>(), vec![second.id.clone(), first.id.clone()]);

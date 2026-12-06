@@ -14,9 +14,8 @@ use secp256k1::{
 use serde::Deserialize;
 use signer::{SignatureScheme, Signer};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub enum MessageFormat {
-    #[default]
     Ethereum,
     Solana,
     Xrp,
@@ -36,10 +35,8 @@ impl MessageFormat {
         }
     }
 
-    pub fn cycle(self, backwards: bool) -> Self {
-        const FORMATS: [MessageFormat; 5] = [MessageFormat::Ethereum, MessageFormat::Solana, MessageFormat::Xrp, MessageFormat::Stellar, MessageFormat::Near];
-        let index = self as usize;
-        FORMATS[(index + if backwards { FORMATS.len() - 1 } else { 1 }) % FORMATS.len()]
+    pub fn verification_chains() -> impl Iterator<Item = (Chain, Self)> {
+        Chain::all().into_iter().filter_map(|chain| Self::for_chain(chain).map(|format| (chain, format)))
     }
 
     pub fn label(self) -> &'static str {
