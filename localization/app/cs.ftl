@@ -281,9 +281,6 @@ activity_state_empty_search_title = Nebyly nalezeny žádné aktivity
 update_app_title = K dispozici nová aktualizace!
 update_app_description = Verze %@ aplikace je nyní k dispozici. Aktualizujte a užívejte si nejnovější funkce a vylepšení.
 update_app_action = Aktualizovat
-update_app_permission_title = Povolit instalaci
-update_app_permission_description = Přejděte do nastavení a povolte instalaci z externích zdrojů
-update_app_permission_open_settings = Přejít do nastavení
 
 # Transaction
 

@@ -2,43 +2,41 @@ use primitives::{Asset, AssetId, Wallet};
 
 use crate::services::assets::model::GemAssetText;
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GemReceiveWarning {
     AssetNetwork { symbol: String, network: String },
     NoDestinationTagRequired,
     NoMemoRequired,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemReceiveAssetState {
     pub asset: GemAssetText,
     pub warnings: Vec<GemReceiveWarning>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemReceiveNetworks {
     pub networks: Vec<GemReceiveNetwork>,
     pub shows_selector: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemReceiveNetwork {
     pub asset_id: AssetId,
     pub row: crate::services::chain::GemChainRow,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemReceiveSession {
     pub source: Asset,
     pub associations: Vec<AssetId>,
 }
 
-#[uniffi::export]
 pub fn new_receive_session(asset: Asset) -> GemReceiveSession {
     GemReceiveSession { source: asset, associations: vec![] }
 }
 
-#[uniffi::export]
 impl GemReceiveSession {
     pub fn on_associations(&self, associations: Vec<AssetId>) -> Self {
         Self { associations, ..self.clone() }

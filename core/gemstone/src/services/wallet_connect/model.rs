@@ -14,13 +14,7 @@ use gem_wallet_connect::WalletConnectResponseType;
 use wallet_connect_protocol::sign::Reason;
 use wallet_connect_protocol::sign::namespaces::NamespaceError;
 
-#[uniffi::remote(Enum)]
-pub enum WalletConnectResponseType {
-    String { value: String },
-    Object { json: String },
-}
-
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemWalletConnectSessionRequest {
     pub topic: String,
     pub request_id: String,
@@ -32,14 +26,14 @@ pub struct GemWalletConnectSessionRequest {
     pub expiry: Option<u64>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemWalletConnectAuthAccount {
     pub account: Account,
     pub chain_id: String,
     pub issuer: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemWalletConnectRejectionReason {
     UserRejected,
     Refused,
@@ -68,7 +62,7 @@ pub enum GemWalletConnectResponse {
     Error { error: Reason },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemWalletConnectFailure {
     MaliciousOrigin,
     Expired,
@@ -113,7 +107,7 @@ impl GemWalletConnectOutcome {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemSessionProposal {
     pub proposal: WalletConnectionSessionProposal,
     pub verification_status: WalletConnectionVerificationStatus,
@@ -127,7 +121,7 @@ pub struct GemSessionApproval {
     pub events: Vec<String>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemWalletConnectMessageRequest {
     pub session_id: String,
     pub request_id: String,
@@ -140,7 +134,7 @@ pub struct GemWalletConnectMessageRequest {
     pub assets: Vec<Asset>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemWalletConnectTransactionRequest {
     pub session_id: String,
     pub request_id: String,
@@ -153,7 +147,7 @@ pub struct GemWalletConnectTransactionRequest {
     pub action: GemWalletConnectTransactionAction,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GemWalletConnectTransactionAction {
     Sign,
     Send,
@@ -185,19 +179,18 @@ fn review_wallet_row(proposal: &WalletConnectionSessionProposal, wallet_id: Opti
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemConnectionPermission {
     ViewBalance,
     ApprovalRequests,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemConnectionProposal {
     pub sections: Vec<GemGroup>,
     pub permissions: Vec<GemConnectionPermission>,
 }
 
-#[uniffi::export]
 pub fn connection_proposal(proposal: WalletConnectionSessionProposal, wallet_id: Option<WalletId>, status: WalletConnectionVerificationStatus) -> GemConnectionProposal {
     let connection = GemListRow::Label {
         title: GemListRowTitle::Connection,
@@ -216,7 +209,7 @@ pub(crate) fn authentication_sections(proposal: &WalletConnectionSessionProposal
     vec![GemGroup::untitled(vec![review_wallet_row(proposal, Some(wallet_id)), network_row(chain), verification_row(status)])]
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemConnection {
     pub connection: WalletConnection,
     pub row: GemConnectionRow,
@@ -228,13 +221,13 @@ impl PartialEq for GemConnection {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemConnectionsView {
     pub list: GemGroupList,
     pub docs_url: String,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemConnectionDetails {
     pub connection: GemConnection,
     pub rows: Vec<GemListRow>,

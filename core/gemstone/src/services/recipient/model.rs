@@ -4,19 +4,19 @@ use crate::payment::GemPaymentRecipient;
 use crate::services::name::GemNameRecordState;
 use crate::services::transfer::{GemRecipient, GemTransferData};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRecipientValidation {
     pub is_valid: bool,
     pub address: String,
     pub error: Option<GemRecipientErrorDisplay>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemRecipientErrorDisplay {
     InvalidAddress { network: String },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Error)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemRecipientError {
     InvalidAddress { chain: Chain },
     NameRecordMismatch { chain: Chain },
@@ -33,7 +33,6 @@ impl std::fmt::Display for GemRecipientError {
 
 impl std::error::Error for GemRecipientError {}
 
-#[uniffi::export]
 impl GemRecipientError {
     pub fn display(&self) -> GemRecipientErrorDisplay {
         match self {
@@ -44,14 +43,13 @@ impl GemRecipientError {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemRecipientType {
     Asset { asset: Asset },
     Nft { nft_asset: NFTAsset },
 }
 
-#[uniffi::export]
 impl GemRecipientType {
     pub fn identifier(&self) -> String {
         match self {
@@ -70,28 +68,28 @@ impl GemRecipientType {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemRecipientScan {
     Confirm { transfer: GemTransferData },
     Recipient { payment: GemPaymentRecipient },
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemRecipientNext {
     Amount { payment: GemPaymentRecipient },
     Confirm { transfer: GemTransferData },
 }
 
-#[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct GemRecipientSession {
     pub address: String,
     pub memo: String,
     pub payment: Option<GemPaymentRecipient>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRecipientRow {
     pub id: String,
     pub title: String,
@@ -99,7 +97,6 @@ pub struct GemRecipientRow {
     pub recipient: GemRecipient,
 }
 
-#[uniffi::export]
 impl GemRecipientSession {
     pub fn on_address_changed(&self, address: String) -> Self {
         let payment = self.payment.clone().filter(|payment| payment.recipient.address == address);

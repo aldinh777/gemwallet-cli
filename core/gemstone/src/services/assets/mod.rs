@@ -32,7 +32,6 @@ use crate::services::collections::missing;
 use crate::services::preferences::GemPreferencesService;
 use crate::services::price::GemPriceService;
 
-#[derive(uniffi::Object)]
 pub struct GemAssetsService {
     api: Arc<GemApiClient>,
     gateway: Arc<GemGateway>,
@@ -41,9 +40,7 @@ pub struct GemAssetsService {
     preferences: Arc<GemPreferencesService>,
 }
 
-#[uniffi::export]
 impl GemAssetsService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemApiClient>, gateway: Arc<GemGateway>, store: Arc<dyn GemAssetStore>, price: Arc<GemPriceService>, preferences: Arc<GemPreferencesService>) -> Self {
         Self { api, gateway, store, price, preferences }
     }

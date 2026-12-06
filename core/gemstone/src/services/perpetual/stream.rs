@@ -14,16 +14,13 @@ use crate::models::perpetual::GemPerpetualSubscription;
 use crate::services::error::GemServiceError;
 use crate::services::stream::GemSocketTransport;
 
-#[derive(uniffi::Object)]
 pub struct GemPerpetualStreamService {
     perpetual: Arc<GemPerpetualService>,
     connection: Arc<dyn GemSocketTransport>,
     subscriptions: Mutex<WebSocketSubscriptions>,
 }
 
-#[uniffi::export]
 impl GemPerpetualStreamService {
-    #[uniffi::constructor]
     pub fn new(perpetual: Arc<GemPerpetualService>, connection: Arc<dyn GemSocketTransport>) -> Self {
         Self {
             perpetual,

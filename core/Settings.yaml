@@ -358,10 +358,6 @@ chains:
   internetcomputer:
     url: https://rosetta-api.internetcomputer.org
 
-pusher:
-  url: "http://localhost:8088"
-  ios:
-    topic: ""
 security:
   abuseipdb:
     url: https://api.abuseipdb.com
@@ -388,23 +384,6 @@ security:
     url: "https://apilist.tronscanapi.com"
     key:
       secret: ""
-
-support:
-  url: ""
-  widget:
-    ios: ""
-    android: ""
-  identity:
-    ios: ""
-    android: ""
-  webhook:
-    key:
-      secret: ""
-  types:
-    images:
-      - jpeg
-      - jpg
-      - png
 
 nft:
   url: "https://assets.gemwallet.com/nft"

@@ -1,10 +1,8 @@
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
 use crate::{Account, Asset, AssetAssociation, AssetMetaData, Balance, DateTime, Price, PriceAlert};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetData {
     pub asset: Asset,
@@ -16,16 +14,14 @@ pub struct AssetData {
     pub associations: Vec<AssetAssociation>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChainAssetData {
     pub asset_data: AssetData,
     pub fee_asset_data: AssetData,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentAsset {
     pub asset: Asset,

@@ -7,14 +7,12 @@ use crate::models::state::GemListPhase;
 use crate::services::chain::{GemChainRow, chain_row};
 use crate::services::empty_state::{GemEmptyStateKind, empty_state};
 
-#[derive(uniffi::Enum)]
 pub enum GemContactAvatar {
     Empty,
     Image { image_url: String },
     Rendered { image: Vec<u8> },
 }
 
-#[derive(uniffi::Record)]
 pub struct GemContactInput {
     pub id: String,
     pub existing: Option<Contact>,
@@ -24,14 +22,14 @@ pub struct GemContactInput {
     pub addresses: Vec<ContactAddress>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemContactAvatarChoice {
     Empty,
     Image { image_url: String },
     Emoji { emoji: String },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemContactAvatarImage {
     Initials { text: String },
     Placeholder,
@@ -39,14 +37,14 @@ pub enum GemContactAvatarImage {
     Emoji { emoji: String },
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemContactAddressRow {
     pub address: ContactAddress,
     pub chain: GemChainRow,
     pub short_address: String,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemContactSession {
     pub id: String,
     pub existing: Option<Contact>,
@@ -57,7 +55,6 @@ pub struct GemContactSession {
     pub is_saving: bool,
 }
 
-#[uniffi::export]
 impl GemContactSession {
     pub fn on_name_changed(&self, name: String) -> Self {
         Self { name, ..self.clone() }
@@ -124,21 +121,21 @@ impl GemContactSession {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemContactScannedAddress {
     pub address: String,
     pub chain: Option<Chain>,
     pub memo: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemContactAddressField {
     Network,
     Address,
     Memo,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemContactAddressSession {
     pub contact_id: String,
     pub replacing_id: Option<String>,
@@ -147,7 +144,6 @@ pub struct GemContactAddressSession {
     pub fields: Vec<GemContactAddressField>,
 }
 
-#[uniffi::export]
 impl GemContactAddressSession {
     pub fn on_chain_changed(&self, chain: Chain) -> Self {
         if chain == self.chain {
@@ -184,7 +180,6 @@ impl GemContactAddressSession {
     }
 }
 
-#[derive(uniffi::Record)]
 pub struct GemContactAddressInput {
     pub contact_id: String,
     pub chain: Chain,
@@ -193,7 +188,6 @@ pub struct GemContactAddressInput {
     pub replacing_id: Option<String>,
 }
 
-#[uniffi::export]
 impl GemContactAddressInput {
     pub fn add_address(&self, addresses: Vec<ContactAddress>) -> Vec<ContactAddress> {
         let address = rules::contact_address(self.contact_id.clone(), self.chain, self.address.clone(), self.memo.clone());
@@ -375,20 +369,19 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemContactRow {
     pub title: String,
     pub subtitle: Option<String>,
     pub avatar: GemContactAvatarImage,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemContactList {
     pub rows: Vec<GemContactRow>,
     pub phase: GemListPhase,
 }
 
-#[uniffi::export]
 pub fn contact_list(contacts: Vec<Contact>) -> GemContactList {
     GemContactList {
         phase: GemListPhase::local(!contacts.is_empty(), empty_state(GemEmptyStateKind::Contacts)),
@@ -417,7 +410,7 @@ pub fn contact_initials(name: String) -> String {
     name.trim().chars().take(2).collect::<String>().to_uppercase()
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAvatar {
     pub image_url: Option<String>,
     pub initials: String,

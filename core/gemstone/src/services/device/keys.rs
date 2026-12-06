@@ -12,15 +12,12 @@ use crate::services::preferences::GemSecureStore;
 const DEVICE_PRIVATE_KEY: &str = "device_private_key";
 const DEVICE_PUBLIC_KEY: &str = "device_public_key";
 
-#[derive(uniffi::Object)]
 pub struct GemDeviceKeyService {
     store: Arc<dyn GemSecureStore>,
     cached: Mutex<Option<GemDeviceKeyPair>>,
 }
 
-#[uniffi::export]
 impl GemDeviceKeyService {
-    #[uniffi::constructor]
     pub fn new(store: Arc<dyn GemSecureStore>) -> Self {
         Self { store, cached: Mutex::new(None) }
     }

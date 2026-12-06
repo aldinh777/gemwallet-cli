@@ -1,7 +1,6 @@
 pub mod address_details;
 pub mod amount;
 pub mod app_start;
-pub mod app_update;
 pub mod asset_discovery;
 pub mod assets;
 pub mod auth;
@@ -40,7 +39,6 @@ pub mod portfolio;
 pub mod preferences;
 pub mod price;
 pub mod price_alert;
-pub mod push_notification;
 pub mod receive;
 pub mod recipient;
 pub mod rewards;
@@ -68,7 +66,6 @@ pub mod wallet_session;
 
 pub use address_details::GemAddressDetailsService;
 pub use app_start::{GemAppStartFailure, GemAppStartService, GemAppStartStep};
-pub use app_update::GemAppUpdateService;
 pub use asset_discovery::GemAssetDiscoveryService;
 pub use assets::config::GemAssetConfigService;
 pub use assets::{GemAssetStore, GemAssetsService};

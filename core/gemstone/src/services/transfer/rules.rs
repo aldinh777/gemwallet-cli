@@ -34,7 +34,6 @@ pub(crate) trait TransferInput {
     fn is_tracked(&self, transaction_type: &TransactionType, hash: &str, index: usize, count: usize) -> bool;
 }
 
-#[uniffi::export]
 impl GemTransferData {
     pub fn input_asset(&self) -> Asset {
         self.input_type.input_asset()

@@ -1,6 +1,6 @@
 # Product behavior
 
-This is the high-level definition of how the wallet behaves, from the user's side. The principles below apply to every screen, and so do the shared sections after them: numbers, asset logos, the Network Fee, names, asset search, charts, secrets, feature availability and feedback: toasts and haptics. Each area has its own short page under [product/](product/): the success path as steps, a diagram where it reads faster than words, the expected results and the platform differences as tables, and the few rules no table can hold. How the code delivers it lives in [ARCHITECTURE.md](ARCHITECTURE.md); the gaps live in [TODO.md](TODO.md).
+This is the high-level definition of how the wallet behaves, from the user's side. The principles below apply to every screen, and so do the shared sections after them: numbers, asset logos, the Network Fee, names, asset search, charts, secrets, feature availability and feedback: toasts and haptics. Each area has its own short page under [product/](product/): the success path as steps, a diagram where it reads faster than words, the expected results as tables, and the few rules no table can hold. How the code delivers it lives in [ARCHITECTURE.md](ARCHITECTURE.md); the gaps live in [TODO.md](TODO.md).
 
 Before changing how an area works, read its page. A change that breaks a rule written there is a product decision, not a cleanup: ask first, and update the page in the same change when the intent moves.
 
@@ -10,7 +10,7 @@ Before changing how an area works, read its page. A change that breaks a rule wr
 
 **Fast.** Whatever the app already knows shows in the screen's first frame, never after an empty or loading frame; a refresh updates it in place and never blanks the screen. Independent requests start together and none waits for a slower one. When one source fails, the others still show; the failed one keeps its last known values. Speed of use comes first: the app is kept small only where that costs no noticeable speed.
 
-**Native.** Each app looks and feels like a first-class app of its platform: system navigation, sheets, share, paste, biometrics and the user's locale for numbers and dates. A menu, long-press or toolbar, splits its actions into groups with the platform's own divider: copying and opening, then the actions on the item, then anything destructive, last. Both apps follow the same rules and make the same decisions; only the drawing is platform-specific. Where the apps differ, the area's Platform differences table says so and why; any other difference is a bug.
+**Native.** Follow the terminal wallet’s existing keyboard navigation, selection, and clipboard conventions.
 
 **Simple.** Every screen uses patterns the user already knows: a list of rows, a sheet, a segmented picker, a button that says what it does. The same thing looks and works the same everywhere in the app: one asset row, one address row, one confirmation screen, one way to copy, one way to pick an asset. A new screen copies an existing one rather than inventing a layout. Each screen asks for one decision at a time, shows the outcome where the action happened, and needs no explanation to use. If something needs a tooltip to be understood, the screen is wrong, not the user.
 
@@ -29,7 +29,7 @@ A visible hitch, a flash of empty content, a row that blinks or jumps, two parts
 
 ## Numbers
 
-Both apps write every number the same way. The examples are in US English and US dollars; separators and where the currency symbol goes follow the user's locale, and in a right-to-left language a sign stays in front of its number, so `-3 ADA` never reads `ADA 3-`.
+The examples are in US English and US dollars; separators and where the currency symbol goes follow the user's locale, and in a right-to-left language a sign stays in front of its number, so `-3 ADA` never reads `ADA 3-`.
 
 ### Money
 
@@ -262,12 +262,7 @@ A Secret Phrase or private key shows when a wallet is created and from "Show Sec
 | The user copies an address or anything else | it stays until something replaces it | only a secret is dangerous to leave behind |
 | A screenshot of a secret is detected, or the screen's info link is opened | the warning and the help page name the secret on screen: the Secret Phrase or the private key; entering an address shows no warning | phrase wording on a key screen misled users (#1394) |
 
-| When | iOS | Android | Expected |
-|---|---|---|---|
-| The user takes a screenshot of the Secret Phrase or private key screen, of the quick test that confirms a new Secret Phrase, or of Import with a Secret Phrase or private key entered | the screenshot is taken without the words or key, and the user is warned | the screenshot is blocked | Intentional |
-| An accessibility service reads the Secret Phrase, private key or quick test | VoiceOver reads them; no other app can read the screen | from Android 14 only accessibility tools such as TalkBack read them; below 14 they are hidden from every accessibility service | Intentional: other services, which malware uses to steal phrases, read nothing; below 14 Android can't tell a tool from other services |
 
-- The Secret Phrase and private key screens and the quick test hide their content during screen recording and whenever the app is not active, also from VoiceOver. Import and the QR scanner it opens hide the same way, so a scanned Secret Phrase or private key stays out of recordings and the app switcher. On iOS the words and key, and the text typed or pasted into Import, are drawn in a secure layer that the system leaves out of screenshots, recordings and mirroring (GEM-01-018); the QR scanner's camera view is not, so a screenshot of it keeps the scanned code. If that secure layer is unavailable, the words and key show as before and a screenshot is still warned about: hiding them would leave Copy, which puts the secret on the clipboard, as the only way to read it, and would stop wallet creation at the quick test.
 - On Mac the secure layer, the recording state and the screenshot warning are unavailable, so while one of these screens or Import is shown, the app asks macOS to leave its windows out of screen capture. This is best effort: it relies on a legacy window setting that macOS 27 honors for screenshots, recordings and ScreenCaptureKit, but a capture app or a later macOS may not, so a recording or screen share can still show the words or key.
 
 ## Feature availability
@@ -321,9 +316,6 @@ The emoji in a Toast column stands for the icon the toast shows:
 | A link or a notification cannot open | ❌ the reason | any screen |
 | A scanned QR code cannot be read | ❌ Failed to decode the QR code. Please try again with a different QR code. | the scanner |
 
-| When | iOS | Android | Expected |
-|---|---|---|---|
-| A value is copied | 📋 Copied: Ethereum (0x12…34) | Android 13 and newer show the system's own clipboard notice; older versions toast "Copied to clipboard" | Intentional: Android already confirms every copy |
 
 - A toast confirms or explains; it never asks for a decision. Anything the user must act on is an alert or a sheet.
 - A toast reuses the words the user tapped or already saw: a menu item, a button, an action's name. No toast has wording of its own.
@@ -383,12 +375,11 @@ A haptic is the short vibration that confirms what the user's finger just did, o
 
 ## Writing a page
 
-One page per area, named after the area's feature module on both apps (`product/<android_module>.md`, [Cross-Platform Awareness rule 7](../skills/cross-platform-awareness.md)). Use the product's own names from the app strings. No internals, no code, no test names. A page has, in order:
+Use one page per area under `product/`. Keep it focused on user-facing behavior.
 
 1. One sentence on what the area is for, and at most two diagrams of the main flow with one-line labels.
 2. **Steps:** the success path as numbered user stories, one line each.
 3. **Expected results:** a `When | Expected | Why` table, one row per situation, with example values in the app's wording (`$0.01`, `0.000021 ETH`, "Not supported"). A rule someone might simplify away becomes a row, and its reason goes in Why.
-4. **Platform differences:** a `When | iOS | Android | Expected` table with every recorded difference in the area; an intentional one says Intentional, an open one names the [TODO.md](TODO.md) item that removes it, and a page without any says "None recorded."
 5. **Rules:** only the always and never invariants that no single situation triggers, one line each with its reason.
 
 A rule that holds in more than one area lives once in a shared section of this page, and each area points to it instead of repeating it. A page with more than one flow gives each flow its own steps and table. Transfer ([transfer.md](product/transfer.md)) is the worked example. Edge cases and open questions stay in [TODO.md](TODO.md).

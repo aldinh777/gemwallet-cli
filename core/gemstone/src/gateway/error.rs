@@ -4,7 +4,7 @@ use gem_jsonrpc::types::{ERROR_CLIENT_ERROR, JsonRpcError};
 use primitives::SignerError;
 use std::{error::Error, fmt::Display};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Error)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GatewayError {
     Offline,
     NetworkError { msg: String },
@@ -26,12 +26,6 @@ impl Display for GatewayError {
 }
 
 impl Error for GatewayError {}
-
-impl From<uniffi::UnexpectedUniFFICallbackError> for GatewayError {
-    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
-        GatewayError::PlatformError { msg: e.reason }
-    }
-}
 
 impl From<TransactionStatusError> for GatewayError {
     fn from(err: TransactionStatusError) -> Self {
@@ -142,19 +136,6 @@ mod tests {
             GatewayError::Offline
         );
         assert!(matches!(map_network_error(Box::new(AlienError::ResponseError { msg: "timeout".into() })), GatewayError::NetworkError { .. }));
-    }
-
-    #[test]
-    fn test_unexpected_callback_error_converts_to_platform_error() {
-        let unexpected = uniffi::UnexpectedUniFFICallbackError {
-            reason: "SomeSwiftError: something went wrong".to_string(),
-        };
-        let gateway_error: GatewayError = unexpected.into();
-
-        match gateway_error {
-            GatewayError::PlatformError { msg } => assert_eq!(msg, "SomeSwiftError: something went wrong"),
-            error => panic!("Expected PlatformError, got {error:?}"),
-        }
     }
 
     #[test]

@@ -27,7 +27,6 @@ use primitives::{
     TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata, TransactionPreloadInput, TransactionUpdate,
 };
 
-#[derive(uniffi::Object)]
 pub struct GemGateway {
     chain_factory: Arc<ChainClientFactory>,
     yielder: Yielder,
@@ -120,9 +119,7 @@ impl GemGateway {
     }
 }
 
-#[uniffi::export]
 impl GemGateway {
-    #[uniffi::constructor]
     pub fn new(provider: Arc<dyn AlienProvider>, nodes: Arc<GemNodeService>, preferences: Arc<dyn GemPreferencesStore>, secure_preferences: Arc<dyn GemSecureStore>) -> Self {
         let provider = coalescing_provider(provider);
         let chain_factory = Arc::new(ChainClientFactory::new(provider.clone(), nodes.clone(), preferences, secure_preferences));

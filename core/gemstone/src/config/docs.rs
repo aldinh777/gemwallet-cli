@@ -1,7 +1,6 @@
-use super::with_utm_source;
-use primitives::{Asset, Platform, StakeChain};
+use primitives::{Asset, StakeChain};
 
-#[derive(uniffi::Enum, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DocsUrl {
     Start,
     WhatIsWatchWallet,
@@ -38,13 +37,6 @@ pub enum DocsUrl {
     MigrateWallet,
 }
 const DOCS_URL: &str = "https://docs.gemwallet.com";
-
-#[uniffi::export]
-impl DocsUrl {
-    pub fn url_for(&self, platform: Platform) -> String {
-        with_utm_source(&self.url(), platform)
-    }
-}
 
 impl DocsUrl {
     pub fn url(&self) -> String {
@@ -94,7 +86,6 @@ mod tests {
     #[test]
     fn test_get_docs_url() {
         assert_eq!(DocsUrl::WhatIsSecretPhrase.url(), "https://docs.gemwallet.com/faq/secret-recovery-phrase/");
-        assert_eq!(DocsUrl::WhatIsSecretPhrase.url_for(Platform::IOS), "https://docs.gemwallet.com/faq/secret-recovery-phrase/?utm_source=gemwallet_ios");
     }
 
     #[test]

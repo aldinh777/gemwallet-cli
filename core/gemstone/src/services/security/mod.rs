@@ -3,12 +3,10 @@ pub mod rules;
 
 pub use model::{GemAuthPromptOutcome, GemLockPeriod};
 
-#[derive(Default, uniffi::Object)]
+#[derive(Default)]
 pub struct GemSecurityService {}
 
-#[uniffi::export]
 impl GemSecurityService {
-    #[uniffi::constructor]
     pub fn new() -> Self {
         Self {}
     }

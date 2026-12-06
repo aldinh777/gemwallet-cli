@@ -25,7 +25,7 @@ use super::icon::asset_icon;
 use super::model::{GemRowText, GemValueHeader};
 use super::{GemAssetDetails, GemAssetDetailsInput, GemAssetsService, rules};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAssetRefreshStep {
     AddPrices,
     SyncAsset,
@@ -34,13 +34,13 @@ pub enum GemAssetRefreshStep {
     SyncTransactions,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemAssetRefreshFailure {
     pub step: GemAssetRefreshStep,
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAssetRefresh {
     pub transactions: GemLoadState,
     pub failures: Vec<GemAssetRefreshFailure>,
@@ -54,7 +54,6 @@ impl StepFailure for GemAssetRefreshFailure {
     }
 }
 
-#[derive(uniffi::Object)]
 pub struct GemAssetDetailsService {
     assets: Arc<GemAssetsService>,
     balances: Arc<GemBalanceService>,
@@ -68,9 +67,7 @@ pub struct GemAssetDetailsService {
     session: Arc<GemWalletSessionService>,
 }
 
-#[uniffi::export]
 impl GemAssetDetailsService {
-    #[uniffi::constructor]
     pub fn new(
         assets: Arc<GemAssetsService>,
         balances: Arc<GemBalanceService>,

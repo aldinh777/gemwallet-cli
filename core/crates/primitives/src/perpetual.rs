@@ -1,6 +1,5 @@
 use std::iter::Sum;
 
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 use strum::{AsRefStr, EnumString};
 
@@ -15,8 +14,7 @@ pub struct PerpetualAddress {
     pub cumulative_referral_earned_usd: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Perpetual {
     pub id: PerpetualId,
@@ -45,8 +43,7 @@ pub struct PerpetualMarketData {
     pub funding: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PerpetualPrice {
     pub coin: String,
@@ -54,8 +51,7 @@ pub struct PerpetualPrice {
     pub price_percent_change_24h: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PerpetualBasic {
     pub asset_id: AssetId,
@@ -63,8 +59,7 @@ pub struct PerpetualBasic {
     pub provider: PerpetualProvider,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PerpetualSearchData {
     pub perpetual: Perpetual,
     pub asset: Asset,
@@ -80,8 +75,7 @@ impl Perpetual {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, AsRefStr, EnumString, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, AsRefStr, EnumString)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
 pub enum PerpetualDirection {
@@ -89,16 +83,14 @@ pub enum PerpetualDirection {
     Long,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PerpetualPositionData {
     pub perpetual: Perpetual,
     pub asset: Asset,
     pub position: PerpetualPosition,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PerpetualData {
     pub perpetual: Perpetual,
     pub asset: Asset,
@@ -118,8 +110,7 @@ pub struct PerpetualAccountPositions {
     pub is_complete: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PerpetualBalance {
     pub available: f64,
     pub reserved: f64,
@@ -143,16 +134,14 @@ impl Sum for PerpetualBalance {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PerpetualAccountMode {
     Standard,
     Unified,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PerpetualMetadata {
     pub is_pinned: bool,

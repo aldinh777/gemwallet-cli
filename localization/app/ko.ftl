@@ -281,9 +281,6 @@ activity_state_empty_search_title = 활동을 찾을 수 없습니다.
 update_app_title = 새로운 업데이트가 가능합니다!
 update_app_description = 이제 앱 버전 %@을 사용할 수 있습니다. 최신 기능과 개선 사항을 업데이트하고 즐겨보세요.
 update_app_action = 업데이트
-update_app_permission_title = 설치 허용
-update_app_permission_description = 설정으로 이동하여 외부 소스에서 설치를 허용하세요.
-update_app_permission_open_settings = 설정으로 이동
 
 # Transaction
 

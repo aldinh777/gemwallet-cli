@@ -6,7 +6,7 @@ use crate::address_formatter::format_address;
 
 const SECRET_CLIPBOARD_SECONDS: u32 = 60;
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemCopyKind {
     Address { chain: Chain },
     Plain,
@@ -14,7 +14,6 @@ pub enum GemCopyKind {
     PrivateKey,
 }
 
-#[uniffi::export]
 impl GemCopyKind {
     pub fn is_sensitive(&self) -> bool {
         match self {
@@ -28,7 +27,7 @@ impl GemCopyKind {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GemCopy {
     pub kind: GemCopyKind,
     pub value: String,
@@ -55,7 +54,6 @@ impl fmt::Debug for GemCopy {
     }
 }
 
-#[uniffi::export]
 pub fn address_copy(chain: Chain, address: String) -> GemCopy {
     GemCopy {
         kind: GemCopyKind::Address { chain },
@@ -64,7 +62,6 @@ pub fn address_copy(chain: Chain, address: String) -> GemCopy {
     }
 }
 
-#[uniffi::export]
 pub fn secret_phrase_copy(words: Vec<String>) -> GemCopy {
     GemCopy {
         kind: GemCopyKind::SecretPhrase,
@@ -73,7 +70,6 @@ pub fn secret_phrase_copy(words: Vec<String>) -> GemCopy {
     }
 }
 
-#[uniffi::export]
 pub fn private_key_copy(key: String) -> GemCopy {
     GemCopy {
         kind: GemCopyKind::PrivateKey,

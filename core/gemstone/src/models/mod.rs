@@ -6,7 +6,6 @@ pub(crate) mod custom_types;
 pub mod list;
 pub mod perpetual;
 pub mod placeholder;
-pub mod remote_types;
 pub mod state;
 pub mod swap;
 pub mod transaction;

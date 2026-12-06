@@ -1,10 +1,8 @@
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
 use crate::{Chain, DateTime};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Hashable, Sendable, Identifiable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contact {
     pub id: String,
@@ -15,8 +13,7 @@ pub struct Contact {
     pub updated_at: DateTime,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Hashable, Sendable, Identifiable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContactAddress {
     pub id: String,
@@ -26,8 +23,7 @@ pub struct ContactAddress {
     pub memo: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContactData {
     pub contact: Contact,

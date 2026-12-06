@@ -3,7 +3,7 @@ use primitives::Chain;
 use super::model::{GemAssetFilter, GemSelectAssetFlow};
 use crate::services::transactions::model::{GemChainsFilterSummary, chains_filter_summary};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAssetsFilterSession {
     pub filters: Vec<GemAssetFilter>,
     pub balance_filter: bool,
@@ -11,7 +11,7 @@ pub struct GemAssetsFilterSession {
     pub has_balance: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAssetsFilterView {
     pub selected_chains: Vec<Chain>,
     pub chains_summary: GemChainsFilterSummary,
@@ -21,7 +21,6 @@ pub struct GemAssetsFilterView {
     pub filters: Vec<GemAssetFilter>,
 }
 
-#[uniffi::export]
 impl GemSelectAssetFlow {
     pub fn filter_session(&self, chains: Vec<Chain>) -> GemAssetsFilterSession {
         GemAssetsFilterSession {
@@ -33,7 +32,6 @@ impl GemSelectAssetFlow {
     }
 }
 
-#[uniffi::export]
 impl GemAssetsFilterSession {
     pub fn on_chains(&self, chains: Vec<Chain>) -> Self {
         Self { selected_chains: chains, ..self.clone() }

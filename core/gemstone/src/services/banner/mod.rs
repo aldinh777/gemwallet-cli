@@ -8,7 +8,7 @@ pub(crate) mod testkit;
 use crate::services::error::GemServiceError;
 use std::sync::Arc;
 
-use primitives::{Banner, BannerState, Platform, Wallet};
+use primitives::{Banner, BannerState, Wallet};
 
 pub use model::{
     GemAssetBanner, GemAssetBannerDestination, GemBannerButton, GemBannerContent, GemBannerContext, GemBannerDescription, GemBannerIcon, GemBannerItem, GemBannerKey, GemBannerRow, GemBannerStyle, GemBannerTitle, GemWalletBanner,
@@ -17,17 +17,13 @@ pub use model::{
 pub use permissions::GemNotificationPermissions;
 pub use store::GemBannerStore;
 
-#[derive(uniffi::Object)]
 pub struct GemBannerService {
     store: Arc<dyn GemBannerStore>,
-    platform: Platform,
 }
 
-#[uniffi::export]
 impl GemBannerService {
-    #[uniffi::constructor]
-    pub fn new(store: Arc<dyn GemBannerStore>, platform: Platform) -> Self {
-        Self { store, platform }
+    pub fn new(store: Arc<dyn GemBannerStore>) -> Self {
+        Self { store }
     }
 }
 
@@ -53,14 +49,14 @@ impl GemBannerService {
 
     pub fn wallet_banner(&self, row: GemBannerRow) -> GemWalletBanner {
         GemWalletBanner {
-            destination: rules::wallet_destination(row.banner.event, row.banner.asset.as_ref(), self.platform),
+            destination: rules::wallet_destination(row.banner.event, row.banner.asset.as_ref()),
             row,
         }
     }
 
     pub fn asset_banner(&self, row: GemBannerRow) -> GemAssetBanner {
         GemAssetBanner {
-            destination: rules::asset_destination(row.banner.event, row.banner.asset.as_ref(), self.platform),
+            destination: rules::asset_destination(row.banner.event, row.banner.asset.as_ref()),
             row,
         }
     }
@@ -94,7 +90,7 @@ mod tests {
     fn test_wallet_setup_writes_its_banners_once() {
         block_on(async {
             let store = Arc::new(MemoryBannerStore::default());
-            let service = GemBannerService::new(store.clone(), Platform::IOS);
+            let service = GemBannerService::new(store.clone());
             let wallet = Wallet {
                 source: WalletSource::Create,
                 ..Wallet::mock_with_chains(&[Chain::Xrp, Chain::Ethereum])
@@ -114,7 +110,7 @@ mod tests {
     fn test_a_dismissed_banner_is_not_recreated_by_setup() {
         block_on(async {
             let store = Arc::new(MemoryBannerStore::default());
-            let service = GemBannerService::new(store.clone(), Platform::IOS);
+            let service = GemBannerService::new(store.clone());
             let wallet = Wallet {
                 source: WalletSource::Create,
                 ..Wallet::mock_with_chains(&[Chain::Xrp, Chain::Ethereum])
@@ -134,7 +130,7 @@ mod tests {
     fn test_setting_the_stored_state_again_writes_nothing() {
         block_on(async {
             let store = Arc::new(MemoryBannerStore::default());
-            let service = GemBannerService::new(store.clone(), Platform::IOS);
+            let service = GemBannerService::new(store.clone());
             let key = rules::wallet_setup_keys(&Wallet {
                 source: WalletSource::Create,
                 ..Wallet::mock_with_chains(&[Chain::Xrp])

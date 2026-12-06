@@ -6,14 +6,12 @@ use primitives::{ScanTransaction, ScanTransactionPayload};
 
 use crate::api::GemDeviceApiClient;
 
-#[derive(Debug, uniffi::Object)]
+#[derive(Debug)]
 pub struct GemScanService {
     api: Arc<GemDeviceApiClient>,
 }
 
-#[uniffi::export]
 impl GemScanService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>) -> Self {
         Self { api }
     }

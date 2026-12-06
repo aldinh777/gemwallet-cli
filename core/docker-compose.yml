@@ -1,47 +1,4 @@
 services:
-  app_build:
-    image: app
-    container_name: app_build
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: core
-    command: ["true"]
-
-  setup:
-    image: app
-    container_name: setup
-    environment:
-      REDIS_URL: redis://default:@redis:6379
-      POSTGRES_URL: postgres://username:password@postgres/api
-      MEILISEARCH_URL: http://meilisearch:7700
-      RABBITMQ_URL: amqp://username:password@rabbitmq:5672
-    command: ["sh", "-c", "/app/daemon setup"]
-    depends_on:
-      - app_build
-      - redis
-      - postgres
-      - meilisearch
-      
-  api:
-    image: app
-    container_name: api
-    environment:
-      API_BIND: 0.0.0.0:8000
-      BINARY: api
-      REDIS_URL: redis://default:@redis:6379
-      POSTGRES_URL: postgres://username:password@postgres/api
-      MEILISEARCH_URL: http://meilisearch:7700
-      RABBITMQ_URL: amqp://username:password@rabbitmq:5672
-    ports:
-      - 8000:8000
-    restart: always
-    command: ["sh", "-c", "/app/api"]
-    depends_on:
-      - app_build
-      - redis
-      - postgres
-  
   dynode:
     container_name: dynode
     build:
@@ -55,9 +12,6 @@ services:
       - 8002:8002
     restart: always
     command: ["sh", "-c", "/app/dynode"]
-    depends_on:
-      - redis
-      - postgres
     volumes:
       - ./apps/dynode/chains.yml:/app/chains.yml
     networks:
@@ -66,42 +20,6 @@ services:
         aliases:
           - ethereum.dynode.internal
           - bitcoin.dynode.internal
-
-  daemon:
-    image: app
-    container_name: daemon
-    environment:
-      REDIS_URL: redis://default:@redis:6379
-      POSTGRES_URL: postgres://username:password@postgres/api
-      MEILISEARCH_URL: http://meilisearch:7700
-      RABBITMQ_URL: amqp://username:password@rabbitmq:5672
-    command: ["sh", "-c", "/app/daemon worker search"]
-    depends_on:
-      - app_build
-      - setup
-      - redis
-      - postgres
-    networks:
-      default: {}
-      dynode_internal: {}
-
-  parser:
-    image: app
-    container_name: parser
-    environment:
-      POSTGRES_URL: postgres://username:password@postgres/api
-      RABBITMQ_URL: amqp://username:password@rabbitmq:5672
-      CHAINS_BITCOIN_URL: http://bitcoin.dynode.internal:8002
-    command: ["sh", "-c", "/app/daemon parser bitcoin"]
-    depends_on:
-      - app_build
-      - setup
-      - postgres
-      - redis
-      - meilisearch
-    networks:
-      default: {}
-      dynode_internal: {}
 
   redis:
     image: redis:8.8.0-alpine
@@ -120,7 +38,7 @@ services:
       POSTGRES_USER: username
       POSTGRES_PASSWORD: password
       POSTGRES_DB: api
-  
+
   rabbitmq:
     image: rabbitmq:4.3.2-management
     container_name: rabbitmq

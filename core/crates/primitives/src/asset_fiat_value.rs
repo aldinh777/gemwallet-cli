@@ -1,10 +1,8 @@
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
 use crate::AssetId;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetFiatValue {
     pub asset_id: AssetId,

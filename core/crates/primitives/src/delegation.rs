@@ -1,4 +1,3 @@
-use model_derive::Model;
 use num_bigint::BigUint;
 use serde::{Deserialize, Serialize};
 use serde_serializers::{deserialize_biguint_from_str, serialize_biguint};
@@ -7,8 +6,7 @@ use strum::{AsRefStr, Display, EnumString};
 use crate::stake_provider_type::StakeProviderType;
 use crate::{AssetId, Chain, DateTime, Price, StakeValidator};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Delegation {
     pub base: DelegationBase,
@@ -16,20 +14,16 @@ pub struct Delegation {
     pub price: Option<Price>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DelegationBase {
     pub asset_id: AssetId,
     pub state: DelegationState,
     #[serde(serialize_with = "serialize_biguint", deserialize_with = "deserialize_biguint_from_str")]
-    #[model(serialized_as = "BigIntValue")]
     pub balance: BigUint,
     #[serde(serialize_with = "serialize_biguint", deserialize_with = "deserialize_biguint_from_str")]
-    #[model(serialized_as = "BigIntValue")]
     pub shares: BigUint,
     #[serde(serialize_with = "serialize_biguint", deserialize_with = "deserialize_biguint_from_str")]
-    #[model(serialized_as = "BigIntValue")]
     pub rewards: BigUint,
     pub completion_date: Option<DateTime>,
     pub delegation_id: String,
@@ -56,8 +50,7 @@ impl From<DelegationValidator> for StakeValidator {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DelegationValidator {
     pub chain: Chain,
@@ -94,8 +87,7 @@ impl DelegationValidator {
     }
 }
 
-#[derive(Copy, Clone, Debug, Serialize, Deserialize, Display, AsRefStr, EnumString, PartialEq, Eq, Hash, Model)]
-#[model(swift = "Equatable, CaseIterable, Sendable")]
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, Display, AsRefStr, EnumString, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
 pub enum DelegationState {

@@ -1,10 +1,9 @@
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemSearchScope {
     All,
     List { id: String },
 }
 
-#[uniffi::export]
 impl GemSearchScope {
     pub fn search_key(&self, query: String) -> String {
         let query = query.trim();

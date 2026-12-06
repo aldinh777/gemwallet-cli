@@ -34,13 +34,13 @@ pub struct GemConfirmInput {
     pub transfer: GemTransferData,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemConfirmFeeSelection {
     Priority { priority: FeePriority },
     Custom { base_fee: Option<GemBigInt>, rate: Option<GemBigInt> },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemConfirmLoadOptions {
     pub fee_selection: GemConfirmFeeSelection,
     pub fee_asset_id: Option<AssetId>,
@@ -57,7 +57,6 @@ impl GemConfirmLoadOptions {
     }
 }
 
-#[uniffi::export]
 impl GemConfirmLoadOptions {
     pub fn on_fee_selection(&self, selection: GemConfirmFeeSelection) -> GemConfirmLoadOptions {
         Self { fee_selection: selection, ..self.clone() }
@@ -92,13 +91,12 @@ pub struct GemConfirmData {
     pub simulation: Option<SimulationResult>,
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 pub enum GemSubmitResult {
     Signed { data: Vec<String>, message: Option<GemSubmitMessage> },
     Sent { hashes: Vec<String>, message: Option<GemSubmitMessage> },
 }
 
-#[uniffi::export]
 impl GemSubmitResult {
     pub fn transaction_id(&self) -> Option<String> {
         match self {
@@ -108,7 +106,7 @@ impl GemSubmitResult {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemSubmitMessage {
     Warning { text: GemErrorText },
     Confirmed { text: GemLocalizedText },
@@ -124,13 +122,13 @@ pub struct SendInput {
     pub swap_quote: Option<Quote>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAcquireAssetFlow {
     Options,
     Fiat,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAcquireAsset {
     pub flow: GemAcquireAssetFlow,
     pub options: Vec<GemAcquireOption>,
@@ -138,14 +136,14 @@ pub struct GemAcquireAsset {
     pub swap_pair: GemSwapPairSelection,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GemAcquireOption {
     Buy,
     Swap,
     Receive,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemConfirmMetadata {
     pub asset_balance: GemAssetBalance,
     pub fee_asset_balance: GemAssetBalance,
@@ -166,13 +164,13 @@ impl GemConfirmMetadata {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemFeeRateKind {
     Priority { priority: FeePriority },
     Custom,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFeeRateRow {
     pub kind: GemFeeRateKind,
     pub title: GemListRowTitle,
@@ -202,7 +200,7 @@ impl GemFeeRateRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFeeRateRows {
     pub rows: Vec<GemFeeRateRow>,
     pub shows_options: bool,
@@ -213,7 +211,7 @@ pub struct GemFeeRateRows {
     pub base_fee: Option<GemBigInt>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFeeAsset {
     pub asset: Asset,
     pub balance: GemAssetBalance,
@@ -253,7 +251,7 @@ impl GemConfirmSimulation {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemConfirmLoad {
     pub transfer: GemTransferData,
     pub sender: Account,
@@ -265,7 +263,7 @@ pub struct GemConfirmLoad {
     pub fee: Option<GemConfirmFee>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemConfirmFee {
     pub value: GemBigInt,
     pub formatted: GemFeeAmount,
@@ -274,14 +272,14 @@ pub struct GemConfirmFee {
     pub amount: GemTransferAmountResult,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemConfirmSimulationState {
     pub chain: Chain,
     pub warnings: Vec<GemListRow>,
     pub simulation: Option<GemConfirmSimulation>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemTransferAmountResult {
     Amount { amount: TransferAmount },
     Error { error: GemConfirmError },
@@ -339,7 +337,7 @@ impl ConfirmState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemNetworkFeeScreen {
     pub fee: Option<GemFeeAmount>,
     pub additional_fees: Vec<GemFeeOptionItem>,
@@ -362,13 +360,13 @@ impl GemNetworkFeeScreen {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemApprovalValue {
     Exact { value: GemBigUint },
     Unlimited,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSimulationValue {
     pub asset: Asset,
     pub value: GemApprovalValue,
@@ -397,7 +395,7 @@ impl GemSimulationValue {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemConfirmSimulation {
     pub primary_fields: Vec<GemListRow>,
     pub secondary_fields: Vec<GemListRow>,
@@ -406,7 +404,7 @@ pub struct GemConfirmSimulation {
     pub has_critical_warning: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GemConfirmPhase {
     Loading,
     Ready,
@@ -415,43 +413,41 @@ pub enum GemConfirmPhase {
     Sent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemConfirmStage {
     Load,
     Execute,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemConfirmFailure {
     pub stage: GemConfirmStage,
     pub error: GemConfirmError,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemConfirmScreen {
     pub phase: GemConfirmPhase,
     pub has_critical_warning: bool,
     pub failure: Option<GemConfirmFailure>,
-    #[uniffi(default = true)]
     pub has_fee: bool,
-    #[uniffi(default = None)]
     pub shown_sheet: Option<GemConfirmErrorSheet>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemConfirmAction {
     Load,
     Execute,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GemConfirmButtonKind {
     Confirm,
     Retry,
     AccountMissing,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemConfirmButton {
     pub kind: GemConfirmButtonKind,
     pub state: GemButtonState,
@@ -479,7 +475,7 @@ impl GemConfirmLoad {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemConfirmFeeValue {
     Loading,
@@ -487,7 +483,7 @@ pub enum GemConfirmFeeValue {
     Unavailable { text: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemConfirmRowLink {
     None,
     Enabled,
@@ -510,7 +506,7 @@ impl GemConfirmRowLink {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemConfirmFeeRow {
     pub title: GemListRowTitle,
     pub value: GemConfirmFeeValue,
@@ -529,7 +525,7 @@ impl GemConfirmFeeRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemConfirmSection {
     Header,
@@ -544,7 +540,7 @@ pub enum GemConfirmSection {
     Error { error: GemConfirmError },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemConfirmDetails {
     Swap { details: GemSwapDetails },
@@ -552,7 +548,7 @@ pub enum GemConfirmDetails {
     PerpetualModify { row: GemListRow },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemConfirmViewState {
     pub button: GemConfirmButton,
     pub fee_row: GemConfirmFeeRow,
@@ -760,7 +756,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemConfirmRowContent {
     Row {

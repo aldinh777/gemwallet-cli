@@ -38,7 +38,7 @@ lint-core:
     @just core lint
 
 format:
-    @cd tui && cargo fmt -q --all
+    @cd tui && cargo fmt -q
     @just core format
 
 check-docs:

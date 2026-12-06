@@ -6,7 +6,7 @@ use crate::models::list::{GemListRow, GemListSectionTitle};
 use crate::models::state::GemListPhase;
 use crate::services::assets::model::GemHeaderActions;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemNftList {
     Collections,
     Unverified,
@@ -15,19 +15,19 @@ pub enum GemNftList {
 }
 
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 pub enum GemNftItem {
     Collection { data: NFTData },
     Asset { data: NFTAssetData },
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemNftEntry {
     pub item: GemNftItem,
     pub row: GemNftRow,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemNftListScreen {
     pub title: GemLocalizedText,
     pub offers_receive: bool,
@@ -38,7 +38,7 @@ pub struct GemNftListScreen {
     pub has_content: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemNftRow {
     pub id: String,
     pub title: String,
@@ -47,7 +47,7 @@ pub struct GemNftRow {
     pub is_verified: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCollectibleDetails {
     pub is_verified: bool,
     pub header: GemHeaderActions,
@@ -56,13 +56,13 @@ pub struct GemCollectibleDetails {
     pub sections: Vec<GemCollectibleSectionGroup>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCollectibleSectionGroup {
     pub title: GemListSectionTitle,
     pub section: GemCollectibleSection,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemCollectibleAction {
     SaveImage,
     SetAvatar,
@@ -70,26 +70,26 @@ pub enum GemCollectibleAction {
     Report,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GemCollectibleMenuRow {
     pub action: GemCollectibleAction,
     pub is_destructive: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemCollectibleSection {
     Info { rows: Vec<GemListRow> },
     Attributes { attributes: Vec<GemCollectibleAttribute> },
     Links { links: Vec<GemSocialLink> },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCollectibleAttribute {
     pub name: String,
     pub value: GemCollectibleAttributeValue,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemCollectibleAttributeValue {
     Text { value: String },
     Date { date: DateTime },

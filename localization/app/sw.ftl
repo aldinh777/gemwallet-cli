@@ -281,9 +281,6 @@ activity_state_empty_search_title = Hakuna shughuli zilizopatikana
 update_app_title = Sasisho jipya linapatikana!
 update_app_description = Toleo la %@ la programu sasa linapatikana. Sasisha na ufurahie vipengele na maboresho ya hivi punde.
 update_app_action = Sasisha
-update_app_permission_title = Ruhusu usakinishaji
-update_app_permission_description = Nenda kwa mipangilio na uruhusu usakinishaji kutoka kwa vyanzo vya nje
-update_app_permission_open_settings = Nenda kwa mipangilio
 
 # Transaction
 

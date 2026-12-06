@@ -10,7 +10,7 @@ use crate::services::error::GemServiceError;
 use crate::services::perpetual::chart::candle_chart;
 use crate::services::perpetual::model::GemCandleChart;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemChartPhase {
     Loading,
@@ -20,7 +20,7 @@ pub enum GemChartPhase {
     Failed { error: GemServiceError },
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemChartInput {
     pub asset: Asset,
     pub price: Option<Price>,
@@ -36,7 +36,7 @@ impl GemChartInput {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemChartView {
     pub period: ChartPeriod,
     pub phase: GemChartPhase,
@@ -46,14 +46,14 @@ pub struct GemChartView {
     pub sections: Vec<GemGroup>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemChartRequest {
     Rate { currency: Currency },
     Chart { period: ChartPeriod, currency: Currency },
     Candles { period: ChartPeriod, currency: Currency },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemChartResult {
     pub request: GemChartRequest,
     pub rate: Option<f64>,
@@ -62,14 +62,14 @@ pub struct GemChartResult {
     pub candles: Vec<ChartCandleStick>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemChartRate {
     Pending,
     Unknown,
     Known { rate: f64 },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemChartSession {
     pub period: ChartPeriod,
     pub currency: Currency,
@@ -225,7 +225,6 @@ impl GemChartSession {
     }
 }
 
-#[uniffi::export]
 impl GemChartSession {
     pub fn periods(&self) -> Vec<ChartPeriod> {
         rules::CHART_PERIODS.into_iter().filter(|period| !self.shows_candles() || rules::has_candle_period(*period)).collect()

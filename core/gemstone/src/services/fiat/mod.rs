@@ -20,16 +20,13 @@ pub use quote::GemFiatQuoteService;
 pub use session::{GemFiatButtonAction, GemFiatOperation, GemFiatQuotePhase, GemFiatQuoteRequest, GemFiatQuotesResult, GemFiatSession};
 pub use store::GemFiatStore;
 
-#[derive(uniffi::Object)]
 pub struct GemFiatService {
     api: Arc<GemDeviceApiClient>,
     assets: Arc<GemAssetsService>,
     store: Arc<dyn GemFiatStore>,
 }
 
-#[uniffi::export]
 impl GemFiatService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, assets: Arc<GemAssetsService>, store: Arc<dyn GemFiatStore>) -> Self {
         Self { api, assets, store }
     }

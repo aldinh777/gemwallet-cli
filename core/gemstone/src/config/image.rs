@@ -2,7 +2,7 @@ use primitives::{AssetId, Chain, DelegationValidator, ImageFormatter};
 
 use super::public::ASSETS_URL;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemImage {
     Asset { asset_id: AssetId },
     Validator { chain: Chain, validator_id: String },
@@ -10,7 +10,6 @@ pub enum GemImage {
     AssetList { list_id: String },
 }
 
-#[uniffi::export]
 impl GemImage {
     pub fn url(&self) -> String {
         match self {

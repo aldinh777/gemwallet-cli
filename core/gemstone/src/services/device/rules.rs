@@ -43,6 +43,6 @@ mod tests {
         ));
         assert!(device_changed(&remote, &Device { subscriptions_version: 2, ..remote.clone() }));
         assert!(!device_changed(&remote, &Device { model: "Other".into(), ..remote.clone() }));
-        assert!(!device_changed(&remote, &Device { os: "iOS 18.0".into(), ..remote.clone() }));
+        assert!(!device_changed(&remote, &Device { os: "Linux".into(), ..remote.clone() }));
     }
 }

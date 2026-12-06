@@ -130,7 +130,6 @@ impl GemWalletConnectService {
             wallet_session,
             Arc::new(GemAssetsService::mock(provider.clone(), Arc::new(MemoryAssetStore::default()))),
             Arc::new(GemGateway::new(provider, Arc::new(GemNodeService::mock()), Arc::new(EmptyPreferences), Arc::new(EmptyPreferences))),
-            primitives::Platform::IOS,
         )
     }
 }

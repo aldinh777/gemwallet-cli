@@ -3,31 +3,27 @@ use chain_primitives::checksum_address;
 use primitives::TransactionInputType;
 use primitives::{AssetId, PerpetualDirection, RecentActivityType, Resource, SimulationResult, TransactionFee, TransactionLoadMetadata, TransactionType, TransferDataOutputAction, TransferDataOutputType, WalletId};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemRecentActivityScope {
     Wallet { wallet_id: WalletId },
     AllWallets,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRecentActivity {
     pub activity_type: RecentActivityType,
     pub asset_id: AssetId,
     pub to_asset_id: Option<AssetId>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRecipient {
     pub address: String,
-    #[uniffi(default = None)]
     pub name: Option<String>,
-    #[uniffi(default = None)]
     pub memo: Option<String>,
-    #[uniffi(default = [])]
     pub references: Vec<String>,
 }
 
-#[uniffi::export]
 impl GemTransferData {
     pub fn identifier(&self) -> String {
         [self.input_type.get_asset().chain().as_ref(), &self.recipient.address, &self.value.to_string()].join("-")
@@ -40,7 +36,6 @@ impl GemTransferData {
     }
 }
 
-#[uniffi::export]
 impl GemRecipient {
     pub fn identifier(&self) -> String {
         [self.name.as_deref().unwrap_or_default(), &self.address, self.memo.as_deref().unwrap_or_default()].join("_")
@@ -62,12 +57,11 @@ impl GemRecipient {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemTransferData {
     pub input_type: TransactionInputType,
     pub recipient: GemRecipient,
     pub value: GemBigInt,
-    #[uniffi(default = false)]
     pub use_max_amount: bool,
 }
 
@@ -92,7 +86,7 @@ pub(crate) struct GemPendingTransactionInput {
     pub(crate) transaction_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemConfirmTitle {
     Send,
     Deposit,
@@ -126,7 +120,7 @@ pub enum GemConfirmRow {
     PaymentAsset,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemConfirmDestination {
     Recipient { name: Option<String>, address: String },
     Contract { name: Option<String>, address: String },

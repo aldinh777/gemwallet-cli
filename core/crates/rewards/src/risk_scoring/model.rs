@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use gem_hash::sha2::sha256;
 use primitives::rewards::RewardStatus;
-use primitives::{IpUsageType, MINUTE, MONTH, Platform, PlatformStore};
+use primitives::{IpUsageType, MINUTE, MONTH};
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
@@ -121,8 +121,8 @@ impl Default for RiskScoreConfig {
 pub struct RiskSignalInput {
     pub username: String,
     pub device_id: i32,
-    pub device_platform: Platform,
-    pub device_platform_store: PlatformStore,
+    pub device_platform: String,
+    pub device_platform_store: String,
     pub device_os: String,
     pub device_model: String,
     pub device_locale: String,

@@ -11,15 +11,12 @@ use crate::services::error::GemServiceError;
 use crate::services::explorer::GemExplorerService;
 pub use model::GemAddressDetails;
 
-#[derive(uniffi::Object)]
 pub struct GemAddressDetailsService {
     api: Arc<GemDeviceApiClient>,
     explorer: Arc<GemExplorerService>,
 }
 
-#[uniffi::export]
 impl GemAddressDetailsService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, explorer: Arc<GemExplorerService>) -> Self {
         Self { api, explorer }
     }

@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GemLockPeriod {
     Immediate,
     OneMinute,
@@ -8,7 +8,7 @@ pub enum GemLockPeriod {
     SixHours,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GemAuthPromptOutcome {
     CancelledByUser,
     CancelledBySystem,

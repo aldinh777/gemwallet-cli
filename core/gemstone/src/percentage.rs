@@ -1,19 +1,18 @@
 use crate::precision::GemPrecision;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPercentageStyle {
     Signed,
     Unsigned,
     UnsignedCompact,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GemPercentageFormat {
     pub precision: GemPrecision,
     pub shows_sign: bool,
 }
 
-#[uniffi::export]
 impl GemPercentageStyle {
     pub fn format(&self) -> GemPercentageFormat {
         match self {

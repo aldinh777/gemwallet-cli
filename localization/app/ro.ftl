@@ -281,9 +281,6 @@ activity_state_empty_search_title = Nu s-au găsit activități
 update_app_title = Noua actualizare disponibila!
 update_app_description = Versiunea %@ a aplicației este acum disponibilă. Actualizați și bucurați-vă de cele mai recente funcții și îmbunătățiri.
 update_app_action = Actualizare
-update_app_permission_title = Permite instalarea
-update_app_permission_description = Accesați setările și permiteți instalarea din surse externe
-update_app_permission_open_settings = Accesați setările
 
 # Transaction
 

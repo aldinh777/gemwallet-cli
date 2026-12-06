@@ -4,12 +4,6 @@ name = "gemstone"
 version = { workspace = true }
 
 [lib]
-crate-type = [
-    "staticlib", # iOS
-    "rlib",      # for Other crate
-    "cdylib",    # Android
-]
-
 name = "gemstone"
 
 [dependencies]
@@ -19,7 +13,6 @@ primitives = { path = "../crates/primitives" }
 links = { path = "../crates/links" }
 chain_primitives = { path = "../crates/chain_primitives" }
 node_probes = { path = "../crates/node_probes" }
-push_notification = { path = "../crates/push_notification" }
 block_explorers = { path = "../crates/block_explorers" }
 support = { path = "../crates/support" }
 gem_cosmos = { path = "../crates/gem_cosmos", features = ["rpc", "signer"] }
@@ -39,7 +32,7 @@ gem_aptos = { path = "../crates/gem_aptos", features = ["rpc"] }
 gem_api = { path = "../crates/gem_api" }
 gem_auth = { path = "../crates/gem_auth" }
 gem_hash = { path = "../crates/gem_hash" }
-gem_jsonrpc = { path = "../crates/gem_jsonrpc", features = ["uniffi"] }
+gem_jsonrpc = { path = "../crates/gem_jsonrpc", features = ["client"] }
 gem_client = { path = "../crates/gem_client" }
 gem_hypercore = { path = "../crates/gem_hypercore", features = ["signer"] }
 gem_icp = { path = "../crates/gem_icp", features = ["rpc", "signer"] }
@@ -66,10 +59,6 @@ number_formatter = { path = "../crates/number_formatter" }
 yielder = { path = "../crates/yielder" }
 
 gem_encoding = { path = "../crates/gem_encoding", features = ["base58"] }
-
-# uniffi
-uniffi.workspace = true
-
 
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }

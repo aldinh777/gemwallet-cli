@@ -1,15 +1,11 @@
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
-use crate::{DeviceLocale, PlatformStore, currency::Currency, platform::Platform};
+use crate::{DeviceLocale, currency::Currency};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
     pub id: String,
-    pub platform: Platform,
-    pub platform_store: PlatformStore,
     pub os: String,
     pub model: String,
     pub token: String,

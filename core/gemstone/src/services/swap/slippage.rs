@@ -8,27 +8,27 @@ use crate::percentage::GemPercentageStyle;
 use crate::services::amount::model::GemNumberFormat;
 use crate::services::amount::rules::{plain_number, sanitize_number_input};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemSlippageSelection {
     Auto,
     Manual { bps: u32 },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSlippageSuggestion {
     pub bps: u32,
     pub percent: GemFormattedNumber,
     pub input: String,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemSlippageFooter {
     Minimum { value: GemFormattedNumber },
     Maximum { value: GemFormattedNumber },
     Warning,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSlippageViewState {
     pub is_auto: bool,
     pub input: String,
@@ -39,7 +39,7 @@ pub struct GemSlippageViewState {
     pub suggestions: Vec<GemSlippageSuggestion>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSlippageSession {
     pub is_auto: bool,
     pub input: String,
@@ -47,7 +47,6 @@ pub struct GemSlippageSession {
     pub format: GemNumberFormat,
 }
 
-#[uniffi::export]
 pub fn new_slippage_session(selection: GemSlippageSelection, chain: Chain, format: GemNumberFormat) -> GemSlippageSession {
     let placeholder = rules::slippage_percent_text(get_default_slippage(&chain).bps, &format.decimal_separator);
     let (is_auto, input) = match selection {
@@ -63,7 +62,6 @@ impl GemSlippageSession {
     }
 }
 
-#[uniffi::export]
 impl GemSlippageSession {
     pub fn on_auto(&self, is_auto: bool) -> Self {
         Self { is_auto, ..self.clone() }

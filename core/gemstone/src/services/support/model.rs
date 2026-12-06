@@ -2,7 +2,7 @@ use super::rules;
 use primitives::SupportMessage;
 use support::SupportMessageDisplayContent;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSupportMessageRow {
     pub message: SupportMessage,
     pub content: SupportMessageDisplayContent,
@@ -10,26 +10,25 @@ pub struct GemSupportMessageRow {
     pub outcome: GemSupportMessageOutcome,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSupportChatGroup {
     pub side: GemSupportBubbleSide,
     pub rows: Vec<GemSupportMessageRow>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSupportBubbleSide {
     Outgoing,
     Incoming,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSupportMessageOutcome {
     Sending,
     Sent,
     Failed { can_retry: bool },
 }
 
-#[uniffi::export]
 pub fn support_chat_groups(messages: Vec<SupportMessage>) -> Vec<GemSupportChatGroup> {
     rules::chat_groups(messages)
 }

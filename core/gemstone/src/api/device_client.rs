@@ -7,14 +7,12 @@ use crate::services::device::{DeviceSyncPreflight, GemDeviceKeyService, GemDevic
 use crate::alien::{AlienError, AlienProvider, AlienProviderWrapper};
 use crate::config::public::API_URL;
 
-#[derive(Debug, uniffi::Object)]
+#[derive(Debug)]
 pub struct GemDeviceApiClient {
     pub(crate) client: DeviceApiClient<AlienError>,
 }
 
-#[uniffi::export]
 impl GemDeviceApiClient {
-    #[uniffi::constructor]
     pub fn new(provider: Arc<dyn AlienProvider>, device_key: Arc<GemDeviceKeyService>) -> Self {
         Self {
             client: DeviceApiClient::new(API_URL.to_string(), Arc::new(AlienProviderWrapper::new(provider)), device_key),
@@ -22,7 +20,6 @@ impl GemDeviceApiClient {
     }
 }
 
-#[uniffi::export]
 impl GemDeviceApiClient {
     pub fn set_device_sync_preflight(&self, device: Arc<GemDeviceService>) {
         self.client.set_preflight(Arc::new(DeviceSyncPreflight { service: Arc::downgrade(&device) }));

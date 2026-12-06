@@ -6,14 +6,14 @@ use strum::{EnumIter, IntoEnumIterator};
 use crate::config::chain::{badge_chain, icon_chain, is_ether_layer2};
 use crate::config::image::GemImage;
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemAssetIcon {
     pub image: GemAssetIconImage,
     pub badge: Option<Chain>,
     pub placeholder: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
 pub enum GemLocalTokenIcon {
     Usdt,
     Usdc,
@@ -38,7 +38,7 @@ impl GemLocalTokenIcon {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemAssetIconImage {
     Local { chain: Chain },
     LocalToken { token: GemLocalTokenIcon },

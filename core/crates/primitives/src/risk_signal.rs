@@ -1,13 +1,13 @@
 use serde_json::Value;
 
-use crate::{DateTime, IpUsageType, Platform, PlatformStore};
+use crate::{DateTime, IpUsageType};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RiskSignal {
     pub fingerprint: String,
     pub referrer_username: String,
     pub device_id: i32,
-    pub device_platform: Platform,
+    pub device_platform: String,
     pub device_model: String,
     pub ip_address: String,
     pub ip_isp: String,
@@ -19,8 +19,8 @@ pub struct NewRiskSignal {
     pub fingerprint: String,
     pub referrer_username: String,
     pub device_id: i32,
-    pub device_platform: Platform,
-    pub device_platform_store: PlatformStore,
+    pub device_platform: String,
+    pub device_platform_store: String,
     pub device_os: String,
     pub device_model: String,
     pub device_locale: String,

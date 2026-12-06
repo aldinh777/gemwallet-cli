@@ -26,7 +26,6 @@ use primitives::BlockExplorerLink;
 use primitives::TransactionInputType;
 use zeroize::Zeroizing;
 
-#[derive(uniffi::Object)]
 pub struct GemConfirmTransferService {
     confirm: Arc<GemConfirmService>,
     explorer: Arc<GemExplorerService>,
@@ -39,9 +38,7 @@ pub struct GemConfirmTransferService {
     pub(super) swap: Arc<GemSwapService>,
 }
 
-#[uniffi::export]
 impl GemConfirmTransferService {
-    #[uniffi::constructor]
     pub fn new(
         confirm: Arc<GemConfirmService>,
         explorer: Arc<GemExplorerService>,

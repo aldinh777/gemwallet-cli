@@ -25,13 +25,13 @@ pub enum AssetList {
     Swap,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAssetNetworkDestination {
     Asset { asset: Asset },
     Assets { chain: Chain },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAssetAction {
     Open,
     Send,
@@ -42,7 +42,7 @@ pub enum GemAssetAction {
     SwapReceive,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemSelectAssetType {
     Send,
     Receive,
@@ -59,33 +59,33 @@ pub enum GemSelectAssetType {
     WalletSearchResults,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSelectRowAction {
     Navigate,
     Toggle,
     Select,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSelectAssetScope {
     Wallet,
     AllAssets,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAssetTitleStyle {
     Asset,
     CanonicalAsset,
     Network,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAssetSubtitleStyle {
     Network,
     Price,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAssetTrailingStyle {
     Balance,
     Toggle,
@@ -93,7 +93,7 @@ pub enum GemAssetTrailingStyle {
     None,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAssetText {
     pub asset: Asset,
     pub icon: super::icon::GemAssetIcon,
@@ -103,12 +103,10 @@ pub struct GemAssetText {
     pub network_full_name: String,
 }
 
-#[uniffi::export]
 pub fn asset_text(asset: Asset) -> GemAssetText {
     super::rules::asset_text(&asset)
 }
 
-#[uniffi::export]
 pub fn fee_asset_id(asset_id: AssetId) -> AssetId {
     super::rules::fee_asset_id(&asset_id)
 }
@@ -120,13 +118,13 @@ pub struct GemAssetRowText {
     pub network: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAssetBalanceScope {
     Total,
     Available,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRowText {
     pub text: GemLocalizedText,
     pub tone: GemValueTone,
@@ -149,7 +147,7 @@ impl GemRowText {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemAssetItemTrailing {
     Value { value: GemRowText, extra: Option<GemRowText> },
@@ -158,7 +156,7 @@ pub enum GemAssetItemTrailing {
     None,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAssetItemRow {
     pub icon: super::icon::GemAssetIcon,
     pub title: String,
@@ -175,22 +173,19 @@ pub struct GemPriceRow {
     pub change: Option<GemFormattedNumber>,
 }
 
-#[uniffi::export]
 pub fn asset_list_row(data: AssetData, currency: Currency, scope: GemAssetBalanceScope, style: GemAssetRowStyle) -> GemAssetItemRow {
     super::rules::asset_list_row(&data, &currency, scope, style)
 }
 
-#[uniffi::export]
 pub fn asset_list_rows(assets: Vec<AssetData>, currency: Currency, style: GemAssetRowStyle) -> Vec<GemAssetItemRow> {
     assets.iter().map(|data| super::rules::asset_list_row(data, &currency, GemAssetBalanceScope::Total, style)).collect()
 }
 
-#[uniffi::export]
 pub fn wallet_asset_rows(assets: Vec<AssetData>, currency: Currency) -> Vec<GemAssetItemRow> {
     asset_list_rows(assets, currency, super::rules::wallet_asset_row_style())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GemAssetRowStyle {
     pub title: GemAssetTitleStyle,
     pub shows_symbol: bool,
@@ -198,7 +193,7 @@ pub struct GemAssetRowStyle {
     pub trailing: GemAssetTrailingStyle,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSelectAssetTitle {
     Send,
     PayWith,
@@ -214,13 +209,13 @@ pub enum GemSelectAssetTitle {
     Search,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSelectAssetSection {
     Assets,
     Networks,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSelectAssetFlow {
     pub title: GemSelectAssetTitle,
     pub assets_section: GemSelectAssetSection,
@@ -238,20 +233,19 @@ pub struct GemSelectAssetFlow {
     pub display_asset: Option<Asset>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemAssetSearchStep {
     Idle,
     Search { query: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSelectAssetState {
     Idle,
     Loading,
     Empty,
 }
 
-#[uniffi::export]
 impl GemSelectAssetFlow {
     pub fn shows_recents(&self, is_searching: bool, has_recents: bool) -> bool {
         self.recents && !is_searching && has_recents
@@ -293,7 +287,7 @@ impl GemSelectAssetFlow {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemSelectAssetWalletFlow {
     pub flow: GemSelectAssetFlow,
     pub chains: Vec<Chain>,
@@ -302,14 +296,13 @@ pub struct GemSelectAssetWalletFlow {
     pub empty_state: GemEmptyState,
 }
 
-#[uniffi::export]
 impl GemSelectAssetType {
     pub fn flow(&self) -> GemSelectAssetFlow {
         super::rules::select_asset_flow(self.clone(), None)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemAssetFilter {
     Enabled,
     Buyable,
@@ -336,7 +329,6 @@ impl From<SwapAssetList> for GemAssetFilter {
     }
 }
 
-#[uniffi::export]
 impl GemAssetAction {
     pub fn recent_activity_types(&self) -> Vec<RecentActivityType> {
         match self {
@@ -494,7 +486,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemWalletSearchLimits {
     pub window: usize,
     pub results: usize,
@@ -517,26 +509,26 @@ impl GemAssetSectionIds {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAssetSectionKind {
     Popular,
     Pinned,
     Assets,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemAssetSection {
     pub kind: GemAssetSectionKind,
     pub asset_ids: Vec<AssetId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemSelectAssetView {
     pub sections: Vec<GemAssetSection>,
     pub state: GemSelectAssetState,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemNetworkAssetSections {
     pub shows_pinned: bool,
     pub shows_unpinned: bool,
@@ -544,7 +536,7 @@ pub struct GemNetworkAssetSections {
     pub phase: GemListPhase,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemNetworkAssetIds {
     pub pinned: Vec<AssetId>,
     pub unpinned: Vec<AssetId>,
@@ -552,13 +544,13 @@ pub struct GemNetworkAssetIds {
     pub sections: GemNetworkAssetSections,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFeeAmount {
     pub amount: GemFormattedNumber,
     pub fiat: Option<GemFormattedNumber>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFeeText {
     pub value: GemFormattedNumber,
     pub extra: Option<GemLocalizedText>,
@@ -587,17 +579,15 @@ impl GemFeeAmount {
     }
 }
 
-#[uniffi::export]
 pub fn fee_amount(asset: Asset, value: GemBigInt, price: Option<f64>, currency: Currency) -> GemFeeAmount {
     super::rules::fee_amount(&asset, &value, price, currency)
 }
 
-#[uniffi::export]
 pub fn network_asset_sections(active: Vec<AssetId>, pinned: Vec<AssetId>, hidden: Vec<AssetId>) -> GemNetworkAssetIds {
     super::rules::network_asset_sections(active, &pinned, hidden)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemHeaderButtonKind {
     Send,
     Receive,
@@ -619,7 +609,7 @@ pub struct WalletSearchCounts {
     pub nfts: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GemWalletSearchState {
     pub phase: GemSelectAssetState,
     pub shows_recents: bool,
@@ -631,7 +621,7 @@ pub struct GemWalletSearchState {
     pub shows_nfts: bool,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemWalletSearchInput {
     pub wallet: Wallet,
     pub query: String,
@@ -644,7 +634,7 @@ pub struct GemWalletSearchInput {
     pub collections: Vec<NFTData>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemWalletSearchView {
     pub state: GemWalletSearchState,
     pub pinned_asset_ids: Vec<AssetId>,
@@ -659,7 +649,7 @@ pub struct GemWalletSearchView {
     pub empty_state: GemEmptyState,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemWalletSearchResultsInput {
     pub wallet: Wallet,
     pub scope: GemSearchScope,
@@ -669,7 +659,7 @@ pub struct GemWalletSearchResultsInput {
     pub perpetuals: Vec<PerpetualData>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemWalletSearchResultsView {
     pub state: GemWalletSearchState,
     pub pinned_asset_ids: Vec<AssetId>,
@@ -677,7 +667,7 @@ pub struct GemWalletSearchResultsView {
     pub perpetuals: Vec<GemPerpetualMarketItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSearchListRow {
     pub list: primitives::AssetList,
     pub subtitle: String,
@@ -694,7 +684,7 @@ impl GemSearchListRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemAssetMenuAction {
     Pin { is_pinned: bool },
     Hide,
@@ -702,7 +692,7 @@ pub enum GemAssetMenuAction {
     CopyAddress { address: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemAssetMenuInput {
     pub is_pinned: bool,
     pub is_balance_enabled: bool,
@@ -711,7 +701,7 @@ pub struct GemAssetMenuInput {
     pub offers_add_to_wallet: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAssetMenuIcon {
     Pin,
     Unpin,
@@ -720,18 +710,17 @@ pub enum GemAssetMenuIcon {
     Copy,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemAssetMenuRow {
     pub action: GemAssetMenuAction,
     pub icon: GemAssetMenuIcon,
 }
 
-#[uniffi::export]
 pub fn asset_menu_rows(input: GemAssetMenuInput) -> Vec<GemAssetMenuRow> {
     super::rules::menu_rows(&input)
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemHeaderButtonAction {
     Send { asset_id: Option<AssetId> },
     Receive { asset_id: Option<AssetId> },
@@ -757,7 +746,7 @@ impl GemHeaderButtonAction {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemHeaderButton {
     pub kind: GemHeaderButtonKind,
     pub action: GemHeaderButtonAction,
@@ -770,24 +759,24 @@ impl GemHeaderButton {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemHeaderActions {
     WatchOnly,
     Buttons { buttons: Vec<GemHeaderButton> },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemValueHeaderIcon {
     Asset { icon: super::icon::GemAssetIcon },
     Image { url: String, placeholder: Option<String> },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemValueHeaderSubtitleIcon {
     Chart,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemValueHeader {
     pub icon: Option<GemValueHeaderIcon>,
     pub title: GemLocalizedText,
@@ -808,7 +797,7 @@ impl GemValueHeader {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAssetDetailsState {
     pub is_view_only: bool,
     pub shows_banners: bool,
@@ -817,19 +806,19 @@ pub struct GemAssetDetailsState {
 }
 
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAssetDetailRow {
     Balance { row: GemAssetBalanceRow, action: Option<GemRowAction> },
     Row { row: GemListRow, action: Option<GemRowAction> },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAssetDetailSection {
     pub title: GemListSectionTitle,
     pub rows: Vec<GemAssetDetailRow>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemAssetDetailsInput {
     pub wallet: Wallet,
     pub asset_data: AssetData,
@@ -838,14 +827,14 @@ pub struct GemAssetDetailsInput {
     pub fee_balance_metadata: Option<BalanceMetadata>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAssetOption {
     ViewAddress { link: BlockExplorerLink },
     ViewToken { link: BlockExplorerLink },
     Share,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemAssetDetails {
     pub state: GemAssetDetailsState,
     pub header: GemValueHeader,

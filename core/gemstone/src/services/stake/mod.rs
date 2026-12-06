@@ -7,7 +7,7 @@ pub(crate) mod testkit;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use primitives::{Asset, AssetId, Chain, ContractCallData, Currency, DateTime, Delegation, DelegationBase, DelegationValidator, EarnType, Feature, Platform, StakeProviderType, WalletId, WalletType};
+use primitives::{Asset, AssetId, Chain, ContractCallData, Currency, DateTime, Delegation, DelegationBase, DelegationValidator, EarnType, Feature, StakeProviderType, WalletId, WalletType};
 
 use crate::api::GemStaticApiClient;
 use crate::gateway::GemGateway;
@@ -29,7 +29,6 @@ pub use store::GemStakeStore;
 
 use crate::models::list::{GemGroup, GemGroupList, GemListItem};
 
-#[derive(uniffi::Object)]
 pub struct GemStakeService {
     gateway: Arc<GemGateway>,
     static_api: Arc<GemStaticApiClient>,
@@ -39,13 +38,11 @@ pub struct GemStakeService {
     explorer: Arc<GemExplorerService>,
     preferences: Arc<GemPreferencesService>,
     session: Arc<GemWalletSessionService>,
-    platform: Platform,
+
     config: Arc<GemConfigService>,
 }
 
-#[uniffi::export]
 impl GemStakeService {
-    #[uniffi::constructor]
     pub fn new(
         gateway: Arc<GemGateway>,
         static_api: Arc<GemStaticApiClient>,
@@ -55,7 +52,7 @@ impl GemStakeService {
         explorer: Arc<GemExplorerService>,
         preferences: Arc<GemPreferencesService>,
         session: Arc<GemWalletSessionService>,
-        platform: Platform,
+
         config: Arc<GemConfigService>,
     ) -> Self {
         Self {
@@ -67,7 +64,7 @@ impl GemStakeService {
             explorer,
             preferences,
             session,
-            platform,
+
             config,
         }
     }
@@ -117,7 +114,7 @@ impl GemStakeService {
     }
 
     pub fn stake_view_state(&self, input: GemStakeInput) -> GemStakeViewState {
-        rules::stake_view_state(input, self.platform, self.unavailable_topic().as_ref())
+        rules::stake_view_state(input, self.unavailable_topic().as_ref())
     }
 
     pub fn delegation_details(&self, wallet_type: WalletType, delegation: Delegation, asset: Asset, price: Option<f64>, currency: Currency, validators: Vec<DelegationValidator>) -> GemDelegationDetails {

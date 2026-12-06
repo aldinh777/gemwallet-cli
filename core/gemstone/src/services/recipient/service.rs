@@ -9,15 +9,12 @@ use crate::payment::{GemPaymentService, asset_step};
 use crate::services::transfer::model::GemRecipient;
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(uniffi::Object)]
 pub struct GemRecipientService {
     payments: Arc<GemPaymentService>,
     session: Arc<GemWalletSessionService>,
 }
 
-#[uniffi::export]
 impl GemRecipientService {
-    #[uniffi::constructor]
     pub fn new(payments: Arc<GemPaymentService>, session: Arc<GemWalletSessionService>) -> Self {
         Self { payments, session }
     }

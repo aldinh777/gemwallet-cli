@@ -6,14 +6,14 @@ use primitives::{AssetId, Rewards, WalletId};
 use crate::services::localization::GemLocalizedText;
 use crate::services::wallet::model::{GemWalletRow, GemWalletSection};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRewardsResult {
     pub wallet_id: WalletId,
     pub state: GemLoadState,
     pub rewards: Option<Rewards>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRewardsWallet {
     pub id: WalletId,
     pub row: GemWalletRow,
@@ -21,7 +21,7 @@ pub struct GemRewardsWallet {
     pub can_choose: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRewardsViewState {
     pub state: GemLoadState,
     pub rewards: GemRewardsState,
@@ -30,26 +30,26 @@ pub struct GemRewardsViewState {
     pub incoming_code: Option<GemIncomingCode>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemRewardsIntroItem {
     InviteFriends,
     EarnPoints,
     GetRewards,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemRewardsInviteAction {
     CreateCode,
     Share,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemRewardsPendingReferral {
     pub code: String,
     pub is_enabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRewardsState {
     pub intro: Vec<GemRewardsIntroItem>,
     pub invite_action: Option<GemRewardsInviteAction>,
@@ -66,13 +66,13 @@ pub struct GemRewardsState {
     pub redemptions: Vec<GemRewardsRedemption>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemIncomingCode {
     Activate { code: String },
     Confirm { code: String },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRewardsRedemption {
     pub id: String,
     pub asset_id: AssetId,

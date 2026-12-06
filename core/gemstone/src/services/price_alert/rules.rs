@@ -15,7 +15,7 @@ use crate::services::collections::stale;
 use crate::services::empty_state::{GemEmptyStateKind, empty_state};
 use crate::services::localization::GemLocalizedText;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPriceAlertKind {
     Auto,
     Over,
@@ -33,13 +33,12 @@ impl GemPriceAlertKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPriceAlertToggle {
     Enabled,
     Disabled,
 }
 
-#[uniffi::export]
 impl GemPriceAlertToggle {
     pub fn toggled(&self) -> Self {
         match self {
@@ -49,7 +48,7 @@ impl GemPriceAlertToggle {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPriceAlertLabel {
     Over,
     Under,
@@ -74,7 +73,7 @@ impl GemPriceAlertText {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPriceAlertRow {
     pub asset_id: AssetId,
     pub kind: GemPriceAlertKind,
@@ -131,7 +130,7 @@ pub struct GemPriceAlertSection {
     pub alert_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemPriceAlertItem {
     pub id: String,
     pub data: PriceAlertData,
@@ -150,7 +149,7 @@ pub struct GemPriceAlertListSection {
     pub items: Vec<GemPriceAlertItem>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemAssetPriceAlerts {
     pub auto_alert: GemPriceAlertToggle,
     pub auto_row: GemPriceAlertRow,

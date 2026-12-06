@@ -1,9 +1,7 @@
-use model_derive::Model;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use strum::{AsRefStr, EnumString};
 
-#[derive(Clone, Copy, Debug, Serialize, AsRefStr, EnumString, PartialEq, Eq, Model)]
-#[model(swift = "CaseIterable, Equatable, Sendable")]
+#[derive(Clone, Copy, Debug, Serialize, AsRefStr, EnumString, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
 pub enum DeviceLocale {

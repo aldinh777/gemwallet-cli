@@ -7,7 +7,7 @@ use crate::services::price_alert::rules::GemPriceAlertLabel;
 use crate::services::security::GemLockPeriod;
 use crate::services::wallet::model::GemWalletSecretKind;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemLocalizedText {
     WalletDefaultName { index: i32 },
     WalletDefaultNameChain { network_name: String, index: i32 },
@@ -86,7 +86,7 @@ pub enum GemLocalizedText {
     PerpetualConfirmed { action: GemPerpetualConfirmedAction },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemPerpetualConfirmedAction {
     Open { direction: PerpetualDirection },
     Close,
@@ -95,13 +95,13 @@ pub enum GemPerpetualConfirmedAction {
     Reduce,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPositionChange {
     Increase,
     Reduce,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemTriggerOrder {
     TakeProfit,
     StopLoss,

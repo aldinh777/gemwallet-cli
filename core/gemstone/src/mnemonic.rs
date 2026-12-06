@@ -2,7 +2,6 @@ use gem_keystore::Mnemonic;
 
 const PHRASE_SUGGESTION_LIMIT: usize = 20;
 
-#[uniffi::export]
 pub fn phrase_suggestions(word: String) -> Vec<String> {
     let current = word.to_lowercase();
     Mnemonic::suggest_limited(&word, None).into_iter().filter(|suggestion| *suggestion != current).take(PHRASE_SUGGESTION_LIMIT).collect()

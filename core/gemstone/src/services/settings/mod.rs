@@ -4,7 +4,7 @@ pub(crate) mod testkit;
 
 use std::sync::Arc;
 
-use primitives::{Release, WalletListItem};
+use primitives::WalletListItem;
 
 use crate::models::list::GemGroup;
 use crate::services::error::GemServiceError;
@@ -14,14 +14,11 @@ use crate::services::wallet_session;
 
 pub use rules::{GemAboutViewState, GemPerpetualDefaults, GemPerpetualPickers, GemPickerOption, GemSecurityInput};
 
-#[derive(uniffi::Object)]
 pub struct GemSettingsService {
     preferences: Arc<GemPreferencesService>,
 }
 
-#[uniffi::export]
 impl GemSettingsService {
-    #[uniffi::constructor]
     pub fn new(preferences: Arc<GemPreferencesService>) -> Self {
         Self { preferences }
     }
@@ -65,15 +62,13 @@ impl GemSettingsService {
     }
 }
 
-#[uniffi::export]
 pub fn notifications_sections(push_enabled: bool) -> Vec<GemGroup> {
     rules::notifications_sections(push_enabled)
 }
 
-#[uniffi::export]
-pub fn about_view_state(version: String, build: String, update: Option<Release>, developer_enabled: bool) -> GemAboutViewState {
+pub fn about_view_state(version: String, build: String, developer_enabled: bool) -> GemAboutViewState {
     GemAboutViewState {
-        sections: rules::about_sections(version, build, update),
+        sections: rules::about_sections(version, build),
         developer_toggle: match developer_enabled {
             true => GemLocalizedText::DisableDeveloper,
             false => GemLocalizedText::EnableDeveloper,
@@ -87,8 +82,8 @@ mod tests {
 
     #[test]
     fn test_the_about_view_state_names_the_developer_toggle_from_the_flag() {
-        assert_eq!(about_view_state("1".to_string(), "2".to_string(), None, false).developer_toggle, GemLocalizedText::EnableDeveloper);
-        assert_eq!(about_view_state("1".to_string(), "2".to_string(), None, true).developer_toggle, GemLocalizedText::DisableDeveloper);
+        assert_eq!(about_view_state("1".to_string(), "2".to_string(), false).developer_toggle, GemLocalizedText::EnableDeveloper);
+        assert_eq!(about_view_state("1".to_string(), "2".to_string(), true).developer_toggle, GemLocalizedText::DisableDeveloper);
     }
 
     #[test]

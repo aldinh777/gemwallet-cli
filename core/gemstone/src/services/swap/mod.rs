@@ -34,15 +34,12 @@ use session::GemSwapQuoteInput;
 pub use session::{GemSwapProviderAnswer, GemSwapQuotePhase, GemSwapQuoteProviders, GemSwapQuotesResult, GemSwapRequest, GemSwapSession, GemSwapSessionAction, GemSwapTransferPhase};
 pub use store::GemSwapStore;
 
-#[derive(uniffi::Object)]
 pub struct GemSwapService {
     swapper: Arc<GemSwapper>,
     store: Arc<dyn GemSwapStore>,
 }
 
-#[uniffi::export]
 impl GemSwapService {
-    #[uniffi::constructor]
     pub fn new(swapper: Arc<GemSwapper>, store: Arc<dyn GemSwapStore>) -> Self {
         Self { swapper, store }
     }

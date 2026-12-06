@@ -15,7 +15,7 @@ pub struct GemBannerContext {
     pub is_wallet_empty: bool,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemBannerRow {
     pub key: GemBannerKey,
     pub banner: Banner,
@@ -111,7 +111,7 @@ impl GemBannerItem {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemBannerKey {
     pub wallet_id: Option<WalletId>,
     pub asset_id: Option<AssetId>,
@@ -128,7 +128,6 @@ impl From<&Banner> for GemBannerKey {
     }
 }
 
-#[uniffi::export]
 impl GemBannerKey {
     pub fn identifier(&self) -> String {
         [self.wallet_id.as_ref().map(WalletId::id), self.asset_id.as_ref().map(ToString::to_string), Some(self.event.as_ref().to_string())]
@@ -139,7 +138,7 @@ impl GemBannerKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemBannerIcon {
     MoneyBag,
     Network { chain: Chain },
@@ -149,7 +148,7 @@ pub enum GemBannerIcon {
     Perpetuals,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemBannerTitle {
     Stake { asset_name: String },
     AccountActivation,
@@ -160,7 +159,7 @@ pub enum GemBannerTitle {
     TradePerpetuals,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemBannerDescription {
     Stake { asset_symbol: String },
     AccountActivation { network_name: String, fee: GemFormattedNumber },
@@ -171,12 +170,12 @@ pub enum GemBannerDescription {
     TradePerpetuals,
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 pub enum GemWalletBannerDestination {
     Url { url: String },
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemAssetBannerDestination {
     Stake,
@@ -185,19 +184,19 @@ pub enum GemAssetBannerDestination {
     Url { url: String },
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemWalletBanner {
     pub row: GemBannerRow,
     pub destination: Option<GemWalletBannerDestination>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemAssetBanner {
     pub row: GemBannerRow,
     pub destination: Option<GemAssetBannerDestination>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemBannerContent {
     pub icon: Option<GemBannerIcon>,
     pub title: Option<GemBannerTitle>,
@@ -207,13 +206,13 @@ pub struct GemBannerContent {
     pub can_close: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemBannerStyle {
     List,
     Welcome,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemBannerButton {
     Buy,
     Receive,

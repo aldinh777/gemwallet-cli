@@ -1,33 +1,19 @@
-# Development Commands
+# Development commands
 
-Use the root `justfile` to drive common repo workflows.
+Run these recipes from the repository root.
 
-## Common Commands
+| Command | Purpose |
+|---|---|
+| `just install` | Install the Rust toolchain |
+| `just run` | Run the terminal wallet |
+| `just build` | Build the terminal wallet |
+| `just check` | Check the terminal wallet |
+| `just test` | Run terminal wallet tests |
+| `just test-core` | Run Core unit tests |
+| `just lint` | Lint the terminal wallet |
+| `just lint-core` | Lint Core |
+| `just format` | Format both Rust workspaces |
+| `just check-docs` | Validate guidance links |
+| `python3 scripts/check-boundaries.py` | Validate dependency and source boundaries |
 
-```bash
-just                    # list all commands
-just install            # install shared tools, then iOS and Android dependencies
-just build              # build both iOS and Android
-just clean              # clean iOS, Android, and Rust build caches
-just generate           # regenerate models + bindings for both platforms
-just localize           # update localization for both platforms
-just run-ios            # build, install, and run iOS
-just start-emulator     # start the Android emulator
-just run-android        # build, install, and run Android
-just bump patch         # bump the repo patch version
-just bump minor         # bump the repo minor version
-just bump major         # bump the repo major version
-```
-
-## Platform Entry Points
-
-```bash
-just ios build          # build iOS only
-just ios test           # run iOS unit tests
-just ios test-ui        # run iOS integration/UI tests
-just android build      # build Android only
-just android start-emulator # start the Android emulator
-just android test       # run Android tests
-```
-
-Load the platform guide before dropping into platform-specific commands or tooling details.
+See [Core development commands](../core/skills/development-commands.md) for targeted tests and integration features.

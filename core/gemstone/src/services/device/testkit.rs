@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use primitives::{Currency, Device, Platform, PlatformStore};
+use primitives::{Currency, Device};
 use std::sync::Arc;
 
 use super::platform::{GemDeviceInfo, GemDevicePlatform};
@@ -20,9 +20,7 @@ impl GemDevicePlatform for MemoryDevicePlatform {
     }
     async fn device_info(&self) -> Result<GemDeviceInfo, GemServiceError> {
         Ok(GemDeviceInfo {
-            platform: Platform::IOS,
-            platform_store: PlatformStore::AppStore,
-            os: "18".to_string(),
+            os: "Linux".to_string(),
             model: "test".to_string(),
             version: "1.0".to_string(),
             locale_identifier: "en".to_string(),

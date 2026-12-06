@@ -3,7 +3,7 @@ use crate::formatted_number::{GemFormattedNumber, GemValueTone};
 use crate::services::swap::GemAssetRate;
 use primitives::{DateTime, FiatProviderName, FiatQuoteType, FiatTransactionAssetData};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemFiatAmountCheck {
     BelowMinimum { minimum: GemFormattedNumber },
     AboveMaximum { maximum: GemFormattedNumber },
@@ -11,7 +11,7 @@ pub enum GemFiatAmountCheck {
     Valid,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemFiatAmountError {
     InvalidAmount,
     BelowMinimum { minimum: GemFormattedNumber },
@@ -30,13 +30,13 @@ impl GemFiatAmountCheck {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFiatSuggestedAmount {
     pub amount: u32,
     pub value: GemFormattedNumber,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFiatQuoteRow {
     pub quote_id: String,
     pub provider: FiatProviderName,
@@ -46,14 +46,13 @@ pub struct GemFiatQuoteRow {
     pub rate: Option<GemAssetRate>,
 }
 
-#[uniffi::export]
 impl GemFiatQuoteRow {
     pub fn crypto_estimate_text(&self, formatted_value: String) -> String {
         format!("≈ {formatted_value}")
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemFiatTransactionBadge {
     Pending,
     Failed,
@@ -65,7 +64,7 @@ pub struct GemFiatTransactionStatus {
     pub tone: GemValueTone,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFiatTransactionRow {
     pub id: String,
     pub created_at: DateTime,
@@ -78,7 +77,6 @@ pub struct GemFiatTransactionRow {
     pub details_url: Option<String>,
 }
 
-#[uniffi::export]
 pub fn fiat_transaction_rows(data: Vec<FiatTransactionAssetData>) -> Vec<GemFiatTransactionRow> {
     data.iter().map(rules::transaction_row).collect()
 }

@@ -2,7 +2,6 @@ use crate::services::error::GemServiceError;
 use async_trait::async_trait;
 use primitives::{Wallet, WalletId};
 
-#[uniffi::export(rust, foreign)]
 #[async_trait]
 pub trait GemWalletStore: Send + Sync {
     async fn get_wallets(&self) -> Result<Vec<Wallet>, GemServiceError>;

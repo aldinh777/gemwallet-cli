@@ -19,7 +19,6 @@ use crate::services::toast::GemToast;
 use crate::services::transfer::GemRecentActivityService;
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(uniffi::Object)]
 pub struct GemAssetSelectionService {
     search: Arc<GemSearchService>,
     balances: Arc<GemBalanceService>,
@@ -30,9 +29,7 @@ pub struct GemAssetSelectionService {
     swap: Arc<GemSwapService>,
 }
 
-#[uniffi::export]
 impl GemAssetSelectionService {
-    #[uniffi::constructor]
     pub fn new(
         search: Arc<GemSearchService>,
         balances: Arc<GemBalanceService>,

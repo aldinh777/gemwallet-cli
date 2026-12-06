@@ -1,6 +1,6 @@
 use primitives::{AssetId, DateTime};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPriceUpdate {
     pub asset_id: AssetId,
     pub price: f64,

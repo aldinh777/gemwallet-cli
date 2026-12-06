@@ -3,14 +3,14 @@ use primitives::{AssetId, CoreListItemIcon, DateTime, InAppNotification, OptionS
 
 use crate::services::localization::GemLocalizedText;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemNotificationIcon {
     Emoji { glyph: String },
     Asset { asset_id: AssetId, icon: crate::services::assets::icon::GemAssetIcon },
     Image { url: String },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemNotificationRow {
     pub id: String,
     pub created_at: DateTime,
@@ -23,7 +23,7 @@ pub struct GemNotificationRow {
     pub icon: Option<GemNotificationIcon>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemNotificationDestination {
     InApp { action: UrlAction },
     Web { url: String },
@@ -37,7 +37,6 @@ fn destination(url: Option<&str>) -> Option<GemNotificationDestination> {
     })
 }
 
-#[uniffi::export]
 pub fn notification_rows(notifications: Vec<InAppNotification>) -> Vec<GemNotificationRow> {
     notifications.into_iter().map(notification_row).collect()
 }

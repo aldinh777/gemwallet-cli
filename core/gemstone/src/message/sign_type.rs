@@ -1,6 +1,4 @@
-use gem_wallet_connect::SignDigestType;
-use primitives::Chain;
-
+pub use gem_wallet_connect::SignDigestType;
 pub use gem_wallet_connect::sign_type::SignMessage;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -9,24 +7,6 @@ pub enum MessageType {
     Eip712,
     Siwe,
     Siws,
-}
-
-#[uniffi::remote(Enum)]
-pub enum SignDigestType {
-    Eip191,
-    Eip712,
-    Base58,
-    SuiPersonal,
-    Siwe,
-    TonPersonal,
-    TronPersonal,
-}
-
-#[uniffi::remote(Record)]
-pub struct SignMessage {
-    pub chain: Chain,
-    pub sign_type: SignDigestType,
-    pub data: Vec<u8>,
 }
 
 impl MessageType {

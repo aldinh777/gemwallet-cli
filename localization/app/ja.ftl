@@ -281,9 +281,6 @@ activity_state_empty_search_title = アクティビティが見つかりませ�
 update_app_title = 新しいアップデートが利用可能です!
 update_app_description = アプリのバージョン%@が利用可能になりました。最新の機能と改善を楽しむために更新してください。
 update_app_action = アップデート
-update_app_permission_title = インストールを許可
-update_app_permission_description = 設定を開き、この提供元からのアプリのインストールを許可してください
-update_app_permission_open_settings = 設定に移動
 
 # Transaction
 

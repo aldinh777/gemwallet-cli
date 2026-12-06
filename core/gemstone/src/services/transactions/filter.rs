@@ -4,7 +4,7 @@ use super::model::{GemChainsFilterSummary, GemTransactionFilter, GemTransactions
 use super::rules;
 use crate::services::empty_state::{GemEmptyState, GemEmptyStateAction, GemEmptyStateKind, screen_empty_state};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTransactionsFilterSession {
     pub chains: Vec<Chain>,
     pub selected_chains: Vec<Chain>,
@@ -12,7 +12,7 @@ pub struct GemTransactionsFilterSession {
     pub wallet_type: WalletType,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTransactionsFilterView {
     pub chains_summary: GemChainsFilterSummary,
     pub types_summary: GemTransactionsFilterSummary,
@@ -22,7 +22,6 @@ pub struct GemTransactionsFilterView {
     pub empty_state: GemEmptyState,
 }
 
-#[uniffi::export]
 pub fn new_transactions_filter_session(chains: Vec<Chain>, wallet_type: WalletType) -> GemTransactionsFilterSession {
     GemTransactionsFilterSession {
         chains,
@@ -32,7 +31,6 @@ pub fn new_transactions_filter_session(chains: Vec<Chain>, wallet_type: WalletTy
     }
 }
 
-#[uniffi::export]
 impl GemTransactionsFilterSession {
     pub fn on_chains(&self, chains: Vec<Chain>) -> Self {
         Self { selected_chains: chains, ..self.clone() }

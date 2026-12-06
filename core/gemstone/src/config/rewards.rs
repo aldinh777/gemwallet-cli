@@ -1,17 +1,8 @@
 use super::public::WEBSITE_URL;
-use super::with_utm_source;
-use primitives::Platform;
 
-#[derive(uniffi::Enum, Clone)]
+#[derive(Clone)]
 pub enum RewardsUrl {
     Rewards,
-}
-
-#[uniffi::export]
-impl RewardsUrl {
-    pub fn url_for(&self, locale: Option<String>, platform: Platform) -> String {
-        with_utm_source(&self.url(locale), platform)
-    }
 }
 
 impl RewardsUrl {
@@ -89,6 +80,5 @@ mod tests {
         assert_eq!(RewardsUrl::Rewards.url(Some("zh-Hans".to_string())), "https://gemwallet.com/zh-cn/rewards");
         assert_eq!(RewardsUrl::Rewards.url(Some("zh-Hant".to_string())), "https://gemwallet.com/zh-tw/rewards");
         assert_eq!(RewardsUrl::Rewards.url(Some("pt-BR".to_string())), "https://gemwallet.com/pt-br/rewards");
-        assert_eq!(RewardsUrl::Rewards.url_for(Some("ru".to_string()), Platform::Android), "https://gemwallet.com/ru/rewards?utm_source=gemwallet_android");
     }
 }

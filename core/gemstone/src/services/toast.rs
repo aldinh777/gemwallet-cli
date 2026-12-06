@@ -1,13 +1,13 @@
 use crate::services::localization::GemLocalizedText;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemToastIcon {
     Pin,
     Unpin,
     PriceAlert,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemToast {
     pub text: GemLocalizedText,
     pub icon: GemToastIcon,

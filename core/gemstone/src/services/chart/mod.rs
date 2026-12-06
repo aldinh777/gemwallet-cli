@@ -32,21 +32,20 @@ pub fn candlestick_header(base: f64, value: f64, price_decimals: usize, currency
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemChart {
     pub values: Vec<ChartDateValue>,
     pub base_value: f64,
     pub current: Option<GemChartCurrent>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemChartCurrent {
     pub date: DateTime,
     pub value: f64,
     pub change_percentage: f64,
 }
 
-#[derive(uniffi::Object)]
 pub struct GemChartService {
     api: Arc<GemApiClient>,
     assets: Arc<GemAssetsService>,
@@ -56,9 +55,7 @@ pub struct GemChartService {
     price_alerts: Arc<GemPriceAlertService>,
 }
 
-#[uniffi::export]
 impl GemChartService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemApiClient>, assets: Arc<GemAssetsService>, price: Arc<GemPriceService>, preferences: Arc<GemPreferencesService>, explorer: Arc<GemExplorerService>, price_alerts: Arc<GemPriceAlertService>) -> Self {
         Self {
             api,

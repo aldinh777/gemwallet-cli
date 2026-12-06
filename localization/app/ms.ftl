@@ -281,9 +281,6 @@ activity_state_empty_search_title = Tiada aktiviti ditemui
 update_app_title = Kemas kini baharu tersedia!
 update_app_description = Versi %@ apl kini tersedia. Kemas kini dan nikmati ciri dan peningkatan terkini.
 update_app_action = Kemas kini
-update_app_permission_title = Benarkan pemasangan
-update_app_permission_description = Pergi ke tetapan dan benarkan pemasangan daripada sumber luaran
-update_app_permission_open_settings = Pergi ke tetapan
 
 # Transaction
 

@@ -1,10 +1,8 @@
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
 use crate::currency::Currency;
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Model)]
-#[model(swift = "Sendable")]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct FiatRate {
     pub symbol: Currency,
     pub rate: f64,

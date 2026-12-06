@@ -22,12 +22,10 @@ use crate::services::balance::GemBalanceService;
 use crate::services::nft::GemNftService;
 use crate::services::stake::GemStakeService;
 
-#[uniffi::export(with_foreign)]
 pub trait GemTransactionStatusService: Send + Sync {
     fn track(&self, wallet_id: WalletId, transactions: Vec<Transaction>);
 }
 
-#[derive(uniffi::Object)]
 pub struct GemTransactionStateService {
     gateway: Arc<GemGateway>,
     store: Arc<dyn GemTransactionStateStore>,
@@ -39,9 +37,7 @@ pub struct GemTransactionStateService {
     status: OnceLock<Arc<dyn GemTransactionStatusService>>,
 }
 
-#[uniffi::export]
 impl GemTransactionStateService {
-    #[uniffi::constructor]
     pub fn new(gateway: Arc<GemGateway>, store: Arc<dyn GemTransactionStateStore>, balance: Arc<GemBalanceService>, stake: Arc<GemStakeService>, nft: Arc<GemNftService>, payments: Arc<GemPaymentService>) -> Self {
         Self {
             gateway,

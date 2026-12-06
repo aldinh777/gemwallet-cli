@@ -65,7 +65,6 @@ pub struct SetupChainsOutcome {
     pub failures: Vec<(WalletId, GemServiceError)>,
 }
 
-#[derive(uniffi::Object)]
 pub struct GemWalletService {
     keystore: Arc<GemKeystore>,
     password: Arc<dyn GemKeystorePassword>,
@@ -80,9 +79,7 @@ pub struct GemWalletService {
     secure_preferences: Arc<dyn GemSecureStore>,
 }
 
-#[uniffi::export]
 impl GemWalletService {
-    #[uniffi::constructor]
     pub fn new(
         keystore: Arc<GemKeystore>,
         password: Arc<dyn GemKeystorePassword>,

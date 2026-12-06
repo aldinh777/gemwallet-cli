@@ -3,11 +3,6 @@ use crate::services::assets::model::GemFeeAmount;
 use primitives::{FeeOption, TransactionLoadMetadata, TransactionType};
 use std::collections::HashMap;
 
-#[uniffi::remote(Enum)]
-pub enum FeeOption {
-    TokenAccountCreation,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct GemSignedTransaction {
     pub data: String,
@@ -15,7 +10,7 @@ pub struct GemSignedTransaction {
     pub sequence: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFeeOptionItem {
     pub option: FeeOption,
     pub value: GemBigInt,

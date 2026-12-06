@@ -19,16 +19,13 @@ pub use store::GemNftStore;
 use crate::api::{GemApiError, GemDeviceApiClient};
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(uniffi::Object)]
 pub struct GemNftService {
     api: Arc<GemDeviceApiClient>,
     store: Arc<dyn GemNftStore>,
     session: Arc<GemWalletSessionService>,
 }
 
-#[uniffi::export]
 impl GemNftService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, store: Arc<dyn GemNftStore>, session: Arc<GemWalletSessionService>) -> Self {
         Self { api, store, session }
     }

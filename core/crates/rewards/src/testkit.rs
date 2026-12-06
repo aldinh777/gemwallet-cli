@@ -1,5 +1,5 @@
 use primitives::rewards::RewardStatus;
-use primitives::{IpCheckResult, IpUsageType, Platform, PlatformStore};
+use primitives::{IpCheckResult, IpUsageType};
 
 use crate::{Referral, ReferralUseFacts, RewardIdentity, RiskScoringInput, RiskSignalInput, UsernameRules};
 
@@ -8,10 +8,10 @@ impl RiskScoringInput {
         Self {
             username: "user1".to_string(),
             device_id: 1,
-            device_platform: Platform::IOS,
-            device_platform_store: PlatformStore::AppStore,
+            device_platform: "desktop".to_string(),
+            device_platform_store: "packageRepository".to_string(),
             device_os: "18.0".to_string(),
-            device_model: "iPhone15,2".to_string(),
+            device_model: "Workstation-15".to_string(),
             device_locale: "en-US".to_string(),
             device_currency: "USD".to_string(),
             ip_result: IpCheckResult {

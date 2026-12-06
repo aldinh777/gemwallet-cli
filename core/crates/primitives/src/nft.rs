@@ -4,27 +4,23 @@ use std::{
     str::FromStr,
 };
 
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 use strum::{AsRefStr, EnumIter, EnumString};
 
 use crate::{AssetLink, CHAIN_SEPARATOR, Chain, ImageType, TOKEN_ID_SEPARATOR, VerificationStatus};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[model(swift = "Sendable, Hashable, Equatable")]
 pub struct NFTData {
     pub collection: NFTCollection,
     pub assets: Vec<NFTAsset>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Model)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
-#[model(swift = "Sendable, Hashable, Equatable, Identifiable")]
 pub struct NFTCollection {
     pub id: NFTCollectionId,
     pub name: String,
-    #[model(skip)]
     pub symbol: Option<String>,
     pub description: Option<String>,
     pub chain: Chain,
@@ -51,9 +47,8 @@ impl NFTCollection {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[model(swift = "Sendable, Hashable, Equatable, Identifiable")]
 pub struct NFTAsset {
     pub id: NFTAssetId,
     pub collection_id: NFTCollectionId,
@@ -90,8 +85,7 @@ impl From<NFTAsset> for NFTAssetId {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Sendable, Hashable, Equatable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NFTAssetData {
     pub collection: NFTCollection,
     pub asset: NFTAsset,
@@ -174,9 +168,8 @@ impl FromStr for NFTCollectionId {
 crate::impl_string_serde!(NFTAssetId);
 crate::impl_string_serde!(NFTCollectionId);
 
-#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Model)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
-#[model(swift = "Sendable, Hashable, Equatable")]
 pub struct NFTResource {
     pub url: String,
     pub mime_type: String,
@@ -195,24 +188,21 @@ impl NFTResource {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Model)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
-#[model(swift = "Sendable, Hashable, Equatable")]
 pub struct NFTImages {
     pub preview: NFTResource,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Hash, Model)]
-#[model(swift = "Sendable, Hashable, Equatable")]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum NFTAttributeType {
     String,
     Timestamp,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[model(swift = "Sendable, Hashable, Equatable")]
 pub struct NFTAttribute {
     pub name: String,
     pub value: String,
@@ -233,8 +223,7 @@ impl NFTAttribute {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Hash, AsRefStr, EnumString, Model)]
-#[model(swift = "Sendable, Hashable, Equatable")]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Hash, AsRefStr, EnumString)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
 pub enum NFTType {
@@ -248,8 +237,7 @@ fn mime_type_for_image_url(url: &str) -> String {
     ImageType::from_extension(url).unwrap_or(ImageType::Png).mime_type().to_string()
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, EnumIter, AsRefStr, EnumString, Model)]
-#[model(swift = "Sendable, CaseIterable")]
+#[derive(Debug, Serialize, Deserialize, Clone, EnumIter, AsRefStr, EnumString)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
 pub enum ReportReason {

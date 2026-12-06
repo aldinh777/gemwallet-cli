@@ -10,7 +10,6 @@ paths-ignore:
   - "core/bin/**"
   - "core/fuzz/**"
   - "scripts/**"
-  - "maestro/**"
 
 query-filters:
   - exclude:

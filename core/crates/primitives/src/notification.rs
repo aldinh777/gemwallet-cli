@@ -1,9 +1,7 @@
 use crate::{CoreListItem, DateTime, WalletId};
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Sendable, Equatable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InAppNotification {
     pub wallet_id: WalletId,

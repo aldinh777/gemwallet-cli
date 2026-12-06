@@ -14,26 +14,26 @@ use crate::services::assets::rules::fee_amount;
 use crate::services::confirm::{GemConfirmFeeSelection, GemFeeRateRows};
 use crate::services::localization::GemLocalizedText;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemCustomFeeCheck {
     Valid,
     BelowMinimum { rate: GemLocalizedText },
     OverMaximum { rate: GemLocalizedText },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCustomFeeField {
     pub title: GemListRowTitle,
     pub input: String,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCustomFeeFieldState {
     pub placeholder: Option<GemFormattedNumber>,
     pub check: GemCustomFeeCheck,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCustomFeeSession {
     pub fee_asset: Asset,
     pub format: GemNumberFormat,
@@ -45,7 +45,7 @@ pub struct GemCustomFeeSession {
     pub rate: GemCustomFeeField,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCustomFeeEstimate {
     pub selection: Option<GemConfirmFeeSelection>,
     pub base_fee: Option<GemCustomFeeFieldState>,
@@ -156,7 +156,6 @@ struct FieldReading {
     state: GemCustomFeeFieldState,
 }
 
-#[uniffi::export]
 impl GemCustomFeeSession {
     pub fn on_input(&self, text: String) -> Self {
         Self {

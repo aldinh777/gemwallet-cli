@@ -1,11 +1,9 @@
 use std::time::Duration;
 
 use crate::DateTime;
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChartCandleStick {
     pub date: DateTime,
@@ -47,8 +45,7 @@ impl ChartCandleStickVecExt for [ChartCandleStick] {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChartCandleUpdate {
     pub coin: String,
@@ -56,8 +53,7 @@ pub struct ChartCandleUpdate {
     pub candle: ChartCandleStick,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChartDateValue {
     pub date: DateTime,

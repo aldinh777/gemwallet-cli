@@ -22,7 +22,6 @@ use gem_api::WalletRequestPreflight;
 use gem_client::ClientError;
 use std::sync::Weak;
 
-#[derive(uniffi::Object)]
 pub struct GemDeviceService {
     api: Arc<GemDeviceApiClient>,
     subscriptions: Arc<GemSubscriptionService>,
@@ -31,9 +30,7 @@ pub struct GemDeviceService {
     sync_lock: Mutex<()>,
 }
 
-#[uniffi::export]
 impl GemDeviceService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, subscriptions: Arc<GemSubscriptionService>, platform: Arc<dyn GemDevicePlatform>, preferences: Arc<GemPreferencesService>) -> Self {
         Self {
             api,
@@ -88,8 +85,6 @@ impl GemDeviceService {
         };
         Ok(Device {
             id: self.platform.device_id().await?,
-            platform: info.platform,
-            platform_store: info.platform_store,
             os: info.os,
             model: info.model,
             token,

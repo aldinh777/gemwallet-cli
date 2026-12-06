@@ -31,7 +31,6 @@ use primitives::TransactionInputType;
 
 const USDC_SYMBOL: &str = "USDC";
 
-#[uniffi::export]
 impl GemAmountType {
     pub fn can_switch_input_type(&self) -> bool {
         matches!(self, Self::Transfer)

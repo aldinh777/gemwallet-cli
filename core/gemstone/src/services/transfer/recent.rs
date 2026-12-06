@@ -13,15 +13,12 @@ use crate::services::transfer::{GemRecentActivity, GemRecentActivityScope, GemRe
 use crate::services::wallet_session::GemWalletSessionService;
 use primitives::TransactionInputType;
 
-#[derive(uniffi::Object)]
 pub struct GemRecentActivityService {
     store: Arc<dyn GemRecentActivityStore>,
     session: Arc<GemWalletSessionService>,
 }
 
-#[uniffi::export]
 impl GemRecentActivityService {
-    #[uniffi::constructor]
     pub fn new(store: Arc<dyn GemRecentActivityStore>, session: Arc<GemWalletSessionService>) -> Self {
         Self { store, session }
     }
@@ -183,20 +180,20 @@ pub struct GemRecentsCounts {
     pub matching: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRecentsDay {
     pub day: GemDay,
     pub label: GemDayLabel,
     pub recents: Vec<RecentAsset>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRecentsViewState {
     pub sections: GemRecentsSections,
     pub days: Vec<GemRecentsDay>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GemRecentsSections {
     pub shows_items: bool,
     pub shows_clear: bool,

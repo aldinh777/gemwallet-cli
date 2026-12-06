@@ -17,7 +17,6 @@ use crate::services::transactions::GemTransactionsService;
 use crate::services::wallet_preferences::GemWalletPreferencesService;
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(uniffi::Object)]
 pub struct GemAssetDiscoveryService {
     api: Arc<GemDeviceApiClient>,
     balance: Arc<GemBalanceService>,
@@ -27,9 +26,7 @@ pub struct GemAssetDiscoveryService {
     preferences: Arc<GemWalletPreferencesService>,
 }
 
-#[uniffi::export]
 impl GemAssetDiscoveryService {
-    #[uniffi::constructor]
     pub fn new(
         api: Arc<GemDeviceApiClient>,
         balance: Arc<GemBalanceService>,

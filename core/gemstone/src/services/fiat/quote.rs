@@ -17,7 +17,6 @@ use crate::services::error::GemServiceError;
 use crate::services::transfer::GemRecentActivityService;
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(uniffi::Object)]
 pub struct GemFiatQuoteService {
     fiat: Arc<GemFiatService>,
     balances: Arc<GemBalanceService>,
@@ -26,9 +25,7 @@ pub struct GemFiatQuoteService {
     config: Arc<GemConfigService>,
 }
 
-#[uniffi::export]
 impl GemFiatQuoteService {
-    #[uniffi::constructor]
     pub fn new(fiat: Arc<GemFiatService>, balances: Arc<GemBalanceService>, session: Arc<GemWalletSessionService>, recent_activity: Arc<GemRecentActivityService>, config: Arc<GemConfigService>) -> Self {
         Self {
             fiat,

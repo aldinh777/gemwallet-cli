@@ -20,7 +20,7 @@ use crate::services::balance::GemAssetBalance;
 use crate::services::balance::rules::available_balance_text;
 use crate::services::localization::GemLocalizedText;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapRequest {
     pub pay_asset_id: AssetId,
     pub receive_asset_id: AssetId,
@@ -28,21 +28,21 @@ pub struct GemSwapRequest {
     pub slippage_bps: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapQuotesResult {
     pub request: GemSwapRequest,
     pub quotes: Vec<SwapperQuote>,
     pub error: Option<SwapperError>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapQuoteProviders {
     pub request: SwapperQuoteRequest,
     pub providers: Vec<SwapperProvider>,
 }
 
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemSwapProviderAnswer {
     Quote { provider: SwapperProvider, quote: SwapperQuote, leaves_no_dust: bool },
     Failed { provider: SwapperProvider, error: SwapperError },
@@ -77,7 +77,7 @@ impl GemSwapProviderAnswer {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapQuoteAnswers {
     pub request: GemSwapRequest,
     pub providers: Vec<SwapperProvider>,
@@ -144,19 +144,19 @@ impl GemSwapQuoteAnswers {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapFirstQuoteWait {
     pub request: GemSwapRequest,
     pub milliseconds: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapQuoteInput {
     pub request: GemSwapRequest,
     pub use_max_amount: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum GemSwapQuotePhase {
     #[default]
     NoInput,
@@ -179,7 +179,7 @@ impl GemSwapQuotePhase {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum GemSwapTransferPhase {
     #[default]
     Idle,
@@ -194,7 +194,7 @@ pub enum GemSwapTransferPhase {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemSwapSessionAction {
     None,
     QuoteLoading,
@@ -204,7 +204,6 @@ pub enum GemSwapSessionAction {
     TransferError { error: SwapperError },
 }
 
-#[uniffi::export]
 pub fn swap_error_display(error: SwapperError, pay_asset: Option<Asset>) -> GemSwapErrorDisplay {
     GemSwapErrorDisplay::new(&error, pay_asset.as_ref())
 }
@@ -273,7 +272,7 @@ impl GemSwapSession {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemSwapErrorDisplay {
     NotSupportedAsset,
     NoQuote,
@@ -283,7 +282,6 @@ pub enum GemSwapErrorDisplay {
     Message { msg: String },
 }
 
-#[uniffi::export]
 impl GemSwapErrorDisplay {
     pub fn info(&self) -> Option<GemInfoTopic> {
         match self {
@@ -310,7 +308,7 @@ impl GemSwapErrorDisplay {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapSideState {
     pub interaction: GemSwapSideInteraction,
     pub title: GemLocalizedText,
@@ -320,7 +318,7 @@ pub struct GemSwapSideState {
     pub fiat: Option<GemFormattedNumber>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapViewState {
     pub quotes_state: GemSwapQuotesState,
     pub action: GemSwapSessionAction,
@@ -343,14 +341,14 @@ pub struct GemSwapViewState {
     pub shows_details: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GemSwapSideInteraction {
     pub is_amount_editable: bool,
     pub is_asset_selectable: bool,
     pub is_balance_action_enabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemSwapQuotesState {
     Loading,
     Failed { error: GemSwapErrorDisplay },
@@ -358,23 +356,16 @@ pub enum GemSwapQuotesState {
     Empty,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct GemSwapSession {
-    #[uniffi(default = None)]
     pub quotes: Option<GemSwapQuotesResult>,
-    #[uniffi(default = None)]
     pub selected_provider: Option<SwapperProvider>,
-    #[uniffi(default = None)]
     pub selected_quote: Option<SwapperQuote>,
     pub quote_phase: GemSwapQuotePhase,
     pub transfer_phase: GemSwapTransferPhase,
-    #[uniffi(default = false)]
     pub refresh_paused_until_restart: bool,
-    #[uniffi(default = None)]
     pub input: Option<GemSwapQuoteInput>,
-    #[uniffi(default = None)]
     pub pay_value: Option<GemBigUint>,
-    #[uniffi(default = None)]
     pub answers: Option<GemSwapQuoteAnswers>,
 }
 
@@ -400,7 +391,6 @@ pub(super) fn provider_row(provider: SwapperProvider, to_value: &GemBigUint, rec
     }
 }
 
-#[uniffi::export]
 impl GemSwapSession {
     pub fn minimum_amount_text(&self, pay_asset: Asset, format: GemNumberFormat) -> Option<String> {
         let minimum = rules::minimum_amount(self.quote_error().as_ref())?;

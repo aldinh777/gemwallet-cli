@@ -13,7 +13,7 @@ use payment::PaymentError;
 use primitives::{Asset, AssetId, Chain, ChainAsset, PaymentStatus, SignerError, SwapProvider, TransactionInputType};
 use swapper::SwapperError;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Error)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemConfirmError {
     ScanMalicious,
     ScanMemoRequired {
@@ -196,7 +196,7 @@ impl GemConfirmError {
 }
 
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemConfirmErrorDisplay {
     Offline,
     FeeRatesMissing,
@@ -248,7 +248,7 @@ fn truncated(value: &GemBigInt, decimals: u32, places: usize) -> GemBigInt {
     value - value % unit
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemConfirmErrorSheet {
     BalanceRequired,
     NetworkFeeRequired,
@@ -260,7 +260,7 @@ pub enum GemConfirmErrorSheet {
     MemoRequired { symbol: String },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemConfirmErrorInfo {
     pub sheet: GemConfirmErrorSheet,
     pub asset: Option<Asset>,
@@ -269,12 +269,10 @@ pub struct GemConfirmErrorInfo {
     pub acquire: Option<GemAcquireAsset>,
 }
 
-#[uniffi::export]
 pub fn confirm_error_info(error: GemConfirmError, prices: Vec<primitives::AssetPrice>, currency: primitives::currency::Currency, input_asset_id: AssetId, fee_asset_id: AssetId) -> Option<GemConfirmErrorInfo> {
     super::rules::error_info(&error, &prices, currency, &input_asset_id, &fee_asset_id)
 }
 
-#[uniffi::export]
 impl GemConfirmError {
     pub fn display(&self) -> GemConfirmErrorDisplay {
         let no_fiat = |_: &GemFormattedNumber| None;

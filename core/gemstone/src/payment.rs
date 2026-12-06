@@ -19,14 +19,6 @@ use primitives::{
     TransactionType, TransactionUpdate, TransferDataExtra, TransferDataOutputAction, TransferDataOutputType, Wallet, hex,
 };
 
-#[uniffi::remote(Enum)]
-pub enum PaymentError {
-    NoPaymentOptions,
-    Status { status: PaymentStatus },
-    InvalidRequest { reason: String },
-    Network { reason: String },
-}
-
 impl From<GemServiceError> for PaymentError {
     fn from(error: GemServiceError) -> Self {
         match error {
@@ -43,14 +35,13 @@ pub enum GemPaymentLoad {
     Verify { invoice: PaymentInvoice, asset_id: AssetId, url: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPaymentVerificationOutcome {
     Complete,
     Error,
     Ignored,
 }
 
-#[uniffi::export]
 pub fn payment_verification_outcome(message_type: String) -> GemPaymentVerificationOutcome {
     match verification_outcome(&message_type) {
         VerificationOutcome::Complete => GemPaymentVerificationOutcome::Complete,
@@ -59,16 +50,13 @@ pub fn payment_verification_outcome(message_type: String) -> GemPaymentVerificat
     }
 }
 
-#[derive(uniffi::Object)]
 pub struct GemPaymentService {
     payments: PaymentService,
     assets: Arc<GemAssetsService>,
     balance: Arc<GemBalanceService>,
 }
 
-#[uniffi::export]
 impl GemPaymentService {
-    #[uniffi::constructor]
     pub fn new(provider: Arc<dyn AlienProvider>, assets: Arc<GemAssetsService>, balance: Arc<GemBalanceService>) -> Self {
         let auth = WalletConnectPayAuth {
             app_id: get_wallet_connect_config().project_id,
@@ -261,14 +249,13 @@ fn transaction_data(transaction: &str) -> Vec<u8> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPaymentRecipient {
     pub recipient: GemRecipient,
-    #[uniffi(default = None)]
     pub amount: Option<String>,
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemPaymentTarget {
     Confirm { transfer: GemTransferData },
@@ -279,7 +266,7 @@ pub enum GemPaymentTarget {
     Unsupported,
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemPaymentStep {
     Confirm { transfer: GemTransferData },

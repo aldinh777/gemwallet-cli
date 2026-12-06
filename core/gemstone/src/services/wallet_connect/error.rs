@@ -2,7 +2,7 @@ use crate::services::error::GemServiceError;
 use crate::services::wallet_connect::model::GemWalletConnectRejectionReason;
 use wallet_connect_protocol::sign::namespaces::NamespaceError;
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemWalletConnectError {
     UnsupportedChains,
     InvalidOrigin,
@@ -12,7 +12,6 @@ pub enum GemWalletConnectError {
     Service { msg: String },
 }
 
-#[uniffi::export]
 impl GemWalletConnectError {
     pub fn rejection_reason(&self) -> GemWalletConnectRejectionReason {
         match self {

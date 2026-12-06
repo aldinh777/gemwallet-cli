@@ -13,15 +13,12 @@ use crate::services::wallet::rules::next_current_wallet;
 
 pub use store::GemWalletSessionStore;
 
-#[derive(uniffi::Object)]
 pub struct GemWalletSessionService {
     store: Arc<dyn GemWalletSessionStore>,
     wallets: Arc<dyn GemWalletStore>,
 }
 
-#[uniffi::export]
 impl GemWalletSessionService {
-    #[uniffi::constructor]
     pub fn new(store: Arc<dyn GemWalletSessionStore>, wallets: Arc<dyn GemWalletStore>) -> Self {
         Self { store, wallets }
     }

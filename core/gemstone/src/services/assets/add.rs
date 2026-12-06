@@ -14,7 +14,7 @@ use crate::services::localization::GemLocalizedText;
 use chain_primitives::checksum_address;
 use primitives::BlockExplorerLink;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAddAssetPhase {
     Idle,
     Loading,
@@ -22,21 +22,21 @@ pub enum GemAddAssetPhase {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAddAssetViewState {
     pub phase: GemAddAssetPhase,
     pub can_add: bool,
     pub button: GemButtonState,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAddAssetChains {
     pub chains: Vec<Chain>,
     pub default_chain: Option<Chain>,
     pub shows_picker: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAddAssetSession {
     pub chain: Option<Chain>,
     pub address: String,
@@ -90,7 +90,6 @@ impl GemAddAssetSession {
     }
 }
 
-#[uniffi::export]
 impl GemAddAssetSession {
     pub fn on_chain(&self, chain: Option<Chain>) -> Self {
         self.cleared(chain, self.address.clone())
@@ -163,16 +162,13 @@ impl GemAddAssetSession {
     }
 }
 
-#[derive(uniffi::Object)]
 pub struct GemAddAssetService {
     assets: Arc<GemAssetsService>,
     balances: Arc<GemBalanceService>,
     explorer: Arc<GemExplorerService>,
 }
 
-#[uniffi::export]
 impl GemAddAssetService {
-    #[uniffi::constructor]
     pub fn new(assets: Arc<GemAssetsService>, balances: Arc<GemBalanceService>, explorer: Arc<GemExplorerService>) -> Self {
         Self { assets, balances, explorer }
     }

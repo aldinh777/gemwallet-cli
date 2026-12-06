@@ -18,7 +18,6 @@ pub use store::GemNotificationStore;
 use crate::services::wallet_preferences::GemWalletPreferencesService;
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(uniffi::Object)]
 pub struct GemNotificationService {
     api: Arc<GemDeviceApiClient>,
     store: Arc<dyn GemNotificationStore>,
@@ -26,9 +25,7 @@ pub struct GemNotificationService {
     session: Arc<GemWalletSessionService>,
 }
 
-#[uniffi::export]
 impl GemNotificationService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, store: Arc<dyn GemNotificationStore>, preferences: Arc<GemWalletPreferencesService>, session: Arc<GemWalletSessionService>) -> Self {
         Self { api, store, preferences, session }
     }

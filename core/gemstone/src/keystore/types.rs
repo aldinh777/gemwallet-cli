@@ -1,15 +1,9 @@
 use std::fmt;
 
-use gem_keystore::SecretKind;
+pub use gem_keystore::SecretKind;
 use primitives::{Account, Chain, WalletId, WalletType};
 
-#[uniffi::remote(Enum)]
-pub enum SecretKind {
-    Mnemonic,
-    PrivateKey,
-}
-
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemKeystoreAccount {
     pub chain: Chain,
     pub address: String,
@@ -45,7 +39,7 @@ impl GemWalletImport {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemStoredWallet {
     pub wallet_id: String,
     pub wallet_type: WalletType,
@@ -66,13 +60,13 @@ impl GemStoredWallet {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemStoredSecretMigration {
     pub keystore_id: String,
     pub kind: SecretKind,
 }
 
-#[derive(Clone, uniffi::Enum)]
+#[derive(Clone)]
 pub enum GemImportType {
     MulticoinPhrase { words: Vec<String>, chains: Vec<Chain> },
     SinglePhrase { words: Vec<String>, chain: Chain },

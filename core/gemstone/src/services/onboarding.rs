@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAcceptTermsItem {
     SelfCustody,
     Recovery,
@@ -7,24 +7,23 @@ pub enum GemAcceptTermsItem {
 
 const ACCEPT_TERMS_ITEMS: &[GemAcceptTermsItem] = &[GemAcceptTermsItem::SelfCustody, GemAcceptTermsItem::Recovery, GemAcceptTermsItem::Responsibility];
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTermRow {
     pub item: GemAcceptTermsItem,
     pub is_accepted: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTermsViewState {
     pub rows: Vec<GemTermRow>,
     pub is_accepted: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTermsSession {
     pub accepted: Vec<GemAcceptTermsItem>,
 }
 
-#[uniffi::export]
 impl GemTermsSession {
     pub fn on_toggle(&self, item: GemAcceptTermsItem) -> Self {
         let accepted = match self.accepted.contains(&item) {
@@ -49,19 +48,18 @@ impl GemTermsSession {
     }
 }
 
-#[uniffi::export]
 pub fn new_terms_session() -> GemTermsSession {
     GemTermsSession { accepted: Vec::new() }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSecurityReminderKind {
     Phrase,
     PrivateKey,
     AccountKey,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSecurityReminderItem {
     KeepSafe { kind: GemSecurityReminderKind },
     DoNotShare { kind: GemSecurityReminderKind },

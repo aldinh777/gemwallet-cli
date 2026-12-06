@@ -74,7 +74,6 @@ Every action of a payment is signed as `TransactionInputType::Payment`; `is_broa
 
 ## Identity verification
 
-The form is the gateway's web page, opened in a web view restricted to the link's host. The page tells the wallet it is done through the bridge it finds: `window.webkit.messageHandlers.payDataCollectionComplete.postMessage({type})` on iOS, `window.AndroidWallet.onDataCollectionComplete(json)` on Android, with `IC_COMPLETE` or `IC_ERROR`; Core's `payment_verification_outcome` reads the type. On `IC_ERROR` the form closes and the app shows the generic error. On completion the app loads the link again, or reloads the confirm when the form was opened from its verification row, and lands on a signable transfer. Closing the form leaves the confirm untouched underneath. iOS hosts the form in `PaymentVerificationScene` (a sheet from both entry points); Android in `PaymentVerificationScreen` from a scanned link and in a full bottom sheet from the confirm.
 
 ## On chain
 
@@ -104,7 +103,6 @@ The backend indexer has no parser for the WalletConnect Pay router, so it cannot
 
 ## Testing
 
-Fixtures captured from the live gateway live in [`core/crates/payment/testdata/wallet_connect_pay`](../core/crates/payment/testdata/wallet_connect_pay) (options with and without allowance, identity required, send, receive-with-authorization, every status); `wallet_connect_pay/testkit.rs` builds quotes and actions from them. On a device or simulator, the WalletConnect dashboard's test merchant issues real payments that settle to the receiving addresses configured there; its "require personal details for every payment" switch exercises the identity form and must be turned off afterwards. The iOS app registers no `wc:` scheme, so a link reaches the simulator only as a QR picked from the photo library.
 
 ## Code map
 
@@ -115,5 +113,3 @@ Fixtures captured from the live gateway live in [`core/crates/payment/testdata/w
 - [Gemstone payment service](../core/gemstone/src/payment.rs): `load`, `select_asset`, `confirm`, `record_hash`, `transaction_update`
 - [Confirm execute and report](../core/gemstone/src/services/confirm/transfer.rs), [broadcast rule](../core/gemstone/src/services/confirm/rules.rs), [signing](../core/gemstone/src/signer/chain.rs)
 - [Record metadata](../core/gemstone/src/services/transfer/rules.rs), [activity rules](../core/gemstone/src/services/transactions/rules.rs), [tracker rule](../core/gemstone/src/services/transaction_state/rules.rs)
-- [iOS entry](../ios/Gem/Navigation/NavigationRouter.swift), [verification scene](../ios/Features/Transfer/Sources/Scenes/PaymentVerificationScene.swift), [web view bridge](../ios/Packages/Components/Sources/WebView.swift)
-- [Android entry](../android/app/src/main/kotlin/com/gemwallet/android/PaymentNavigation.kt), [confirm view model](../android/features/transfer/viewmodels/src/main/kotlin/com/gemwallet/android/features/transfer/viewmodels/confirm/ConfirmTransferViewModel.kt), [verification screen](../android/features/transfer/presents/src/main/kotlin/com/gemwallet/android/features/transfer/presents/confirm/PaymentVerificationScreen.kt), [web view](../android/ui/src/main/kotlin/com/gemwallet/android/ui/components/WebView.kt)

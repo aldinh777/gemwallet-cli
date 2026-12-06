@@ -5,7 +5,6 @@ use primitives::{AddressName, Chain};
 use super::model::GemAddressNameUpdate;
 use super::rules::address_name_update;
 
-#[uniffi::export(rust, foreign)]
 #[async_trait]
 pub trait GemAddressStore: Send + Sync {
     async fn get_address_name(&self, chain: Chain, address: String) -> Result<Option<AddressName>, GemServiceError>;

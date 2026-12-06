@@ -1,4 +1,4 @@
-use primitives::{Currency, PerpetualMarginType, Release};
+use primitives::{Currency, PerpetualMarginType};
 
 use crate::config::perpetual_config;
 use crate::config::public::PublicUrl;
@@ -10,7 +10,7 @@ use crate::services::currency;
 use crate::services::localization::GemLocalizedText;
 use crate::services::security::GemLockPeriod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GemPerpetualDefaults {
     pub leverage: u8,
     pub margin_type: u8,
@@ -27,7 +27,7 @@ pub struct PreferencesInput {
     pub perpetual_defaults: GemPerpetualDefaults,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPickerOption {
     pub value: u8,
     pub label: GemLocalizedText,
@@ -42,7 +42,7 @@ pub fn leverage_option(value: u8) -> GemPickerOption {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualPickers {
     pub leverage: Vec<GemPickerOption>,
     pub margin_type: Vec<GemPickerOption>,
@@ -92,7 +92,7 @@ fn autoclose_label(percent: u8) -> GemLocalizedText {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemSecurityInput {
     pub authentication_enabled: bool,
     pub authentication_name: Option<String>,
@@ -161,7 +161,6 @@ pub fn notifications_sections(push_enabled: bool) -> Vec<GemGroup> {
     ]
 }
 
-#[uniffi::export]
 pub fn enable_authentication_label(authentication_name: Option<String>) -> GemLocalizedText {
     match authentication_name {
         Some(value) => GemLocalizedText::EnableValue { value },
@@ -191,13 +190,13 @@ pub fn security_sections(input: GemSecurityInput, hide_balance_enabled: bool) ->
     ]
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAboutViewState {
     pub sections: Vec<GemGroup>,
     pub developer_toggle: GemLocalizedText,
 }
 
-pub fn about_sections(version: String, build: String, update: Option<Release>) -> Vec<GemGroup> {
+pub fn about_sections(version: String, build: String) -> Vec<GemGroup> {
     let page = |title: GemListRowTitle, url: PublicUrl| GemListRow::Url {
         title,
         value: None,
@@ -212,24 +211,10 @@ pub fn about_sections(version: String, build: String, update: Option<Release>) -
             page(GemListRowTitle::Website, PublicUrl::Website),
         ]),
         GemGroup::section(GemListSectionTitle::Community, vec![GemListRow::Social { links: community_links() }]),
-        GemGroup::untitled(
-            [
-                Some(GemListRow::Text {
-                    title: GemListRowTitle::Version,
-                    value: format!("{version} ({build})"),
-                }),
-                update.map(|release| GemListRow::Url {
-                    title: GemListRowTitle::UpdateApp,
-                    value: Some(release.version),
-                    icon: GemListRowIcon::AppLogo,
-                    url: PublicUrl::for_store(release.store).url(),
-                    target: GemUrlTarget::External,
-                }),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-        ),
+        GemGroup::untitled(vec![GemListRow::Text {
+            title: GemListRowTitle::Version,
+            value: format!("{version} ({build})"),
+        }]),
     ]
 }
 
@@ -272,7 +257,6 @@ pub fn sections(wallets_count: usize, notifications_available: bool, shows_rewar
 #[cfg(test)]
 mod tests {
     use super::*;
-    use primitives::PlatformStore;
 
     #[test]
     fn test_notifications_offer_the_push_toggle_and_the_price_alerts_link() {
@@ -443,41 +427,15 @@ mod tests {
     }
 
     #[test]
-    fn test_the_about_screen_offers_the_update_only_when_a_release_is_newer() {
-        let plain = about_sections("1.2.3".to_string(), "345".to_string(), None);
+    fn test_about_screen_displays_version_and_build() {
+        let plain = about_sections("1.2.3".to_string(), "345".to_string());
         assert_eq!(
             plain.last().map(|section| section.rows()),
             Some(vec![GemListRow::Text {
                 title: GemListRowTitle::Version,
                 value: "1.2.3 (345)".to_string()
             }]),
-            "the row composes the version and the build here, so both apps read the same text"
-        );
-
-        let update = about_sections("1.2.3".to_string(), "345".to_string(), Some(Release::new(PlatformStore::AppStore, "1.3.0".to_string(), false)));
-        assert_eq!(
-            update.last().and_then(|section| section.rows().last().cloned()),
-            Some(GemListRow::Url {
-                title: GemListRowTitle::UpdateApp,
-                value: Some("1.3.0".to_string()),
-                icon: GemListRowIcon::AppLogo,
-                url: PublicUrl::AppStore.url(),
-                target: GemUrlTarget::External,
-            }),
-            "the row points at the store the release came from, and a store page opens outside the app"
-        );
-
-        let mac = about_sections("1.2.3".to_string(), "345".to_string(), Some(Release::new(PlatformStore::MacDmg, "1.3.0".to_string(), false)));
-        assert_eq!(
-            mac.last().and_then(|section| section.rows().last().cloned()),
-            Some(GemListRow::Url {
-                title: GemListRowTitle::UpdateApp,
-                value: Some("1.3.0".to_string()),
-                icon: GemListRowIcon::AppLogo,
-                url: "https://downloads.gemwallet.com/dmg/gem_wallet_latest.dmg".to_string(),
-                target: GemUrlTarget::External,
-            }),
-            "the Mac app has no store, so the row downloads the latest DMG"
+            "the version row includes the build number"
         );
     }
 
@@ -533,7 +491,7 @@ mod tests {
         assert_eq!(settings[0].rows()[0].action(), Some(GemRowAction::Wallets));
         assert_eq!(settings.last().and_then(|section| section.rows().last().and_then(GemListRow::action)), Some(GemRowAction::Developer));
         assert_eq!(security[0].rows().iter().map(GemListRow::action).collect::<Vec<_>>(), vec![Some(GemRowAction::Authentication), Some(GemRowAction::LockPeriod)]);
-        assert_eq!(about_sections("1.0".to_string(), "1".to_string(), None).last().and_then(|section| section.rows().first().and_then(GemListRow::action)), None);
+        assert_eq!(about_sections("1.0".to_string(), "1".to_string()).last().and_then(|section| section.rows().first().and_then(GemListRow::action)), None);
     }
 
     fn row_title(row: &GemListRow) -> Option<GemListRowTitle> {

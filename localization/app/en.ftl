@@ -1,4 +1,4 @@
-### Mobile app strings. Fluent comments are supported and ignored by generation.
+### Shared wallet strings. Fluent comments are supported and ignored by generation.
 
 # Common
 
@@ -52,7 +52,7 @@ common_wallet = Wallet
 common_show = Show %@
 # Used in shared app UI for the copied label. Contains 1 string placeholder.
 common_copied = Copied: %@
-# Toast shown after copying a value on Android 12 and older.
+# Feedback shown after copying a value.
 common_copied_to_clipboard = Copied to clipboard
 # Used in shared app UI for the recommended label.
 common_recommended = Recommended
@@ -516,18 +516,9 @@ activity_state_empty_search_title = No activities found
 
 # Update App
 
-# Used in Android app update prompt as a title.
 update_app_title = New update available!
-# Used in Android app update prompt as a description. Contains 1 string placeholder.
 update_app_description = Version %@ of the app is now available. Update and enjoy the latest features and improvements.
-# Used in Android app update prompt as a action label.
 update_app_action = Update
-# Used in Android app update prompt for the permission title.
-update_app_permission_title = Allow installation
-# Used in Android app update prompt for the permission description.
-update_app_permission_description = Go to settings and allow installation from external sources
-# Used in Android app update prompt for the permission open settings label.
-update_app_permission_open_settings = Go to settings
 
 # Transaction
 

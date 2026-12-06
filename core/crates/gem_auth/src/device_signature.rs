@@ -208,13 +208,12 @@ mod tests {
         assert!(verify_device_signature(&public_key_hex, &message, &signature.to_bytes()));
     }
 
-    // RFC 8032 Ed25519 test vector (shared with the iOS/Android device-key fixtures).
     const FIXTURE_PRIVATE_KEY_HEX: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
     const FIXTURE_PUBLIC_KEY_HEX: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
     const FIXTURE_DEVICE_AUTH_SIGNATURE_HEX: &str = "121bb28074b00114a7b267ae8a6292c9ffe56db6254b0c65389fd726dbdeffe95b15e6f48d3a3980f7a983da44a3de24c0771d0d8723cef2ced6d08d343a2101";
 
     #[test]
-    fn test_build_device_auth_header_parity() {
+    fn test_build_device_auth_header_vector() {
         let private_key = hex::decode(FIXTURE_PRIVATE_KEY_HEX).unwrap();
 
         assert_eq!(hex::encode(device_public_key(&private_key).unwrap()), FIXTURE_PUBLIC_KEY_HEX);
@@ -232,11 +231,11 @@ mod tests {
         assert_eq!(payload.wallet_id.as_deref(), Some("wallet1"));
         assert_eq!(payload.body_hash, device_body_hash(b"body"));
 
-        let golden = parse_device_auth(&build_device_auth_header(&private_key, "POST", "/v2/devices", "multicoin_0xabc", br#"{"device":"android"}"#, 123).unwrap()).unwrap();
-        assert_eq!(golden.body_hash, "f7f90abc33e204d8a7f7821efc63eae3f72a0513161b92d61156528860f1d75b");
+        let golden = parse_device_auth(&build_device_auth_header(&private_key, "POST", "/v2/devices", "multicoin_0xabc", br#"{"device":"cli"}"#, 123).unwrap()).unwrap();
+        assert_eq!(golden.body_hash, "7780f3b09085d9971900c2edc11ceeb10223b77249d5c664ab0cc70598a04a13");
         assert_eq!(
             hex::encode(golden.signature),
-            "0435dc3dbeff5d054e09d990ffb10d000d50d7a9e92f98da69ad4d57d4ee503c38aa48d9f0a329be7a564c56e0a58e2de1c9a408c356fe5ff075a997fe2e1b0b"
+            "38fb682be30535a3044c0fe191b8f2e78cca8601977161ade022a4d6bd44d783a8dbe85bac4c5713dd2457993c3a81c41522069d3d6117123a0011ab08a44707"
         );
     }
 }

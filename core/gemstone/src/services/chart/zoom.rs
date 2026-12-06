@@ -6,7 +6,7 @@ use super::rules::fraction_of;
 
 pub const MIN_VISIBLE_POINTS: usize = 14;
 
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GemChartZoom {
     pub scale: f64,
     pub offset: f64,

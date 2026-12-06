@@ -1,9 +1,7 @@
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 use strum::{AsRefStr, EnumString};
 
-#[derive(Debug, Clone, Serialize, Deserialize, AsRefStr, EnumString, PartialEq, Model)]
-#[model(swift = "Equatable, CaseIterable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, AsRefStr, EnumString, PartialEq)]
 #[serde(rename_all = "UPPERCASE")]
 #[strum(serialize_all = "UPPERCASE")]
 pub enum AssetType {
@@ -23,8 +21,7 @@ pub enum AssetType {
     SPOT,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Model)]
-#[model(swift = "Equatable, CaseIterable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum AssetSubtype {
     NATIVE,

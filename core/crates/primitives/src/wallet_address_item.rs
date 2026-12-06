@@ -1,10 +1,8 @@
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
 use crate::WalletListItem;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WalletAddressItem {
     pub wallet: WalletListItem,

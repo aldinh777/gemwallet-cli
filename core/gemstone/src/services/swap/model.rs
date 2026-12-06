@@ -18,26 +18,25 @@ use crate::services::localization::GemLocalizedText;
 use num_bigint::BigInt;
 use number_formatter::ValueStyle;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAssetRate {
     pub base_symbol: String,
     pub value: GemFormattedNumber,
 }
 
-#[uniffi::export]
 impl GemAssetRate {
     pub fn text(&self, formatted_value: String) -> String {
         format!("1 {} ≈ {}", self.base_symbol, formatted_value)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapRate {
     pub direct: GemAssetRate,
     pub inverse: GemAssetRate,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapQuoteSummary {
     pub quote: SwapQuote,
     pub to_asset: Asset,
@@ -46,7 +45,7 @@ pub struct GemSwapQuoteSummary {
     pub price_impact_row: Option<GemSwapPriceImpactRow>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapPriceImpactRow {
     pub value: GemFormattedNumber,
     pub shows_in_summary: bool,
@@ -99,14 +98,13 @@ impl GemSwapQuoteSummary {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapDetails {
     pub summary: GemSwapQuoteSummary,
     pub provider: GemProviderRow,
     pub rows: Vec<GemListRow>,
 }
 
-#[uniffi::export]
 pub fn swap_quote_details(quote: SwapQuote, from_asset: Asset, to_asset: Asset, from_price: Option<f64>, to_price: Option<f64>, currency: Currency) -> GemSwapDetails {
     quote_details(quote, from_asset, to_asset, from_price, to_price, &currency)
 }
@@ -139,25 +137,25 @@ pub struct GemSwapRequote {
     pub transfer: GemTransferData,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapPair {
     pub from_asset_id: AssetId,
     pub to_asset_id: AssetId,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSwapSide {
     Pay,
     Receive,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapPairSelection {
     pub pay_asset_id: Option<AssetId>,
     pub receive_asset_id: Option<AssetId>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapPairSuggestion {
     pub pay_asset_id: AssetId,
     pub receive_asset_id: Option<AssetId>,
@@ -170,7 +168,7 @@ pub struct GemSwapButtonInput {
     pub quote_error: Option<SwapperError>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemSwapButtonAction {
     Swap,
     RetryQuote,

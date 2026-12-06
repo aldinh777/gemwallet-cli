@@ -10,16 +10,13 @@ use crate::services::error::GemServiceError;
 use crate::services::explorer::GemExplorerService;
 use crate::services::node::GemNodeService;
 
-#[derive(uniffi::Object)]
 pub struct GemChainSettingsService {
     nodes: Arc<GemNodeService>,
     explorer: Arc<GemExplorerService>,
     gateway: Arc<GemGateway>,
 }
 
-#[uniffi::export]
 impl GemChainSettingsService {
-    #[uniffi::constructor]
     pub fn new(nodes: Arc<GemNodeService>, explorer: Arc<GemExplorerService>, gateway: Arc<GemGateway>) -> Self {
         Self { nodes, explorer, gateway }
     }

@@ -17,7 +17,7 @@ Fix the broken invariant at its owner, even when that requires changing a type o
 
 - Touch only what the task requires; adjacent improvements go in their own PR or stay out
 - No code comments; express intent through names and structure. Only compiler- or tooling-required comments and license headers are exceptions
-- Use full domain terms except for external protocol fields, database columns, or URLs. Core error fields keep `msg`: UniFFI's generated Kotlin exceptions cannot declare `message` without shadowing `Throwable.message`
+- Use full domain terms except for external protocol fields, database columns, or URLs.
 - Name the domain action and result (`parse_destination_tag`, `build_transfer_message`, `map_balance_assets`). Keep generic verbs (`apply`, `process`, `handle`, `manage`, `perform`, `execute`, `resolve`) only when a framework or protocol owns the signature
 - Extend existing components, types, mappers, and fixtures. Reuse loading, error, navigation, and cancellation behavior for new entry points
 - Model variants with exhaustive enums or sealed types, replacing paired flags, optional-plus-flag pairs, and strings that hide missing states
@@ -25,7 +25,6 @@ Fix the broken invariant at its owner, even when that requires changing a type o
 - Keep the main flow readable in production code and tests: extract cohesive implementation details into small, named helpers on the existing owner, even for one caller. Keep decisions and sequencing visible; avoid forwarding-only helpers or new helper types when a function suffices
 - Immutable bindings (`let`, `val`, non-`mut`); mutation only where ownership requires it, in the narrowest scope
 - Resolve conflicting examples from current contracts and callers; recency or passing tests alone is insufficient. Explain the choice and flag unrelated drift
-- A press highlight matches the control's visible shape; see [Android modifier ordering](../android/skills/code-style.md#core-rules)
 
 ## Abstractions Must Earn Their Place
 
@@ -35,7 +34,7 @@ Fix the broken invariant at its owner, even when that requires changing a type o
 
 ## No Over-Defensive Code
 
-- Validate external payloads, RPC responses, user input, and FFI values once at the trust boundary. Trust established invariants internally; redundant checks, catch-all handlers, and defaults that hide failures are review findings.
+- Validate external payloads, RPC responses, user input, and deserialized values once at the trust boundary. Trust established invariants internally; redundant checks, catch-all handlers, and defaults that hide failures are review findings.
 - Do not duplicate an invariant across layers. When Core or a typed shared contract owns a rule, the apps consume the result.
 - Fail fast and loud where the app cannot safely continue; fail closed on security state. Apply the platform safety rules and [Security](security.md).
 

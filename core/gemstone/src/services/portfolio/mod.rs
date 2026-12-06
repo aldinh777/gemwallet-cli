@@ -20,7 +20,6 @@ pub use model::GemPortfolioValues;
 pub use session::{GemPortfolioRequest, GemPortfolioResult, GemPortfolioSession, GemPortfolioViewState};
 pub use store::GemPortfolioStore;
 
-#[derive(uniffi::Object)]
 pub struct GemPortfolioService {
     api: Arc<GemDeviceApiClient>,
     store: Arc<dyn GemPortfolioStore>,
@@ -29,9 +28,7 @@ pub struct GemPortfolioService {
     preferences: Arc<GemPreferencesService>,
 }
 
-#[uniffi::export]
 impl GemPortfolioService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, store: Arc<dyn GemPortfolioStore>, price: Arc<GemPriceService>, perpetual: Arc<GemPerpetualService>, preferences: Arc<GemPreferencesService>) -> Self {
         Self { api, store, price, perpetual, preferences }
     }

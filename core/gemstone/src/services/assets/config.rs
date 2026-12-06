@@ -3,12 +3,10 @@ use primitives::{Asset, AssetBasic, AssetType, Chain, ChainAsset};
 use super::rules::default_asset_basic;
 use crate::models::asset::chain_asset_wrapper;
 
-#[derive(Default, uniffi::Object)]
+#[derive(Default)]
 pub struct GemAssetConfigService {}
 
-#[uniffi::export]
 impl GemAssetConfigService {
-    #[uniffi::constructor]
     pub fn new() -> Self {
         Self {}
     }

@@ -1,7 +1,6 @@
 use crate::services::error::GemServiceError;
 use async_trait::async_trait;
 
-#[uniffi::export(rust, foreign)]
 #[async_trait]
 pub trait GemNotificationPermissions: Send + Sync {
     fn is_available(&self) -> bool;

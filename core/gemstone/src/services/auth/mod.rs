@@ -12,7 +12,6 @@ use crate::services::device::GemDeviceKeyService;
 use crate::services::error::{GemServiceError, required_account};
 use crate::services::wallet::GemKeystorePassword;
 
-#[derive(uniffi::Object)]
 pub struct GemAuthService {
     api: Arc<GemDeviceApiClient>,
     keystore: Arc<GemKeystore>,
@@ -20,9 +19,7 @@ pub struct GemAuthService {
     device_key: Arc<GemDeviceKeyService>,
 }
 
-#[uniffi::export]
 impl GemAuthService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, keystore: Arc<GemKeystore>, password: Arc<dyn GemKeystorePassword>, device_key: Arc<GemDeviceKeyService>) -> Self {
         Self { api, keystore, password, device_key }
     }

@@ -281,9 +281,6 @@ activity_state_empty_search_title = Walang nakitang aktibidad
 update_app_title = Available ang bagong update!
 update_app_description = Available na ngayon ang bersyon %@ ng app. I-update at tamasahin ang mga pinakabagong feature at pagpapahusay.
 update_app_action = Update
-update_app_permission_title = Payagan ang pag-install
-update_app_permission_description = Pumunta sa mga setting at payagan ang pag-install mula sa mga panlabas na mapagkukunan
-update_app_permission_open_settings = Pumunta sa mga setting
 
 # Transaction
 

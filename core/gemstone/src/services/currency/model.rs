@@ -1,6 +1,6 @@
 use primitives::Currency;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCurrencyRow {
     pub currency: Currency,
     pub title: String,

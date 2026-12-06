@@ -21,7 +21,6 @@ struct SubscriptionState {
     subscribed: HashSet<AssetId>,
 }
 
-#[derive(uniffi::Object)]
 pub struct GemStreamSubscriptionService {
     balances: Arc<dyn GemBalanceStore>,
     alerts: Arc<GemPriceAlertService>,
@@ -29,9 +28,7 @@ pub struct GemStreamSubscriptionService {
     state: Mutex<SubscriptionState>,
 }
 
-#[uniffi::export]
 impl GemStreamSubscriptionService {
-    #[uniffi::constructor]
     pub fn new(balances: Arc<dyn GemBalanceStore>, alerts: Arc<GemPriceAlertService>, connection: Arc<dyn GemStreamConnection>) -> Self {
         Self {
             balances,

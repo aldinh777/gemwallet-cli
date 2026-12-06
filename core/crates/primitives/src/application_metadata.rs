@@ -1,15 +1,12 @@
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ApplicationMetadataSource {
     WalletConnect,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplicationMetadata {
     pub name: String,

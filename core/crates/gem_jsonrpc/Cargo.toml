@@ -7,7 +7,6 @@ edition = { workspace = true }
 default = ["types"]
 types = []
 client = ["dep:gem_client", "dep:async-trait", "dep:primitives", "dep:gem_encoding"]
-uniffi = ["client", "dep:uniffi"]
 
 [dependencies]
 serde = { workspace = true }
@@ -17,7 +16,6 @@ gem_client = { path = "../gem_client", optional = true }
 async-trait = { workspace = true, optional = true }
 primitives = { path = "../primitives", optional = true }
 gem_encoding = { path = "../gem_encoding", default-features = false, optional = true }
-uniffi = { workspace = true, optional = true }
 
 [dev-dependencies]
 gem_jsonrpc = { path = ".", features = ["client"] }

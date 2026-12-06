@@ -4,7 +4,7 @@ pub mod store;
 use std::sync::Arc;
 
 use links::Deeplink;
-use primitives::{BannerState, PlatformStore, WalletId};
+use primitives::{BannerState, WalletId};
 
 use crate::services::device::GemDevicePlatform;
 use crate::services::error::GemServiceError;
@@ -16,7 +16,6 @@ use crate::services::wallet_preferences::GemWalletPreferencesService;
 
 pub use store::GemDeveloperStore;
 
-#[derive(uniffi::Object)]
 pub struct GemDeveloperService {
     platform: Arc<dyn GemDevicePlatform>,
     preferences: Arc<GemPreferencesService>,
@@ -27,9 +26,7 @@ pub struct GemDeveloperService {
     store: Arc<dyn GemDeveloperStore>,
 }
 
-#[uniffi::export]
 impl GemDeveloperService {
-    #[uniffi::constructor]
     pub fn new(
         platform: Arc<dyn GemDevicePlatform>,
         preferences: Arc<GemPreferencesService>,
@@ -56,10 +53,6 @@ impl GemDeveloperService {
 
     pub async fn push_token(&self) -> Result<String, GemServiceError> {
         self.platform.push_token().await
-    }
-
-    pub async fn platform_store(&self) -> Result<PlatformStore, GemServiceError> {
-        Ok(self.platform.device_info().await?.platform_store)
     }
 
     pub async fn clear_pending_transactions(&self) -> Result<(), GemServiceError> {

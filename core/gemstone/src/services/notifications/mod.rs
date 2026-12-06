@@ -8,29 +8,26 @@ use crate::services::device::GemDeviceService;
 use crate::services::error_text::GemErrorText;
 use crate::services::preferences::GemPreferencesService;
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemPushResult {
     Stored,
     PermissionDenied,
     NotRegistered { error: GemErrorText },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemPushState {
     pub is_enabled: bool,
     pub result: GemPushResult,
 }
 
-#[derive(uniffi::Object)]
 pub struct GemNotificationsService {
     device: Arc<GemDeviceService>,
     preferences: Arc<GemPreferencesService>,
     permissions: Arc<dyn GemNotificationPermissions>,
 }
 
-#[uniffi::export]
 impl GemNotificationsService {
-    #[uniffi::constructor]
     pub fn new(device: Arc<GemDeviceService>, preferences: Arc<GemPreferencesService>, permissions: Arc<dyn GemNotificationPermissions>) -> Self {
         Self { device, preferences, permissions }
     }

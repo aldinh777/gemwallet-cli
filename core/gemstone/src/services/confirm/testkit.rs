@@ -2,7 +2,7 @@ use num_bigint::BigInt;
 use std::sync::Arc;
 
 use gem_bitcoin::models::BitcoinUTXO;
-use primitives::{ApplicationMetadata, Asset, AssetId, Chain, PlatformStore, SimulationHeader, SimulationResult, TransactionFee, TransactionLoadMetadata, TransferDataExtra, Wallet, WalletId};
+use primitives::{ApplicationMetadata, Asset, AssetId, Chain, SimulationHeader, SimulationResult, TransactionFee, TransactionLoadMetadata, TransferDataExtra, Wallet, WalletId};
 
 use super::GemConfirmError;
 use super::{GemConfirmData, GemConfirmFee, GemConfirmFeeSelection, GemConfirmInput, GemConfirmLoad, GemConfirmMetadata, GemConfirmService, GemConfirmSimulationState, GemConfirmTransferService, GemTransferAmountResult, SendInput};
@@ -128,8 +128,7 @@ impl ConfirmTestkit {
             explorer.clone(),
             preferences.clone(),
             session.clone(),
-            primitives::Platform::IOS,
-            Arc::new(GemConfigService::new(Arc::new(GemApiClient::new(provider.clone())), preferences.clone(), PlatformStore::Local)),
+            Arc::new(GemConfigService::new(Arc::new(GemApiClient::new(provider.clone())), preferences.clone())),
         ));
         let nft = Arc::new(GemNftService::new(device_api.clone(), Arc::new(MemoryNftStore::default()), session.clone()));
         let payment = Arc::new(GemPaymentService::new(provider.clone(), assets.clone(), balance.clone()));

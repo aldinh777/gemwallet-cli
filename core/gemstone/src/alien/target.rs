@@ -4,22 +4,12 @@ use gem_jsonrpc::RpcResponse;
 pub type AlienTarget = swapper::Target;
 pub type AlienHttpMethod = swapper::HttpMethod;
 
-#[uniffi::remote(Record)]
-pub struct AlienTarget {
-    pub url: String,
-    pub method: AlienHttpMethod,
-    pub headers: Option<HashMap<String, String>>,
-    pub body: Option<Vec<u8>>,
-}
-
-#[derive(Debug, uniffi::Object)]
+#[derive(Debug)]
 pub struct AlienResponse {
     response: RpcResponse,
 }
 
-#[uniffi::export]
 impl AlienResponse {
-    #[uniffi::constructor]
     pub fn new(status: Option<u16>, headers: HashMap<String, String>, data: Vec<u8>) -> Self {
         Self {
             response: RpcResponse {
@@ -29,28 +19,10 @@ impl AlienResponse {
             },
         }
     }
-}
 
-impl AlienResponse {
     pub(crate) fn to_rpc_response(&self) -> RpcResponse {
         self.response.clone()
     }
-}
-
-#[uniffi::remote(Enum)]
-pub enum AlienHttpMethod {
-    Get,
-    Post,
-    Put,
-    Delete,
-    Head,
-    Options,
-    Patch,
-}
-
-#[uniffi::export]
-fn alien_method_to_string(method: AlienHttpMethod) -> String {
-    method.into()
 }
 
 #[cfg(test)]

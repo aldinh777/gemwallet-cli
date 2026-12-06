@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemEmptyStateKind {
     Nfts,
     PriceAlerts,
@@ -21,7 +21,7 @@ pub enum GemEmptyStateKind {
     SearchResults,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemEmptyStateAction {
     Buy,
     Swap,
@@ -31,7 +31,7 @@ pub enum GemEmptyStateAction {
     ClearFilters,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemEmptyStateText {
     NftsTitle,
     NftsDescription,
@@ -70,7 +70,7 @@ pub enum GemEmptyStateText {
     NoResultsFoundTitle,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemEmptyStateImage {
     Nfts,
     PriceAlerts,
@@ -84,7 +84,7 @@ pub enum GemEmptyStateImage {
     Support,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemEmptyState {
     pub title: GemEmptyStateText,
     pub description: Option<GemEmptyStateText>,
@@ -92,7 +92,6 @@ pub struct GemEmptyState {
     pub actions: Vec<GemEmptyStateAction>,
 }
 
-#[uniffi::export]
 pub fn empty_state(kind: GemEmptyStateKind) -> GemEmptyState {
     screen_empty_state(kind, false, &[GemEmptyStateAction::ManageTokenList, GemEmptyStateAction::ClearFilters])
 }

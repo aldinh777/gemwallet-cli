@@ -5,7 +5,6 @@ use primitives::{AssetId, RecentActivityType, WalletId};
 
 use super::model::GemSwapPair;
 
-#[uniffi::export(rust, foreign)]
 #[async_trait]
 pub trait GemSwapStore: Send + Sync {
     async fn get_swap_pairs(&self, wallet_id: WalletId) -> Result<Vec<GemSwapPair>, GemServiceError>;

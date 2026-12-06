@@ -1,6 +1,6 @@
 use crate::services::error::GemServiceError;
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemWalletImportError {
     InvalidSecretPhrase,
     InvalidSecretPhraseWords { words: Vec<String> },

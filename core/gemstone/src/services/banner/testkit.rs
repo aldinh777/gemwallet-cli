@@ -3,14 +3,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use primitives::{Asset, BannerState, Chain, Platform, Wallet};
+use primitives::{Asset, BannerState, Chain, Wallet};
 
 use super::{GemBannerContext, GemBannerKey, GemBannerService, GemBannerStore, GemNotificationPermissions};
 use crate::services::error::GemServiceError;
 
 impl GemBannerService {
     pub fn mock() -> Self {
-        Self::new(Arc::new(MemoryBannerStore::default()), Platform::IOS)
+        Self::new(Arc::new(MemoryBannerStore::default()))
     }
 }
 

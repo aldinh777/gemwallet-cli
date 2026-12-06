@@ -27,7 +27,6 @@ pub mod price;
 pub mod price_alert_formatter;
 pub mod services;
 pub mod signer;
-pub mod support;
 #[cfg(test)]
 pub(crate) mod testkit;
 pub mod transaction_state;
@@ -36,9 +35,7 @@ pub mod url_action;
 
 use alien::AlienError;
 
-uniffi::setup_scaffolding!("gemstone");
-
-#[derive(Debug, PartialEq, Eq, uniffi::Error)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum GemstoneError {
     AnyError { msg: String },
     SignerError { error: primitives::SignerError, msg: String },
@@ -55,12 +52,6 @@ impl std::fmt::Display for GemstoneError {
 }
 
 impl std::error::Error for GemstoneError {}
-
-impl From<uniffi::UnexpectedUniFFICallbackError> for GemstoneError {
-    fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
-        Self::AnyError { msg: error.reason }
-    }
-}
 
 impl From<Box<dyn std::error::Error + Send + Sync>> for GemstoneError {
     fn from(error: Box<dyn std::error::Error + Send + Sync>) -> Self {

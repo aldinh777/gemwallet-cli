@@ -9,11 +9,10 @@ use gem_solana::{Pubkey, SolanaTransfer, VersionedTransaction, VersionedTransact
 use gem_sui::tx_builder::validate_wallet_connect_sender;
 use gem_ton::models::decode_wallet_connect_transfer;
 use gem_tron::{decode_wallet_connect_contract, decode_wallet_connect_owners};
-use links::{GEM_HOST, GEM_URL_SCHEME, HTTP_URL_SCHEME, HTTPS_URL_SCHEME, WALLET_CONNECT_URL_SCHEME, WalletConnectLink};
+use links::{GEM_HOST, GEM_URL_SCHEME, HTTP_URL_SCHEME, HTTPS_URL_SCHEME, WALLET_CONNECT_URL_SCHEME};
 use primitives::ChainType;
 use primitives::{
-    Account, ApplicationMetadata, ApplicationMetadataSource, Chain, Platform, Wallet, WalletConnectCAIP2, WalletConnection, WalletConnectionEvents, WalletConnectionMethods, WalletConnectionSession, WalletConnectionState, WalletId,
-    WalletType,
+    Account, ApplicationMetadata, ApplicationMetadataSource, Chain, Wallet, WalletConnectCAIP2, WalletConnection, WalletConnectionEvents, WalletConnectionMethods, WalletConnectionSession, WalletConnectionState, WalletId, WalletType,
 };
 use primitives::{DateTime, WalletConnectionVerificationStatus};
 use url::Url;
@@ -245,13 +244,6 @@ pub fn caip2_chain_ids(chain: Chain) -> Vec<String> {
         return vec![];
     };
     WalletConnectCAIP2::get_references(chain).into_iter().map(|reference| format!("{namespace}:{reference}")).collect()
-}
-
-pub fn redirect(platform: Platform) -> String {
-    match platform {
-        Platform::IOS => WalletConnectLink::app_link(),
-        Platform::Android => WalletConnectLink::universal_link(),
-    }
 }
 
 pub fn dapp_redirect(redirect: Option<&Redirect>, dapp_url: &str) -> Option<String> {
@@ -1036,7 +1028,7 @@ mod message_tests {
             )
         };
 
-        assert_eq!(redirect(Some("kotlin-dapp-wc://request"), Some("https://dapp.example/app")), Some("kotlin-dapp-wc://request".to_string()));
+        assert_eq!(redirect(Some("example-dapp://request"), Some("https://dapp.example/app")), Some("example-dapp://request".to_string()));
         assert_eq!(redirect(None, Some("https://dapp.example/app")), Some("https://dapp.example/app".to_string()));
         assert_eq!(redirect(None, Some("https://app.dapp.example/")), Some("https://app.dapp.example/".to_string()), "a page on the dapp's own site");
         assert_eq!(

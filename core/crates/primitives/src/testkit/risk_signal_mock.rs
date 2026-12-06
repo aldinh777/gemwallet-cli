@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::{DateTime, HOUR, Platform, RiskSignal};
+use crate::{DateTime, HOUR, RiskSignal};
 
 impl RiskSignal {
     pub fn mock(referrer_username: &str, fingerprint: &str, ip_address: &str, ip_isp: &str, device_model: &str, device_id: i32) -> Self {
@@ -8,7 +8,7 @@ impl RiskSignal {
             fingerprint: fingerprint.to_string(),
             referrer_username: referrer_username.to_string(),
             device_id,
-            device_platform: Platform::IOS,
+            device_platform: "desktop".to_string(),
             device_model: device_model.to_string(),
             ip_address: ip_address.to_string(),
             ip_isp: ip_isp.to_string(),

@@ -4,7 +4,6 @@ use primitives::{RecentActivityType, WalletId};
 use crate::services::error::GemServiceError;
 use crate::services::transfer::{GemRecentActivity, GemRecentActivityScope};
 
-#[uniffi::export(rust, foreign)]
 #[async_trait]
 pub trait GemRecentActivityStore: Send + Sync {
     async fn add(&self, activity: GemRecentActivity, wallet_id: WalletId) -> Result<(), GemServiceError>;

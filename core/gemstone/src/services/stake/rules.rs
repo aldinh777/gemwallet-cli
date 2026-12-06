@@ -6,7 +6,6 @@ use crate::services::collections::{stale, unique};
 
 use gem_crypto::random;
 use num_bigint::{BigInt, BigUint};
-use primitives::Platform;
 use primitives::{
     AddressFormatStyle, AddressFormatter, AddressType, Asset, BlockExplorerLink, Chain, Currency, Delegation, DelegationBase, DelegationState, DelegationValidator, EarnType, RedelegateData, Resource, StakeChain, StakeProviderType,
     StakeType, VerificationStatus, WalletType, YieldProvider,
@@ -342,7 +341,7 @@ pub fn can_claim_all_rewards(chain: Chain, delegations_with_rewards: usize) -> b
     chain.stake_config().is_some_and(|config| config.can_claim_all_rewards) || delegations_with_rewards == 1
 }
 
-pub fn stake_view_state(input: GemStakeInput, platform: Platform, unavailable_topic: Option<&GemInfoTopic>) -> GemStakeViewState {
+pub fn stake_view_state(input: GemStakeInput, unavailable_topic: Option<&GemInfoTopic>) -> GemStakeViewState {
     let GemStakeInput {
         wallet_type,
         asset_data,
@@ -373,7 +372,7 @@ pub fn stake_view_state(input: GemStakeInput, platform: Platform, unavailable_to
             })
             .collect(),
         actions,
-        docs_url: StakeChain::from_chain(chain).map(|chain| DocsUrl::Staking(chain).url_for(platform)),
+        docs_url: StakeChain::from_chain(chain).map(|chain| DocsUrl::Staking(chain).url()),
     }
 }
 
@@ -1589,7 +1588,6 @@ mod tests {
                 delegations: delegations.clone(),
                 state: GemLoadState::Loading,
             },
-            Platform::IOS,
             None,
         );
 
@@ -1603,7 +1601,7 @@ mod tests {
             sorted.iter().map(|delegation| delegation.base.id()).collect::<Vec<_>>()
         );
         assert!(state.resource_rows.is_empty());
-        assert_eq!(state.docs_url, Some(DocsUrl::Staking(StakeChain::Cosmos).url_for(Platform::IOS)), "the screen links its chain's staking guide");
+        assert_eq!(state.docs_url, Some(DocsUrl::Staking(StakeChain::Cosmos).url()), "the screen links its chain's staking guide");
     }
 
     #[test]
@@ -1618,17 +1616,14 @@ mod tests {
         };
         let error = crate::services::error::GemServiceError::Gateway { msg: "offline".to_string() };
 
-        assert_eq!(stake_view_state(input(GemLoadState::Loading), Platform::IOS, None).delegations_phase, None);
+        assert_eq!(stake_view_state(input(GemLoadState::Loading), None).delegations_phase, None);
         assert_eq!(
-            stake_view_state(input(GemLoadState::Data), Platform::IOS, None).delegations_phase,
+            stake_view_state(input(GemLoadState::Data), None).delegations_phase,
             Some(GemListPhase::Empty {
                 state: empty_state(GemEmptyStateKind::Stake)
             })
         );
-        assert_eq!(
-            stake_view_state(input(GemLoadState::Error { error: error.clone() }), Platform::IOS, None).delegations_phase,
-            Some(GemListPhase::Error { error })
-        );
+        assert_eq!(stake_view_state(input(GemLoadState::Error { error: error.clone() }), None).delegations_phase, Some(GemListPhase::Error { error }));
     }
 
     #[test]
@@ -1644,7 +1639,6 @@ mod tests {
                     error: crate::services::error::GemServiceError::Offline,
                 },
             },
-            Platform::IOS,
             None,
         );
 

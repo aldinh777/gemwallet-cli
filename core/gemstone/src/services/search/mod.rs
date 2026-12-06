@@ -19,7 +19,6 @@ use crate::services::error::GemServiceError;
 use crate::services::perpetual::GemPerpetualService;
 use crate::services::price::GemPriceService;
 
-#[derive(uniffi::Object)]
 pub struct GemSearchService {
     api: Arc<GemApiClient>,
     assets: Arc<GemAssetsService>,
@@ -29,9 +28,7 @@ pub struct GemSearchService {
     store: Arc<dyn GemSearchStore>,
 }
 
-#[uniffi::export]
 impl GemSearchService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemApiClient>, assets: Arc<GemAssetsService>, balance: Arc<GemBalanceService>, price: Arc<GemPriceService>, perpetuals: Arc<GemPerpetualService>, store: Arc<dyn GemSearchStore>) -> Self {
         Self {
             api,

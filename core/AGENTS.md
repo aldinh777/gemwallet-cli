@@ -4,33 +4,33 @@ Guidance for AI assistants (Claude Code, Gemini, Codex, etc.) collaborating on t
 
 ## Skills
 
-Read this file first, then load the relevant skills for your current task. `project-structure.md`, `development-commands.md`, `code-style.md`, `tests.md`, and `defensive-programming.md` are the default set for most Core work. Load `setup.md` for environment or bootstrap work, `error-handling.md` when touching error surfaces or JSON access, `architecture.md` when changing provider/repository/UniFFI patterns, `common-issues.md` when debugging tricky failures, `swapper-checklist.md` only for swapper integrations, `new-chain-checklist.md` when adding or restructuring a chain, and `localization.md` when adding Core user-facing strings.
+Read this file first, then load the relevant skills for your current task. `project-structure.md`, `development-commands.md`, `code-style.md`, `tests.md`, and `defensive-programming.md` are the default set for most Core work. Load `setup.md` for environment or bootstrap work, `error-handling.md` when touching error surfaces or JSON access, `architecture.md` when changing provider and repository patterns, `common-issues.md` when debugging tricky failures, `swapper-checklist.md` only for swapper integrations, `new-chain-checklist.md` when adding or restructuring a chain.
 
 - [Project Structure](skills/project-structure.md) — Repo layout, crates, and tech stack
-- [Setup](skills/setup.md) — Toolchain, backend prerequisites, and the mbx build cache
-- [Development Commands](skills/development-commands.md) — Build, test, lint, format, mobile
+- [Setup](skills/setup.md) — Toolchain and the mbx build cache
+- [Development Commands](skills/development-commands.md) — Build, test, lint, and format
 - [Code Style](skills/code-style.md) — Formatting, naming, imports, code organization
 - [Error Handling](skills/error-handling.md) — Error types, propagation, JSON access
-- [Architecture](skills/architecture.md) — Provider/mapper, repository, RPC, UniFFI patterns
+- [Architecture](skills/architecture.md) — Provider, mapper, and RPC patterns
 - [Tests](skills/tests.md) — Test conventions, mocks, integration tests
 - [Defensive Programming](skills/defensive-programming.md) — Safety rules and exhaustive patterns
 - [Common Issues](skills/common-issues.md) — Known anti-patterns and their fixes
 - [Swapper Checklist](skills/swapper-checklist.md) — Integration checklist for swapper providers
+- [Localization](skills/localization.md) — Core Fluent messages and typed accessors
 - [New Chain Checklist](skills/new-chain-checklist.md) — Boundary rule, factory dispatch, and steps for adding a chain
-- [Localization](skills/localization.md) — Fluent strings in the `localizer` crate and typed accessors
 
 ## Design Docs
 
 Subsystem references live in [docs/](../docs). Read the relevant one before changing that area:
 
-- [Gem Keystore v4](../docs/KEYSTORE_V4.md) — keystore file format, v3 migration, account public keys, and the keystore-internal signing / device-auth contract (key never crosses the FFI boundary)
+- [Gem Keystore v4](../docs/KEYSTORE_V4.md) — keystore file format, v3 migration, account public keys, and the keystore-internal signing / device-auth contract (keystore-backed signing keeps key handling local)
 - [Device](../docs/DEVICE.md) — Ed25519 request signing, device registration and subscriptions, the WebSocket stream, and wallet authentication
 - [Core Features and Providers](../docs/FEATURES.md) — chain capabilities and indexing, WalletConnect, swap, fiat, and NFT provider coverage
 
 ## Before Coding
 
 - Follow [Code Style § Imports](skills/code-style.md#imports), including the Diesel DSL exception
-- State assumptions explicitly. UniFFI bounds, lifetimes, provider trait contracts, and JSON shape assumptions are invisible — call them out so a reviewer can spot the wrong one
+- State assumptions explicitly. Trait bounds, lifetimes, provider trait contracts, and JSON shape assumptions are invisible — call them out so a reviewer can spot the wrong one
 - Ground changes in the owner, callers, and relevant example using [Task Workflow](../skills/task-workflow.md#2-ground-the-change-before-editing)
 - When working with multiple providers, follow [Provider and Mapper](skills/architecture.md#provider-and-mapper) and compare sibling implementations before editing. Use fiat providers, price providers, and chain providers as the structural references.
 - Resolve conflicting patterns with the shared [Engineering Principles](../skills/engineering-principles.md#clean-code-principles)
@@ -40,4 +40,4 @@ Subsystem references live in [docs/](../docs). Read the relevant one before chan
 
 ## Task Completion
 
-Follow [Task Workflow](../skills/task-workflow.md#4-verify-the-actual-result) and the Core rows in [Quality Checks](../skills/quality-checks.md); Cargo feature and CI lint details live in [Development Commands](skills/development-commands.md#code-quality). Apply [Cross-Platform Awareness](../skills/cross-platform-awareness.md) for mobile integration changes. Read [Tests](skills/tests.md) before writing or changing any test.
+Follow [Task Workflow](../skills/task-workflow.md#4-verify-the-actual-result) and the Core rows in [Quality Checks](../skills/quality-checks.md); Cargo feature and CI lint details live in [Development Commands](skills/development-commands.md#code-quality). Apply [Cross-Platform Awareness](../skills/cross-platform-awareness.md) for changes consumed by the TUI. Read [Tests](skills/tests.md) before writing or changing any test.

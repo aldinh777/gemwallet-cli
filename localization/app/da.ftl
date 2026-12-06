@@ -281,9 +281,6 @@ activity_state_empty_search_title = Ingen aktiviteter fundet
 update_app_title = Ny opdatering tilgængelig!
 update_app_description = Version %@ af appen er nu tilgængelig. Opdater og nyd de nyeste funktioner og forbedringer.
 update_app_action = Opdatering
-update_app_permission_title = Tillad installation
-update_app_permission_description = Gå til indstillinger og tillad installation fra eksterne kilder
-update_app_permission_open_settings = Gå til indstillinger
 
 # Transaction
 

@@ -11,7 +11,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SOURCE_SUFFIXES = (".swift", ".kt", ".rs")
+SOURCE_SUFFIXES = (".rs",)
 
 
 def documents():

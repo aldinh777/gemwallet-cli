@@ -281,9 +281,6 @@ activity_state_empty_search_title = لم يتم العثور على أي أنش�
 update_app_title = تحديث جديد متاح!
 update_app_description = الإصدار %@ من التطبيق متاح الآن. قم بالتحديث والاستمتاع بأحدث الميزات والتحسينات.
 update_app_action = تحديث
-update_app_permission_title = السماح بالتثبيت
-update_app_permission_description = انتقل إلى الإعدادات واسمح بالتثبيت من مصادر خارجية
-update_app_permission_open_settings = انتقل إلى الإعدادات
 
 # Transaction
 

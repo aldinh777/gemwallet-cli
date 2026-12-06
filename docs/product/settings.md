@@ -34,7 +34,6 @@ flowchart LR
 | Hide Balance is turned on | balances are masked everywhere, with no prompt | |
 | Gem opens with the lock on | nothing of the wallet shows until the user unlocks | |
 | The unlock prompt is open | Gem stays covered behind it | |
-| A push is tapped or a link opens Gem while the lock is on | the target opens, and the wallet switches if it must, only after the user unlocks | nothing moves behind the cover; Android holds the pending route the same way |
 | The lock period has passed, whatever the app was doing | the lock re-engages | |
 | The user returns before the lock period passes | the app stays unlocked, and the period starts again the next time the user leaves the app | time spent in the app never counts, so a Face ID prompt for a transaction is not followed by an unlock prompt |
 | The lock is on and the user opens the app switcher or leaves Gem | Gem is covered in the app switcher | balances and addresses stay hidden from anyone looking at the switcher |
@@ -44,9 +43,6 @@ flowchart LR
 | The user opens the app switcher while one of those Gem prompts is open or closing | Gem is covered once the user moves to another app or the Home Screen | Gem cannot tell the switcher from its own prompt closing |
 | A WalletConnect request is open when the lock period passes | the lock still re-engages; the request cannot hold it off | |
 | A sheet or dialog is open when the lock re-engages | the lock covers it, cancelled prompt or not, and it is still open after unlocking | nothing Gem shows sits above the lock |
-| The phone is turned or the appearance changes while the unlock prompt is open | the same prompt stays open and unlocks the app | Android recreates the screen; cancelling the prompt then crashed the app |
-| The phone is turned or the appearance changes while Gem is locked with a sheet or dialog open | the lock covers everything, cancelled prompt or not, and the sheet or dialog is open again after unlocking | Android recreates the screen, and its content waits for the unlock |
-| The phone is turned, or the appearance, text size or language changes, while Gem is unlocked | Gem stays unlocked, and a transaction prompt open at the time still completes | that is not leaving Gem; Android recreates the screen, and counting it as leaving asked to unlock again with Immediately and kept Confirm loading for 5 minutes |
 | The lock is on but the device passcode was turned off | the lock stays and says the device passcode is off and must be turned on to open Gem | the lock relies on the device passcode, so there is nothing else to unlock with |
 | The user turns the push switch on | the app asks the system for permission | |
 | The user turned the push switch on, allows notifications in the system settings and returns to Gem | the switch shows on | the user already chose push; only the permission was missing |
@@ -69,16 +65,6 @@ flowchart LR
 | The user skipped a version | that version is not offered again | |
 | The user long-presses Version | Developer turns on or off | |
 | After the fifth launch | the app asks once for a store review | |
-
-## Platform differences
-
-| When | iOS | Android | Expected |
-|---|---|---|---|
-| The lock is on and Gem is in the app switcher or behind a system panel | covered with the Gem logo | covered with Gem's background color, without the logo | Intentional: Android saves the switcher preview before Gem can draw a cover and allows only a color in its place, so the cover uses the same color and coming back goes straight from it to the app |
-| The device passcode is off while the lock is on | the lock screen explains it in text | the lock screen explains it and opens screen lock setup | Intentional: iOS has no public way to open passcode settings |
-| The user presses Back on the lock screen | not applicable | Gem goes to the background, as Back does on its first screen | Intentional: iOS has no Back |
-| The user opens Developer | includes a deep link URL tool | includes a platform store setting | Intentional (developer-only) |
-| The build cannot push (F-Droid) | not applicable | Settings does not list Notifications, so neither the push switch nor Price Alerts is reachable | Intentional: the build has no push service |
 
 ## Rules
 

@@ -281,9 +281,6 @@ activity_state_empty_search_title = Tidak ada aktivitas yang ditemukan
 update_app_title = Pembaruan baru tersedia!
 update_app_description = Versi %@ dari aplikasi telah tersedia. Perbarui dan nikmati fitur serta peningkatan terbaru.
 update_app_action = Pembaruan
-update_app_permission_title = Izinkan instalasi
-update_app_permission_description = Buka pengaturan dan izinkan penginstalan dari sumber eksternal
-update_app_permission_open_settings = Buka pengaturan
 
 # Transaction
 

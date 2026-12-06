@@ -10,16 +10,13 @@ use crate::services::error::GemServiceError;
 use crate::services::file::{GemFileStore, IMAGE_EXTENSION, download};
 use crate::services::wallet::GemWalletStore;
 
-#[derive(uniffi::Object)]
 pub struct GemAvatarService {
     wallets: Arc<dyn GemWalletStore>,
     files: Arc<dyn GemFileStore>,
     provider: Arc<dyn AlienProvider>,
 }
 
-#[uniffi::export]
 impl GemAvatarService {
-    #[uniffi::constructor]
     pub fn new(wallets: Arc<dyn GemWalletStore>, files: Arc<dyn GemFileStore>, provider: Arc<dyn AlienProvider>) -> Self {
         Self { wallets, files, provider }
     }

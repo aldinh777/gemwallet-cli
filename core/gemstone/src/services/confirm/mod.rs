@@ -40,7 +40,6 @@ use primitives::TransactionInputType;
 use primitives::currency::Currency;
 use primitives::{Asset, AssetBasic, AssetId, Chain, EVMChain, PerpetualAccountMode, SignerError, SignerInput, SimulationResult, Transaction, TransactionFee, TransactionLoadData, TransactionPreloadInput, WalletId};
 
-#[derive(uniffi::Object)]
 pub struct GemConfirmService {
     gateway: Arc<GemGateway>,
     simulation: Arc<GemSimulationService>,
@@ -53,9 +52,7 @@ pub struct GemConfirmService {
     wallet_preferences: Arc<GemWalletPreferencesService>,
 }
 
-#[uniffi::export]
 impl GemConfirmService {
-    #[uniffi::constructor]
     pub fn new(
         gateway: Arc<GemGateway>,
         simulation: Arc<GemSimulationService>,

@@ -4,7 +4,7 @@ use number_formatter::ValueStyle;
 use number_formatter::precision::round_to_places;
 use primitives::Currency;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemNumberUnit {
     Currency { code: String },
     Symbol { symbol: String },
@@ -13,7 +13,7 @@ pub enum GemNumberUnit {
     Multiplier,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemValueTone {
     Plain,
     Neutral,
@@ -32,28 +32,28 @@ impl GemValueTone {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemNumberNotation {
     Plain,
     Signed,
     Parenthesised,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemNumberDisplay {
     Number { precision: GemPrecision },
     Abbreviated,
     BelowThreshold { threshold: f64, places: usize },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemNumberRounding {
     ToNearest,
     TowardZero,
     AwayFromZero,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFormattedNumber {
     pub value: f64,
     pub unit: GemNumberUnit,
@@ -237,12 +237,10 @@ pub fn value_tone(value: f64) -> GemValueTone {
     GemValueTone::of(value)
 }
 
-#[uniffi::export]
 pub fn formatted_currency(value: f64, code: String, style: GemCurrencyStyle) -> GemFormattedNumber {
     GemFormattedNumber::currency_code(value, code, style)
 }
 
-#[uniffi::export]
 pub fn formatted_percentage(value: f64, style: GemPercentageStyle) -> GemFormattedNumber {
     GemFormattedNumber::percentage(value, style)
 }

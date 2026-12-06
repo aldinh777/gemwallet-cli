@@ -9,20 +9,20 @@ use crate::services::chart::GemChartZoom;
 use crate::services::chart::rules as chart_rules;
 use crate::services::transactions::model::{GemTransactionRow, GemTransactionsRequest};
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemCandleRequest {
     pub symbol: String,
     pub period: ChartPeriod,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCandleResult {
     pub request: GemCandleRequest,
     pub state: GemLoadState,
     pub candles: Vec<ChartCandleStick>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCandleViewState {
     pub period: ChartPeriod,
     pub state: GemLoadState,
@@ -30,7 +30,7 @@ pub struct GemCandleViewState {
     pub is_refreshing: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCandleSession {
     pub symbol: Option<String>,
     pub period: ChartPeriod,
@@ -40,7 +40,6 @@ pub struct GemCandleSession {
     pub zoom: GemChartZoom,
 }
 
-#[uniffi::export]
 impl GemCandleSession {
     pub fn on_select_market(&self, perpetual: Perpetual) -> Self {
         let symbol = rules::symbol(&perpetual);
@@ -171,7 +170,6 @@ impl GemCandleSession {
     }
 }
 
-#[uniffi::export]
 pub fn candle_session(period: ChartPeriod) -> GemCandleSession {
     GemCandleSession::empty(period)
 }

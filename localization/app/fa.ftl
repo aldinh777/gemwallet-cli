@@ -281,9 +281,6 @@ activity_state_empty_search_title = هیچ فعالیتی یافت نشد
 update_app_title = به روز رسانی جدید در دسترس است!
 update_app_description = نسخه %@ برنامه اکنون در دسترس است. به روز رسانی کنید و از آخرین ویژگی ها و پیشرفت ها لذت ببرید.
 update_app_action = به روز رسانی
-update_app_permission_title = اجازه نصب
-update_app_permission_description = به تنظیمات بروید و نصب را از منابع خارجی مجاز کنید
-update_app_permission_open_settings = به تنظیمات بروید
 
 # Transaction
 

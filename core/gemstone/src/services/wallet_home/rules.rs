@@ -6,7 +6,7 @@ use crate::services::perpetual::rules::spot_is_perpetual_collateral;
 
 use crate::services::assets::model::{GemHeaderActions, GemHeaderButton, GemHeaderButtonAction};
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemPerpetualCollateral {
     pub balance: PerpetualBalance,
     pub price: f64,

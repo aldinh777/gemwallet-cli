@@ -7,15 +7,12 @@ use super::rules;
 use crate::services::explorer::GemExplorerService;
 use crate::services::preferences::GemPreferencesService;
 
-#[derive(uniffi::Object)]
 pub struct GemTransactionDetailsService {
     explorer: Arc<GemExplorerService>,
     preferences: Arc<GemPreferencesService>,
 }
 
-#[uniffi::export]
 impl GemTransactionDetailsService {
-    #[uniffi::constructor]
     pub fn new(explorer: Arc<GemExplorerService>, preferences: Arc<GemPreferencesService>) -> Self {
         Self { explorer, preferences }
     }

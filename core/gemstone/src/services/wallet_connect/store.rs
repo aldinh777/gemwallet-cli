@@ -3,7 +3,6 @@ use primitives::{WalletConnection, WalletConnectionSession};
 
 use crate::services::error::GemServiceError;
 
-#[uniffi::export(rust, foreign)]
 #[async_trait]
 pub trait GemConnectionStore: Send + Sync {
     async fn get_connection(&self, session_id: String) -> Result<Option<WalletConnection>, GemServiceError>;

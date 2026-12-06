@@ -1,7 +1,7 @@
 use crate::services::empty_state::GemEmptyState;
 use crate::services::error::GemServiceError;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemLoadState {
     NoData,
     Loading,
@@ -9,7 +9,7 @@ pub enum GemLoadState {
     Error { error: GemServiceError },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRefreshResult {
     pub state: GemLoadState,
     pub toast: Option<GemServiceError>,
@@ -50,7 +50,7 @@ impl<T: Clone + Default> GemLoad<T> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemListPhase {
     Rows,
     Empty { state: GemEmptyState },
@@ -78,7 +78,6 @@ impl GemListPhase {
     }
 }
 
-#[uniffi::export]
 pub fn list_phase(state: GemLoadState, has_rows: bool, empty: GemEmptyState) -> GemListPhase {
     GemListPhase::new(state, has_rows, empty)
 }

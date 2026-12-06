@@ -1,5 +1,5 @@
 use primitives::rewards::RewardStatus;
-use primitives::{IpCheckResult, NewRiskSignal, Platform, PlatformStore, RiskSignal};
+use primitives::{IpCheckResult, NewRiskSignal, RiskSignal};
 
 use super::model::{RiskScore, RiskScoreConfig, RiskSignalInput};
 use super::scoring::calculate_risk_score;
@@ -8,8 +8,8 @@ use super::scoring::calculate_risk_score;
 pub struct RiskScoringInput {
     pub username: String,
     pub device_id: i32,
-    pub device_platform: Platform,
-    pub device_platform_store: PlatformStore,
+    pub device_platform: String,
+    pub device_platform_store: String,
     pub device_os: String,
     pub device_model: String,
     pub device_locale: String,
@@ -25,8 +25,8 @@ impl RiskScoringInput {
         RiskSignalInput {
             username: self.username.clone(),
             device_id: self.device_id,
-            device_platform: self.device_platform,
-            device_platform_store: self.device_platform_store,
+            device_platform: self.device_platform.clone(),
+            device_platform_store: self.device_platform_store.clone(),
             device_os: self.device_os.clone(),
             device_model: self.device_model.clone(),
             device_locale: self.device_locale.clone(),
@@ -106,7 +106,7 @@ mod tests {
         assert_eq!(result.score.score, 0);
         assert!(result.score.is_allowed);
         assert_eq!(result.signal.referrer_username, "user1");
-        assert_eq!(result.signal.device_model, "iPhone15,2");
+        assert_eq!(result.signal.device_model, "Workstation-15");
     }
 
     #[test]
@@ -128,7 +128,7 @@ mod tests {
 
         assert_eq!(result.signal.ip_address, "192.168.1.1");
         assert_eq!(result.signal.ip_isp, "Comcast");
-        assert_eq!(result.signal.device_platform, Platform::IOS);
+        assert_eq!(result.signal.device_platform, "desktop");
         assert!(!result.signal.fingerprint.is_empty());
     }
 }

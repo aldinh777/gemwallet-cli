@@ -6,7 +6,7 @@ use crate::services::assets::icon::GemAssetIcon;
 use crate::services::confirm::GemAcquireAsset;
 use crate::services::transactions::model::GemTransactionStateTone;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemInfoSheet {
     pub title: GemInfoTitle,
     pub description: GemInfoDescription,
@@ -14,7 +14,7 @@ pub struct GemInfoSheet {
     pub action: Option<GemInfoAction>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemInfoTitle {
     NotAvailable,
     NetworkFee,
@@ -51,13 +51,13 @@ pub enum GemInfoTitle {
     WalletName { name: String },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemInfoAmount {
     pub amount: GemFormattedNumber,
     pub fiat: Option<GemFormattedNumber>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemInfoDescription {
     RegionUnavailable {
         country: String,
@@ -135,7 +135,7 @@ pub enum GemInfoDescription {
     ExistingWalletImported,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemInfoImage {
     Logo,
     NetworkFee,
@@ -146,7 +146,7 @@ pub enum GemInfoImage {
     TransactionState { icon: GemAssetIcon, tone: GemTransactionStateTone },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemInfoAction {
     LearnMore { url: String },
     Buy { symbol: String },

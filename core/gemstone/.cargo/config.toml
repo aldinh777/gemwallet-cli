@@ -1,5 +1,0 @@
-[profile.release]
-strip = true
-codegen-units = 1
-lto = "fat"
-opt-level = "s"

@@ -12,7 +12,7 @@ const SUGGESTION_OFFSET_PERCENT: f64 = 5.0;
 const PRICE_PLACEHOLDER: &str = "0";
 const PERCENT_PLACEHOLDER: &str = "5";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPriceAlertPrompt {
     TargetPrice,
     PriceOver,
@@ -21,13 +21,13 @@ pub enum GemPriceAlertPrompt {
     DecreasesBy,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemPriceAlertSymbol {
     Currency { currency: Currency },
     Percent,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPriceAlertInput {
     pub placeholder: String,
     pub symbol: GemPriceAlertSymbol,
@@ -35,13 +35,13 @@ pub struct GemPriceAlertInput {
     pub direction_button: Option<PriceAlertDirection>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPriceSuggestion {
     pub label: GemFormattedNumber,
     pub input_text: String,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPriceAlertViewState {
     pub prompt: GemPriceAlertPrompt,
     pub notification_type: PriceAlertNotificationType,
@@ -57,7 +57,7 @@ pub struct GemPriceAlertViewState {
     pub input: GemPriceAlertInput,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPriceAlertSession {
     pub asset_id: AssetId,
     pub currency: Currency,
@@ -86,7 +86,6 @@ impl GemPriceAlertSession {
     }
 }
 
-#[uniffi::export]
 impl GemPriceAlertSession {
     pub fn on_type(&self, notification_type: PriceAlertNotificationType) -> Self {
         Self { notification_type, ..self.clone() }

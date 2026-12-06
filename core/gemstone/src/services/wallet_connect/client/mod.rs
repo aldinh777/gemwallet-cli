@@ -14,7 +14,7 @@ use futures::future::{Either, select};
 use gem_crypto::random;
 use gem_encoding::encode_hex;
 use links::WalletConnectLink;
-use primitives::{Account, ApplicationMetadata, DateTime, Platform, Wallet, WalletConnection, WalletConnectionSession};
+use primitives::{Account, ApplicationMetadata, DateTime, Wallet, WalletConnection, WalletConnectionSession};
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 use wallet_connect_protocol::authenticate::{self, AuthPayload, AuthenticateParams, AuthenticateResponse, Issuer};
@@ -26,7 +26,6 @@ use wallet_connect_protocol::sign::method::{
 };
 use wallet_connect_protocol::sign::namespaces::{self, Supported};
 use wallet_connect_protocol::sign::payload::{self, Payload};
-use wallet_connect_protocol::sign::types::Redirect;
 use wallet_connect_protocol::sign::{Metadata, Participant, ProposeResponse, Publish, Reason, Relay, SessionProposal, SessionRequest, SettleParams, UpdateParams};
 use wallet_connect_protocol::verify::{self, Attestation, Verification, VerifyPublicKey};
 use wallet_connect_protocol::{PairingUri, ProtocolError, envelope};
@@ -57,7 +56,6 @@ const VERIFY_TIMEOUT: Duration = Duration::from_secs(5);
 const HTTP_OK: u16 = 200;
 const LINK_RETURN_SECONDS: u64 = 600;
 
-#[derive(uniffi::Object)]
 pub struct GemWalletConnectClient {
     service: Arc<GemWalletConnectService>,
     store: Arc<dyn GemSecureStore>,
@@ -65,7 +63,7 @@ pub struct GemWalletConnectClient {
     transport: Arc<dyn GemSocketTransport>,
     listener: Arc<dyn GemWalletConnectListener>,
     verifier: Arc<dyn GemSignatureVerifier>,
-    platform: Platform,
+
     state: Mutex<Option<ClientState>>,
     pairing_requests: Mutex<HashMap<String, PairingRequest>>,
     linked_topics: Mutex<HashMap<String, u64>>,
@@ -109,9 +107,7 @@ impl PairingRequest {
     }
 }
 
-#[uniffi::export]
 impl GemWalletConnectClient {
-    #[uniffi::constructor]
     pub fn new(
         service: Arc<GemWalletConnectService>,
         store: Arc<dyn GemSecureStore>,
@@ -119,7 +115,6 @@ impl GemWalletConnectClient {
         transport: Arc<dyn GemSocketTransport>,
         listener: Arc<dyn GemWalletConnectListener>,
         verifier: Arc<dyn GemSignatureVerifier>,
-        platform: Platform,
     ) -> Self {
         Self {
             service,
@@ -128,7 +123,7 @@ impl GemWalletConnectClient {
             transport,
             listener,
             verifier,
-            platform,
+
             state: Mutex::new(None),
             pairing_requests: Mutex::new(HashMap::new()),
             linked_topics: Mutex::new(HashMap::new()),
@@ -846,10 +841,7 @@ impl GemWalletConnectClient {
             description: config.app_description,
             url: config.app_url,
             icons: config.app_icons,
-            redirect: Some(Redirect {
-                native: Some(rules::redirect(self.platform)),
-                universal: None,
-            }),
+            redirect: None,
         }
     }
 
@@ -1026,7 +1018,7 @@ mod tests {
                     r#"{"eip155":{"chains":["eip155:1","eip155:137"],"accounts":["eip155:1:address","eip155:137:address"],"methods":["eth_sendTransaction","personal_sign","eth_signTypedData_v4"],"events":["chainChanged","accountsChanged"]}}"#
                 )
             );
-            assert_eq!(settle["params"]["controller"]["metadata"]["redirect"], json(r#"{"native":"gem://wc"}"#));
+            assert!(settle["params"]["controller"]["metadata"].get("redirect").is_none());
             assert_eq!(
                 client.service.store.get_connection(session_topic.clone()).await.unwrap().unwrap().wallet.id,
                 wallet.id,
@@ -1124,7 +1116,7 @@ mod tests {
             ] {
                 let dapp = TestDapp::new();
                 let pairing_key = test_key(TEST_SYM_KEY);
-                let client = GemWalletConnectClient::mock_with_service(&dapp, Platform::IOS, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
+                let client = GemWalletConnectClient::mock_with_service(&dapp, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
                 client.pair(TestDapp::pairing_uri("wc_sessionPropose")).await.unwrap();
                 client.receive(TestDapp::frame(TEST_TOPIC, &pairing_key, &TestDapp::request(100, METHOD_SESSION_PROPOSE, TEST_PROPOSAL))).await.unwrap();
 
@@ -1182,7 +1174,7 @@ mod tests {
             ] {
                 let dapp = TestDapp::new();
                 let wallet = Wallet::mock_with_chains(&[Chain::Ethereum]);
-                let client = GemWalletConnectClient::mock_with_service(&dapp, Platform::IOS, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
+                let client = GemWalletConnectClient::mock_with_service(&dapp, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
                 let uri = TestDapp::pairing_uri("wc_sessionPropose");
                 if link {
                     client.link_opened(WalletConnectLink::Connect { uri: uri.clone() });
@@ -1210,7 +1202,7 @@ mod tests {
                 (GemWalletConnectRejectionReason::UnsupportedAccounts, 5103, vec![]),
             ] {
                 let dapp = TestDapp::new();
-                let client = GemWalletConnectClient::mock(&dapp, Platform::IOS).await;
+                let client = GemWalletConnectClient::mock(&dapp).await;
                 let uri = TestDapp::pairing_uri("wc_sessionPropose,wc_sessionAuthenticate");
                 client.link_opened(WalletConnectLink::Connect { uri: uri.clone() });
                 client.pair(uri).await.unwrap();
@@ -1284,7 +1276,7 @@ mod tests {
 
             let restored_dapp = dapp.relaunched();
             let service = GemWalletConnectService::mock(Ok("0xsignature".to_string()), Wallet::mock_with_chains(&[Chain::Ethereum])).await;
-            let restored = GemWalletConnectClient::mock_with_service(&restored_dapp, Platform::IOS, service);
+            let restored = GemWalletConnectClient::mock_with_service(&restored_dapp, service);
             restored.restore().await.unwrap();
             restored.restore().await.unwrap();
 
@@ -1330,7 +1322,7 @@ mod tests {
             assert!(client.answer_request(topic.clone(), "200".to_string()).now_or_never().is_none(), "the app closes while the signed answer is on its way");
 
             let relaunched_dapp = dapp.relaunched();
-            let relaunched = GemWalletConnectClient::mock(&relaunched_dapp, Platform::IOS).await;
+            let relaunched = GemWalletConnectClient::mock(&relaunched_dapp).await;
             relaunched.restore().await.unwrap();
             relaunched.connected().await.unwrap();
 
@@ -1343,7 +1335,7 @@ mod tests {
     fn test_an_expired_proposal_is_not_shown() {
         block_on(async {
             let dapp = TestDapp::new();
-            let client = GemWalletConnectClient::mock(&dapp, Platform::IOS).await;
+            let client = GemWalletConnectClient::mock(&dapp).await;
             client.pair(TestDapp::pairing_uri("wc_sessionPropose")).await.unwrap();
             let proposal = TEST_PROPOSAL.replace("4102444800", "1");
 
@@ -1406,7 +1398,7 @@ mod tests {
             let proposal = TestDapp::frame(TEST_TOPIC, &pairing_key, &TestDapp::request(100, METHOD_SESSION_PROPOSE, TEST_PROPOSAL));
 
             let dapp = TestDapp::new();
-            let client = GemWalletConnectClient::mock_with_service(&dapp, Platform::IOS, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
+            let client = GemWalletConnectClient::mock_with_service(&dapp, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
             client.pair(TestDapp::pairing_uri("wc_sessionPropose")).await.unwrap();
             client.receive(proposal.clone()).await.unwrap();
             client.receive(TestDapp::frame(TEST_TOPIC, &pairing_key, &TestDapp::request(101, METHOD_SESSION_PROPOSE, TEST_PROPOSAL))).await.unwrap();
@@ -1418,7 +1410,7 @@ mod tests {
             assert!(!dapp.transport.sent().iter().any(|frame| frame["method"] == "wc_approveSession"), "a rejected proposal is never approved");
 
             let dapp = TestDapp::new();
-            let client = GemWalletConnectClient::mock_with_service(&dapp, Platform::IOS, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
+            let client = GemWalletConnectClient::mock_with_service(&dapp, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
             client.pair(TestDapp::pairing_uri("wc_sessionPropose")).await.unwrap();
             client.receive(proposal).await.unwrap();
             client.receive(TestDapp::frame(TEST_TOPIC, &pairing_key, &TestDapp::request(101, METHOD_PAIRING_DELETE, "{}"))).await.unwrap();
@@ -1434,7 +1426,7 @@ mod tests {
         block_on(async {
             let dapp = TestDapp::new();
             let wallet = Wallet::mock_with_chains(&[Chain::Ethereum]);
-            let client = GemWalletConnectClient::mock_with_service(&dapp, Platform::IOS, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
+            let client = GemWalletConnectClient::mock_with_service(&dapp, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
             client.pair(TestDapp::pairing_uri("wc_sessionPropose")).await.unwrap();
             client
                 .receive(TestDapp::frame(TEST_TOPIC, &test_key(TEST_SYM_KEY), &TestDapp::request(100, METHOD_SESSION_PROPOSE, TEST_PROPOSAL)))
@@ -1540,7 +1532,7 @@ mod tests {
             let dapp = TestDapp::new();
             let provider: Arc<dyn AlienProvider> = Arc::new(TestAlienProvider::with_json_by_path(200, &[("verify.walletconnect.org", r#"{"origin":"https://evil.example","isScam":false}"#)]));
             let service = GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await;
-            let client = GemWalletConnectClient::new(Arc::new(service), dapp.store.clone(), provider, dapp.transport.clone(), dapp.listener.clone(), Arc::new(TestSignatureVerifier), Platform::IOS);
+            let client = GemWalletConnectClient::new(Arc::new(service), dapp.store.clone(), provider, dapp.transport.clone(), dapp.listener.clone(), Arc::new(TestSignatureVerifier));
             client.pair(TestDapp::pairing_uri("wc_sessionPropose")).await.unwrap();
             client.receive(TestDapp::frame(TEST_TOPIC, &pairing_key, &TestDapp::request(100, METHOD_SESSION_PROPOSE, TEST_PROPOSAL))).await.unwrap();
 
@@ -1549,7 +1541,7 @@ mod tests {
             assert!(!dapp.transport.sent().iter().any(|frame| frame["method"] == "wc_approveSession"), "a page that is not the app it names is never connected");
 
             let dapp = TestDapp::new();
-            let client = GemWalletConnectClient::mock_with_service(&dapp, Platform::Android, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
+            let client = GemWalletConnectClient::mock_with_service(&dapp, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
             client.pair(TestDapp::pairing_uri("wc_sessionPropose,wc_sessionAuthenticate")).await.unwrap();
             let authentication = TEST_AUTHENTICATION.replace(r#""domain": "example.com""#, r#""domain": "app.uniswap.org""#);
             assert_ne!(authentication, TEST_AUTHENTICATION);
@@ -1570,7 +1562,7 @@ mod tests {
         block_on(async {
             let dapp = TestDapp::new();
             dapp.store.set(STATE_KEY.to_string(), "{".to_string()).unwrap();
-            let client = GemWalletConnectClient::mock(&dapp, Platform::IOS).await;
+            let client = GemWalletConnectClient::mock(&dapp).await;
 
             assert!(matches!(client.needs_connection(), Err(GemServiceError::Store { .. })), "sessions are never dropped because their record could not be read");
         });
@@ -1580,7 +1572,7 @@ mod tests {
     fn test_pair() {
         block_on(async {
             let dapp = TestDapp::new();
-            let client = GemWalletConnectClient::mock(&dapp, Platform::IOS).await;
+            let client = GemWalletConnectClient::mock(&dapp).await;
             let subscriptions = || dapp.transport.sent().iter().filter(|frame| frame["method"] == "irn_subscribe").count();
 
             assert_eq!(client.pair(format!("{}&expiryTimestamp=1", TestDapp::pairing_uri("wc_sessionPropose"))).await, Err(GemServiceError::Expired));
@@ -1611,7 +1603,7 @@ mod tests {
         block_on(async {
             let dapp = TestDapp::new();
             let wallet = Wallet::mock_with_accounts(vec![Account::mock(Chain::Ethereum, "0x1111111111111111111111111111111111111111")]);
-            let client = GemWalletConnectClient::mock_with_service(&dapp, Platform::Android, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
+            let client = GemWalletConnectClient::mock_with_service(&dapp, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
             let pairing_key = test_key(TEST_SYM_KEY);
             client.pair(TestDapp::pairing_uri("wc_sessionPropose,wc_sessionAuthenticate")).await.unwrap();
 
@@ -1662,7 +1654,7 @@ mod tests {
         block_on(async {
             let dapp = TestDapp::new();
             let wallet = Wallet::mock_with_accounts(vec![Account::mock(Chain::Ethereum, "0x1111111111111111111111111111111111111111")]);
-            let client = GemWalletConnectClient::mock_with_service(&dapp, Platform::Android, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
+            let client = GemWalletConnectClient::mock_with_service(&dapp, GemWalletConnectService::mock(Ok(String::new()), wallet.clone()).await);
             client.pair(TestDapp::pairing_uri("wc_sessionPropose,wc_sessionAuthenticate")).await.unwrap();
             client
                 .receive(TestDapp::frame(TEST_TOPIC, &test_key(TEST_SYM_KEY), &TestDapp::request(101, METHOD_SESSION_AUTHENTICATE, TEST_AUTHENTICATION)))
@@ -1673,7 +1665,7 @@ mod tests {
             assert!(client.approve_authentication("101".to_string(), wallet, "0xsignature".to_string()).now_or_never().is_none());
 
             let relaunched_dapp = dapp.relaunched();
-            let relaunched = GemWalletConnectClient::mock(&relaunched_dapp, Platform::Android).await;
+            let relaunched = GemWalletConnectClient::mock(&relaunched_dapp).await;
             relaunched.connected().await.unwrap();
             let response = relaunched_dapp.transport.published_with_sender_key(&TestDapp::requester_topic()).remove(0);
             let session_topic = TestDapp::topic(&TestDapp::session_key(response["result"]["responder"]["publicKey"].as_str().unwrap()));
@@ -1686,28 +1678,26 @@ mod tests {
     }
 
     #[test]
-    fn test_one_click_sign_in_replaces_the_fallback_proposal_on_both_apps() {
+    fn test_one_click_sign_in_replaces_the_fallback_proposal() {
         block_on(async {
-            for platform in [Platform::IOS, Platform::Android] {
-                let dapp = TestDapp::new();
-                let client = GemWalletConnectClient::mock(&dapp, platform).await;
-                client.pair(TestDapp::pairing_uri("wc_sessionPropose,wc_sessionAuthenticate")).await.unwrap();
+            let dapp = TestDapp::new();
+            let client = GemWalletConnectClient::mock(&dapp).await;
+            client.pair(TestDapp::pairing_uri("wc_sessionPropose,wc_sessionAuthenticate")).await.unwrap();
 
-                client
-                    .receive(TestDapp::frame(TEST_TOPIC, &test_key(TEST_SYM_KEY), &TestDapp::request(101, METHOD_SESSION_AUTHENTICATE, TEST_AUTHENTICATION)))
-                    .await
-                    .unwrap();
-                client
-                    .receive(TestDapp::frame(TEST_TOPIC, &test_key(TEST_SYM_KEY), &TestDapp::request(100, METHOD_SESSION_PROPOSE, TEST_PROPOSAL)))
-                    .await
-                    .unwrap();
+            client
+                .receive(TestDapp::frame(TEST_TOPIC, &test_key(TEST_SYM_KEY), &TestDapp::request(101, METHOD_SESSION_AUTHENTICATE, TEST_AUTHENTICATION)))
+                .await
+                .unwrap();
+            client
+                .receive(TestDapp::frame(TEST_TOPIC, &test_key(TEST_SYM_KEY), &TestDapp::request(100, METHOD_SESSION_PROPOSE, TEST_PROPOSAL)))
+                .await
+                .unwrap();
 
-                let events = dapp.listener.events.lock().unwrap().clone();
-                assert!(
-                    matches!(events.as_slice(), [GemWalletConnectEvent::Authentication { .. }]),
-                    "{platform:?} signs in with one click and never shows the fallback proposal: {events:?}"
-                );
-            }
+            let events = dapp.listener.events.lock().unwrap().clone();
+            assert!(
+                matches!(events.as_slice(), [GemWalletConnectEvent::Authentication { .. }]),
+                "the client signs in with one click and never shows the fallback proposal: {events:?}"
+            );
         });
     }
 }

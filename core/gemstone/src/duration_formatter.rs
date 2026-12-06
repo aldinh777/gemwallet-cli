@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemDurationUnit {
     Day,
     Hour,
@@ -6,18 +6,16 @@ pub enum GemDurationUnit {
     Second,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemDurationPart {
     pub value: i64,
     pub unit: GemDurationUnit,
 }
 
-#[uniffi::export]
 pub fn estimated_duration_parts(seconds: i64) -> Option<Vec<GemDurationPart>> {
     estimate_parts(seconds)
 }
 
-#[uniffi::export]
 pub fn estimated_duration_text(duration: String) -> String {
     match duration.is_empty() {
         true => duration,

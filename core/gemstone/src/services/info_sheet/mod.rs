@@ -3,28 +3,23 @@ pub mod rules;
 
 pub use model::{GemInfoAction, GemInfoAmount, GemInfoDescription, GemInfoImage, GemInfoSheet, GemInfoTitle};
 
-use primitives::Platform;
-
 use crate::models::list::GemInfoTopic;
 use crate::services::confirm::error::GemConfirmErrorInfo;
 
-#[uniffi::export]
 impl GemInfoTopic {
-    pub fn sheet(&self, platform: Platform) -> GemInfoSheet {
-        rules::sheet(self, platform)
+    pub fn sheet(&self) -> GemInfoSheet {
+        rules::sheet(self)
     }
 }
 
-#[uniffi::export]
 impl GemInfoSheet {
     pub fn button(&self, handles_actions: bool) -> Option<GemInfoAction> {
         self.action.clone().filter(|action| matches!(action, GemInfoAction::LearnMore { .. }) || handles_actions)
     }
 }
 
-#[uniffi::export]
 impl GemConfirmErrorInfo {
-    pub fn sheet(&self, platform: Platform) -> GemInfoSheet {
-        rules::confirm_error_sheet(self, platform)
+    pub fn sheet(&self) -> GemInfoSheet {
+        rules::confirm_error_sheet(self)
     }
 }

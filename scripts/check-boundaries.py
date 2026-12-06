@@ -17,14 +17,10 @@ Kinds:
   other files into `{names}`, `skip_names` lets those names through, `between` limits the
   check to the text between two patterns, and `examples` lists lines that must and must
   not match.
-- implements: no Swift or Kotlin type declares conformance to one of `names`.
 - parameters: no function has a parameter whose type matches `type`.
 - trait_methods: every method of a trait whose header matches `trait` starts with one of `verbs`.
 - dependencies: only `dependents` depend on `crates`; `"*"` allows every crate.
-- room_migration: the Room `database` version has its exported schema and a migration in `registry`.
 - words: the `files` together hold fewer than `under` words.
-- unused_imports: every Kotlin import names a word the file uses outside its imports;
-  `implicit` lists the names the compiler calls without the file writing them.
 
 Usage: check-boundaries.py [--rule ID ...] [--list]
 """
@@ -116,20 +112,6 @@ def section(text, between):
     return (match.start(), match.end()) if match else None
 
 
-SWIFT_CONFORMANCE = re.compile(r"\b(?:class|struct|actor|enum|extension)\s+[\w.]+(?:<[^>]*>)?\s*:\s*([^{]*)\{")
-KOTLIN_SUPERTYPES = re.compile(r"\b(?:class|object|interface)\s+\w+(?:\s*\((?:[^()]|\([^()]*\))*\))?\s*:\s*([^{=]*)")
-
-
-def implements(rule, files, sets):
-    traits = collect_names(rule["names"], sets)
-    for path in files:
-        text = read(path)
-        declaration = SWIFT_CONFORMANCE if path.endswith(".swift") else KOTLIN_SUPERTYPES
-        for match in declaration.finditer(text):
-            for name in sorted(traits & set(re.findall(r"\b\w+\b", match.group(1)))):
-                yield path, line_of(text, match.start()), rule["message"].format(name=name)
-
-
 FUNCTION = re.compile(r"\bfn\s+\w+\s*(?:<[^{;()]*>)?\s*\(")
 
 
@@ -180,39 +162,13 @@ def dependencies(rule, files, sets):
                 yield path, None, f"no longer depends on {crate}; remove it from {rule['id']} dependents"
 
 
-def room_migration(rule, files, sets):
-    version = int(re.search(r"^\s*version\s*=\s*(\d+)", read(rule["database"]), re.M).group(1))
-    if not (ROOT / rule["schemas"] / f"{version}.json").exists():
-        yield f"{rule['schemas']}/{version}.json", None, f"is missing for version {version}"
-    registry = f"{rule['migrations']}/{rule['registry']}"
-    registered = set(re.findall(r"\b(Migration_\w+)\b", read(registry)))
-    migration = re.compile(r"\b(?:object|class)\s+(\w+)[^:{]*:\s*Migration\((\d+),\s*(\d+)\)")
-    reaching = {name for path in (ROOT / rule["migrations"]).glob("Migration_*.kt") for name, _, end in migration.findall(path.read_text()) if int(end) == version}
-    if not reaching & registered:
-        yield registry, None, f"registers no migration to version {version}"
-
-
 def words(rule, files, sets):
     total = sum(len(read(path).split()) for path in files)
     if total >= rule["under"]:
         yield " + ".join(files), None, rule["message"].format(name=total)
 
 
-KOTLIN_IMPORT = re.compile(r"^import\s+([\w.`]+?)(?:\s+as\s+(\w+))?\s*$", re.M)
-
-
-def unused_imports(rule, files, sets):
-    implicit = re.compile("(?:" + "|".join(rule["implicit"]) + ")")
-    for path in files:
-        text = read(path)
-        used = set(re.findall(r"\w+", KOTLIN_IMPORT.sub("", text)))
-        for match in KOTLIN_IMPORT.finditer(text):
-            name = (match.group(2) or match.group(1).rsplit(".", 1)[-1]).strip("`")
-            if name not in used and not implicit.fullmatch(name):
-                yield path, line_of(text, match.start()), rule["message"].format(name=match.group(0).removeprefix("import").strip())
-
-
-KINDS = {kind.__name__: kind for kind in (forbid, implements, parameters, trait_methods, dependencies, room_migration, words, unused_imports)}
+KINDS = {kind.__name__: kind for kind in (forbid, parameters, trait_methods, dependencies, words)}
 
 
 # Rules

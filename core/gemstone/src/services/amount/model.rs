@@ -13,7 +13,7 @@ use number_formatter::ValueStyle;
 use primitives::{Asset, AssetData, Currency, Delegation, EarnType, PerpetualDirection, Resource, TpslType};
 
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAmountType {
     Transfer,
     Deposit,
@@ -34,7 +34,7 @@ pub enum GemAmountType {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAmountTitle {
     Send,
     Deposit,
@@ -50,21 +50,20 @@ pub enum GemAmountTitle {
     PerpetualReduce { direction: PerpetualDirection },
 }
 
-#[uniffi::export]
 impl GemAmountType {
     pub fn title(&self) -> GemAmountTitle {
         super::rules::amount_title(self)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAmountTransfer {
     Send { payment: GemPaymentRecipient },
     Deposit,
     Withdraw,
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemAmountRequest {
     Transfer { transfer: GemAmountTransfer },
@@ -73,7 +72,6 @@ pub enum GemAmountRequest {
     Perpetual { session: GemPerpetualAmountSession },
 }
 
-#[uniffi::export]
 impl GemAmountRequest {
     pub fn amount_type(&self) -> GemAmountType {
         match self {
@@ -100,7 +98,7 @@ impl GemAmountRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAmountStakeType {
     Stake,
     Unstake { delegation: Delegation },
@@ -111,21 +109,21 @@ pub enum GemAmountStakeType {
     Unfreeze { resource: Resource },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemAmountEarnType {
     Deposit,
     Withdraw { delegation: Delegation },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAmountPerpetualPosition {
     Open,
     Increase,
     Reduce { available: GemBigUint },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAmountInput {
     pub icon: crate::services::assets::icon::GemAssetIcon,
     pub available_value: GemBigInt,
@@ -139,13 +137,12 @@ pub struct GemAmountInput {
     pub focuses_input: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GemAmountInputType {
     Asset,
     Fiat,
 }
 
-#[uniffi::export]
 impl GemAmountInputType {
     pub fn toggled(&self) -> Self {
         match self {
@@ -155,32 +152,32 @@ impl GemAmountInputType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAmountField {
     pub symbol: GemAmountSymbol,
     pub placement: GemAmountSymbolPlacement,
     pub keyboard: GemAmountKeyboard,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAmountSymbol {
     Asset { symbol: String },
     Currency { currency: Currency },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAmountSymbolPlacement {
     Leading,
     Trailing,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAmountKeyboard {
     Decimal,
     Whole,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAmountEntry {
     pub value: Option<GemBigInt>,
     pub error: Option<GemAmountError>,
@@ -189,14 +186,13 @@ pub struct GemAmountEntry {
     pub reserved_fee: Option<GemLocalizedText>,
 }
 
-#[uniffi::export]
 impl GemAmountEntry {
     pub fn allows_confirm(&self) -> bool {
         self.error.is_none() && self.value.as_ref().is_some_and(|value| value.sign() == num_bigint::Sign::Plus)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAmountMaxEntry {
     pub input_type: GemAmountInputType,
     pub value: GemBigInt,
@@ -208,7 +204,7 @@ pub struct GemPerpetualAutoclose {
     pub stop_loss: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Error)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAmountError {
     InvalidNumber,
     PriceMissing,
@@ -217,7 +213,7 @@ pub enum GemAmountError {
     InsufficientBalance { asset: Asset, requirement: GemBalanceRequirement },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAmountErrorDisplay {
     None,
     InvalidAmount,
@@ -225,7 +221,6 @@ pub enum GemAmountErrorDisplay {
     InsufficientBalance { title: String },
 }
 
-#[uniffi::export]
 impl GemAmountError {
     pub fn display(&self) -> GemAmountErrorDisplay {
         match self {
@@ -243,7 +238,6 @@ impl GemAmountError {
     }
 }
 
-#[uniffi::export]
 impl GemAmountErrorDisplay {
     pub fn info(&self) -> Option<GemInfoTopic> {
         match self {
@@ -267,12 +261,11 @@ impl std::fmt::Display for GemAmountError {
 
 impl std::error::Error for GemAmountError {}
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemNumberFormat {
     pub decimal_separator: String,
 }
 
-#[uniffi::export]
 impl GemNumberFormat {
     pub fn sanitize(&self, input: String, maximum_fraction_digits: Option<usize>, maximum_integer_digits: Option<usize>) -> String {
         super::rules::sanitize_number_input(&self.decimal_separator, &input, maximum_fraction_digits, maximum_integer_digits)
@@ -293,7 +286,7 @@ impl GemNumberFormat {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAmountSession {
     pub text: String,
     pub input_type: GemAmountInputType,
@@ -301,7 +294,6 @@ pub struct GemAmountSession {
     pub prefill: Option<GemAmountMaxEntry>,
 }
 
-#[uniffi::export]
 pub fn new_amount_session(format: GemNumberFormat) -> GemAmountSession {
     GemAmountSession {
         text: String::new(),
@@ -311,7 +303,6 @@ pub fn new_amount_session(format: GemNumberFormat) -> GemAmountSession {
     }
 }
 
-#[uniffi::export]
 impl GemAmountSession {
     pub fn on_text(&self, text: String) -> Self {
         Self { text, ..self.clone() }
@@ -381,7 +372,7 @@ impl GemAmountSession {
 }
 
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAmountExtras {
     None,
     Validator {
@@ -401,13 +392,13 @@ pub enum GemAmountExtras {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAmountLeverage {
     pub selection: GemLeverageSelection,
     pub direction: PerpetualDirection,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemLeverageSelection {
     pub options: Vec<crate::services::settings::rules::GemPickerOption>,
     pub selected: crate::services::settings::rules::GemPickerOption,
@@ -420,7 +411,7 @@ impl GemLeverageSelection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualAmountSession {
     pub action: GemPerpetualPositionAction,
     pub leverage: Option<GemLeverageSelection>,
@@ -430,7 +421,6 @@ pub struct GemPerpetualAmountSession {
     pub format: GemNumberFormat,
 }
 
-#[uniffi::export]
 impl GemPerpetualAmountSession {
     pub fn on_leverage(&self, leverage: u8) -> Self {
         Self {

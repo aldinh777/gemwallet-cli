@@ -2,7 +2,7 @@ use crate::models::custom_types::GemBigUint;
 use crate::services::failures::StepFailure;
 use primitives::{AssetId, Chain, Transaction, TransactionId, TransactionState, WalletId};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTransactionStateUpdate {
     pub state: TransactionState,
     pub fee: Option<GemBigUint>,
@@ -52,7 +52,7 @@ pub struct GemPostProcessingFailure {
     pub message: String,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemPendingTransaction {
     pub wallet_id: WalletId,
     pub transaction: Transaction,

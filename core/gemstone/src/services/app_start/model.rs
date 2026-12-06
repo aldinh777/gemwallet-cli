@@ -1,5 +1,5 @@
 use crate::services::failures::StepFailure;
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAppStartStep {
     UpdateConfig,
     SetupAssets,
@@ -14,7 +14,7 @@ pub enum GemAppStartStep {
     SyncWalletConfiguration,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemAppStartFailure {
     pub step: GemAppStartStep,
     pub message: String,

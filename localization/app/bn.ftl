@@ -281,9 +281,6 @@ activity_state_empty_search_title = কোন কার্যক্রম পা
 update_app_title = নতুন আপডেট উপলব্ধ!
 update_app_description = অ্যাপটির সংস্করণ %@ এখন উপলব্ধ। আপডেট করুন এবং সর্বশেষ বৈশিষ্ট্য এবং উন্নতি উপভোগ করুন।
 update_app_action = আপডেট
-update_app_permission_title = ইনস্টলেশনের অনুমতি দিন
-update_app_permission_description = সেটিংসে যান এবং বহিরাগত উৎস থেকে ইনস্টলেশনের অনুমতি দিন
-update_app_permission_open_settings = সেটিংসে যান
 
 # Transaction
 

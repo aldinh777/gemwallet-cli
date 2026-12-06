@@ -1,10 +1,8 @@
 use crate::ConnectionComponent;
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Model)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[model(swift = "Equatable, Sendable")]
 pub enum ConnectionStatus {
     Online,
     NoInternet,

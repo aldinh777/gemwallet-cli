@@ -10,20 +10,20 @@ use crate::services::localization::GemLocalizedText;
 use crate::services::transfer::GemTransferData;
 use primitives::{Asset, AssetData, Currency, Delegation, DelegationBase, DelegationState, DelegationValidator, Resource, StakeType, WalletType, YieldProvider};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemStakeSection {
     Manage,
     Resources,
     Delegations,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GemDelegationStatus {
     pub state: DelegationState,
     pub tone: GemValueTone,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemDelegationDetails {
     pub title: GemLocalizedText,
     pub icon: GemAssetIcon,
@@ -36,7 +36,7 @@ pub struct GemDelegationDetails {
     pub claim: Option<GemTransferData>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemDelegationListRow {
     pub validator: GemValidatorRow,
     pub status: GemDelegationStatus,
@@ -46,7 +46,7 @@ pub struct GemDelegationListRow {
     pub rewards_fiat: Option<GemFormattedNumber>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemDelegationAction {
     Stake,
     Unstake,
@@ -55,7 +55,7 @@ pub enum GemDelegationAction {
     Deposit,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemDelegationRecord {
     pub id: String,
     pub delegation: DelegationBase,
@@ -67,20 +67,20 @@ impl GemDelegationRecord {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemDelegationActionItem {
     pub action: GemDelegationAction,
     pub target: GemDelegationActionTarget,
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemDelegationActionTarget {
     Open { destination: GemDelegationDestination },
     Info { topic: GemInfoTopic },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemStakeActionKind {
     Stake,
     Freeze,
@@ -88,14 +88,14 @@ pub enum GemStakeActionKind {
     ClaimRewards,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemStakeActionItem {
     pub kind: GemStakeActionKind,
     pub row: GemListRow,
     pub action: GemStakeAction,
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemStakeAction {
     Open { destination: GemStakeDestination },
@@ -104,14 +104,14 @@ pub enum GemStakeAction {
     Disabled,
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemStakeDestination {
     Amount { input: GemStakeAmountInput },
     Confirm { transfer: GemTransferData },
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemDelegationDestination {
     Details,
@@ -119,7 +119,7 @@ pub enum GemDelegationDestination {
     Amount { asset: Asset, request: GemAmountRequest },
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemStakeInput {
     pub wallet_type: WalletType,
     pub asset_data: AssetData,
@@ -129,7 +129,7 @@ pub struct GemStakeInput {
     pub state: GemLoadState,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemStakeDelegationItem {
     pub id: String,
     pub delegation: Delegation,
@@ -137,7 +137,7 @@ pub struct GemStakeDelegationItem {
     pub destination: GemDelegationDestination,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemStakeViewState {
     pub asset: GemAssetText,
     pub sections: Vec<GemStakeSection>,
@@ -149,7 +149,7 @@ pub struct GemStakeViewState {
     pub docs_url: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemStakeAmountInput {
     Stake { validator: DelegationValidator },
     Redelegate { delegation: Delegation, validator: DelegationValidator },
@@ -160,7 +160,6 @@ pub enum GemStakeAmountInput {
     Unfreeze { resource: Resource },
 }
 
-#[uniffi::export]
 impl GemStakeAmountInput {
     pub fn with_validator(&self, validator: DelegationValidator) -> GemStakeAmountInput {
         rules::with_validator(self, validator)
@@ -181,20 +180,20 @@ impl GemStakeAmountInput {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemStakeAmountSelection {
     Validator { validator: GemValidatorRow, can_select: bool },
     Resource { options: Vec<Resource>, selected: Resource },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemEarnSection {
     Manage,
     Positions,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemEarnView {
     pub asset: GemAssetText,
     pub rate_row: GemListRow,
@@ -205,7 +204,7 @@ pub struct GemEarnView {
     pub positions_phase: Option<GemListPhase>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemEarnInput {
     pub wallet_type: WalletType,
     pub asset: Asset,
@@ -217,7 +216,7 @@ pub struct GemEarnInput {
     pub state: GemLoadState,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemValidatorRow {
     pub validator: DelegationValidator,
     pub name: String,

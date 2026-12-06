@@ -281,9 +281,6 @@ activity_state_empty_search_title = Действия не найдены
 update_app_title = Доступно новое обновление!
 update_app_description = Версия %@ приложения теперь доступна. Обновитесь и наслаждайтесь последними функциями и улучшениями.
 update_app_action = Обновить
-update_app_permission_title = Разрешить установку
-update_app_permission_description = Зайдите в настройки и разрешите установку из внешних источников
-update_app_permission_open_settings = Открыть настройки
 
 # Transaction
 

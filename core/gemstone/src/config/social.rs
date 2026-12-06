@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use primitives::{AssetLink, LinkType};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSocialLink {
     pub link_type: LinkType,
     pub url: String,

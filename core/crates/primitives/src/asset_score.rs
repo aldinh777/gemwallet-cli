@@ -1,12 +1,9 @@
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Sendable")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssetScore {
     pub rank: i32,
-    #[model(skip)]
     #[serde(rename = "type")]
     pub rank_type: AssetRank,
 }

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use gem_wallet_connect::{WalletConnectVerifier, validate_domain, validate_sign_message_account};
-use primitives::{Account, ApplicationMetadata, Chain, DateTime, Platform, Wallet, WalletConnection, WalletConnectionSession, WalletConnectionSessionProposal, WalletConnectionVerificationStatus};
+use primitives::{Account, ApplicationMetadata, Chain, DateTime, Wallet, WalletConnection, WalletConnectionSession, WalletConnectionSessionProposal, WalletConnectionVerificationStatus};
 
 use crate::application;
 use crate::config::docs::DocsUrl;
@@ -44,7 +44,6 @@ pub use sign_message::{GemSignMessagePreview, GemSignMessageService};
 pub use signer::GemWalletConnectSigner;
 pub use store::GemConnectionStore;
 
-#[derive(uniffi::Object)]
 pub struct GemWalletConnectService {
     simulation: Arc<GemSimulationService>,
     scanner: Arc<GemScanService>,
@@ -54,14 +53,11 @@ pub struct GemWalletConnectService {
     assets: Arc<GemAssetsService>,
     gateway: Arc<GemGateway>,
     seen_messages: Mutex<Vec<String>>,
-    platform: Platform,
 }
 
 const SEEN_MESSAGES_LIMIT: usize = 512;
 
-#[uniffi::export]
 impl GemWalletConnectService {
-    #[uniffi::constructor]
     pub fn new(
         simulation: Arc<GemSimulationService>,
         scanner: Arc<GemScanService>,
@@ -70,7 +66,6 @@ impl GemWalletConnectService {
         session: Arc<GemWalletSessionService>,
         assets: Arc<GemAssetsService>,
         gateway: Arc<GemGateway>,
-        platform: Platform,
     ) -> Self {
         Self {
             simulation,
@@ -81,7 +76,6 @@ impl GemWalletConnectService {
             assets,
             gateway,
             seen_messages: Mutex::new(Vec::new()),
-            platform,
         }
     }
 
@@ -141,7 +135,7 @@ impl GemWalletConnectService {
                 phase: GemListPhase::local(!groups.is_empty(), empty_state(GemEmptyStateKind::WalletConnect)),
                 groups,
             },
-            docs_url: DocsUrl::WalletConnect.url_for(self.platform),
+            docs_url: DocsUrl::WalletConnect.url(),
         }
     }
 
@@ -427,7 +421,7 @@ mod tests {
                 },
                 "no connections shows the walletconnect empty state"
             );
-            assert_eq!(view.docs_url, DocsUrl::WalletConnect.url_for(Platform::IOS));
+            assert_eq!(view.docs_url, DocsUrl::WalletConnect.url());
         });
     }
 

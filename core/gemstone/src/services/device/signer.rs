@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 use crate::config::public::{DEVICE_STREAM_PATH, device_stream_url};
 use crate::services::error::GemServiceError;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemDeviceStreamRequest {
     pub url: String,
     pub headers: HashMap<String, String>,

@@ -10,14 +10,11 @@ use primitives::{AssetId, BlockExplorerLink, Chain, SwapProvider};
 use crate::services::error::GemServiceError;
 use crate::services::preferences::GemPreferencesService;
 
-#[derive(uniffi::Object)]
 pub struct GemExplorerService {
     preferences: Arc<GemPreferencesService>,
 }
 
-#[uniffi::export]
 impl GemExplorerService {
-    #[uniffi::constructor]
     pub fn new(preferences: Arc<GemPreferencesService>) -> Self {
         Self { preferences }
     }

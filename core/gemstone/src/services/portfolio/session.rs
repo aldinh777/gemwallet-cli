@@ -7,7 +7,7 @@ use crate::models::state::{GemLoad, GemLoadState};
 use crate::services::chart::{GemChartData, GemChartZoom, rules as chart_rules};
 use crate::services::error::GemServiceError;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPortfolioRequest {
     pub wallet_id: Option<WalletId>,
     pub portfolio_type: PortfolioType,
@@ -15,7 +15,7 @@ pub struct GemPortfolioRequest {
     pub currency: Currency,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPortfolioLoad {
     pub period: ChartPeriod,
     pub periods: Vec<ChartPeriod>,
@@ -58,14 +58,14 @@ impl GemPortfolioLoad {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPortfolioResult {
     pub request: GemPortfolioRequest,
     pub state: GemLoadState,
     pub data: Option<PortfolioData>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemPortfolioPhase {
     Loading,
@@ -74,7 +74,7 @@ pub enum GemPortfolioPhase {
     Failed { error: GemServiceError },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPortfolioViewState {
     pub portfolio_type: PortfolioType,
     pub period: ChartPeriod,
@@ -87,7 +87,7 @@ pub struct GemPortfolioViewState {
     pub is_refreshing: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPortfolioSession {
     pub wallet_id: Option<WalletId>,
     pub currency: Currency,
@@ -100,7 +100,6 @@ pub struct GemPortfolioSession {
     pub zoom: GemChartZoom,
 }
 
-#[uniffi::export]
 impl GemPortfolioSession {
     pub fn on_select_type(&self, portfolio_type: PortfolioType) -> Self {
         if portfolio_type == self.portfolio_type {
@@ -273,7 +272,6 @@ impl GemPortfolioSession {
     }
 }
 
-#[uniffi::export]
 pub fn portfolio_session(portfolio_type: PortfolioType) -> GemPortfolioSession {
     GemPortfolioSession::new(None, Currency::USD, portfolio_type, ChartPeriod::All, PortfolioChartType::Pnl)
 }

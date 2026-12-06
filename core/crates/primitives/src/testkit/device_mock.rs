@@ -1,13 +1,11 @@
-use crate::{Device, DeviceLocale, Platform, PlatformStore, currency::Currency};
+use crate::{Device, DeviceLocale, currency::Currency};
 
 impl Device {
     pub fn mock() -> Self {
         Self {
             id: "test-device-id".to_string(),
-            platform: Platform::IOS,
-            platform_store: PlatformStore::AppStore,
-            os: "iOS 17.0".to_string(),
-            model: "iPhone 15".to_string(),
+            os: "Linux".to_string(),
+            model: "CLI".to_string(),
             token: "test-token-123".to_string(),
             locale: DeviceLocale::EN,
             version: "1.0.0".to_string(),

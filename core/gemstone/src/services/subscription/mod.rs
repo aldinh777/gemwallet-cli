@@ -7,15 +7,12 @@ use crate::services::wallet_session::GemWalletSessionService;
 
 use crate::api::{GemApiError, GemDeviceApiClient};
 
-#[derive(uniffi::Object)]
 pub struct GemSubscriptionService {
     api: Arc<GemDeviceApiClient>,
     session: Arc<GemWalletSessionService>,
 }
 
-#[uniffi::export]
 impl GemSubscriptionService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, session: Arc<GemWalletSessionService>) -> Self {
         Self { api, session }
     }

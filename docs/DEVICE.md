@@ -41,16 +41,11 @@ Five dot-separated parts: the 64-hex Ed25519 public key, the Unix timestamp in m
 
 The backend checks the body hash on every signed request, including requests without a body, and keeps the timestamp within the configured tolerance.
 
-Both schemes live in the shared `gem_auth` crate, used by the client and the backend; the device key never crosses the FFI boundary ([Keystore v4](KEYSTORE_V4.md)). Backend side: [device authentication](../core/apps/api/src/auth/device/middleware.rs), [HTTP message signature](../core/crates/gem_auth/src/http_signature.rs), [`Gem` header](../core/crates/gem_auth/src/device_signature.rs), [request guards](../core/apps/api/src/auth/device/guard.rs).
+The `gem_auth` crate implements both schemes. Core handles signing with the device key. [Keystore v4](KEYSTORE_V4.md), [HTTP message signature](../core/crates/gem_auth/src/http_signature.rs), [`Gem` header](../core/crates/gem_auth/src/device_signature.rs)
 
 ## Device key storage
 
-Core owns the device key pair. `GemDeviceKeyService` reads the Ed25519 private key through `GemSecureStore` under `device_private_key`, with the public key beside it under `device_public_key`, generates the pair on the first read of an installation, and keeps it in memory for the process. The apps provide the store and never derive, sign with, or copy the key themselves.
-
-- iOS: a Keychain item named `gateway` plus the key, `whenUnlockedThisDeviceOnly`, no authentication policy. The pre-namespace items `devicePrivateKey` and `devicePublicKey` held raw bytes; a read that finds no namespaced item hex-encodes the legacy item into it once.
-- Android: an entry in the secure preferences store, `gem_secure_preferences.xml`, encrypted by the `gem_secure_preferences_keyset` Tink keyset under the `gem_secure_preferences_master_key` Keystore key. Older installations kept the pair in a separate store, `gem_device_keys.xml` with the `ngen_gem_keyset` keyset under `gem_device_master_key`, and before that in the `device_keys` DataStore; a read that finds no secure preferences entry copies the value forward once. The device key is never wrapped by the authentication-bound key that protects the wallet password ([Keystore v4](KEYSTORE_V4.md)), so device registration and the stream keep working while the app is locked.
-
-Reinstalling the app on Android creates a new device key and therefore a new device record; on iOS the Keychain item survives removal, so the device id is kept.
+Core owns the device key pair. `GemDeviceKeyService` reads the Ed25519 private key through `GemSecureStore` under `device_private_key`, with the public key beside it under `device_public_key`, generates the pair on the first read of an installation, and keeps it in memory for the process. The caller supplies the secure store.
 
 ## Device record and subscriptions
 
@@ -84,7 +79,6 @@ Subscriptions are reconciled by diffing local wallets against `GET /v1/devices/s
 | App start | `synchronize()`, unconditional |
 | Any wallet-scoped device request | `DeviceSyncPreflight` before the request goes out |
 | Stream connection | `prepareConnection` |
-| Wallet or account change | iOS `SubscriptionsObserver` through `AppLifecycleService`; Android `DeviceObserverService` |
 
 Rules both platforms keep:
 
@@ -93,8 +87,6 @@ Rules both platforms keep:
 - Published state is recorded only after a successful sync; a failed sync leaves the divergence for the next trigger.
 - Adding a wallet never removes other wallets' subscriptions; deleting one removes its own.
 - Outside the app-start check, nothing changed since the last sync means no requests.
-
-Code: [iOS device platform](../ios/Packages/GemstoneServices/Sources/Device/DevicePlatform.swift), [Android device platform](../android/data/services/gemstone/src/main/kotlin/com/gemwallet/android/data/services/gemstone/device/DevicePlatform.kt), [Android wallet trigger](../android/data/services/gemstone/src/main/kotlin/com/gemwallet/android/data/services/gemstone/device/DeviceObserverService.kt).
 
 ## WebSocket stream
 
@@ -117,14 +109,14 @@ Server events, defined by `StreamEvent`:
 
 Both balance and transaction events carry `assetIds` arrays; the singular `assetId` is gone and every release from [2.104](https://github.com/gemwalletcom/wallet/releases/tag/2.104) reads the arrays. The server closes the connection when a client message cannot be processed, so the client reconnects and replays its subscriptions instead of keeping a silently failed one.
 
-How the apps drive it:
+Core stream lifecycle
 
-- Both apps use `GemStreamService` for connection preparation, session eligibility, device synchronization, reconnect resets and event application in the current currency; native observers own foreground and session observation, socket I/O, cancellation and ordered forwarding. Session changes while backgrounded cannot open a connection, and a wallet change finishes the previous observer before opening its replacement.
+- Core provides `GemStreamService` for connection preparation, session eligibility, device synchronization, reconnect resets and event application in the current currency; native observers own foreground and session observation, socket I/O, cancellation and ordered forwarding. Session changes while backgrounded cannot open a connection, and a wallet change finishes the previous observer before opening its replacement.
 - Wallet setup and asset enable or disable rebuild the price subscription from the stored enabled assets; nothing calls `POST /v1/prices`. Extra requests from asset details and swaps are retained across reconnects and cleared on a wallet switch.
 - Subscription changes are serialized; a failed send keeps the assets pending, and each new connection resets the sent state before resubscribing.
 - Events are applied in order, rates before later prices. `GemStreamService::decode_event` applies only local effects (prices, rates, notifications, support); the network follow-up for balance, transaction, NFT, perpetual, price-alert and fiat events runs through `GemStreamService::sync`, started outside the socket loop so a replayed backlog never delays the price snapshot.
 
-The server pings every 30 seconds and closes a connection that leaves two pings unanswered; on shutdown it sends a close frame before draining. Backend: [stream loop](../core/apps/api/src/stream/client.rs), [message handling](../core/apps/api/src/stream/observer.rs), [message types](../core/crates/primitives/src/stream.rs), [price payload](../core/crates/primitives/src/websocket.rs).
+The server pings every 30 seconds and closes a connection that leaves two pings unanswered; on shutdown it sends a close frame before draining. Core models: [message types](../core/crates/primitives/src/stream.rs), [price payload](../core/crates/primitives/src/websocket.rs).
 
 ## Wallet authentication
 
@@ -137,4 +129,4 @@ Endpoints that act for a wallet (rewards and referrals, for example) also need p
 }
 ```
 
-The request is still device-authenticated: the signed `Content-Digest` binds the wallet-signed body to the request. The wallet signature is accepted only in its low-S form, so one nonce has exactly one valid signature encoding. Backend side: [wallet signature verification](../core/crates/gem_auth/src/signature.rs), [wallet-signed body guard](../core/apps/api/src/auth/wallet_signed.rs), [nonce management](../core/crates/services/src/auth/client.rs), [auth primitives](../core/crates/primitives/src/auth.rs).
+The request is still device-authenticated: the signed `Content-Digest` binds the wallet-signed body to the request. The wallet signature is accepted only in its low-S form, so one nonce has exactly one valid signature encoding. Wire format: [wallet signature verification](../core/crates/gem_auth/src/signature.rs), [auth primitives](../core/crates/primitives/src/auth.rs).

@@ -6,7 +6,7 @@ use crate::services::wallet::error::GemWalletImportError;
 use crate::services::wallet_connect::error::GemWalletConnectError;
 use primitives::{Account, Chain, Wallet};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Error)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemServiceError {
     Api { msg: String },
     Gateway { msg: String },
@@ -43,12 +43,6 @@ impl std::fmt::Display for GemServiceError {
 }
 
 impl std::error::Error for GemServiceError {}
-
-impl From<uniffi::UnexpectedUniFFICallbackError> for GemServiceError {
-    fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
-        Self::Platform { msg: error.reason }
-    }
-}
 
 impl From<GemApiError> for GemServiceError {
     fn from(error: GemApiError) -> Self {

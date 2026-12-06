@@ -20,7 +20,6 @@ use crate::services::notifications::{GemNotificationsService, GemPushState};
 pub use model::{GemSupportChatGroup, GemSupportMessageOutcome, GemSupportMessageRow};
 pub use store::GemSupportStore;
 
-#[derive(uniffi::Object)]
 pub struct GemSupportService {
     api: Arc<GemDeviceApiClient>,
     store: Arc<dyn GemSupportStore>,
@@ -30,9 +29,7 @@ pub struct GemSupportService {
     sending: Mutex<HashSet<String>>,
 }
 
-#[uniffi::export]
 impl GemSupportService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, store: Arc<dyn GemSupportStore>, files: Arc<dyn GemFileStore>, provider: Arc<dyn AlienProvider>, notifications: Arc<GemNotificationsService>) -> Self {
         Self {
             api,

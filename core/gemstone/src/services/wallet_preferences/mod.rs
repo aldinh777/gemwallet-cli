@@ -29,14 +29,11 @@ enum WalletPreferenceKey {
     PerpetualAccountMode,
 }
 
-#[derive(uniffi::Object)]
 pub struct GemWalletPreferencesService {
     store: Arc<dyn GemWalletPreferencesStore>,
 }
 
-#[uniffi::export]
 impl GemWalletPreferencesService {
-    #[uniffi::constructor]
     pub fn new(store: Arc<dyn GemWalletPreferencesStore>) -> Self {
         Self { store }
     }

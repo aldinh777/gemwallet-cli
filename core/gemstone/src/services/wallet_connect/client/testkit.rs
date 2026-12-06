@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use gem_encoding::decode_base64;
-use primitives::{Platform, Wallet, WalletConnectionVerificationStatus};
+use primitives::{Wallet, WalletConnectionVerificationStatus};
 
 use crate::services::wallet_connect::rules;
 use serde_json::Value;
@@ -166,17 +166,17 @@ impl TestDapp {
 }
 
 impl GemWalletConnectClient {
-    pub async fn mock(dapp: &TestDapp, platform: Platform) -> Self {
-        Self::mock_with_service(dapp, platform, GemWalletConnectService::mock(Ok("0xsignature".to_string()), Wallet::mock()).await)
+    pub async fn mock(dapp: &TestDapp) -> Self {
+        Self::mock_with_service(dapp, GemWalletConnectService::mock(Ok("0xsignature".to_string()), Wallet::mock()).await)
     }
 
-    pub fn mock_with_service(dapp: &TestDapp, platform: Platform, service: GemWalletConnectService) -> Self {
+    pub fn mock_with_service(dapp: &TestDapp, service: GemWalletConnectService) -> Self {
         let provider: Arc<dyn AlienProvider> = Arc::new(TestAlienProvider::with_json_by_path(
             200,
             &[("verify.walletconnect.org", include_str!("../../../../../crates/wallet_connect_protocol/testdata/verify_attestation.json"))],
         ));
         let store: Arc<dyn GemSecureStore> = dapp.store.clone();
-        Self::new(Arc::new(service), store, provider, dapp.transport.clone(), dapp.listener.clone(), Arc::new(TestSignatureVerifier), platform)
+        Self::new(Arc::new(service), store, provider, dapp.transport.clone(), dapp.listener.clone(), Arc::new(TestSignatureVerifier))
     }
 }
 
@@ -233,7 +233,7 @@ impl PendingRequest {
 impl GemWalletConnectClient {
     pub async fn mock_connected(dapp: &TestDapp, wallet: Wallet) -> (Self, Key) {
         let service = GemWalletConnectService::mock(Ok("0xsignature".to_string()), wallet.clone()).await;
-        let client = Self::mock_with_service(dapp, Platform::IOS, service);
+        let client = Self::mock_with_service(dapp, service);
         let pairing_key = test_key(TEST_SYM_KEY);
         client.pair(TestDapp::pairing_uri("wc_sessionPropose")).await.unwrap();
         client.receive(TestDapp::frame(TEST_TOPIC, &pairing_key, &TestDapp::request(100, METHOD_SESSION_PROPOSE, TEST_PROPOSAL))).await.unwrap();

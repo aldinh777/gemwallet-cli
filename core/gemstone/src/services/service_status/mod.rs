@@ -8,15 +8,12 @@ use crate::services::stream::GemStreamConnection;
 
 pub use model::{GemLatencyStatus, GemServiceStatusSession, GemServiceStatusTarget};
 
-#[derive(uniffi::Object)]
 pub struct GemServiceStatus {
     provider: Arc<dyn AlienProvider>,
     stream: Arc<dyn GemStreamConnection>,
 }
 
-#[uniffi::export]
 impl GemServiceStatus {
-    #[uniffi::constructor]
     pub fn new(provider: Arc<dyn AlienProvider>, stream: Arc<dyn GemStreamConnection>) -> Self {
         Self { provider, stream }
     }

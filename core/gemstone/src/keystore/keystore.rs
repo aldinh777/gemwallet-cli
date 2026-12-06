@@ -16,14 +16,11 @@ use crate::GemstoneError;
 use crate::models::transaction::GemSignedTransaction;
 use crate::signer::ChainTransactionSigner;
 
-#[derive(uniffi::Object)]
 pub struct GemKeystore {
     inner: FileKeystore,
 }
 
-#[uniffi::export]
 impl GemKeystore {
-    #[uniffi::constructor]
     pub fn new(base_dir: String) -> Result<Arc<Self>, GemstoneError> {
         Ok(Arc::new(Self {
             inner: FileKeystore::open(PathBuf::from(base_dir))?,

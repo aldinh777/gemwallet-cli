@@ -8,16 +8,13 @@ use crate::services::avatar::GemAvatarService;
 use crate::services::error::GemServiceError;
 use crate::services::explorer::GemExplorerService;
 
-#[derive(uniffi::Object)]
 pub struct GemCollectibleService {
     nfts: Arc<GemNftService>,
     avatars: Arc<GemAvatarService>,
     explorer: Arc<GemExplorerService>,
 }
 
-#[uniffi::export]
 impl GemCollectibleService {
-    #[uniffi::constructor]
     pub fn new(nfts: Arc<GemNftService>, avatars: Arc<GemAvatarService>, explorer: Arc<GemExplorerService>) -> Self {
         Self { nfts, avatars, explorer }
     }

@@ -47,7 +47,6 @@ impl GemConfirmScreen {
     }
 }
 
-#[uniffi::export]
 impl GemConfirmScreen {
     pub fn refreshes(&self) -> bool {
         self.phase == GemConfirmPhase::Ready

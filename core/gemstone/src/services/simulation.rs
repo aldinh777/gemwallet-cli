@@ -33,15 +33,12 @@ use crate::{
     services::{node::GemNodeService, wallet_connect::simulation},
 };
 
-#[derive(uniffi::Object)]
 pub struct GemSimulationService {
     provider: Arc<dyn AlienProvider>,
     nodes: Arc<GemNodeService>,
 }
 
-#[uniffi::export]
 impl GemSimulationService {
-    #[uniffi::constructor]
     pub fn new(provider: Arc<dyn AlienProvider>, nodes: Arc<GemNodeService>) -> Self {
         Self {
             provider: coalescing_provider(provider),

@@ -4,7 +4,7 @@ use crate::models::list::GemListRowTitle;
 use number_formatter::BigNumberFormatter;
 use primitives::{AssetBalance, AssetData, AssetId, Balance, asset_balance::BalanceMetadata};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemBalanceRequirement {
     pub required: GemBigInt,
     pub available: GemBigInt,
@@ -18,7 +18,7 @@ impl GemBalanceRequirement {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemBalanceValue {
     pub value: GemBigUint,
     pub amount: f64,
@@ -60,7 +60,7 @@ pub struct GemBalanceUpdate {
     pub is_active: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAssetBalance {
     pub asset_id: AssetId,
     pub available: GemBigUint,
@@ -178,19 +178,19 @@ impl From<AssetBalance> for GemAssetBalance {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemBalanceRowValue {
     Amount { amount: GemFormattedNumber },
     Apr { apr: Option<GemFormattedNumber> },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAssetBalanceRow {
     pub row: GemBalanceRow,
     pub value: GemBalanceRowValue,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemBalanceRow {
     Available { value: GemBigUint },
     Staked { value: GemBigUint },
@@ -199,7 +199,6 @@ pub enum GemBalanceRow {
     Reserved { value: GemBigUint, url: Option<String> },
 }
 
-#[uniffi::export]
 impl GemBalanceRow {
     pub fn title(&self) -> GemListRowTitle {
         match self {
@@ -220,7 +219,7 @@ impl GemBalanceRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemBalanceRecord {
     pub asset_id: AssetId,
     pub available: GemBalanceValue,
@@ -379,7 +378,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GemAssetConfiguration {
     pub is_enabled: Option<bool>,
     pub is_pinned: Option<bool>,

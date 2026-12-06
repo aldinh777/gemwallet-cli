@@ -17,7 +17,6 @@ use crate::services::transactions::GemTransactionsService;
 use crate::services::transfer::GemTransferData;
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(uniffi::Object)]
 pub struct GemPerpetualDetailsService {
     perpetuals: Arc<GemPerpetualService>,
     transactions: Arc<GemTransactionsService>,
@@ -26,9 +25,7 @@ pub struct GemPerpetualDetailsService {
     session: Arc<GemWalletSessionService>,
 }
 
-#[uniffi::export]
 impl GemPerpetualDetailsService {
-    #[uniffi::constructor]
     pub fn new(perpetuals: Arc<GemPerpetualService>, transactions: Arc<GemTransactionsService>, assets: Arc<GemAssetsService>, preferences: Arc<GemPreferencesService>, session: Arc<GemWalletSessionService>) -> Self {
         Self {
             perpetuals,

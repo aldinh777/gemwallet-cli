@@ -1,11 +1,6 @@
 version: 2
 enable-beta-ecosystems: true
 updates:
-  - package-ecosystem: "gitsubmodule"
-    directory: "/"
-    schedule:
-      interval: "daily"
-
   - package-ecosystem: "cargo"
     directory: "/core"
     open-pull-requests-limit: 2
@@ -13,10 +8,6 @@ updates:
       alloy:
         patterns:
           - "alloy-*"
-      uniffi:
-        patterns:
-          - "uniffi"
-          - "uniffi_bindgen"
     schedule:
       interval: "weekly"
     cooldown:
@@ -27,26 +18,26 @@ updates:
       - dependency-name: "*"
         update-types:
           - "version-update:semver-patch"
-      # Moves with axum: the api matches the WebSocket errors axum wraps by their type.
-      - dependency-name: "tokio-tungstenite"
-      # Moves with bitcoin: a different version links a second copy of the C library into the apps.
+      # Moves with bitcoin: a different version links a second copy of the C library into binaries.
       - dependency-name: "secp256k1"
       # Moves with bitcoin: gem_hash shares the copy bitcoin already builds.
       - dependency-name: "bitcoin_hashes"
       # Moves with bitcoin: the chain address codecs share the copy bitcoin already builds.
       - dependency-name: "bech32"
 
-  # Security updates only: the limit of 0 turns version updates off.
-  - package-ecosystem: "gradle"
-    directory: "/android"
-    open-pull-requests-limit: 0
-    groups:
-      android-security:
-        applies-to: security-updates
-        patterns:
-          - "*"
+  - package-ecosystem: "cargo"
+    directory: "/tui"
+    open-pull-requests-limit: 2
     schedule:
       interval: "weekly"
+    cooldown:
+      semver-major-days: 7
+      semver-minor-days: 7
+      semver-patch-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-patch"
 
   - package-ecosystem: "github-actions"
     directories:
@@ -60,22 +51,3 @@ updates:
       - dependency-name: "*"
         update-types:
           - "version-update:semver-patch"
-
-  - package-ecosystem: "docker"
-    directories:
-      - "/core"
-      - "/.oss-scanner"
-    groups:
-      docker:
-        patterns:
-          - "*"
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-    ignore:
-      # Server images must not build with a compiler CI doesn't test: hold rust to the rust-toolchain.toml line.
-      - dependency-name: "library/rust"
-        update-types:
-          - "version-update:semver-major"
-          - "version-update:semver-minor"

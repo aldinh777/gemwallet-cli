@@ -1,9 +1,7 @@
 use crate::{AssetBasic, NFTCollection, PerpetualSearchData};
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Model)]
-#[model(swift = "Codable, Sendable, Equatable, Hashable, Identifiable")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetList {
     pub id: String,

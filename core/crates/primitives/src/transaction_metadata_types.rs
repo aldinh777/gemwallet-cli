@@ -1,4 +1,3 @@
-use model_derive::Model;
 use num_bigint::BigUint;
 use serde::{Deserialize, Serialize};
 use serde_serializers::{deserialize_biguint_from_str, serialize_biguint};
@@ -25,8 +24,7 @@ pub struct TransactionPerpetualMetadata {
     pub referral_fee: Option<TransactionSwapReferralFee>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransactionSwapMetadata {
     pub from_asset: AssetId,
@@ -61,8 +59,7 @@ impl TransactionSwapMetadata {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransactionSwapReferralFee {
     pub asset_id: AssetId,

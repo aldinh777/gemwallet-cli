@@ -1,25 +1,10 @@
-use links::{Deeplink, UrlAction, WalletConnectLink};
-use primitives::Payment;
-
-#[uniffi::remote(Enum)]
-pub enum UrlAction {
-    Deeplink { deeplink: Deeplink },
-    Payment { payment: Payment },
-    WalletConnect { link: WalletConnectLink },
-}
-
-#[uniffi::remote(Enum)]
-pub enum WalletConnectLink {
-    Connect { uri: String },
-    Request,
-    Session { topic: String },
-}
+pub use links::{Deeplink, UrlAction, WalletConnectLink};
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::deeplink::GemDeeplinkService;
-    use primitives::{AssetId, Chain, PaymentLink};
+    use primitives::{AssetId, Chain, Payment, PaymentLink};
 
     #[test]
     fn test_url_action() {

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gem_encoding::encode_hex;
-use primitives::{DateTime, Platform};
+use primitives::DateTime;
 use wallet_connect_protocol::crypto::{self, Key};
 use wallet_connect_protocol::relay;
 
@@ -14,14 +14,13 @@ const RELAY_KEY: &str = "wallet_connect_relay_key";
 const RELAY_URL: &str = "wss://relay.walletconnect.org";
 const RELAY_ORIGIN: &str = "gemwallet.com";
 
-#[uniffi::export]
-pub fn wallet_connect_relay(store: Arc<dyn GemSecureStore>, platform: Platform) -> Result<GemWalletConnectRelay, GemServiceError> {
+pub fn wallet_connect_relay(store: Arc<dyn GemSecureStore>) -> Result<GemWalletConnectRelay, GemServiceError> {
     let seed = relay_seed(store.as_ref())?;
     let subject = encode_hex(crypto::generate_key()?.as_slice());
     let issued_at = u64::try_from(DateTime::now().timestamp()).unwrap_or_default();
     let token = relay::auth_token(&seed, RELAY_URL, &subject, issued_at);
     Ok(GemWalletConnectRelay {
-        url: format!("{RELAY_URL}/?projectId={}&auth={token}&ua=wc-2/gem/{}", get_wallet_connect_config().project_id, platform.as_str()),
+        url: format!("{RELAY_URL}/?projectId={}&auth={token}&ua=wc-2/gem/cli", get_wallet_connect_config().project_id),
         origin: RELAY_ORIGIN.to_string(),
     })
 }
@@ -50,20 +49,19 @@ mod tests {
             serde_json::from_slice(&decode_base64_url(token.split('.').nth(1).unwrap()).unwrap()).unwrap()
         };
 
-        let first = wallet_connect_relay(store.clone(), Platform::Android).unwrap();
-        let second = wallet_connect_relay(store.clone(), Platform::IOS).unwrap();
+        let first = wallet_connect_relay(store.clone()).unwrap();
+        let second = wallet_connect_relay(store.clone()).unwrap();
 
         assert_eq!(first.origin, "gemwallet.com");
         assert!(first.url.starts_with("wss://relay.walletconnect.org/?projectId=3bc07cd7179d11ea65335fb9377702b6&auth="));
-        assert!(first.url.ends_with("&ua=wc-2/gem/android"));
-        assert!(second.url.ends_with("&ua=wc-2/gem/ios"));
+        assert!(first.url.ends_with("&ua=wc-2/gem/cli"));
         assert_eq!(claims(&first.url)["iss"], claims(&second.url)["iss"], "the relay identity is kept between connections");
         assert_ne!(claims(&first.url)["sub"], claims(&second.url)["sub"]);
         assert_eq!(claims(&first.url)["aud"], "wss://relay.walletconnect.org");
 
         store.set(RELAY_KEY.to_string(), "not a key".to_string()).unwrap();
         assert_ne!(
-            claims(&wallet_connect_relay(store, Platform::IOS).unwrap().url)["iss"],
+            claims(&wallet_connect_relay(store).unwrap().url)["iss"],
             claims(&first.url)["iss"],
             "a damaged relay key is replaced, it only names this install to the relay"
         );

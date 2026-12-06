@@ -15,16 +15,13 @@ use primitives::{AssetId, AssetMarket, AssetPrice, FiatRate};
 pub use model::GemPriceUpdate;
 pub use store::GemPriceStore;
 
-#[derive(uniffi::Object)]
 pub struct GemPriceService {
     store: Arc<dyn GemPriceStore>,
     preferences: Arc<GemPreferencesService>,
     writes: Mutex<()>,
 }
 
-#[uniffi::export]
 impl GemPriceService {
-    #[uniffi::constructor]
     pub fn new(store: Arc<dyn GemPriceStore>, preferences: Arc<GemPreferencesService>) -> Self {
         Self { store, preferences, writes: Mutex::new(()) }
     }

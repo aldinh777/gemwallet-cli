@@ -13,11 +13,10 @@ use crate::services::error::{GemServiceError, required_account};
 use crate::services::error_text::GemErrorText;
 use crate::services::fiat::rules::quote_action;
 use crate::services::preferences::GemPreferencesService;
-use crate::services::push_notification::GemPushNotification;
-use crate::services::push_notification::rules as push_notification_rules;
+
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAssetDestination {
     Asset { asset: Asset },
     Perpetual { asset: Asset },
@@ -44,7 +43,7 @@ impl From<Asset> for GemAssetDestination {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemNavigationTarget {
     Asset { destination: GemAssetDestination, wallet_id: Option<WalletId> },
@@ -60,7 +59,7 @@ pub enum GemNavigationTarget {
     None,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemCodeOutcome {
     Open { target: GemNavigationTarget },
@@ -69,13 +68,12 @@ pub enum GemCodeOutcome {
     Failure { text: GemErrorText },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemNavigationTab {
     Wallet,
     Settings,
 }
 
-#[uniffi::export]
 impl GemNavigationTarget {
     pub fn tab(&self) -> Option<GemNavigationTab> {
         match self {
@@ -86,7 +84,6 @@ impl GemNavigationTarget {
     }
 }
 
-#[derive(uniffi::Object)]
 pub struct GemNavigationService {
     assets: Arc<GemAssetsService>,
     balance: Arc<GemBalanceService>,
@@ -94,9 +91,7 @@ pub struct GemNavigationService {
     session: Arc<GemWalletSessionService>,
 }
 
-#[uniffi::export]
 impl GemNavigationService {
-    #[uniffi::constructor]
     pub fn new(assets: Arc<GemAssetsService>, balance: Arc<GemBalanceService>, preferences: Arc<GemPreferencesService>, session: Arc<GemWalletSessionService>) -> Self {
         Self { assets, balance, preferences, session }
     }
@@ -135,13 +130,6 @@ impl GemNavigationService {
         }
     }
 
-    pub async fn open_notification(&self, notification_type: String, data: Option<String>) -> Result<GemNavigationTarget, GemServiceError> {
-        match push_notification_rules::notification(&notification_type, data.as_deref()) {
-            Some(notification) => self.open_push_notification(notification).await,
-            None => Ok(GemNavigationTarget::None),
-        }
-    }
-
     pub async fn open_asset(&self, asset_id: AssetId) -> Result<GemNavigationTarget, GemServiceError> {
         let wallet = self.session.require_current_wallet().await?;
         Ok(match self.balance.open_wallet_asset(wallet.clone(), asset_id).await? {
@@ -156,20 +144,6 @@ impl GemNavigationService {
 }
 
 impl GemNavigationService {
-    async fn open_push_notification(&self, notification: GemPushNotification) -> Result<GemNavigationTarget, GemServiceError> {
-        match notification {
-            GemPushNotification::Asset { asset_id } => self.open_asset(asset_id).await,
-            GemPushNotification::PriceAlert { asset_id } => self.open_price_alert(asset_id).await,
-            GemPushNotification::BuyAsset { asset_id } => self.fiat(asset_id, None, FiatQuoteType::Buy).await,
-            GemPushNotification::SwapAsset { from_asset_id, to_asset_id } => self.swap(from_asset_id, Some(to_asset_id)).await,
-            GemPushNotification::FiatTransaction { wallet_id, asset_id } | GemPushNotification::Stake { wallet_id, asset_id } => self.open_wallet_asset(wallet_id, asset_id).await,
-            GemPushNotification::Transaction { wallet_id, asset_id, transaction_id } => self.open_transaction(wallet_id, asset_id, transaction_id).await,
-            GemPushNotification::Support => Ok(GemNavigationTarget::Support),
-            GemPushNotification::Rewards => Ok(GemNavigationTarget::Rewards { code: None }),
-            GemPushNotification::Test => Ok(GemNavigationTarget::None),
-        }
-    }
-
     async fn perpetuals(&self) -> Result<GemNavigationTarget, GemServiceError> {
         Ok(match self.session.get_current_wallet().await? {
             Some(wallet) if self.shows_perpetuals(&wallet) => GemNavigationTarget::Perpetuals,
@@ -192,11 +166,6 @@ impl GemNavigationService {
         }
     }
 
-    async fn open_price_alert(&self, asset_id: AssetId) -> Result<GemNavigationTarget, GemServiceError> {
-        self.session.require_current_wallet().await?;
-        self.open_chart(asset_id).await
-    }
-
     async fn open_asset_or_chart(&self, asset_id: AssetId) -> Result<GemNavigationTarget, GemServiceError> {
         match self.session.require_current_wallet().await?.account(asset_id.chain) {
             Some(_) => self.open_asset(asset_id).await,
@@ -207,23 +176,6 @@ impl GemNavigationService {
     async fn open_chart(&self, asset_id: AssetId) -> Result<GemNavigationTarget, GemServiceError> {
         Ok(GemNavigationTarget::Chart {
             asset: self.assets.ensure_asset(asset_id).await?,
-        })
-    }
-
-    async fn open_wallet_asset(&self, wallet_id: WalletId, asset_id: AssetId) -> Result<GemNavigationTarget, GemServiceError> {
-        let Some(wallet) = self.session.get_wallet(wallet_id.clone()).await? else {
-            return Ok(GemNavigationTarget::None);
-        };
-        Ok(match self.balance.open_wallet_asset(wallet.clone(), asset_id).await? {
-            Some(asset) => self.wallet_asset_target(&wallet, asset, Some(wallet_id)),
-            None => GemNavigationTarget::None,
-        })
-    }
-
-    async fn open_transaction(&self, wallet_id: WalletId, asset_id: AssetId, transaction_id: TransactionId) -> Result<GemNavigationTarget, GemServiceError> {
-        Ok(match self.open_wallet_asset(wallet_id.clone(), asset_id).await? {
-            GemNavigationTarget::Asset { destination, .. } => GemNavigationTarget::Transaction { destination, wallet_id, transaction_id },
-            _ => GemNavigationTarget::None,
         })
     }
 
@@ -305,42 +257,8 @@ mod tests {
     use crate::services::asset_discovery::testkit::DiscoveryTestkit;
     use crate::services::assets::GemAssetStore;
     use crate::services::assets::rules::default_asset_basic;
-    use crate::testkit::TestAlienProvider;
     use futures::executor::block_on;
-    use primitives::{AssetBasic, AssetProperties, Chain, Transaction, Wallet, WalletType};
-    use push_notification::{PushNotificationAsset, PushNotificationTypes};
-
-    #[test]
-    fn test_a_transaction_push_opens_its_details_at_once_and_leaves_loading_to_the_screen() {
-        block_on(async {
-            let wallet = Wallet::mock();
-            let testkit = DiscoveryTestkit::with_provider(Arc::new(TestAlienProvider::with_status(500)), wallet.clone());
-            let asset = Asset::from_chain(Chain::Ethereum);
-            testkit.asset_store.save_assets(vec![default_asset_basic(asset.clone())]).await.unwrap();
-            let service = GemNavigationService::mock(&testkit);
-            let transaction_id = Transaction::mock().id;
-
-            let target = service
-                .open_push_notification(GemPushNotification::Transaction {
-                    wallet_id: wallet.id.clone(),
-                    asset_id: asset.id.clone(),
-                    transaction_id: transaction_id.clone(),
-                })
-                .await
-                .unwrap();
-
-            assert_eq!(
-                target,
-                GemNavigationTarget::Transaction {
-                    destination: GemAssetDestination::Asset { asset },
-                    wallet_id: wallet.id,
-                    transaction_id,
-                }
-            );
-            assert!(!testkit.provider.requested_paths().iter().any(|path| path.contains("/v1/devices/transactions/")));
-            assert!(testkit.transaction_store.added.lock().unwrap().is_empty());
-        });
-    }
+    use primitives::{AssetBasic, AssetProperties, Chain, Wallet, WalletType};
 
     #[test]
     fn test_a_code_opens_its_target_pairs_prepares_a_payment_or_says_why_not() {
@@ -467,13 +385,7 @@ mod tests {
             save_asset(&testkit, arbitrum.clone(), false, false).await;
             save_asset(&testkit, bitcoin.clone(), false, true).await;
 
-            let target = service
-                .open_push_notification(GemPushNotification::SwapAsset {
-                    from_asset_id: ethereum.id.clone(),
-                    to_asset_id: arbitrum.id,
-                })
-                .await
-                .unwrap();
+            let target = service.open_swap(ethereum.id.clone(), arbitrum.id).await.unwrap();
 
             assert_eq!(
                 target,
@@ -514,77 +426,6 @@ mod tests {
                     wallet_id: None,
                 }
             );
-        });
-    }
-
-    #[test]
-    fn test_a_perpetual_transaction_push_opens_only_where_the_wallet_shows_perpetuals() {
-        block_on(async {
-            let testkit = DiscoveryTestkit::with_status(200);
-            let service = GemNavigationService::mock(&testkit);
-            let wallet = Wallet::mock_with_chains(&[Chain::HyperCore]);
-            let perpetual = Asset {
-                asset_type: AssetType::PERPETUAL,
-                ..Asset::from_chain(Chain::HyperCore)
-            };
-            let transaction_id = Transaction::mock().id;
-            testkit.select_wallet(&wallet);
-            save_asset(&testkit, perpetual.clone(), false, false).await;
-            let open = || {
-                service.open_push_notification(GemPushNotification::Transaction {
-                    wallet_id: wallet.id.clone(),
-                    asset_id: perpetual.id.clone(),
-                    transaction_id: transaction_id.clone(),
-                })
-            };
-
-            assert_eq!(open().await.unwrap(), GemNavigationTarget::None, "Perpetuals are switched off");
-            testkit.preferences.set_perpetual_enabled(true).unwrap();
-            assert_eq!(
-                open().await.unwrap(),
-                GemNavigationTarget::Transaction {
-                    destination: GemAssetDestination::Perpetual { asset: perpetual },
-                    wallet_id: wallet.id,
-                    transaction_id,
-                }
-            );
-        });
-    }
-
-    #[test]
-    fn test_a_price_alert_push_opens_the_chart_in_every_wallet() {
-        block_on(async {
-            let testkit = DiscoveryTestkit::with_status(200);
-            let service = GemNavigationService::mock(&testkit);
-            let ethereum = Asset::from_chain(Chain::Ethereum);
-            let bitcoin = Asset::from_chain(Chain::Bitcoin);
-            save_asset(&testkit, ethereum.clone(), false, false).await;
-            save_asset(&testkit, bitcoin.clone(), false, false).await;
-            let open = |asset: &Asset| service.open_push_notification(GemPushNotification::PriceAlert { asset_id: asset.id.clone() });
-
-            testkit.select_wallet(&Wallet::mock_with_type(WalletType::View, &[Chain::Ethereum]));
-            assert_eq!(open(&ethereum).await.unwrap(), GemNavigationTarget::Chart { asset: ethereum.clone() }, "a watch-only wallet with the chain");
-            assert_eq!(open(&bitcoin).await.unwrap(), GemNavigationTarget::Chart { asset: bitcoin.clone() }, "the alert is for the device, not the wallet");
-
-            testkit.select_wallet(&Wallet::mock_with_chains(&[Chain::Bitcoin, Chain::Ethereum]));
-            assert_eq!(open(&bitcoin).await.unwrap(), GemNavigationTarget::Chart { asset: bitcoin }, "a wallet holding the chain");
-        });
-    }
-
-    #[test]
-    fn test_a_push_opens_the_screen_it_names_and_an_unreadable_one_opens_nothing() {
-        block_on(async {
-            let testkit = DiscoveryTestkit::with_status(200);
-            let service = GemNavigationService::mock(&testkit);
-            let bitcoin = Asset::from_chain(Chain::Bitcoin);
-            save_asset(&testkit, bitcoin.clone(), false, false).await;
-            testkit.select_wallet(&Wallet::mock());
-            let price_alert = PushNotificationTypes::PriceAlert.as_ref().to_string();
-            let data = serde_json::to_string(&PushNotificationAsset { asset_id: bitcoin.id.clone() }).unwrap();
-
-            assert_eq!(service.open_notification(price_alert.clone(), Some(data)).await.unwrap(), GemNavigationTarget::Chart { asset: bitcoin });
-            assert_eq!(service.open_notification(price_alert, Some("not json".to_string())).await.unwrap(), GemNavigationTarget::None);
-            assert_eq!(service.open_notification("unknownType".to_string(), None).await.unwrap(), GemNavigationTarget::None);
         });
     }
 

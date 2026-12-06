@@ -11,16 +11,13 @@ use crate::services::banner::{GemBannerService, rules as banner_rules};
 
 use crate::services::wallet_preferences::GemWalletPreferencesService;
 
-#[derive(uniffi::Object)]
 pub struct GemWalletConfigurationService {
     api: Arc<GemDeviceApiClient>,
     banners: Arc<GemBannerService>,
     preferences: Arc<GemWalletPreferencesService>,
 }
 
-#[uniffi::export]
 impl GemWalletConfigurationService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, banners: Arc<GemBannerService>, preferences: Arc<GemWalletPreferencesService>) -> Self {
         Self { api, banners, preferences }
     }

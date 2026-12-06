@@ -7,7 +7,7 @@ use crate::services::assets::icon::{GemAssetIcon, chain_icon};
 use crate::services::empty_state::{GemEmptyStateKind, empty_state};
 use crate::services::localization::GemLocalizedText;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemChainRow {
     pub chain: Chain,
     pub title: String,
@@ -15,20 +15,19 @@ pub struct GemChainRow {
     pub icon: GemAssetIcon,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemChainList {
     pub rows: Vec<GemChainRow>,
     pub phase: GemListPhase,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemImportWalletTypes {
     pub multicoin: GemLocalizedText,
     pub chains: Vec<GemChainRow>,
     pub phase: GemListPhase,
 }
 
-#[uniffi::export]
 pub fn chain_row(chain: Chain) -> GemChainRow {
     chain_row_with_standard(chain, None)
 }
@@ -42,12 +41,10 @@ pub fn chain_row_with_standard(chain: Chain, standard: Option<GemLocalizedText>)
     }
 }
 
-#[derive(Default, uniffi::Object)]
+#[derive(Default)]
 pub struct GemChainService {}
 
-#[uniffi::export]
 impl GemChainService {
-    #[uniffi::constructor]
     pub fn new() -> Self {
         Self {}
     }

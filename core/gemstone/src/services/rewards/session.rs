@@ -4,7 +4,7 @@ use super::model::{GemRewardsResult, GemRewardsViewState, GemRewardsWallet};
 use super::rules;
 use crate::models::state::{GemLoad, GemLoadState};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemRewardsSession {
     pub wallet: Option<GemRewardsWallet>,
     pub code: Option<String>,
@@ -13,7 +13,6 @@ pub struct GemRewardsSession {
     pub is_refreshing: bool,
 }
 
-#[uniffi::export]
 impl GemRewardsSession {
     pub fn on_wallets(&self, wallets: Vec<Wallet>, current: Option<WalletId>) -> Self {
         match rules::wallet(wallets, self.wallet_id().as_ref(), current.as_ref()) {
@@ -114,7 +113,6 @@ impl GemRewardsSession {
     }
 }
 
-#[uniffi::export]
 pub fn rewards_session(code: Option<String>) -> GemRewardsSession {
     GemRewardsSession {
         wallet: None,

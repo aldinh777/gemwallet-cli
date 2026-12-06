@@ -25,7 +25,7 @@ pub fn calculate_risk_score(
 
     let is_penalty_isp = config.penalty_isps.iter().any(|isp| input.ip_isp.contains(isp));
     let is_blocked_type = config.blocked_ip_types.contains(&input.ip_usage_type);
-    let is_high_risk_platform_store = config.high_risk_platform_stores.iter().any(|s| s == input.device_platform_store.as_ref());
+    let is_high_risk_platform_store = config.high_risk_platform_stores.iter().any(|s| s == &input.device_platform_store);
     let is_high_risk_country = config.high_risk_countries.iter().any(|c| c == &input.ip_country_code);
     let is_high_risk_locale = config.high_risk_locales.iter().any(|l| l == &input.device_locale);
     let is_high_risk_device_model = contains_any_ignoring_case(&input.device_model, &config.high_risk_device_models);
@@ -215,8 +215,8 @@ fn count_signals_in_recent_window(signals: &[&RiskSignal], window: Duration) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use primitives::IpUsageType;
     use primitives::rewards::RewardStatus;
-    use primitives::{IpUsageType, Platform, PlatformStore};
 
     #[test]
     fn clean_user() {
@@ -246,7 +246,7 @@ mod tests {
         let config = RiskScoreConfig::default();
         let fingerprint = input.generate_fingerprint();
 
-        let existing = RiskSignal::mock("other_user", &fingerprint, "10.0.0.1", "Comcast", "iPhone15,2", 2);
+        let existing = RiskSignal::mock("other_user", &fingerprint, "10.0.0.1", "Comcast", "Workstation-15", 2);
         let result = calculate_risk_score(&input, &[existing], 0, 0, 0, 0, 0, &config);
 
         assert_eq!(result.score, 50);
@@ -260,8 +260,8 @@ mod tests {
         let fingerprint = input.generate_fingerprint();
 
         let signals = vec![
-            RiskSignal::mock("referrer_a", &fingerprint, "10.0.0.1", "Comcast", "iPhone15,2", 2),
-            RiskSignal::mock("referrer_b", &fingerprint, "10.0.0.2", "Comcast", "iPhone15,2", 3),
+            RiskSignal::mock("referrer_a", &fingerprint, "10.0.0.1", "Comcast", "Workstation-15", 2),
+            RiskSignal::mock("referrer_b", &fingerprint, "10.0.0.2", "Comcast", "Workstation-15", 3),
         ];
         let result = calculate_risk_score(&input, &signals, 0, 0, 0, 0, 0, &config);
 
@@ -275,7 +275,9 @@ mod tests {
         let config = RiskScoreConfig::default();
         let fingerprint = input.generate_fingerprint();
 
-        let signals: Vec<_> = (0..5).map(|i| RiskSignal::mock(&format!("referrer_{}", i), &fingerprint, &format!("10.0.0.{}", i), "Comcast", "iPhone15,2", 10 + i)).collect();
+        let signals: Vec<_> = (0..5)
+            .map(|i| RiskSignal::mock(&format!("referrer_{}", i), &fingerprint, &format!("10.0.0.{}", i), "Comcast", "Workstation-15", 10 + i))
+            .collect();
         let result = calculate_risk_score(&input, &signals, 0, 0, 0, 0, 0, &config);
 
         assert_eq!(result.breakdown.fingerprint_match_score, 200);
@@ -286,7 +288,7 @@ mod tests {
         let input = RiskSignalInput::mock();
         let config = RiskScoreConfig { max_allowed_score: 40, ..Default::default() };
 
-        let existing = RiskSignal::mock("other_user", "different", "192.168.1.1", "Verizon", "Pixel 8", 2);
+        let existing = RiskSignal::mock("other_user", "different", "192.168.1.1", "Verizon", "Workstation-8", 2);
         let result = calculate_risk_score(&input, &[existing], 0, 0, 0, 0, 0, &config);
 
         assert_eq!(result.score, 50);
@@ -298,7 +300,7 @@ mod tests {
         let input = RiskSignalInput::mock();
         let config = RiskScoreConfig::default();
 
-        let existing = RiskSignal::mock("other_user", "different", "10.0.0.1", "Comcast", "iPhone15,2", 2);
+        let existing = RiskSignal::mock("other_user", "different", "10.0.0.1", "Comcast", "Workstation-15", 2);
         let result = calculate_risk_score(&input, &[existing], 0, 0, 0, 0, 0, &config);
 
         assert_eq!(result.score, 30);
@@ -310,7 +312,7 @@ mod tests {
         let input = RiskSignalInput::mock();
         let config = RiskScoreConfig::default();
 
-        let existing = RiskSignal::mock("other_user", "different", "10.0.0.1", "Verizon", "Pixel 8", 1);
+        let existing = RiskSignal::mock("other_user", "different", "10.0.0.1", "Verizon", "Workstation-8", 1);
         let result = calculate_risk_score(&input, &[existing], 0, 0, 0, 0, 0, &config);
 
         assert_eq!(result.score, 50);
@@ -323,7 +325,7 @@ mod tests {
         let config = RiskScoreConfig::default();
 
         let signals = vec![
-            RiskSignal::mock("referrer_a", "fp1", "10.0.0.1", "Verizon", "Pixel 8", 1),
+            RiskSignal::mock("referrer_a", "fp1", "10.0.0.1", "Verizon", "Workstation-8", 1),
             RiskSignal::mock("referrer_b", "fp2", "10.0.0.2", "AT&T", "Galaxy S23", 1),
         ];
         let result = calculate_risk_score(&input, &signals, 0, 0, 0, 0, 0, &config);
@@ -349,7 +351,7 @@ mod tests {
         let config = RiskScoreConfig::default();
         let fingerprint = input.generate_fingerprint();
 
-        let existing = RiskSignal::mock("user1", &fingerprint, "192.168.1.1", "Comcast", "iPhone15,2", 1);
+        let existing = RiskSignal::mock("user1", &fingerprint, "192.168.1.1", "Comcast", "Workstation-15", 1);
         let result = calculate_risk_score(&input, &[existing], 0, 0, 0, 0, 0, &config);
 
         assert_eq!(result.score, 0);
@@ -362,7 +364,7 @@ mod tests {
         let config = RiskScoreConfig::default();
         let fingerprint = input.generate_fingerprint();
 
-        let existing = RiskSignal::mock("other_user", &fingerprint, "10.0.0.1", "Comcast", "iPhone15,2", 2);
+        let existing = RiskSignal::mock("other_user", &fingerprint, "10.0.0.1", "Comcast", "Workstation-15", 2);
         let result = calculate_risk_score(&input, &[existing], 0, 0, 0, 0, 0, &config);
 
         assert_eq!(result.breakdown.fingerprint_match_score, 50);
@@ -484,8 +486,8 @@ mod tests {
     #[test]
     fn same_referrer_pattern_below_threshold() {
         let signals = [
-            RiskSignal::mock("user1", "fp1", "10.0.0.1", "Comcast", "iPhone15,2", 2),
-            RiskSignal::mock("user1", "fp2", "10.0.0.2", "Comcast", "iPhone15,2", 3),
+            RiskSignal::mock("user1", "fp1", "10.0.0.1", "Comcast", "Workstation-15", 2),
+            RiskSignal::mock("user1", "fp2", "10.0.0.2", "Comcast", "Workstation-15", 3),
         ];
         let result = calculate_risk_score(&RiskSignalInput::mock(), &signals, 0, 0, 0, 0, 0, &RiskScoreConfig::default());
 
@@ -496,9 +498,9 @@ mod tests {
     #[test]
     fn same_referrer_pattern_at_threshold() {
         let signals = [
-            RiskSignal::mock("user1", "fp1", "10.0.0.1", "Comcast", "iPhone15,2", 2),
-            RiskSignal::mock("user1", "fp2", "10.0.0.2", "Comcast", "iPhone15,2", 3),
-            RiskSignal::mock("user1", "fp3", "10.0.0.3", "Comcast", "iPhone15,2", 4),
+            RiskSignal::mock("user1", "fp1", "10.0.0.1", "Comcast", "Workstation-15", 2),
+            RiskSignal::mock("user1", "fp2", "10.0.0.2", "Comcast", "Workstation-15", 3),
+            RiskSignal::mock("user1", "fp3", "10.0.0.3", "Comcast", "Workstation-15", 4),
         ];
         let result = calculate_risk_score(&RiskSignalInput::mock(), &signals, 0, 0, 0, 0, 0, &RiskScoreConfig::default());
 
@@ -512,8 +514,8 @@ mod tests {
         let input = RiskSignalInput::mock();
         let fingerprint = input.generate_fingerprint();
         let signals = [
-            RiskSignal::mock("user1", &fingerprint, "10.0.0.1", "Comcast", "iPhone15,2", 2),
-            RiskSignal::mock("user1", &fingerprint, "10.0.0.2", "Comcast", "iPhone15,2", 3),
+            RiskSignal::mock("user1", &fingerprint, "10.0.0.1", "Comcast", "Workstation-15", 2),
+            RiskSignal::mock("user1", &fingerprint, "10.0.0.2", "Comcast", "Workstation-15", 3),
         ];
 
         let result = calculate_risk_score(&input, &signals, 0, 0, 0, 0, 0, &RiskScoreConfig::default());
@@ -527,9 +529,9 @@ mod tests {
         let input = RiskSignalInput::mock();
         let fingerprint = input.generate_fingerprint();
         let signals = [
-            RiskSignal::mock("user1", &fingerprint, "10.0.0.1", "Comcast", "iPhone15,2", 2),
-            RiskSignal::mock("user1", &fingerprint, "10.0.0.2", "Comcast", "iPhone15,2", 3),
-            RiskSignal::mock("user1", &fingerprint, "10.0.0.3", "Comcast", "iPhone15,2", 4),
+            RiskSignal::mock("user1", &fingerprint, "10.0.0.1", "Comcast", "Workstation-15", 2),
+            RiskSignal::mock("user1", &fingerprint, "10.0.0.2", "Comcast", "Workstation-15", 3),
+            RiskSignal::mock("user1", &fingerprint, "10.0.0.3", "Comcast", "Workstation-15", 4),
         ];
 
         let result = calculate_risk_score(&input, &signals, 0, 0, 0, 0, 0, &RiskScoreConfig::default());
@@ -544,13 +546,13 @@ mod tests {
     #[test]
     fn same_referrer_different_platform_ignored() {
         let signal = RiskSignal {
-            device_platform: Platform::Android,
-            ..RiskSignal::mock("user1", "fp1", "10.0.0.1", "Comcast", "iPhone15,2", 2)
+            device_platform: "terminal".to_string(),
+            ..RiskSignal::mock("user1", "fp1", "10.0.0.1", "Comcast", "Workstation-15", 2)
         };
         let signals = [
             signal,
-            RiskSignal::mock("user1", "fp2", "10.0.0.2", "Comcast", "iPhone15,2", 3),
-            RiskSignal::mock("user1", "fp3", "10.0.0.3", "Comcast", "iPhone15,2", 4),
+            RiskSignal::mock("user1", "fp2", "10.0.0.2", "Comcast", "Workstation-15", 3),
+            RiskSignal::mock("user1", "fp3", "10.0.0.3", "Comcast", "Workstation-15", 4),
         ];
 
         let result = calculate_risk_score(&RiskSignalInput::mock(), &signals, 0, 0, 0, 0, 0, &RiskScoreConfig::default());
@@ -563,8 +565,8 @@ mod tests {
         let input = RiskSignalInput {
             username: "referrer1".to_string(),
             device_model: "TestDevice X".to_string(),
-            device_platform: Platform::Android,
-            device_platform_store: PlatformStore::GooglePlay,
+            device_platform: "terminal".to_string(),
+            device_platform_store: "registry".to_string(),
             ip_isp: "Test Mobile ISP".to_string(),
             ip_country_code: "XX".to_string(),
             device_locale: "en".to_string(),
@@ -574,7 +576,7 @@ mod tests {
         let fingerprint = input.generate_fingerprint();
         let signals: Vec<_> = (0..3)
             .map(|i| RiskSignal {
-                device_platform: Platform::Android,
+                device_platform: "terminal".to_string(),
                 ..RiskSignal::mock("referrer1", &fingerprint, "10.20.30.40", "Test Mobile ISP", "TestDevice X", 100 + i)
             })
             .collect();
@@ -590,7 +592,10 @@ mod tests {
 
     #[test]
     fn same_referrer_device_model_below_threshold() {
-        let signals = [RiskSignal::mock("user1", "fp1", "10.0.0.1", "ISP_A", "iPhone15,2", 2), RiskSignal::mock("user1", "fp2", "10.0.0.2", "ISP_B", "iPhone15,2", 3)];
+        let signals = [
+            RiskSignal::mock("user1", "fp1", "10.0.0.1", "ISP_A", "Workstation-15", 2),
+            RiskSignal::mock("user1", "fp2", "10.0.0.2", "ISP_B", "Workstation-15", 3),
+        ];
         let result = calculate_risk_score(&RiskSignalInput::mock(), &signals, 0, 0, 0, 0, 0, &RiskScoreConfig::default());
 
         assert_eq!(result.breakdown.same_referrer_device_model_score, 0);
@@ -600,9 +605,9 @@ mod tests {
     #[test]
     fn same_referrer_device_model_at_threshold() {
         let signals = [
-            RiskSignal::mock("user1", "fp1", "10.0.0.1", "ISP_A", "iPhone15,2", 2),
-            RiskSignal::mock("user1", "fp2", "10.0.0.2", "ISP_B", "iPhone15,2", 3),
-            RiskSignal::mock("user1", "fp3", "10.0.0.3", "ISP_C", "iPhone15,2", 4),
+            RiskSignal::mock("user1", "fp1", "10.0.0.1", "ISP_A", "Workstation-15", 2),
+            RiskSignal::mock("user1", "fp2", "10.0.0.2", "ISP_B", "Workstation-15", 3),
+            RiskSignal::mock("user1", "fp3", "10.0.0.3", "ISP_C", "Workstation-15", 4),
         ];
         let result = calculate_risk_score(&RiskSignalInput::mock(), &signals, 0, 0, 0, 0, 0, &RiskScoreConfig::default());
 
@@ -616,8 +621,8 @@ mod tests {
         let input = RiskSignalInput {
             username: "abuser".to_string(),
             device_model: "INFINIX X6525".to_string(),
-            device_platform: Platform::Android,
-            device_platform_store: PlatformStore::GooglePlay,
+            device_platform: "terminal".to_string(),
+            device_platform_store: "registry".to_string(),
             device_locale: "in".to_string(),
             ..RiskSignalInput::mock()
         };
@@ -626,7 +631,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, (isp, _country))| RiskSignal {
-                device_platform: Platform::Android,
+                device_platform: "terminal".to_string(),
                 ..RiskSignal::mock("abuser", &format!("fp{}", i), &format!("10.0.0.{}", i), isp, "INFINIX X6525", 100 + i as i32)
             })
             .collect();
@@ -759,7 +764,7 @@ mod tests {
     #[test]
     fn high_risk_device_model_ignores_case() {
         let mut input = RiskSignalInput::mock();
-        input.device_model = "Android SDK built for arm64 (Emulator)".to_string();
+        input.device_model = "Virtual SDK built for arm64 (Emulator)".to_string();
         let result = calculate_risk_score(&input, &[], 0, 0, 0, 0, 0, &RiskScoreConfig::default());
 
         assert_eq!(result.breakdown.high_risk_device_model_score, 50);
@@ -787,7 +792,7 @@ mod tests {
     #[test]
     fn high_risk_user_agent_no_match() {
         let mut input = RiskSignalInput::mock();
-        input.user_agent = "Gem/3.0 (iOS 18.0; iPhone15,2)".to_string();
+        input.user_agent = "Gem/3.0 (Linux; Workstation-15)".to_string();
         let result = calculate_risk_score(&input, &[], 0, 0, 0, 0, 0, &RiskScoreConfig::default());
 
         assert_eq!(result.breakdown.user_agent_score, 0);
@@ -816,7 +821,7 @@ mod tests {
         let config = RiskScoreConfig::default();
         let fingerprint = input.generate_fingerprint();
 
-        let existing = RiskSignal::mock("other_referrer", &fingerprint, "192.168.1.1", "Comcast", "iPhone15,2", 2);
+        let existing = RiskSignal::mock("other_referrer", &fingerprint, "192.168.1.1", "Comcast", "Workstation-15", 2);
         let result = calculate_risk_score(&input, &[existing], 0, 0, 0, 0, 0, &config);
 
         assert_eq!(result.breakdown.cross_referrer_device_score, 500);
@@ -829,7 +834,7 @@ mod tests {
         let config = RiskScoreConfig::default();
         let fingerprint = input.generate_fingerprint();
 
-        let existing = RiskSignal::mock("other_referrer", &fingerprint, "10.0.0.1", "Comcast", "iPhone15,2", 2);
+        let existing = RiskSignal::mock("other_referrer", &fingerprint, "10.0.0.1", "Comcast", "Workstation-15", 2);
         let result = calculate_risk_score(&input, &[existing], 0, 0, 0, 0, 0, &config);
 
         assert_eq!(result.breakdown.cross_referrer_device_score, 0);
@@ -841,7 +846,7 @@ mod tests {
         let input = RiskSignalInput::mock();
         let config = RiskScoreConfig::default();
 
-        let existing = RiskSignal::mock("other_referrer", "different_fingerprint", "192.168.1.1", "Verizon", "Pixel 8", 2);
+        let existing = RiskSignal::mock("other_referrer", "different_fingerprint", "192.168.1.1", "Verizon", "Workstation-8", 2);
         let result = calculate_risk_score(&input, &[existing], 0, 0, 0, 0, 0, &config);
 
         assert_eq!(result.breakdown.cross_referrer_device_score, 0);
@@ -854,7 +859,7 @@ mod tests {
         let config = RiskScoreConfig::default();
         let fingerprint = input.generate_fingerprint();
 
-        let existing = RiskSignal::mock("user1", &fingerprint, "192.168.1.1", "Comcast", "iPhone15,2", 2);
+        let existing = RiskSignal::mock("user1", &fingerprint, "192.168.1.1", "Comcast", "Workstation-15", 2);
         let result = calculate_risk_score(&input, &[existing], 0, 0, 0, 0, 0, &config);
 
         assert_eq!(result.breakdown.cross_referrer_device_score, 0);

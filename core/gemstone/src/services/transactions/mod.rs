@@ -26,7 +26,6 @@ use crate::services::transaction_state::GemTransactionStatusService;
 use crate::services::wallet_preferences::GemWalletPreferencesService;
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(uniffi::Object)]
 pub struct GemTransactionsService {
     api: Arc<GemDeviceApiClient>,
     assets: Arc<GemAssetsService>,
@@ -38,7 +37,6 @@ pub struct GemTransactionsService {
     transaction_status: Arc<dyn GemTransactionStatusService>,
 }
 
-#[uniffi::export]
 pub fn transaction_swap_pair(transaction: Transaction) -> Option<GemSwapPair> {
     transaction.swap_metadata().map(|metadata| GemSwapPair {
         from_asset_id: metadata.from_asset,
@@ -46,9 +44,7 @@ pub fn transaction_swap_pair(transaction: Transaction) -> Option<GemSwapPair> {
     })
 }
 
-#[uniffi::export]
 impl GemTransactionsService {
-    #[uniffi::constructor]
     pub fn new(
         api: Arc<GemDeviceApiClient>,
         assets: Arc<GemAssetsService>,

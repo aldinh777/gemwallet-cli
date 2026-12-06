@@ -1,9 +1,9 @@
 use gem_client::{Target, build_path_with_query};
-use primitives::{AssetId, Chain, ChartPeriod, FiatQuoteType, PlatformStore};
+use primitives::{AssetId, Chain, ChartPeriod, FiatQuoteType};
 
 #[derive(Clone, Debug)]
 pub enum GemApiTarget {
-    GetConfig { store: PlatformStore },
+    GetConfig,
     GetCharts { asset_id: AssetId, period: ChartPeriod },
     GetCandles { asset_id: AssetId, period: ChartPeriod },
     GetAsset { asset_id: AssetId },
@@ -17,7 +17,7 @@ pub enum GemApiTarget {
 impl Target for GemApiTarget {
     fn path(&self) -> String {
         match self {
-            Self::GetConfig { store } => format!("/v1/config?store={}", store.as_ref()),
+            Self::GetConfig => "/v1/config".to_string(),
             Self::GetCharts { asset_id, period } => format!("/v1/charts/{asset_id}?period={}", period.as_ref()),
             Self::GetCandles { asset_id, period } => format!("/v1/charts/{asset_id}/candles?period={}", period.as_ref()),
             Self::GetAsset { asset_id } => format!("/v1/assets/{asset_id}"),

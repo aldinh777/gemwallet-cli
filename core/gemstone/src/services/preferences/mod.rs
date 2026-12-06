@@ -53,18 +53,15 @@ const IS_DEVICE_REGISTERED: &str = "is_device_registered";
 const SUBSCRIPTIONS_VERSION: &str = "subscriptions_version";
 const PUSHED_DEVICE: &str = "pushed_device";
 
-#[uniffi::export(rust, foreign)]
 pub trait GemPreferencesObserver: Send + Sync {
     fn on_preferences_changed(&self);
 }
 
-#[derive(uniffi::Object)]
 pub struct GemPreferencesService {
     store: Arc<dyn GemPreferencesStore>,
     observer: Mutex<Option<Arc<dyn GemPreferencesObserver>>>,
 }
 
-#[uniffi::export]
 impl GemPreferencesService {
     pub fn get_currency(&self) -> Currency {
         self.stored_currency().unwrap_or(Currency::USD)
@@ -158,7 +155,6 @@ impl GemPreferencesService {
         rules::notification_prompt(is_granted, !self.should_ask_notifications())
     }
 
-    #[uniffi::constructor]
     pub fn new(store: Arc<dyn GemPreferencesStore>) -> Self {
         Self { store, observer: Mutex::new(None) }
     }

@@ -1,15 +1,12 @@
 use crate::{Asset, AssetLink, AssetMarket, AssetProperties, DateTime, PriceAlert, PriceProvider};
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Price {
     pub price: f64,
     pub price_change_percentage_24h: f64,
     pub updated_at: DateTime,
-    #[model(skip)]
     #[serde(default)]
     pub provider: PriceProvider,
 }
@@ -30,9 +27,8 @@ impl Price {
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[model(swift = "Sendable, Equatable")]
 struct PriceData {
     asset: Asset,
     price: Option<Price>,

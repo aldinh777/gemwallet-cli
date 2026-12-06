@@ -4,7 +4,6 @@ use primitives::{AssetBalance, AssetId, WalletId};
 
 use super::model::{GemAssetConfiguration, GemBalanceRecord};
 
-#[uniffi::export(rust, foreign)]
 #[async_trait]
 pub trait GemBalanceStore: Send + Sync {
     async fn get_available_balances(&self, wallet_id: WalletId, asset_ids: Vec<AssetId>) -> Result<Vec<AssetBalance>, GemServiceError>;

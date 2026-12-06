@@ -21,7 +21,6 @@ use crate::services::support::GemSupportService;
 use crate::services::wallet::GemWalletService;
 use crate::services::wallet_configuration::GemWalletConfigurationService;
 
-#[derive(uniffi::Object)]
 pub struct GemAppStartService {
     config: Arc<GemConfigService>,
     banners: Arc<GemBannerService>,
@@ -34,9 +33,7 @@ pub struct GemAppStartService {
     nodes: Arc<GemNodeService>,
 }
 
-#[uniffi::export]
 impl GemAppStartService {
-    #[uniffi::constructor]
     pub fn new(
         config: Arc<GemConfigService>,
         banners: Arc<GemBannerService>,

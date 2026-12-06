@@ -3,7 +3,7 @@ FROM mirror.gcr.io/library/rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b764
 ENV DEBIAN_FRONTEND=noninteractive \
     CARGO_TERM_COLOR=never \
     CARGO_INCREMENTAL=0
-RUN apt-get update && apt-get install -y --no-install-recommends clang cmake pkg-config libpq-dev python3 \
+RUN apt-get update && apt-get install -y --no-install-recommends clang cmake pkg-config python3 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY . /src

@@ -281,9 +281,6 @@ activity_state_empty_search_title = Geen activiteiten gevonden
 update_app_title = Nieuwe update beschikbaar!
 update_app_description = Versie %@ van de app is nu beschikbaar. Update en geniet van de nieuwste functies en verbeteringen.
 update_app_action = Bijwerken
-update_app_permission_title = Installatie toestaan
-update_app_permission_description = Ga naar instellingen en sta installatie van externe bronnen toe
-update_app_permission_open_settings = Ga naar instellingen
 
 # Transaction
 

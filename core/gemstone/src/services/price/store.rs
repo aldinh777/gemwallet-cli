@@ -5,7 +5,6 @@ use primitives::{AssetId, AssetMarket, AssetPrice, FiatRate};
 
 use super::model::GemPriceUpdate;
 
-#[uniffi::export(rust, foreign)]
 #[async_trait]
 pub trait GemPriceStore: Send + Sync {
     async fn get_prices(&self, asset_ids: Vec<AssetId>) -> Result<Vec<AssetPrice>, GemServiceError>;

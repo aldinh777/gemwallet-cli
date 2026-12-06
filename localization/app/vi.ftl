@@ -281,9 +281,6 @@ activity_state_empty_search_title = Không tìm thấy hoạt động nào
 update_app_title = Đã có bản cập nhật mới!
 update_app_description = Phiên bản %@ của ứng dụng hiện đã có sẵn. Cập nhật và tận hưởng các tính năng và cải tiến mới nhất.
 update_app_action = Cập nhật
-update_app_permission_title = Cho phép cài đặt
-update_app_permission_description = Vào cài đặt và cho phép cài đặt từ các nguồn bên ngoài
-update_app_permission_open_settings = Đi đến cài đặt
 
 # Transaction
 

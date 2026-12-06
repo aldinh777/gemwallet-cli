@@ -281,9 +281,6 @@ activity_state_empty_search_title = לא נמצאו פעילויות
 update_app_title = עדכון חדש זמין!
 update_app_description = גרסה %@ של האפליקציה זמינה כעת. עדכן ותהנה מהתכונות והשיפורים העדכניים ביותר.
 update_app_action = עדכון
-update_app_permission_title = אפשר התקנה
-update_app_permission_description = עבור להגדרות ואפשר התקנה ממקורות חיצוניים
-update_app_permission_open_settings = עבור אל הגדרות
 
 # Transaction
 

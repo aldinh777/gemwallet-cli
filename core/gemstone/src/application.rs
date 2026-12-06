@@ -6,7 +6,6 @@ use crate::config::public::ASSETS_URL;
 const APPLICATION_ICON_SIZE: &str = "256";
 const ICON_URL_MAX_LENGTH: usize = 4096;
 
-#[uniffi::export]
 pub fn application_connection_row(metadata: ApplicationMetadata) -> GemConnectionRow {
     connection_row(&metadata)
 }
@@ -209,7 +208,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemConnectionRow {
     pub title: String,
     pub host: Option<String>,

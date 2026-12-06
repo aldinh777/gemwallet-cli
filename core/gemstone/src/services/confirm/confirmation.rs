@@ -21,7 +21,6 @@ use crate::services::swap::model::swap_quote_details;
 use crate::services::transfer::GemTransferData;
 use crate::services::wallet::GemKeystoreAuthentication;
 
-#[derive(uniffi::Object)]
 pub struct GemConfirmation {
     service: Arc<GemConfirmTransferService>,
     wallet: Wallet,
@@ -127,7 +126,6 @@ impl GemConfirmation {
     }
 }
 
-#[uniffi::export]
 impl GemConfirmation {
     pub fn screen(&self) -> GemConfirmScreen {
         GemConfirmScreen::initial(self.simulation.as_ref())

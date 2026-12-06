@@ -7,14 +7,13 @@ use super::rules;
 use crate::formatted_number::GemValueTone;
 use crate::models::list::GemGroup;
 
-#[derive(uniffi::Enum, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum GemLatencyStatus {
     Loading,
     Error,
     Result { latency: Latency },
 }
 
-#[uniffi::export]
 impl GemLatencyStatus {
     pub fn tone(&self) -> GemValueTone {
         match self {
@@ -29,13 +28,13 @@ impl GemLatencyStatus {
     }
 }
 
-#[derive(uniffi::Enum, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum GemServiceStatusTarget {
     Endpoint { host: String },
     Stream,
 }
 
-#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GemServiceStatusSession {
     pub endpoints: HashMap<String, GemLatencyStatus>,
     pub stream: GemLatencyStatus,
@@ -50,7 +49,6 @@ impl Default for GemServiceStatusSession {
     }
 }
 
-#[uniffi::export]
 impl GemServiceStatusSession {
     pub fn targets(&self) -> Vec<GemServiceStatusTarget> {
         rules::targets()

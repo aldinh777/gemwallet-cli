@@ -4,12 +4,10 @@ use crate::models::list::GemGroupList;
 use crate::models::state::GemLoadState;
 use crate::services::price_alert::rules::{self, GemAssetPriceAlerts};
 
-#[derive(Default, uniffi::Object)]
+#[derive(Default)]
 pub struct PriceAlertFormatter {}
 
-#[uniffi::export]
 impl PriceAlertFormatter {
-    #[uniffi::constructor]
     pub fn new() -> Self {
         Self {}
     }

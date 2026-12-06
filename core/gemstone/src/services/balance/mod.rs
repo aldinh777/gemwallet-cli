@@ -28,7 +28,6 @@ use rules::{BalanceKind, BalanceRequest};
 
 type PublishedSequences = HashMap<(AssetId, Discriminant<GemBalanceUpdateType>), u64>;
 
-#[derive(uniffi::Object)]
 pub struct GemBalanceService {
     gateway: Arc<GemGateway>,
     store: Arc<dyn GemBalanceStore>,
@@ -39,9 +38,7 @@ pub struct GemBalanceService {
     published: Mutex<HashMap<WalletId, Arc<AsyncMutex<PublishedSequences>>>>,
 }
 
-#[uniffi::export]
 impl GemBalanceService {
-    #[uniffi::constructor]
     pub fn new(gateway: Arc<GemGateway>, store: Arc<dyn GemBalanceStore>, assets: Arc<GemAssetsService>, session: Arc<GemWalletSessionService>, stream: Arc<GemStreamSubscriptionService>) -> Self {
         Self {
             gateway,

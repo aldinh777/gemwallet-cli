@@ -27,7 +27,6 @@ use crate::services::transactions::GemTransactionsService;
 use crate::services::wallet_configuration::GemWalletConfigurationService;
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(uniffi::Object)]
 pub struct GemStreamService {
     price: Arc<GemPriceService>,
     price_alert: Arc<GemPriceAlertService>,
@@ -44,9 +43,7 @@ pub struct GemStreamService {
     wallet_configuration: Arc<GemWalletConfigurationService>,
 }
 
-#[uniffi::export]
 impl GemStreamService {
-    #[uniffi::constructor]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         price: Arc<GemPriceService>,

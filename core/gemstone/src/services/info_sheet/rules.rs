@@ -1,4 +1,4 @@
-use primitives::{AssetId, Chain, ChainAsset, Platform, StakeChain};
+use primitives::{AssetId, Chain, ChainAsset, StakeChain};
 
 use super::model::{GemInfoAction, GemInfoDescription, GemInfoImage, GemInfoSheet, GemInfoTitle};
 use crate::config::docs::DocsUrl;
@@ -8,8 +8,8 @@ use crate::services::assets::icon::{GemAssetIcon, asset_icon};
 use crate::services::confirm::error::{GemConfirmErrorInfo, GemConfirmErrorSheet};
 use number_formatter::ValueStyle;
 
-pub fn sheet(topic: &GemInfoTopic, platform: Platform) -> GemInfoSheet {
-    let learn_more = |docs: DocsUrl| Some(GemInfoAction::LearnMore { url: docs.url_for(platform) });
+pub fn sheet(topic: &GemInfoTopic) -> GemInfoSheet {
+    let learn_more = |docs: DocsUrl| Some(GemInfoAction::LearnMore { url: docs.url() });
     match topic {
         GemInfoTopic::RegionUnavailable { country } => info_sheet(
             GemInfoTitle::NotAvailable,
@@ -88,7 +88,7 @@ pub fn sheet(topic: &GemInfoTopic, platform: Platform) -> GemInfoSheet {
     }
 }
 
-pub fn confirm_error_sheet(info: &GemConfirmErrorInfo, platform: Platform) -> GemInfoSheet {
+pub fn confirm_error_sheet(info: &GemConfirmErrorInfo) -> GemInfoSheet {
     let acquire = info.asset.clone().zip(info.acquire.clone()).map(|(asset, acquire)| GemInfoAction::Acquire { asset, acquire });
     let asset_image = info.asset.as_ref().map_or(GemInfoImage::Logo, |asset| GemInfoImage::Asset { icon: asset_icon(&asset.id) });
     let description = info.description.clone();
@@ -100,9 +100,7 @@ pub fn confirm_error_sheet(info: &GemConfirmErrorInfo, platform: Platform) -> Ge
             GemInfoTitle::AccountMinimumBalance,
             description,
             GemInfoImage::Logo,
-            Some(GemInfoAction::LearnMore {
-                url: DocsUrl::AccountMinimalBalance.url_for(platform),
-            }),
+            Some(GemInfoAction::LearnMore { url: DocsUrl::AccountMinimalBalance.url() }),
         ),
         GemConfirmErrorSheet::SwapMinimum { provider, .. } => info_sheet(GemInfoTitle::MinimumAmount, description, GemInfoImage::SwapProvider { provider: *provider }, acquire),
         GemConfirmErrorSheet::DustThreshold { chain } => info_sheet(
@@ -111,7 +109,7 @@ pub fn confirm_error_sheet(info: &GemConfirmErrorInfo, platform: Platform) -> Ge
             GemInfoImage::Asset {
                 icon: asset_icon(&AssetId::from_chain(*chain)),
             },
-            Some(GemInfoAction::LearnMore { url: DocsUrl::Dust.url_for(platform) }),
+            Some(GemInfoAction::LearnMore { url: DocsUrl::Dust.url() }),
         ),
         GemConfirmErrorSheet::Malicious => info_sheet(GemInfoTitle::MaliciousTransaction, description, GemInfoImage::Logo, None),
         GemConfirmErrorSheet::MemoRequired { .. } => info_sheet(GemInfoTitle::Warning, description, GemInfoImage::Logo, None),
@@ -150,7 +148,7 @@ mod tests {
     fn test_a_sheet_shows_its_docs_link_always_and_other_actions_only_when_handled() {
         let learn_more = GemInfoSheet {
             action: Some(GemInfoAction::LearnMore { url: "https://docs".to_string() }),
-            ..sheet(&GemInfoTopic::PriceImpact, Platform::IOS)
+            ..sheet(&GemInfoTopic::PriceImpact)
         };
         let proceed = GemInfoSheet {
             action: Some(GemInfoAction::Continue),
@@ -166,7 +164,7 @@ mod tests {
     #[test]
     fn test_a_network_fee_sheet_names_the_network_and_links_the_platform_docs() {
         let ethereum = Asset::from_chain(Chain::Ethereum);
-        let sheet = sheet(&GemInfoTopic::NetworkFee { asset: ethereum.clone() }, Platform::IOS);
+        let sheet = sheet(&GemInfoTopic::NetworkFee { asset: ethereum.clone() });
 
         assert_eq!(
             sheet.description,
@@ -176,24 +174,16 @@ mod tests {
             }
         );
         assert_eq!(sheet.image, GemInfoImage::NetworkFee);
-        assert_eq!(
-            sheet.action,
-            Some(GemInfoAction::LearnMore {
-                url: DocsUrl::NetworkFees.url_for(Platform::IOS)
-            })
-        );
+        assert_eq!(sheet.action, Some(GemInfoAction::LearnMore { url: DocsUrl::NetworkFees.url() }));
     }
 
     #[test]
     fn test_a_minimum_amount_offers_to_buy_the_asset_and_shows_the_full_amount() {
         let bitcoin = Asset::from_chain(Chain::Bitcoin);
-        let sheet = sheet(
-            &GemInfoTopic::MinimumAmount {
-                asset: bitcoin.clone(),
-                minimum: 12_345.into(),
-            },
-            Platform::Android,
-        );
+        let sheet = sheet(&GemInfoTopic::MinimumAmount {
+            asset: bitcoin.clone(),
+            minimum: 12_345.into(),
+        });
 
         let GemInfoDescription::MinimumAmount { amount, .. } = sheet.description else {
             panic!("expected the minimum amount description");
@@ -204,7 +194,7 @@ mod tests {
 
     #[test]
     fn test_the_stake_sheets_show_the_chain_logo_without_a_badge() {
-        let GemInfoImage::Asset { icon } = sheet(&GemInfoTopic::StakeApr { chain: Chain::Base }, Platform::IOS).image else {
+        let GemInfoImage::Asset { icon } = sheet(&GemInfoTopic::StakeApr { chain: Chain::Base }).image else {
             panic!("expected the chain logo");
         };
         assert_eq!(icon.badge, None);
@@ -213,14 +203,11 @@ mod tests {
     #[test]
     fn test_a_transaction_status_sheet_reads_the_state_and_badges_the_icon_with_its_tone() {
         let icon = asset_icon(&AssetId::from_chain(Chain::Solana));
-        let sheet = sheet(
-            &GemInfoTopic::TransactionStatus {
-                state: TransactionState::Failed,
-                tone: GemTransactionStateTone::Error,
-                icon: icon.clone(),
-            },
-            Platform::IOS,
-        );
+        let sheet = sheet(&GemInfoTopic::TransactionStatus {
+            state: TransactionState::Failed,
+            tone: GemTransactionStateTone::Error,
+            icon: icon.clone(),
+        });
 
         assert_eq!(sheet.title, GemInfoTitle::TransactionState { state: TransactionState::Failed });
         assert_eq!(sheet.image, GemInfoImage::TransactionState { icon, tone: GemTransactionStateTone::Error });
@@ -229,20 +216,18 @@ mod tests {
     #[test]
     fn test_the_market_and_pending_sheets_have_no_button() {
         for topic in [GemInfoTopic::FullyDilutedValuation, GemInfoTopic::MaxSupply, GemInfoTopic::PendingUnconfirmedBalance, GemInfoTopic::PaymentVerification] {
-            assert_eq!(sheet(&topic, Platform::IOS).action, None, "{topic:?}");
+            assert_eq!(sheet(&topic).action, None, "{topic:?}");
         }
         assert_eq!(
-            sheet(&GemInfoTopic::AssetStatus { status: VerificationStatus::Suspicious }, Platform::IOS).action,
-            Some(GemInfoAction::LearnMore {
-                url: DocsUrl::TokenVerification.url_for(Platform::IOS)
-            })
+            sheet(&GemInfoTopic::AssetStatus { status: VerificationStatus::Suspicious }).action,
+            Some(GemInfoAction::LearnMore { url: DocsUrl::TokenVerification.url() })
         );
     }
 
     fn confirm_sheet(error: GemConfirmError) -> GemInfoSheet {
         let ethereum = Asset::from_chain(Chain::Ethereum).id;
         let info = error_info(&error, &[], Currency::USD, &ethereum, &ethereum).expect("a sheet");
-        confirm_error_sheet(&info, Platform::IOS)
+        confirm_error_sheet(&info)
     }
 
     fn requirement() -> GemBalanceRequirement {
@@ -289,6 +274,6 @@ mod tests {
         });
 
         assert_eq!(swap.image, GemInfoImage::SwapProvider { provider: SwapProvider::NearIntents });
-        assert_eq!(dust.action, Some(GemInfoAction::LearnMore { url: DocsUrl::Dust.url_for(Platform::IOS) }));
+        assert_eq!(dust.action, Some(GemInfoAction::LearnMore { url: DocsUrl::Dust.url() }));
     }
 }

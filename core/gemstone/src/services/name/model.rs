@@ -4,7 +4,7 @@ use primitives::{AddressName, AddressType, Chain};
 use super::rules;
 use crate::services::recipient::{GemRecipientValidation, rules as recipient_rules};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemNameRecordState {
     None,
     Loading { name: String, chain: Chain },
@@ -12,14 +12,13 @@ pub enum GemNameRecordState {
     Complete { record: NameRecord },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemNameIndicator {
     Loading,
     Error,
     Success,
 }
 
-#[uniffi::export]
 impl GemNameRecordState {
     pub fn record(&self) -> Option<NameRecord> {
         self.record_ref().cloned()
@@ -71,14 +70,14 @@ impl GemNameRecordState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemNameInputStep {
     Unchanged,
     Reset,
     Resolve { name: String, debounce_milliseconds: u64 },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAddressNameUpdate {
     pub name: AddressName,
     pub replaces_types: Vec<AddressType>,

@@ -1,7 +1,6 @@
 use std::error::Error;
 
 use crate::AssetId;
-use model_derive::Model;
 use num_bigint::BigUint;
 use serde::{Deserialize, Serialize};
 
@@ -29,8 +28,7 @@ impl AddressBalances {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetBalance {
     pub asset_id: AssetId,
@@ -86,45 +84,33 @@ impl AssetBalance {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Balance {
     #[serde(with = "serde_serializers::biguint::string")]
-    #[model(serialized_as = "BigIntValue")]
     pub available: BigUint,
     #[serde(with = "serde_serializers::biguint::string")]
-    #[model(serialized_as = "BigIntValue")]
     pub frozen: BigUint,
     #[serde(with = "serde_serializers::biguint::string")]
-    #[model(serialized_as = "BigIntValue")]
     pub locked: BigUint,
     #[serde(with = "serde_serializers::biguint::string")]
-    #[model(serialized_as = "BigIntValue")]
     pub staked: BigUint,
     #[serde(with = "serde_serializers::biguint::string")]
-    #[model(serialized_as = "BigIntValue")]
     pub pending: BigUint,
     #[serde(with = "serde_serializers::biguint::string")]
-    #[model(serialized_as = "BigIntValue")]
     pub pending_unconfirmed: BigUint,
     #[serde(with = "serde_serializers::biguint::string")]
-    #[model(serialized_as = "BigIntValue")]
     pub rewards: BigUint,
     #[serde(with = "serde_serializers::biguint::string")]
-    #[model(serialized_as = "BigIntValue")]
     pub reserved: BigUint,
     #[serde(with = "serde_serializers::biguint::string")]
-    #[model(serialized_as = "BigIntValue")]
     pub earn: BigUint,
     #[serde(with = "serde_serializers::biguint::string")]
-    #[model(serialized_as = "BigIntValue")]
     pub withdrawable: BigUint,
     pub metadata: Option<BalanceMetadata>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default, Model)]
-#[model(swift = "Equatable, Hashable, Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct BalanceMetadata {
     pub votes: u32,

@@ -64,32 +64,31 @@ pub struct GemPerpetualCloseInput {
     pub slippage: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualConfirmDetailsSummary {
     pub text: Option<GemLocalizedText>,
     pub tone: GemValueTone,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualConfirmDetails {
     pub id: String,
     pub summary: GemPerpetualConfirmDetailsSummary,
     pub sections: Vec<GemGroup>,
 }
 
-#[uniffi::export]
 pub fn perpetual_confirm_details(asset: Asset, perpetual_type: PerpetualType) -> Option<GemPerpetualConfirmDetails> {
     rules::confirm_details(&asset, &perpetual_type)
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualPositionRow {
     pub id: String,
     pub asset_id: AssetId,
     pub row: GemAssetItemRow,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualAssociatedAssetRow {
     pub asset: Asset,
     pub row: GemAssetItemRow,
@@ -170,7 +169,6 @@ pub fn perpetual_open_row(asset_id: AssetId, title: String, direction: Perpetual
     }
 }
 
-#[uniffi::export]
 pub fn perpetual_position_rows(positions: Vec<PerpetualPositionData>) -> Vec<GemPerpetualPositionRow> {
     positions.iter().map(|data| rules::position_row(&data.perpetual, &data.asset, &data.position)).collect()
 }
@@ -214,25 +212,24 @@ pub fn perpetual_market_items(markets: Vec<PerpetualData>) -> Vec<GemPerpetualMa
         .collect()
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemPerpetualMarketItem {
     pub data: PerpetualData,
     pub row: GemAssetItemRow,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemPerpetualMarketSections {
     pub pinned: Vec<GemPerpetualMarketItem>,
     pub markets: Vec<GemPerpetualMarketItem>,
 }
 
-#[uniffi::export]
 pub fn perpetual_market_sections(markets: Vec<PerpetualData>) -> GemPerpetualMarketSections {
     let (pinned, markets): (Vec<_>, Vec<_>) = perpetual_market_items(markets).into_iter().partition(|item| item.data.metadata.is_pinned);
     GemPerpetualMarketSections { pinned, markets }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPerpetualChartLineKind {
     Entry,
     TakeProfit,
@@ -240,7 +237,7 @@ pub enum GemPerpetualChartLineKind {
     Liquidation,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualChartLine {
     pub kind: GemPerpetualChartLineKind,
     pub price: GemFormattedNumber,
@@ -248,7 +245,7 @@ pub struct GemPerpetualChartLine {
     pub overlap_level: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualChartLayout {
     pub price_low: f64,
     pub price_high: f64,
@@ -260,20 +257,20 @@ pub struct GemPerpetualChartLayout {
     pub volume_high: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemCandleTickFormat {
     Time,
     Day,
     MonthYear,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCandleTick {
     pub date: DateTime,
     pub format: GemCandleTickFormat,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCandleChart {
     pub candles: Vec<ChartCandleStick>,
     pub layout: GemPerpetualChartLayout,
@@ -290,7 +287,7 @@ pub struct GemCandleChart {
     pub markers: Vec<GemCandleMarker>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCandleMarker {
     pub date: DateTime,
     pub price: f64,
@@ -298,7 +295,6 @@ pub struct GemCandleMarker {
     pub level: usize,
 }
 
-#[uniffi::export]
 impl GemCandleChart {
     pub fn selection(&self, index: usize) -> Option<GemChartSelection> {
         let candle = self.candles.get(index)?;
@@ -317,7 +313,7 @@ impl GemCandleChart {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemCandleTooltipRow {
     Open,
     High,
@@ -327,31 +323,31 @@ pub enum GemCandleTooltipRow {
     Volume,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCandleTooltipCell {
     pub row: GemCandleTooltipRow,
     pub value: GemFormattedNumber,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemCandleTooltip {
     pub prices: Vec<GemCandleTooltipCell>,
     pub summary: Vec<GemCandleTooltipCell>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GemMarketsRefreshTrigger {
     Scheduled,
     UserRequested,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemPerpetualDepositTarget {
     SelectAsset,
     Amount { asset: Asset },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPerpetualRefreshStep {
     Positions,
     Markets,
@@ -360,7 +356,7 @@ pub enum GemPerpetualRefreshStep {
     Asset,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemPerpetualRefreshFailure {
     pub step: GemPerpetualRefreshStep,
     pub message: String,
@@ -374,19 +370,19 @@ impl StepFailure for GemPerpetualRefreshFailure {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemPerpetualSection {
     Position { rows: Vec<GemPerpetualPositionDetail> },
     Info { buttons: Vec<GemPerpetualButtonRow>, rows: Vec<GemListRow> },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualButtonRow {
     pub button: GemPerpetualButton,
     pub tone: GemValueTone,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualDetails {
     pub title: String,
     pub sections: Vec<GemPerpetualSection>,
@@ -396,7 +392,7 @@ pub struct GemPerpetualDetails {
     pub associated_assets: Vec<GemPerpetualAssociatedAssetRow>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPerpetualPositionDetailRow {
     Pnl,
     Autoclose,
@@ -407,13 +403,13 @@ pub enum GemPerpetualPositionDetailRow {
     FundingPayments,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualPositionDetail {
     pub kind: GemPerpetualPositionDetailRow,
     pub row: GemListRow,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPerpetualButton {
     Long,
     Short,
@@ -424,14 +420,14 @@ pub enum GemPerpetualButton {
     Leverage,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum GemPerpetualPositionKind {
     Open { direction: PerpetualDirection },
     Increase,
     Reduce,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GemPerpetualTransferData {
     pub provider: PerpetualProvider,
     pub direction: PerpetualDirection,
@@ -443,7 +439,7 @@ pub struct GemPerpetualTransferData {
     pub margin_type: PerpetualMarginType,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemPerpetualPositionAction {
     Open { data: GemPerpetualTransferData },
@@ -467,7 +463,7 @@ impl GemPerpetualPositionAction {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemPerpetualMarketSection {
     Header,
     Positions,
@@ -484,31 +480,29 @@ pub struct GemPerpetualMarketCounts {
     pub recents: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPerpetualMarketView {
     pub sections: Vec<GemPerpetualMarketSection>,
     pub phase: GemListPhase,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GemPerpetualMarketSession {
     pub query: String,
     pub is_searching: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemPerpetualMarketQuery {
     pub search: String,
     pub limit: usize,
     pub requires_volume: bool,
 }
 
-#[uniffi::export]
 pub fn perpetual_market_query(search: String) -> GemPerpetualMarketQuery {
     super::rules::market_query(search.trim().to_string())
 }
 
-#[uniffi::export]
 impl GemPerpetualMarketSession {
     pub fn on_query_changed(&self, query: String) -> Self {
         Self { query, ..self.clone() }
@@ -581,7 +575,6 @@ mod tests {
     }
 }
 
-#[uniffi::export]
 pub fn perpetual_preview(position_ids: Vec<String>, balance: Option<PerpetualBalance>) -> GemPerpetualPreview {
     match position_ids.is_empty() {
         true => GemPerpetualPreview::Trade {
@@ -591,13 +584,12 @@ pub fn perpetual_preview(position_ids: Vec<String>, balance: Option<PerpetualBal
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemPerpetualPreview {
     Trade { balance: GemFormattedNumber },
     Positions,
 }
 
-#[uniffi::export]
 pub fn perpetual_balance_header(balance: Option<PerpetualBalance>, wallet_type: WalletType) -> GemValueHeader {
     rules::balance_header(balance, wallet_type)
 }

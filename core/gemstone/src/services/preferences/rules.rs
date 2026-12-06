@@ -51,7 +51,7 @@ pub fn flag(value: Option<String>) -> bool {
     value.as_deref() == Some("true")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemNotificationPrompt {
     Enable,
     Request,

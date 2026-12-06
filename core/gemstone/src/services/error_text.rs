@@ -8,7 +8,7 @@ use crate::services::wallet_connect::error::GemWalletConnectError;
 use payment::PaymentError;
 use primitives::PaymentStatus;
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemErrorText {
     Cancelled,
     NetworkOffline,
@@ -53,7 +53,6 @@ impl GemErrorText {
     }
 }
 
-#[uniffi::export]
 impl GemServiceError {
     pub fn text(&self) -> GemErrorText {
         match self {
@@ -68,7 +67,6 @@ impl GemServiceError {
     }
 }
 
-#[uniffi::export]
 impl GemWalletImportError {
     pub fn text(&self) -> GemErrorText {
         match self {
@@ -81,7 +79,6 @@ impl GemWalletImportError {
     }
 }
 
-#[uniffi::export]
 impl GemstoneError {
     pub fn text(&self) -> GemErrorText {
         match self {
@@ -91,7 +88,6 @@ impl GemstoneError {
     }
 }
 
-#[uniffi::export]
 impl GatewayError {
     pub fn text(&self) -> GemErrorText {
         match self {
@@ -103,7 +99,6 @@ impl GatewayError {
     }
 }
 
-#[uniffi::export]
 impl GemAddNodeError {
     pub fn text(&self) -> GemErrorText {
         match self {
@@ -114,7 +109,6 @@ impl GemAddNodeError {
     }
 }
 
-#[uniffi::export]
 impl GemWalletConnectError {
     pub fn text(&self) -> GemErrorText {
         match self {
@@ -127,7 +121,6 @@ impl GemWalletConnectError {
     }
 }
 
-#[uniffi::export]
 pub fn wallet_connect_error_text(message: String) -> GemErrorText {
     let text = message.to_lowercase();
     let mentions = |phrases: &[&str]| phrases.iter().any(|phrase| text.contains(phrase));
@@ -143,7 +136,6 @@ pub fn wallet_connect_error_text(message: String) -> GemErrorText {
     GemErrorText::message(message)
 }
 
-#[uniffi::export]
 pub fn alien_error_text(error: AlienError) -> GemErrorText {
     match error {
         AlienError::RequestError { msg } | AlienError::ResponseError { msg } => GemErrorText::network_message(msg),
@@ -152,7 +144,6 @@ pub fn alien_error_text(error: AlienError) -> GemErrorText {
     }
 }
 
-#[uniffi::export]
 pub fn payment_error_text(error: PaymentError) -> GemErrorText {
     match error {
         PaymentError::NoPaymentOptions => GemErrorText::NotSupported,

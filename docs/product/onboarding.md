@@ -107,13 +107,6 @@ flowchart TD
 | The wallet was imported | it fetches its balances, discovers its tokens, and loads its transactions and NFTs, four separate requests at the same time | |
 | An imported wallet's token discovery has not completed | a "Loading" row stays above the list | |
 
-## Platform differences
-
-| When | iOS | Android | Expected |
-|---|---|---|---|
-| A Secret Phrase has words outside the word list | from iOS 26 they turn red in the input; before, only the alert names them | they turn red in the input | Intentional: SwiftUI colors part of an editable text only from iOS 26 |
-| The app lock offer opens on a device with biometrics | Face ID, Touch ID or Optic ID, with that symbol | Passcode, with a lock | Intentional: Android has no single name for its unlock methods, and its Security settings already call it Passcode |
-
 ## Rules
 
 - The Secret Phrase never leaves the device and is never written to a log.

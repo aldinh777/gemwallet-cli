@@ -1,4 +1,4 @@
-use primitives::{Asset, AssetId, Banner, BannerEvent, BannerState, Chain, ChainAsset, Platform, VerificationStatus, Wallet, WalletSource};
+use primitives::{Asset, AssetId, Banner, BannerEvent, BannerState, Chain, ChainAsset, VerificationStatus, Wallet, WalletSource};
 
 use super::model::{GemAssetBannerDestination, GemBannerButton, GemBannerContent, GemBannerContext, GemBannerDescription, GemBannerIcon, GemBannerItem, GemBannerKey, GemBannerStyle, GemBannerTitle, GemWalletBannerDestination};
 use crate::config::chain::account_activation_fee_url;
@@ -83,26 +83,26 @@ pub fn banner_content(event: BannerEvent, asset: Option<&Asset>, state: BannerSt
     }
 }
 
-pub fn wallet_destination(event: BannerEvent, asset: Option<&Asset>, platform: Platform) -> Option<GemWalletBannerDestination> {
-    banner_url(event, asset, platform).map(|url| GemWalletBannerDestination::Url { url })
+pub fn wallet_destination(event: BannerEvent, asset: Option<&Asset>) -> Option<GemWalletBannerDestination> {
+    banner_url(event, asset).map(|url| GemWalletBannerDestination::Url { url })
 }
 
-pub fn asset_destination(event: BannerEvent, asset: Option<&Asset>, platform: Platform) -> Option<GemAssetBannerDestination> {
+pub fn asset_destination(event: BannerEvent, asset: Option<&Asset>) -> Option<GemAssetBannerDestination> {
     match event {
         BannerEvent::Stake => Some(GemAssetBannerDestination::Stake),
         BannerEvent::ActivateAsset => Some(GemAssetBannerDestination::ActivateAsset {
             transfer: transfer_rules::activate_asset_transfer_data(asset?.clone()),
         }),
         BannerEvent::TradePerpetuals => Some(GemAssetBannerDestination::Perpetuals),
-        BannerEvent::AccountActivation | BannerEvent::AccountBlockedMultiSignature | BannerEvent::SuspiciousAsset | BannerEvent::Onboarding => banner_url(event, asset, platform).map(|url| GemAssetBannerDestination::Url { url }),
+        BannerEvent::AccountActivation | BannerEvent::AccountBlockedMultiSignature | BannerEvent::SuspiciousAsset | BannerEvent::Onboarding => banner_url(event, asset).map(|url| GemAssetBannerDestination::Url { url }),
     }
 }
 
-fn banner_url(event: BannerEvent, asset: Option<&Asset>, platform: Platform) -> Option<String> {
+fn banner_url(event: BannerEvent, asset: Option<&Asset>) -> Option<String> {
     match event {
         BannerEvent::AccountActivation => account_activation_fee_url(asset?.id.chain),
-        BannerEvent::AccountBlockedMultiSignature => Some(DocsUrl::ExternallyControlledAccount.url_for(platform)),
-        BannerEvent::SuspiciousAsset => Some(DocsUrl::TokenVerification.url_for(platform)),
+        BannerEvent::AccountBlockedMultiSignature => Some(DocsUrl::ExternallyControlledAccount.url()),
+        BannerEvent::SuspiciousAsset => Some(DocsUrl::TokenVerification.url()),
         BannerEvent::Stake | BannerEvent::ActivateAsset | BannerEvent::TradePerpetuals | BannerEvent::Onboarding => None,
     }
 }
@@ -569,11 +569,7 @@ mod tests {
         assert_eq!(without_fee.description, None);
         assert_eq!(asset_link(BannerEvent::AccountActivation, &ethereum), None);
         assert_eq!(asset_link(BannerEvent::AccountActivation, &xrp), account_activation_fee_url(Chain::Xrp));
-        assert_eq!(
-            asset_link(BannerEvent::SuspiciousAsset, &ethereum),
-            Some(DocsUrl::TokenVerification.url_for(Platform::IOS)),
-            "a docs link carries the app's source"
-        );
+        assert_eq!(asset_link(BannerEvent::SuspiciousAsset, &ethereum), Some(DocsUrl::TokenVerification.url()), "a docs link carries the app's source");
         assert_eq!(without_fee.title, Some(GemBannerTitle::AccountActivation));
     }
 
@@ -595,7 +591,7 @@ mod tests {
     }
 
     fn asset_link(event: BannerEvent, asset: &Asset) -> Option<String> {
-        match asset_destination(event, Some(asset), Platform::IOS)? {
+        match asset_destination(event, Some(asset))? {
             GemAssetBannerDestination::Url { url } => Some(url),
             GemAssetBannerDestination::Stake | GemAssetBannerDestination::ActivateAsset { .. } | GemAssetBannerDestination::Perpetuals => None,
         }
@@ -605,8 +601,8 @@ mod tests {
     fn test_each_screen_gets_only_the_destinations_it_opens() {
         let usdc = Asset::mock_ethereum_usdc();
         let xrp = Asset::from_chain(Chain::Xrp);
-        let asset_kind = |event, asset| asset_destination_kind(asset_destination(event, Some(asset), Platform::IOS));
-        let wallet_kind = |event, asset| wallet_destination_kind(wallet_destination(event, asset, Platform::IOS));
+        let asset_kind = |event, asset| asset_destination_kind(asset_destination(event, Some(asset)));
+        let wallet_kind = |event, asset| wallet_destination_kind(wallet_destination(event, asset));
 
         assert_eq!(asset_kind(BannerEvent::Stake, &usdc), "stake");
         assert_eq!(asset_kind(BannerEvent::ActivateAsset, &usdc), "activate asset");
@@ -615,7 +611,7 @@ mod tests {
         assert_eq!(asset_kind(BannerEvent::SuspiciousAsset, &usdc), "url");
         assert_eq!(asset_kind(BannerEvent::AccountActivation, &xrp), "url");
         assert_eq!(asset_kind(BannerEvent::Onboarding, &usdc), "none");
-        assert_eq!(asset_destination_kind(asset_destination(BannerEvent::ActivateAsset, None, Platform::IOS)), "none");
+        assert_eq!(asset_destination_kind(asset_destination(BannerEvent::ActivateAsset, None)), "none");
 
         assert_eq!(wallet_kind(BannerEvent::AccountBlockedMultiSignature, Some(&usdc)), "url");
         assert_eq!(wallet_kind(BannerEvent::Onboarding, None), "none");
@@ -627,7 +623,7 @@ mod tests {
     #[test]
     fn test_activate_asset_destination_carries_an_account_activation_transfer() {
         let usdc = Asset::mock_ethereum_usdc();
-        let Some(GemAssetBannerDestination::ActivateAsset { transfer }) = asset_destination(BannerEvent::ActivateAsset, Some(&usdc), Platform::IOS) else {
+        let Some(GemAssetBannerDestination::ActivateAsset { transfer }) = asset_destination(BannerEvent::ActivateAsset, Some(&usdc)) else {
             panic!("the activate asset banner must carry its transfer");
         };
         let TransactionInputType::Account {

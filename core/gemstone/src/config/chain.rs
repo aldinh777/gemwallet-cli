@@ -1,7 +1,7 @@
 use num_bigint::BigInt;
 use primitives::{Asset, BitcoinChain, Chain, ChainType, EVMChain};
 
-#[derive(uniffi::Record, Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChainConfig {
     pub icon_chain: Chain,
     pub is_memo_supported: bool,

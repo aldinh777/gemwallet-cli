@@ -9,7 +9,7 @@ use crate::services::error::GemServiceError;
 use crate::services::error_text::GemErrorText;
 use crate::services::localization::GemLocalizedText;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemAddNodePhase {
     Idle,
     Checking,
@@ -18,7 +18,7 @@ pub enum GemAddNodePhase {
     Failed { error: GemErrorText },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAddNodeViewState {
     pub phase: GemAddNodePhase,
     pub url_error: Option<GemErrorText>,
@@ -26,7 +26,7 @@ pub struct GemAddNodeViewState {
     pub can_import: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAddNodeSession {
     pub chain: Chain,
     pub url: String,
@@ -47,7 +47,6 @@ impl GemAddNodeSession {
     }
 }
 
-#[uniffi::export]
 impl GemAddNodeSession {
     pub fn on_input(&self, url: String) -> Self {
         let url = url.trim();
@@ -237,7 +236,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemNodeListSession {
     pub chain: Chain,
     pub nodes: Vec<GemNodeSelection>,
@@ -271,7 +270,6 @@ impl GemNodeListSession {
     }
 }
 
-#[uniffi::export]
 impl GemNodeListSession {
     pub fn on_nodes(&self, nodes: Vec<GemNodeSelection>) -> Self {
         Self {

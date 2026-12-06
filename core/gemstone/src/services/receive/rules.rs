@@ -22,7 +22,6 @@ pub fn asset_state(asset: &Asset) -> GemReceiveAssetState {
     }
 }
 
-#[uniffi::export]
 pub fn shows_scan_receive_selector(wallet_id: WalletId) -> bool {
     wallet_id.wallet_type().can_sign()
 }

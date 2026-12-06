@@ -1,10 +1,8 @@
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
 use crate::{Asset, AssetAssociation, AssetId, AssetMarket, AssetScore, AssetSubtype, AssetType, LinkType, Price, perpetual::PerpetualBasic};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Sendable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetFull {
     pub asset: Asset,
@@ -34,8 +32,7 @@ impl AssetFull {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Model)]
-#[model(swift = "Sendable")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetBasic {
     pub asset: Asset,
@@ -80,8 +77,7 @@ pub struct AssetMarketPrice {
     pub prices: Option<Vec<Price>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Model)]
-#[model(swift = "Sendable, Equatable")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetProperties {
     pub is_enabled: bool,
@@ -96,7 +92,6 @@ pub struct AssetProperties {
     pub earn_apr: Option<f64>,
     pub has_image: bool,
     pub has_candles: bool,
-    #[model(skip)]
     pub has_price: bool,
 }
 
@@ -124,8 +119,7 @@ impl AssetProperties {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Model)]
-#[model(swift = "Sendable, Equatable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetLink {
     pub name: String,

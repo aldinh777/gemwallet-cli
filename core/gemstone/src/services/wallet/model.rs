@@ -10,7 +10,7 @@ use super::rules;
 use crate::models::state::GemListPhase;
 use crate::services::nft::model::GemNftEntry;
 
-#[derive(Clone, uniffi::Enum)]
+#[derive(Clone)]
 pub enum GemWalletImportType {
     MulticoinPhrase { words: Vec<String>, chains: Vec<Chain> },
     SinglePhrase { words: Vec<String>, chain: Chain },
@@ -29,14 +29,13 @@ impl fmt::Debug for GemWalletImportType {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemWalletImportKind {
     Phrase,
     PrivateKey,
     Address,
 }
 
-#[uniffi::export]
 impl GemWalletImportKind {
     pub fn protects_input(&self) -> bool {
         !matches!(self, Self::Address)
@@ -63,14 +62,14 @@ impl GemWalletImportKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemWalletImportScreen {
     pub title: GemLocalizedText,
     pub kinds: Vec<GemWalletImportKind>,
     pub shows_kinds: bool,
 }
 
-#[derive(Clone, uniffi::Record)]
+#[derive(Clone)]
 pub struct GemWalletImportRequest {
     pub kind: GemWalletImportKind,
     pub chain: Option<Chain>,
@@ -91,13 +90,12 @@ impl fmt::Debug for GemWalletImportRequest {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone)]
 pub enum GemWalletImportResult {
     New { wallet: Wallet },
     Existing { wallet: Wallet },
 }
 
-#[uniffi::export]
 impl GemWalletImportResult {
     pub fn wallet(&self) -> Wallet {
         match self {
@@ -106,13 +104,13 @@ impl GemWalletImportResult {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemWalletDeletion {
     WalletsRemaining,
     LastWalletDeleted,
 }
 
-#[derive(Clone, PartialEq, uniffi::Enum)]
+#[derive(Clone, PartialEq)]
 pub enum GemWalletSecret {
     Words { words: Vec<String> },
     PrivateKey { key: String, scope: GemPrivateKeyScope },
@@ -127,53 +125,50 @@ impl fmt::Debug for GemWalletSecret {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemSecretPhraseRow {
     Pair { left: usize, right: usize },
     Single { index: usize },
 }
 
-#[uniffi::export]
 pub fn secret_phrase_rows(word_count: usize) -> Vec<GemSecretPhraseRow> {
     rules::secret_phrase_rows(word_count)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSecretWarning {
     DoNotShare,
     DoNotSharePrivateKey,
     SaveSafely,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSecretScreen {
     pub title: GemLocalizedText,
     pub warning: GemSecretWarning,
 }
 
-#[uniffi::export]
 pub fn secret_screen(kind: GemWalletSecretKind, is_new: bool) -> GemSecretScreen {
     rules::secret_screen(kind, is_new)
 }
 
-#[uniffi::export]
 pub fn security_reminder_items(kind: GemSecurityReminderKind) -> Vec<GemSecurityReminderItem> {
     rules::security_reminder_items(kind)
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemWalletSubtitle {
     Multicoin,
     Address { value: String },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemWalletPlaceholder {
     Multicoin,
     Chain { chain: Chain },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemWalletRow {
     pub id: WalletId,
     pub name: String,
@@ -187,29 +182,27 @@ pub struct GemWalletRow {
     pub delete_prompt: GemLocalizedText,
 }
 
-#[uniffi::export]
 pub fn wallet_row(wallet: Wallet) -> GemWalletRow {
     rules::row(&WalletListItem::from(&wallet))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemWalletSectionKind {
     Pinned,
     Wallets,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemWalletSection {
     pub kind: GemWalletSectionKind,
     pub rows: Vec<GemWalletRow>,
 }
 
-#[uniffi::export]
 pub fn wallet_sections(wallets: Vec<WalletListItem>, current_wallet_id: Option<WalletId>) -> Vec<GemWalletSection> {
     rules::sections(wallets, current_wallet_id.as_ref())
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemWalletDetails {
     pub row: GemWalletRow,
     pub backup: Option<GemSecretRow>,
@@ -217,32 +210,32 @@ pub struct GemWalletDetails {
     pub address: Option<GemAddressRow>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSecretRow {
     pub title: GemLocalizedText,
     pub export: GemSecretExport,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSecretExport {
     Secret { kind: GemWalletSecretKind },
     PrivateKey { chain: Chain },
     PrivateKeyAccounts,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemPrivateKeyAccount {
     pub row: GemChainRow,
     pub address: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemPrivateKeyScope {
     OneChain,
     SharedChains { network_names: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemWalletSecretKind {
     Phrase,
     PrivateKey,
@@ -277,7 +270,7 @@ mod secret_debug_tests {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemAvatarList {
     pub items: Vec<GemNftEntry>,
     pub phase: GemListPhase,

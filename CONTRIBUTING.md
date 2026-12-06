@@ -29,4 +29,4 @@ Main branch is `main`.
 This repository contains:
 
 * Terminal UI application code under `tui/`
-* Shared Rust core, blockchain crates, and backend services under `core/`
+* Shared Rust core and blockchain crates under `core/`

@@ -135,13 +135,6 @@ Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.
 | A token is added from search or a network's assets | ➕ Added to wallet | where it was added |
 | A token is added but its balance cannot load | ❌ the reason | where it was added |
 
-## Platform differences
-
-| When | iOS | Android | CLI | Expected |
-|---|---|---|---|
-| The user finishes a search | no extra sync | syncs the balances of the assets the search found | — | Intentional: a one-sided feature, added to iOS only when required |
-| The portfolio lists assets | pinned assets first, then the rest by value | pinned assets first, then the rest by value | a separate summary row, then Native Assets and Contract Tokens tables; each table by USD value, with nonzero staked amounts shown separately | Native coins stay distinct from contract tokens |
-
 ## Rules
 
 - Coin, staking, token and earn balances are separate requests, never merged into one, because one slow or failing request must not hold back the others.

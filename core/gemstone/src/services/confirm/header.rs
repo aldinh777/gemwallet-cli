@@ -15,7 +15,7 @@ use crate::services::transactions::model::{GemAmountSign, GemTransactionAmount, 
 use crate::services::transactions::rules::header_amount;
 use crate::services::transfer::model::GemTransferData;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemConfirmHeader {
     pub header: GemTransactionHeader,
     pub is_reserved: bool,

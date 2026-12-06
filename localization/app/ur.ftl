@@ -281,9 +281,6 @@ activity_state_empty_search_title = کوئی سرگرمیاں نہیں ملی
 update_app_title = نئی اپ ڈیٹ دستیاب ہے!
 update_app_description = ایپ کا ورژن %@ اب دستیاب ہے۔ تازہ ترین خصوصیات اور بہتریوں کو اپ ڈیٹ کریں اور ان سے لطف اندوز ہوں۔
 update_app_action = اپ ڈیٹ کریں
-update_app_permission_title = تنصیب کی اجازت دیں
-update_app_permission_description = ترتیبات پر جائیں اور بیرونی ذرائع سے انسٹالیشن کی اجازت دیں۔
-update_app_permission_open_settings = ترتیبات پر جائیں
 
 # Transaction
 

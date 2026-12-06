@@ -1,12 +1,10 @@
 use crate::AssetId;
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 use strum::{AsRefStr, EnumString};
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, AsRefStr, EnumString, Model)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, AsRefStr, EnumString)]
 #[strum(serialize_all = "camelCase")]
 #[serde(rename_all = "camelCase")]
-#[model(swift = "Sendable, Equatable")]
 pub enum CoreEmoji {
     Gift,
     Gem,
@@ -25,8 +23,7 @@ impl CoreEmoji {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Model)]
-#[model(swift = "Sendable, Equatable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", tag = "type", content = "value")]
 pub enum CoreListItemIcon {
     Emoji(CoreEmoji),
@@ -34,16 +31,14 @@ pub enum CoreListItemIcon {
     Image(String),
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, AsRefStr, EnumString, Model)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, AsRefStr, EnumString)]
 #[strum(serialize_all = "camelCase")]
 #[serde(rename_all = "camelCase")]
-#[model(swift = "Sendable, Equatable")]
 pub enum CoreListItemBadge {
     New,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Sendable, Equatable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoreListItem {
     pub id: String,

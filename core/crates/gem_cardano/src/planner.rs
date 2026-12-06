@@ -282,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn test_plan_transfer_android_vector_fee() {
+    fn test_plan_transfer_vector_fee() {
         let address = "addr1q9d2dxen8ywvs9yzxxn2w4mvffn797fquauvugt2ug7mfsuqj3lzdq9h0rsketzszrnfm930658swmpe7kpq53c2tmwql4rvtq";
         let input = TransactionLoadInput {
             destination_address: address.to_string(),

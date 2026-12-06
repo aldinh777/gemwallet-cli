@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use primitives::{PlatformStore, Wallet};
+use primitives::Wallet;
 
 use super::GemAppStartService;
 use crate::api::{GemApiClient, GemDeviceApiClient};
@@ -44,12 +44,12 @@ impl AppStartTestkit {
         let preferences = Arc::new(GemPreferencesService::new(Arc::new(MemoryPreferencesStore::default())));
         let device_api = Arc::new(GemDeviceApiClient::mock(provider.clone()));
         let banner_store = Arc::new(MemoryBannerStore::default());
-        let banners = Arc::new(GemBannerService::new(banner_store.clone(), primitives::Platform::IOS));
+        let banners = Arc::new(GemBannerService::new(banner_store.clone()));
         let support_store = Arc::new(MemorySupportStore::default());
         let node_store = Arc::new(MemoryNodeStore::default());
         let nodes = Arc::new(GemNodeService::new(node_store.clone(), Arc::new(MemoryPreferencesStore::default())));
         let service = GemAppStartService::new(
-            Arc::new(GemConfigService::new(Arc::new(GemApiClient::new(provider.clone())), preferences.clone(), PlatformStore::Local)),
+            Arc::new(GemConfigService::new(Arc::new(GemApiClient::new(provider.clone())), preferences.clone())),
             banners.clone(),
             discovery.assets.clone(),
             discovery.balance.clone(),

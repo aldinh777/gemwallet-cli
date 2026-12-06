@@ -11,20 +11,20 @@ use crate::services::amount::model::{GemAmountField, GemAmountKeyboard, GemAmoun
 use crate::services::error::GemServiceError;
 use crate::services::error_text::GemErrorText;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFiatQuoteRequest {
     pub quote_type: FiatQuoteType,
     pub amount: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFiatQuotesResult {
     pub request: GemFiatQuoteRequest,
     pub quotes: Vec<FiatQuote>,
     pub error: Option<GemServiceError>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemFiatQuotePhase {
     NoInput,
     InvalidInput,
@@ -35,20 +35,20 @@ pub enum GemFiatQuotePhase {
     Failed { error: GemServiceError },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemFiatQuotesMessage {
     EnterAmount,
     NoResults,
     Failed { error: GemErrorText },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemFiatButtonAction {
     Continue,
     RetryQuote,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFiatOperation {
     pub quote_type: FiatQuoteType,
     pub amount: String,
@@ -57,7 +57,7 @@ pub struct GemFiatOperation {
     pub phase: GemFiatQuotePhase,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFiatViewState {
     pub quote_type: FiatQuoteType,
     pub amount_field: GemAmountField,
@@ -72,7 +72,7 @@ pub struct GemFiatViewState {
     pub shows_type_picker: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemFiatSession {
     pub quote_type: FiatQuoteType,
     pub buy: GemFiatOperation,
@@ -183,7 +183,6 @@ impl GemFiatSession {
     }
 }
 
-#[uniffi::export]
 impl GemFiatViewState {
     pub fn quotes_message(&self) -> Option<GemFiatQuotesMessage> {
         match &self.phase {
@@ -195,7 +194,6 @@ impl GemFiatViewState {
     }
 }
 
-#[uniffi::export]
 impl GemFiatSession {
     pub fn view_state(&self, asset_price: Option<f64>, is_url_loading: bool, is_sell_enabled: bool) -> GemFiatViewState {
         let operation = self.current();

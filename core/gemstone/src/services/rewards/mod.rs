@@ -21,7 +21,6 @@ pub(crate) mod testkit;
 pub use model::{GemIncomingCode, GemRewardsResult, GemRewardsState, GemRewardsViewState, GemRewardsWallet};
 pub use session::GemRewardsSession;
 
-#[derive(uniffi::Object)]
 pub struct GemRewardsService {
     api: Arc<GemDeviceApiClient>,
     auth: Arc<GemAuthService>,
@@ -30,9 +29,7 @@ pub struct GemRewardsService {
     config: Arc<GemConfigService>,
 }
 
-#[uniffi::export]
 impl GemRewardsService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, auth: Arc<GemAuthService>, balance: Arc<GemBalanceService>, session: Arc<GemWalletSessionService>, config: Arc<GemConfigService>) -> Self {
         Self { api, auth, balance, session, config }
     }

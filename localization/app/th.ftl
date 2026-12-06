@@ -281,9 +281,6 @@ activity_state_empty_search_title = ไม่พบกิจกรรม
 update_app_title = มีการอัปเดตใหม่!
 update_app_description = แอปเวอร์ชัน %@ พร้อมใช้งานแล้ว อัปเดตและเพลิดเพลินกับฟีเจอร์และการปรับปรุงล่าสุด
 update_app_action = อัปเดต
-update_app_permission_title = อนุญาตให้ติดตั้ง
-update_app_permission_description = ไปที่การตั้งค่าและอนุญาตการติดตั้งจากแหล่งภายนอก
-update_app_permission_open_settings = ไปที่การตั้งค่า
 
 # Transaction
 

@@ -22,7 +22,6 @@ use session::GemPriceAlertSession;
 
 pub use store::GemPriceAlertStore;
 
-#[derive(uniffi::Object)]
 pub struct GemPriceAlertService {
     api: Arc<GemDeviceApiClient>,
     preferences: Arc<GemPreferencesService>,
@@ -32,9 +31,7 @@ pub struct GemPriceAlertService {
     permissions: Arc<dyn GemNotificationPermissions>,
 }
 
-#[uniffi::export]
 impl GemPriceAlertService {
-    #[uniffi::constructor]
     pub fn new(
         api: Arc<GemDeviceApiClient>,
         preferences: Arc<GemPreferencesService>,
@@ -109,7 +106,6 @@ impl GemPriceAlertService {
     }
 }
 
-#[uniffi::export]
 pub fn price_alerts_toggle_row(enabled: bool) -> GemListRow {
     GemListRow::toggle(GemListRowTitle::EnablePriceAlerts, GemListRowIcon::None, enabled, GemRowAction::PriceAlerts)
 }

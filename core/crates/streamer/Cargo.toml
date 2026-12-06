@@ -15,4 +15,3 @@ lapin = { workspace = true }
 
 gem_tracing = { path = "../gem_tracing" }
 primitives = { path = "../primitives" }
-push_notification = { path = "../push_notification" }

@@ -5,7 +5,7 @@ Use when defining, mapping, or propagating errors, or extracting values from unt
 
 Plain `Error` enums with `Display`, `std::error::Error`, `From` impls, and constructor methods; no `thiserror`. Propagate with `?`.
 
-For errors exposed through UniFFI, keep the app-facing contract typed. Mobile code and tests must match the generated error variant or typed payload, never a localized description or message string. Messages may change without changing the domain error.
+Match typed errors at the caller when choosing recovery behavior. Keep diagnostic text for display and logging.
 
 Reference: `crates/primitives/src/signer_error.rs` (`SignerError`).
 

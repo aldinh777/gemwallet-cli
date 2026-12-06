@@ -4,7 +4,6 @@ use primitives::{AssetId, DelegationValidator, StakeProviderType, WalletId};
 
 use super::model::GemDelegationRecord;
 
-#[uniffi::export(rust, foreign)]
 #[async_trait]
 pub trait GemStakeStore: Send + Sync {
     async fn get_validators(&self, asset_id: AssetId, provider_type: StakeProviderType) -> Result<Vec<DelegationValidator>, GemServiceError>;

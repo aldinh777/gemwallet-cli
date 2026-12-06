@@ -281,9 +281,6 @@ activity_state_empty_search_title = 未找到任何交易
 update_app_title = 有新版本可用！
 update_app_description = 应用 %@ 版本现已发布。立即更新，体验最新功能和改进。
 update_app_action = 更新
-update_app_permission_title = 允许安装
-update_app_permission_description = 转到设置并允许从外部来源安装
-update_app_permission_open_settings = 前往设置
 
 # Transaction
 

@@ -7,7 +7,7 @@ use crate::models::placeholder::text_or_placeholder;
 use crate::services::localization::GemLocalizedText;
 use crate::services::service_status::GemLatencyStatus;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemNodeStatusState {
     Loading,
     Error,
@@ -33,7 +33,7 @@ impl GemNodeStatusState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemNodeCheck {
     pub url: String,
     pub chain_id: Option<String>,
@@ -42,13 +42,13 @@ pub struct GemNodeCheck {
     pub latency: Latency,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemNodeSyncState {
     InSync,
     OutOfSync,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemNodeCheckRow {
     ChainId { value: String },
     InSync { state: GemNodeSyncState },
@@ -77,18 +77,18 @@ impl GemNodeCheck {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemExplorerRow {
     pub name: String,
     pub is_selected: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemNodeSubtitle {
     LatestBlock { value: Option<GemFormattedNumber> },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemNodeRow {
     pub node: GemNodeSelection,
     pub title: GemNodeRowTitle,
@@ -98,13 +98,13 @@ pub struct GemNodeRow {
     pub delete_prompt: GemLocalizedText,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemNodeRowTitle {
     Host { host: String },
     GemNode { flag: String },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemNodeSelection {
     pub url: String,
     pub host: String,
@@ -112,7 +112,6 @@ pub struct GemNodeSelection {
     pub gem_node_flag: Option<String>,
 }
 
-#[uniffi::export]
 impl GemNodeSubtitle {
     pub fn text(&self, latest_block_label: String, latest_block_value: Option<String>) -> String {
         match self {
@@ -121,7 +120,6 @@ impl GemNodeSubtitle {
     }
 }
 
-#[uniffi::export]
 impl GemNodeRowTitle {
     pub fn text(&self, gem_node_label: String) -> String {
         match self {
@@ -140,7 +138,7 @@ impl GemNodeSelection {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Error)]
+#[derive(Debug, Clone)]
 pub enum GemAddNodeError {
     InvalidUrl,
     InvalidNetworkId,

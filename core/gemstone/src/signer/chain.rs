@@ -306,7 +306,6 @@ mod tests {
         let deposit = SignerInput::mock_evm(TransactionInputType::Deposit { asset: Asset::mock_erc20() }, "5000000", 65000);
         assert_eq!(sign_one(deposit.clone()), signed(vec![EvmChainSigner.sign_token_transfer(&deposit, &key).unwrap()], TransactionType::Transfer, Some(0)));
 
-        // TokenApprove must route to sign_token_approval, not sign_token_transfer (the resolved iOS divergence).
         let approve = SignerInput::mock_evm(
             TransactionInputType::TokenApprove {
                 asset: Asset::mock(),

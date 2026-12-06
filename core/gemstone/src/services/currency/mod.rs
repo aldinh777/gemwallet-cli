@@ -13,14 +13,11 @@ use crate::services::empty_state::{GemEmptyStateKind, empty_state};
 use crate::services::error::GemServiceError;
 use crate::services::price::GemPriceService;
 
-#[derive(uniffi::Object)]
 pub struct GemCurrencyService {
     prices: Arc<GemPriceService>,
 }
 
-#[uniffi::export]
 impl GemCurrencyService {
-    #[uniffi::constructor]
     pub fn new(prices: Arc<GemPriceService>) -> Self {
         Self { prices }
     }

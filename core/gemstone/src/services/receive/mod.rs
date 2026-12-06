@@ -11,16 +11,13 @@ use crate::services::error::GemServiceError;
 use crate::services::transfer::GemRecentActivityService;
 pub use model::{GemReceiveAssetState, GemReceiveNetwork, GemReceiveNetworks, GemReceiveSession, GemReceiveWarning};
 
-#[derive(uniffi::Object)]
 pub struct GemReceiveService {
     balances: Arc<GemBalanceService>,
     assets: Arc<GemAssetsService>,
     recent_activity: Arc<GemRecentActivityService>,
 }
 
-#[uniffi::export]
 impl GemReceiveService {
-    #[uniffi::constructor]
     pub fn new(balances: Arc<GemBalanceService>, assets: Arc<GemAssetsService>, recent_activity: Arc<GemRecentActivityService>) -> Self {
         Self { balances, assets, recent_activity }
     }

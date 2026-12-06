@@ -1,4 +1,4 @@
-#[derive(Debug, uniffi::Object)]
+#[derive(Debug)]
 pub struct PriceChangeCalculator {}
 
 impl Default for PriceChangeCalculator {
@@ -7,9 +7,7 @@ impl Default for PriceChangeCalculator {
     }
 }
 
-#[uniffi::export]
 impl PriceChangeCalculator {
-    #[uniffi::constructor]
     pub fn new() -> Self {
         Self {}
     }

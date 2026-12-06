@@ -1,24 +1,9 @@
-use links::{Deeplink, UrlAction};
-use primitives::{AssetId, Chain};
+pub use links::{Deeplink, UrlAction};
 
-#[uniffi::remote(Enum)]
-pub enum Deeplink {
-    Asset { asset_id: AssetId },
-    Perpetuals,
-    Rewards { code: Option<String> },
-    Receive { asset_id: AssetId },
-    Buy { asset_id: AssetId, amount: Option<i32> },
-    Sell { asset_id: AssetId, amount: Option<i32> },
-    Swap { asset_id: AssetId },
-    Address { chain: Chain, address: String },
-}
-
-#[derive(Default, uniffi::Object)]
+#[derive(Default)]
 pub struct GemDeeplinkService {}
 
-#[uniffi::export]
 impl GemDeeplinkService {
-    #[uniffi::constructor]
     pub fn new() -> Self {
         Self {}
     }
@@ -26,9 +11,7 @@ impl GemDeeplinkService {
     pub fn url_action(&self, url: String) -> Option<UrlAction> {
         ::payment::classify_url(&url)
     }
-}
 
-impl GemDeeplinkService {
     pub fn build_url(&self, deeplink: Deeplink) -> String {
         deeplink.to_url()
     }

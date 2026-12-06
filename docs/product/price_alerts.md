@@ -41,9 +41,3 @@ Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.
 | An alert is set for a price increase | 🔔 Alert added for price increase of 5% | the screen Set Price Alert was opened from |
 | An alert is set for a price decrease | 🔔 Alert added for price decrease of 5% | the screen Set Price Alert was opened from |
 | Turning an alert on or off, or deleting one, fails | ❌ the reason | where it happened |
-
-## Platform differences
-
-| When | iOS | Android | Expected |
-|---|---|---|---|
-| The build cannot push (F-Droid) | not applicable | no price alert bell on the asset screen, no price alert row on the asset or chart screen | Intentional: an alert that can never be delivered is not offered |

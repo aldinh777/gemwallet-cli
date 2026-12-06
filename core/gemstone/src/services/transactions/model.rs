@@ -12,7 +12,7 @@ use primitives::{Asset, AssetId, AssetPrice, Chain, DateTime, NFTAssetId, Perpet
 use super::rules;
 use primitives::BlockExplorerLink;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GemTransactionFilter {
     Transfers,
     Swaps,
@@ -22,30 +22,28 @@ pub enum GemTransactionFilter {
     Others,
 }
 
-#[uniffi::export]
 pub fn activity_filters(chains: Vec<Chain>, filters: Vec<GemTransactionFilter>) -> TransactionsFilter {
     rules::activity_filters(chains, filters)
 }
 
-#[uniffi::export]
 pub fn pending_activity_filters() -> TransactionsFilter {
     rules::pending_activity_filters()
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTransactionsRequest {
     pub filter: TransactionsFilter,
     pub limit: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemChainsFilterSummary {
     All,
     Chain { chain: Chain },
     Count { count: usize },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemTransactionsFilterSummary {
     All,
     Filter { filter: GemTransactionFilter },
@@ -72,12 +70,11 @@ mod filter_summary_tests {
     }
 }
 
-#[uniffi::export]
 pub fn transaction_asset_ids(transaction: Transaction) -> Vec<AssetId> {
     transaction.asset_ids()
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemTransactionTitle {
     Received,
     Sent,
@@ -109,7 +106,7 @@ pub enum GemTransactionSubtitle {
     Price { value: f64 },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAmountSign {
     None,
     Incoming,
@@ -148,7 +145,7 @@ pub enum GemTransactionValue {
     PerpetualPnl { value: f64 },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemTransactionParticipantRole {
     Sender,
     Recipient,
@@ -157,7 +154,7 @@ pub enum GemTransactionParticipantRole {
     Provider,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTransactionAmount {
     pub asset: Asset,
     pub value: GemBigUint,
@@ -165,7 +162,7 @@ pub struct GemTransactionAmount {
     pub price: Option<AssetPrice>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemHeaderAmount {
     pub asset: Asset,
     pub amount: GemFormattedNumber,
@@ -173,7 +170,7 @@ pub struct GemHeaderAmount {
     pub icon: GemAssetIcon,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemTransactionRowSubtitle {
     None,
     ToAddress { participant: String },
@@ -183,14 +180,14 @@ pub enum GemTransactionRowSubtitle {
     Price { price: GemFormattedNumber },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemTransactionRowValue {
     None,
     AssetSymbol { asset: Asset },
     Number { number: GemFormattedNumber },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemTransactionStateTone {
     Pending,
     Success,
@@ -198,14 +195,14 @@ pub enum GemTransactionStateTone {
     Refunded,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GemTransactionStatus {
     pub tone: GemTransactionStateTone,
     pub shows_badge: bool,
     pub shows_progress: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTransactionRow {
     pub id: TransactionId,
     pub asset: Asset,
@@ -223,19 +220,18 @@ pub struct GemTransactionRow {
     pub icon: crate::services::assets::icon::GemAssetIcon,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemTransactionBadge {
     Incoming,
     Outgoing,
     Asset,
 }
 
-#[uniffi::export]
 pub fn transaction_rows(items: Vec<TransactionListItem>) -> Vec<GemTransactionRow> {
     items.iter().map(rules::row).collect()
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemTransactionHeader {
     Amount { header: GemValueHeader },
@@ -263,7 +259,7 @@ impl GemTransactionHeader {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemTransactionHeaderAction {
     Asset { asset_id: AssetId },
     Nft { asset_id: NFTAssetId },
@@ -271,7 +267,7 @@ pub enum GemTransactionHeaderAction {
     Perpetual { asset_id: AssetId },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum GemTransactionDetailRow {
     Header { header: GemTransactionHeader },
@@ -282,18 +278,17 @@ pub enum GemTransactionDetailRow {
     Row { row: GemListRow },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTransactionDetailItem {
     pub id: String,
     pub row: GemTransactionDetailRow,
 }
 
-#[uniffi::export]
 pub fn transaction_detail_sections(rows: GemTransactionDetailRows) -> Vec<GemGroup> {
     rules::detail_sections(&rows)
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTransactionDetailRows {
     pub id: TransactionId,
     pub asset: Asset,
@@ -321,7 +316,7 @@ pub struct GemTransactionDetailRows {
     pub explorer: BlockExplorerLink,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemTransactionFeeRow {
     pub title: GemListRowTitle,
     pub text: GemFeeText,
@@ -329,7 +324,6 @@ pub struct GemTransactionFeeRow {
     pub info: GemInfoTopic,
 }
 
-#[uniffi::export]
 impl GemTransactionFeeRow {
     pub fn screen(&self) -> GemNetworkFeeScreen {
         GemNetworkFeeScreen::fee(self.fee.clone())
@@ -355,7 +349,7 @@ pub struct GemTransactionDetails {
     pub price: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapProgress {
     pub transfer: GemSwapProgressRow,
     pub swap: GemSwapProgressRow,
@@ -363,7 +357,7 @@ pub struct GemSwapProgress {
     pub eta_seconds: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapProgressRow {
     pub title: GemLocalizedText,
     pub subtitle: GemLocalizedText,
@@ -383,13 +377,13 @@ impl GemSwapProgressRow {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GemSwapProgressState {
     pub step: GemSwapProgressStep,
     pub marker: GemSwapProgressMarker,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSwapProgressStep {
     Pending,
     Waiting,
@@ -399,7 +393,7 @@ pub enum GemSwapProgressStep {
     Refunded,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSwapProgressMarker {
     Check,
     Spinner,
@@ -424,7 +418,7 @@ impl GemSwapProgressStep {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemSwapAgain {
     pub from_asset_id: AssetId,
     pub to_asset_id: AssetId,

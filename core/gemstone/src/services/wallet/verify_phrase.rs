@@ -3,7 +3,7 @@ use std::fmt;
 use super::rules::{PHRASE_VERIFICATION_GROUP, phrase_verification_words};
 use crate::models::button::GemButtonState;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemVerifyPhraseSession {
     pub expected: Vec<usize>,
     pub chips: Vec<usize>,
@@ -11,19 +11,19 @@ pub struct GemVerifyPhraseSession {
     pub is_creating: bool,
 }
 
-#[derive(Clone, PartialEq, uniffi::Record)]
+#[derive(Clone, PartialEq)]
 pub struct GemVerifyPhraseSetup {
     pub choices: Vec<String>,
     pub session: GemVerifyPhraseSession,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemVerifyPhraseChoice {
     pub index: usize,
     pub is_picked: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemVerifyPhraseViewState {
     pub verified_count: usize,
     pub groups: Vec<Vec<GemVerifyPhraseChoice>>,
@@ -67,7 +67,6 @@ impl GemVerifyPhraseSession {
     }
 }
 
-#[uniffi::export]
 impl GemVerifyPhraseSession {
     pub fn on_pick(&self, choice: usize) -> Self {
         if !self.accepts(choice) {

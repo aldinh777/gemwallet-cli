@@ -13,15 +13,12 @@ use crate::services::name::store::GemAddressNameWriter;
 pub use model::{GemAddressNameUpdate, GemNameInputStep, GemNameRecordState};
 pub use store::GemAddressStore;
 
-#[derive(uniffi::Object)]
 pub struct GemNameService {
     api: Arc<GemDeviceApiClient>,
     store: Arc<dyn GemAddressStore>,
 }
 
-#[uniffi::export]
 impl GemNameService {
-    #[uniffi::constructor]
     pub fn new(api: Arc<GemDeviceApiClient>, store: Arc<dyn GemAddressStore>) -> Self {
         Self { api, store }
     }

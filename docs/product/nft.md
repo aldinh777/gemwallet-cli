@@ -38,9 +38,3 @@ Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.
 | An NFT is reported | ✅ Successful | the NFT |
 | Saving, refreshing or setting the avatar fails | ❌ the reason | the NFT |
 | Refreshing collections fails | ❌ the reason | NFT collections |
-
-## Platform differences
-
-| When | iOS | Android | Expected |
-|---|---|---|---|
-| The user opens an NFT's actions | "Save to Photos" is offered | "Save to Photos" is offered from Android 10 | Intentional: from Android 10, saving to the gallery needs no storage permission |

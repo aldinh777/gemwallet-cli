@@ -2,7 +2,7 @@ use primitives::{Account, ApplicationMetadata, WalletConnectionVerificationStatu
 
 use crate::services::wallet_connect::model::GemWalletConnectSessionRequest;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemWalletConnectEvent {
     Proposal { proposal: GemWalletConnectProposal },
     Authentication { authentication: GemWalletConnectAuthentication },
@@ -12,7 +12,7 @@ pub enum GemWalletConnectEvent {
     ReturnToDapp { name: String, redirect: Option<String> },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemWalletConnectProposal {
     pub id: String,
     pub pairing_topic: String,
@@ -23,7 +23,7 @@ pub struct GemWalletConnectProposal {
     pub validation: WalletConnectionVerificationStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemWalletConnectAuthentication {
     pub id: String,
     pub metadata: ApplicationMetadata,
@@ -33,13 +33,13 @@ pub struct GemWalletConnectAuthentication {
     pub validation: WalletConnectionVerificationStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemWalletConnectRelay {
     pub url: String,
     pub origin: String,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemWalletConnectAuthMessage {
     pub account: Account,
     pub message: String,

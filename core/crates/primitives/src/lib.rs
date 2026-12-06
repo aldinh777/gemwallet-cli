@@ -11,7 +11,7 @@ pub use self::async_result::{CacheFuture, try_in_order};
 pub mod auth;
 pub use self::auth::{AuthMessage, AuthNonce, AuthPayload, AuthenticatedRequest};
 pub mod app_constants;
-pub use self::app_constants::{GEM_ANDROID_PACKAGE_ID, GEM_API_HOST, GEM_IOS_BUNDLE_ID, GEM_NODES_ASIA_HOST, GEM_NODES_EUROPE_HOST, GEM_NODES_HOST};
+pub use self::app_constants::{GEM_API_HOST, GEM_NODES_ASIA_HOST, GEM_NODES_EUROPE_HOST, GEM_NODES_HOST};
 pub mod chain;
 pub use self::chain::Chain;
 pub mod asset_metadata;
@@ -55,7 +55,7 @@ pub mod asset;
 pub mod asset_association;
 pub use self::asset_association::{AssetAssociation, AssetAssociationType};
 pub mod config;
-pub use self::config::{ConfigResponse, ConfigVersions, Release, SwapConfig};
+pub use self::config::{ConfigResponse, ConfigVersions, SwapConfig};
 pub mod feature;
 pub use self::feature::{Feature, FeaturePolicy, Features};
 pub mod duration;
@@ -99,10 +99,6 @@ pub mod fiat_rate;
 pub use self::fiat_rate::FiatRate;
 pub mod fiat_rate_provider;
 pub use self::fiat_rate_provider::FiatRateProvider;
-pub mod platform;
-pub use self::platform::Platform;
-pub mod platform_store;
-pub use self::platform_store::PlatformStore;
 pub mod payment;
 pub use self::payment::{Payment, PaymentAmount, PaymentInvoice, PaymentLink, PaymentMerchant, PaymentPrice, PaymentQuote, PaymentRequest, PaymentStatus, PaymentVerification};
 pub mod payment_type;
@@ -201,11 +197,11 @@ pub use self::nft::{NFTAsset, NFTAssetData, NFTAssetId, NFTAttribute, NFTAttribu
 pub mod price_alert;
 pub use self::price_alert::{DevicePriceAlert, PriceAlert, PriceAlertData, PriceAlertDirection, PriceAlertNotificationType, PriceAlertType, PriceAlerts};
 pub mod rewards;
-pub mod risk_signal;
 pub use self::rewards::{
     RedemptionResult, RedemptionStatus, ReferralAllowance, ReferralCode, ReferralLeader, ReferralLeaderboard, ReferralQuota, RewardEvent, RewardEventType, RewardRedemption, RewardRedemptionOption, RewardRedemptionType, RewardStatus,
     Rewards,
 };
+pub mod risk_signal;
 pub use self::risk_signal::{NewRiskSignal, RiskSignal};
 pub mod tag;
 pub use self::tag::AssetTag;

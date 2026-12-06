@@ -281,9 +281,6 @@ activity_state_empty_search_title = Hiçbir etkinlik bulunamadı
 update_app_title = Yeni güncelleme mevcut!
 update_app_description = Uygulamanın %@ sürümü artık mevcut. Güncelleyin ve en son özelliklerin ve iyileştirmelerin keyfini çıkarın.
 update_app_action = Güncelle
-update_app_permission_title = Kuruluma izin ver
-update_app_permission_description = Ayarlara gidin ve harici kaynaklardan yüklemeye izin verin
-update_app_permission_open_settings = Ayarlara git
 
 # Transaction
 

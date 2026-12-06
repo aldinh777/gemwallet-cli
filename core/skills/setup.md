@@ -1,25 +1,6 @@
 # Setup
 
-Use when preparing a machine for Core work: toolchain, backend prerequisites, and the Rust build cache.
-
-## Prerequisites
-
-1. Rust stable through `rustup` (`just install-rust`)
-2. `just`
-3. Homebrew for local tool installation
-4. PostgreSQL client libraries and Diesel CLI for `storage` and the backend apps
-
-## Initial Setup
-
-```sh
-just install-rust
-just install-postgres
-just install-diesel
-```
-
-`just install` installs PostgreSQL, Diesel, and the legacy `install-sccache` dependency. Set up Rust and mbx explicitly as shown here; sccache is not needed for local builds.
-
-Mobile targets (`just gemstone install-ios-targets`, `just gemstone install-android-targets`) are listed in [Development Commands](development-commands.md) § Mobile.
+Install the workspace Rust toolchain with `just install-rust` from `core/` or `just install` from the repository root.
 
 ## Build Cache
 

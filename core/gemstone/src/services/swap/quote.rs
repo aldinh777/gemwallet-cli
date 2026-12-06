@@ -19,13 +19,13 @@ use crate::services::stream::GemStreamSubscriptionService;
 use crate::services::transfer::GemTransferData;
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemSwapPairStep {
     AddPrices,
     UpdateBalances,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemSwapPairFailure {
     pub step: GemSwapPairStep,
     pub message: String,
@@ -39,7 +39,6 @@ impl StepFailure for GemSwapPairFailure {
     }
 }
 
-#[derive(uniffi::Object)]
 pub struct GemSwapQuoteService {
     swap: Arc<GemSwapService>,
     assets: Arc<GemAssetsService>,
@@ -50,9 +49,7 @@ pub struct GemSwapQuoteService {
     config: Arc<GemConfigService>,
 }
 
-#[uniffi::export]
 impl GemSwapQuoteService {
-    #[uniffi::constructor]
     pub fn new(
         swap: Arc<GemSwapService>,
         assets: Arc<GemAssetsService>,

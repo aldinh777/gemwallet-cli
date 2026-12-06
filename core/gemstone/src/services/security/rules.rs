@@ -4,7 +4,6 @@ use crate::services::error_text::GemErrorText;
 
 const MILLISECONDS_PER_MINUTE: u32 = 60 * 1_000;
 
-#[uniffi::export]
 impl GemLockPeriod {
     pub fn minutes(self) -> u32 {
         match self {
@@ -24,7 +23,6 @@ impl GemLockPeriod {
     }
 }
 
-#[uniffi::export]
 impl GemAuthPromptOutcome {
     pub fn error_text(self) -> Option<GemErrorText> {
         match self {
@@ -45,7 +43,6 @@ impl GemAuthPromptOutcome {
     }
 }
 
-#[uniffi::export]
 pub fn lock_period_from_minutes(minutes: Option<u32>) -> GemLockPeriod {
     minutes.and_then(|minutes| LOCK_PERIODS.iter().copied().find(|period| period.minutes() == minutes)).unwrap_or(GemLockPeriod::OneMinute)
 }

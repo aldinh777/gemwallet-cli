@@ -26,7 +26,7 @@ use crate::services::transfer::GemRecipient;
 use crate::services::wallet::model::{GemWalletPlaceholder, GemWalletRow};
 use crate::services::wallet_connect::GemConnection;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemListSectionTitle {
     None,
     Balances,
@@ -47,7 +47,7 @@ pub enum GemListSectionTitle {
     Explorer,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemListRowTitle {
     Api,
     Stream,
@@ -213,14 +213,14 @@ pub(crate) fn suspicious_address_notice(kind: GemNoticeKind) -> GemListRow {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemNoticeKind {
     Error,
     Warning,
     Info,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemInfoTopic {
     RegionUnavailable { country: String },
     NetworkFee { asset: Asset },
@@ -252,20 +252,20 @@ pub enum GemInfoTopic {
     ExistingWalletImported { name: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemListSectionFooter {
     None,
     Authentication,
     PriceAlertsAuto,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemUrlTarget {
     InApp,
     External,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemListRowIcon {
     None,
     AppLogo,
@@ -290,7 +290,7 @@ pub enum GemListRowIcon {
     AddToWallet,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, AsRefStr, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, AsRefStr)]
 #[strum(serialize_all = "camelCase")]
 pub enum GemRowAction {
     Wallets,
@@ -329,21 +329,20 @@ pub enum GemRowAction {
     Explorer { url: String },
 }
 
-#[uniffi::export]
 impl GemRowAction {
     pub fn identifier(&self) -> String {
         self.as_ref().to_string()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemListFieldValue {
     Text { text: String },
     Date { date: DateTime },
     Address { text: String, copy: GemCopy, explorer: BlockExplorerLink, menu: Vec<GemRowMenuItem> },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemListRow {
     Latency {
         title: GemListRowTitle,
@@ -514,13 +513,13 @@ pub enum GemListRow {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemProviderKind {
     Swap { provider: swapper::SwapperProvider },
     Fiat { provider: primitives::FiatProviderName },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemProviderRow {
     pub kind: GemProviderKind,
     pub name: String,
@@ -529,13 +528,13 @@ pub struct GemProviderRow {
     pub is_selected: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemProviderLoadingRow {
     pub kind: GemProviderKind,
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAddressRow {
     pub title: GemLocalizedText,
     pub text: GemLocalizedText,
@@ -571,7 +570,7 @@ impl GemAddressRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemRowMenuItem {
     Copy { copy: GemCopy },
     Open { title: GemLocalizedText, url: String },
@@ -653,7 +652,6 @@ impl GemListRow {
     }
 }
 
-#[uniffi::export]
 impl GemListRow {
     pub fn action(&self) -> Option<GemRowAction> {
         match self {
@@ -665,7 +663,7 @@ impl GemListRow {
 }
 
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemListItem {
     Row { row: GemListRow },
     Currency { row: GemCurrencyRow },
@@ -678,7 +676,7 @@ pub enum GemListItem {
     Explorer { row: GemExplorerRow },
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemGroup {
     pub id: Option<String>,
     pub title: Option<GemLocalizedText>,
@@ -736,19 +734,18 @@ impl GemGroup {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemGroupList {
     pub groups: Vec<GemGroup>,
     pub phase: GemListPhase,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GemListWindow {
     pub limit: usize,
     pub maximum: usize,
 }
 
-#[uniffi::export]
 impl GemListWindow {
     pub fn on_end_reached(&self, row_count: usize) -> GemListWindow {
         match row_count >= self.limit {

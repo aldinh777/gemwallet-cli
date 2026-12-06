@@ -1,9 +1,7 @@
 use crate::{AddressName, Asset, Transaction};
-use model_derive::Model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Model)]
-#[model(swift = "Sendable, Equatable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransactionListItem {
     pub transaction: Transaction,
     pub asset: Asset,

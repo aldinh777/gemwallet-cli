@@ -31,9 +31,7 @@ pub struct Settings {
     pub everstake: URL,
     pub name: Name,
     pub chains: Chains,
-    pub pusher: Pusher,
     pub security: Security,
-    pub support: Support,
     pub nft: NFT,
     pub indexer: Indexer,
     pub assets: Assets,
@@ -429,17 +427,6 @@ pub struct Auth {
 }
 
 #[derive(Debug, Deserialize, Clone)]
-pub struct Pusher {
-    pub url: String,
-    pub ios: PusherIOS,
-}
-
-#[derive(Debug, Deserialize, Clone)]
-pub struct PusherIOS {
-    pub topic: String,
-}
-
-#[derive(Debug, Deserialize, Clone)]
 pub struct Security {
     pub abuseipdb: UrlSecretKeySettings,
     pub goplus: UrlKeySettings,
@@ -447,26 +434,6 @@ pub struct Security {
     pub jupiter: ProviderSettings,
     pub tronscan: ProviderSettings,
     pub ipapi: UrlSecretKeySettings,
-}
-
-#[derive(Debug, Deserialize, Clone)]
-pub struct Support {
-    pub url: String,
-    pub widget: SupportWidget,
-    pub identity: SupportWidget,
-    pub webhook: SecretKeySettings,
-    pub types: SupportTypes,
-}
-
-#[derive(Debug, Deserialize, Clone)]
-pub struct SupportWidget {
-    pub ios: String,
-    pub android: String,
-}
-
-#[derive(Debug, Deserialize, Clone)]
-pub struct SupportTypes {
-    pub images: Vec<String>,
 }
 
 impl Settings {

@@ -3,7 +3,6 @@ use async_trait::async_trait;
 use primitives::perpetual::{Perpetual, PerpetualData};
 use primitives::{AssetId, PerpetualId, PerpetualMarketData, PerpetualPosition, PerpetualPrice, PerpetualProvider, WalletId};
 
-#[uniffi::export(rust, foreign)]
 #[async_trait]
 pub trait GemPerpetualStore: Send + Sync {
     async fn get_perpetuals(&self, names: Vec<String>) -> Result<Vec<Perpetual>, GemServiceError>;

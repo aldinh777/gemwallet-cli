@@ -1,5 +1,4 @@
 use crate::DateTime;
-use model_derive::Model;
 use num_bigint::BigUint;
 use serde::{Deserialize, Serialize};
 
@@ -7,16 +6,14 @@ use crate::asset_id::AssetId;
 use crate::asset_price::{ChartPeriod, ChartValue};
 use crate::chart::ChartDateValue;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Model)]
-#[model(swift = "Equatable, Sendable, CaseIterable, Identifiable, Hashable")]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub enum PortfolioType {
     Wallet,
     Perpetuals,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Model)]
-#[model(swift = "Equatable, Sendable, CaseIterable, Identifiable, Hashable")]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub enum PortfolioChartType {
     Value,
@@ -79,8 +76,7 @@ pub struct PortfolioAllocation {
     pub value: f32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Model)]
-#[model(swift = "Equatable, Sendable, Hashable")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChartValuePercentage {
     pub date: DateTime,

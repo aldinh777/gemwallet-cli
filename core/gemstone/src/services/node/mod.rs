@@ -20,7 +20,6 @@ pub use store::GemNodeStore;
 
 const NODE: &str = "node";
 
-#[derive(uniffi::Object)]
 pub struct GemNodeService {
     store: Arc<dyn GemNodeStore>,
     preferences: Arc<dyn GemPreferencesStore>,
@@ -32,9 +31,7 @@ impl fmt::Debug for GemNodeService {
     }
 }
 
-#[uniffi::export]
 impl GemNodeService {
-    #[uniffi::constructor]
     pub fn new(store: Arc<dyn GemNodeStore>, preferences: Arc<dyn GemPreferencesStore>) -> Self {
         Self { store, preferences }
     }

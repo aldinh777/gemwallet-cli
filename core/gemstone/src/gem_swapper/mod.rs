@@ -1,7 +1,9 @@
 mod error;
 pub use error::SwapperError;
-mod remote_types;
-use remote_types::*;
+pub use swapper::{
+    AssetList as SwapperAssetList, Options as SwapperOptions, ProviderData as SwapperProviderData, ProviderType as SwapperProviderType, Quote as SwapperQuote, QuoteDataInput, QuoteRequest as SwapperQuoteRequest, Route as SwapperRoute,
+    SwapperProvider, SwapperProviderMode, SwapperQuoteAsset, SwapperSlippage, SwapperSlippageMode,
+};
 type Swapper = swapper::swapper::GemSwapper;
 
 use crate::alien::{AlienProvider, AlienRpcProvider, coalescing_provider};
@@ -9,14 +11,12 @@ use crate::services::node::GemNodeService;
 use primitives::{AssetId, SwapQuoteData};
 use std::sync::Arc;
 
-#[derive(Debug, uniffi::Object)]
+#[derive(Debug)]
 pub struct GemSwapper {
     inner: Swapper,
 }
 
-#[uniffi::export]
 impl GemSwapper {
-    #[uniffi::constructor]
     pub fn new(rpc_provider: Arc<dyn AlienProvider>, nodes: Arc<GemNodeService>) -> Self {
         let rpc_provider = coalescing_provider(rpc_provider);
         Self {

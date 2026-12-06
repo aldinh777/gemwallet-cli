@@ -1,6 +1,6 @@
 use primitives::{AssetId, TransactionId, WalletId};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GemStreamEvent {
     Prices { prices: usize, rates: usize },
     Balances { wallet_id: WalletId, asset_ids: Vec<AssetId> },

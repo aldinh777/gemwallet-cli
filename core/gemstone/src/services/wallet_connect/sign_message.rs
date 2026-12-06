@@ -22,7 +22,7 @@ use crate::services::wallet_connect::model::{GemWalletConnectMessageRequest, aut
 use gem_wallet_connect::SignDigestType;
 use primitives::BlockExplorerLink;
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemSignMessagePreview {
     pub title: GemLocalizedText,
     pub text: String,
@@ -34,7 +34,7 @@ pub struct GemSignMessagePreview {
     pub warnings: Vec<GemListRow>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemAuthenticationPreview {
     pub title: GemLocalizedText,
     pub text: String,
@@ -44,7 +44,6 @@ pub struct GemAuthenticationPreview {
     pub message: SignMessage,
 }
 
-#[derive(uniffi::Object)]
 pub struct GemSignMessageService {
     names: Arc<GemNameService>,
     explorer: Arc<GemExplorerService>,
@@ -52,9 +51,7 @@ pub struct GemSignMessageService {
     password: Arc<dyn GemKeystorePassword>,
 }
 
-#[uniffi::export]
 impl GemSignMessageService {
-    #[uniffi::constructor]
     pub fn new(names: Arc<GemNameService>, explorer: Arc<GemExplorerService>, keystore: Arc<GemKeystore>, password: Arc<dyn GemKeystorePassword>) -> Self {
         Self { names, explorer, keystore, password }
     }

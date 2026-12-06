@@ -53,7 +53,6 @@ pub use model::{
 };
 pub use store::GemPerpetualStore;
 
-#[derive(uniffi::Object)]
 pub struct GemPerpetualService {
     gateway: Arc<GemGateway>,
     price: Arc<GemPriceService>,
@@ -73,9 +72,7 @@ pub struct GemPerpetualService {
     pending_prices: std::sync::Mutex<HashMap<String, f64>>,
 }
 
-#[uniffi::export]
 impl GemPerpetualService {
-    #[uniffi::constructor]
     pub fn new(
         gateway: Arc<GemGateway>,
         price: Arc<GemPriceService>,

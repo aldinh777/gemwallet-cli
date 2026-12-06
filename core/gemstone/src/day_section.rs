@@ -1,33 +1,32 @@
 use primitives::{DAY, DateTime};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GemDay {
     pub year: i32,
     pub month: u32,
     pub day: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GemDayBoundaries {
     pub today: GemDay,
     pub yesterday: GemDay,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemDayLabel {
     Today,
     Yesterday,
     Date,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemDaySection {
     pub day: GemDay,
     pub label: GemDayLabel,
     pub positions: Vec<usize>,
 }
 
-#[uniffi::export]
 impl GemDayBoundaries {
     pub fn label(&self, day: GemDay) -> GemDayLabel {
         match day {
@@ -57,7 +56,6 @@ impl GemDayBoundaries {
     }
 }
 
-#[uniffi::export]
 impl GemDay {
     pub fn boundaries(&self) -> GemDayBoundaries {
         let yesterday = DateTime::from_date(self.year, self.month, self.day).map(|date| (date - DAY).date());

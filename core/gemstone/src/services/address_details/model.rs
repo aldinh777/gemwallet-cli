@@ -6,7 +6,7 @@ use crate::models::list::GemGroup;
 use crate::models::state::{GemLoad, GemLoadState};
 use crate::services::balance::GemBalanceRow;
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAddressDetails {
     pub chain: Chain,
     pub address: String,
@@ -28,7 +28,6 @@ impl GemAddressDetails {
     }
 }
 
-#[uniffi::export]
 impl GemAddressDetails {
     pub fn sections(&self, address_name: Option<AddressName>) -> Vec<GemGroup> {
         rules::sections(self, address_name.as_ref())

@@ -17,16 +17,13 @@ pub use model::{
 };
 pub use store::GemContactStore;
 
-#[derive(uniffi::Object)]
 pub struct GemContactService {
     store: Arc<dyn GemContactStore>,
     names: Arc<GemNameService>,
     files: Arc<dyn GemFileStore>,
 }
 
-#[uniffi::export]
 impl GemContactService {
-    #[uniffi::constructor]
     pub fn new(store: Arc<dyn GemContactStore>, names: Arc<GemNameService>, files: Arc<dyn GemFileStore>) -> Self {
         Self { store, names, files }
     }
@@ -88,15 +85,12 @@ impl GemContactService {
     }
 }
 
-#[derive(uniffi::Object)]
 pub struct GemContactEditorService {
     contacts: Arc<GemContactService>,
     payments: Arc<GemPaymentService>,
 }
 
-#[uniffi::export]
 impl GemContactEditorService {
-    #[uniffi::constructor]
     pub fn new(contacts: Arc<GemContactService>, payments: Arc<GemPaymentService>) -> Self {
         Self { contacts, payments }
     }

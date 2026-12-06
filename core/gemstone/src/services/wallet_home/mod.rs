@@ -24,7 +24,7 @@ use crate::services::wallet_preferences::{GemDiscoveryStep, GemWalletPreferences
 use crate::services::wallet_session::GemWalletSessionService;
 pub use rules::GemPerpetualCollateral;
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct GemWalletHomeViewState {
     pub wallet_row: GemWalletRow,
     pub header: GemValueHeader,
@@ -35,7 +35,6 @@ pub struct GemWalletHomeViewState {
     pub asset_ids: Vec<AssetId>,
 }
 
-#[derive(uniffi::Object)]
 pub struct GemWalletHomeService {
     balances: Arc<GemBalanceService>,
     discovery: Arc<GemAssetDiscoveryService>,
@@ -45,9 +44,7 @@ pub struct GemWalletHomeService {
     session: Arc<GemWalletSessionService>,
 }
 
-#[uniffi::export]
 impl GemWalletHomeService {
-    #[uniffi::constructor]
     pub fn new(
         balances: Arc<GemBalanceService>,
         discovery: Arc<GemAssetDiscoveryService>,

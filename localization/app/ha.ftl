@@ -281,9 +281,6 @@ activity_state_empty_search_title = Babu ayyukan da aka samu
 update_app_title = Akwai sabon sabuntawa!
 update_app_description = Shafin %@ na app yana nan yanzu. Sabunta kuma ji daɗin sabbin abubuwa da haɓakawa.
 update_app_action = Sabuntawa
-update_app_permission_title = Bada izinin shigarwa
-update_app_permission_description = Je zuwa saitunan kuma ba da izinin shigarwa daga kafofin waje
-update_app_permission_open_settings = Je zuwa saitunan
 
 # Transaction
 

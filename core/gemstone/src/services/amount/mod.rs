@@ -22,16 +22,13 @@ use crate::services::transfer::rules as transfer_rules;
 use crate::services::transfer::{GemRecipient, GemTransferData};
 use crate::services::wallet_session::GemWalletSessionService;
 
-#[derive(uniffi::Object)]
 pub struct GemAmountService {
     stake: Arc<GemStakeService>,
     preferences: Arc<GemPreferencesService>,
     session: Arc<GemWalletSessionService>,
 }
 
-#[uniffi::export]
 impl GemAmountService {
-    #[uniffi::constructor]
     pub fn new(stake: Arc<GemStakeService>, preferences: Arc<GemPreferencesService>, session: Arc<GemWalletSessionService>) -> Self {
         Self { stake, preferences, session }
     }

@@ -15,7 +15,7 @@ use primitives::known_assets::HYPERCORE_PERPETUAL_USDC;
 use primitives::perpetual::{CancelOrderData, PerpetualModifyConfirmData, PerpetualModifyPositionType, TPSLOrderData};
 use primitives::{Asset, Currency, Perpetual, PerpetualDirection, PerpetualPosition, PerpetualProvider, PerpetualType, TpslType};
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAutocloseField {
     pub tpsl_type: TpslType,
     pub price: Option<f64>,
@@ -67,7 +67,7 @@ impl GemAutocloseField {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAutocloseFieldState {
     pub tpsl_type: TpslType,
     pub text: String,
@@ -108,7 +108,7 @@ fn autoclose_field_state(field: GemAutocloseField, text: String, estimator: &Aut
     }
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAutocloseModify {
     pub direction: PerpetualDirection,
     pub asset_index: Option<i32>,
@@ -116,7 +116,6 @@ pub struct GemAutocloseModify {
     pub stop_loss: GemAutocloseField,
 }
 
-#[uniffi::export]
 impl GemAutocloseModify {
     pub fn transfer(&self, provider: PerpetualProvider, asset: Asset) -> Result<GemTransferData, GemServiceError> {
         let asset_index = self.asset_index.ok_or_else(|| GemServiceError::Core {
@@ -158,19 +157,19 @@ impl GemAutocloseModify {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GemAutocloseConfirmPolicy {
     WhenBuildable,
     UntilSubmitted,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAutoclosePrices {
     pub entry: Option<f64>,
     pub market: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAutocloseEstimate {
     pub entry_price: f64,
     pub size: f64,
@@ -178,7 +177,7 @@ pub struct GemAutocloseEstimate {
     pub is_open: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAutocloseViewState {
     pub confirm_enabled: bool,
     pub take_profit: GemAutocloseFieldState,
@@ -187,7 +186,7 @@ pub struct GemAutocloseViewState {
     pub position_row: Option<GemPerpetualPositionRow>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAutocloseSession {
     pub modify: GemAutocloseModify,
     pub policy: GemAutocloseConfirmPolicy,
@@ -202,7 +201,6 @@ pub struct GemAutocloseSession {
     pub decimal_separator: String,
 }
 
-#[uniffi::export]
 impl GemAutocloseSession {
     pub fn on_submit_attempt(&self) -> Self {
         Self { submit_attempted: true, ..self.clone() }
@@ -344,7 +342,6 @@ impl GemAutocloseSession {
     }
 }
 
-#[uniffi::export]
 pub fn autoclose_session(perpetual: Perpetual, asset: Asset, position: PerpetualPosition, format: GemNumberFormat) -> GemAutocloseSession {
     let trigger = |tpsl_type: TpslType, order: Option<&primitives::PerpetualTriggerOrder>| GemAutocloseField {
         tpsl_type,
@@ -411,13 +408,13 @@ pub fn autoclose_open_session(direction: PerpetualDirection, market_price: f64, 
     .with_format(format)
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAutocloseDraftField {
     pub value: Option<String>,
     pub is_edited: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GemAutocloseDraft {
     pub take_profit: GemAutocloseDraftField,
     pub stop_loss: GemAutocloseDraftField,
@@ -510,12 +507,12 @@ mod tests {
     fn test_each_platform_gates_confirm_the_way_its_policy_says() {
         let invalid = GemAutocloseModify::mock(GemAutocloseField::mock(Some(110.0), Some(100.0), false, None), GemAutocloseField::mock(None, None, true, None));
         let prices = GemAutoclosePrices { entry: Some(100.0), market: 110.0 };
-        let ios = GemAutocloseSession::new(invalid.clone(), GemAutocloseConfirmPolicy::WhenBuildable, prices.clone(), PerpetualProvider::Hypercore, 2, None, GemAutocloseEstimate::mock());
-        let android = GemAutocloseSession::new(invalid, GemAutocloseConfirmPolicy::UntilSubmitted, prices, PerpetualProvider::Hypercore, 2, None, GemAutocloseEstimate::mock());
+        let when_buildable = GemAutocloseSession::new(invalid.clone(), GemAutocloseConfirmPolicy::WhenBuildable, prices.clone(), PerpetualProvider::Hypercore, 2, None, GemAutocloseEstimate::mock());
+        let until_submitted = GemAutocloseSession::new(invalid, GemAutocloseConfirmPolicy::UntilSubmitted, prices, PerpetualProvider::Hypercore, 2, None, GemAutocloseEstimate::mock());
 
-        assert!(!ios.view_state().confirm_enabled, "an invalid price cannot be built");
+        assert!(!when_buildable.view_state().confirm_enabled, "an invalid price cannot be built");
         assert_eq!(
-            ios.view_state().price_rows,
+            when_buildable.view_state().price_rows,
             vec![
                 GemListRow::Amount {
                     title: GemListRowTitle::EntryPrice,
@@ -529,8 +526,8 @@ mod tests {
                 },
             ]
         );
-        assert!(android.view_state().confirm_enabled, "a pending change is enough before a submit");
-        assert!(!android.on_submit_attempt().view_state().confirm_enabled, "after a submit the invalid price keeps confirm off");
+        assert!(until_submitted.view_state().confirm_enabled, "a pending change is enough before a submit");
+        assert!(!until_submitted.on_submit_attempt().view_state().confirm_enabled, "after a submit the invalid price keeps confirm off");
     }
 
     #[test]
