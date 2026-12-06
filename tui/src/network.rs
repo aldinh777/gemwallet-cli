@@ -45,6 +45,7 @@ const CHAIN_SCAN_TIMEOUT: Duration = Duration::from_secs(10);
 struct XbtLiveWidgetResponse {
     price: Option<f64>,
     change_pct: Option<f64>,
+    updated: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -53,18 +54,19 @@ struct XbtLiveSeriesResponse {
     points: Vec<[f64; 2]>,
 }
 
-fn compute_xbt_24h_change_pct(current_price: f64, points: &[[f64; 2]]) -> Option<f64> {
-    if !current_price.is_finite() || current_price <= 0.0 {
-        return None;
-    }
-    let latest_ts = points.iter().filter(|p| p[0].is_finite() && p[1].is_finite() && p[1] > 0.0).map(|p| p[0]).reduce(f64::max)?;
-    let target_ts = latest_ts - 86_400_000.0;
-    let base_price = points
-        .iter()
-        .filter(|p| p[0].is_finite() && p[1].is_finite() && p[1] > 0.0)
-        .min_by(|a, b| (a[0] - target_ts).abs().total_cmp(&(b[0] - target_ts).abs()))
-        .map(|p| p[1])?;
-    Some(((current_price - base_price) / base_price) * 100.0)
+fn compute_xbt_24h_change_pct(current_price: f64, quote_timestamp: Option<f64>, points: &[[f64; 2]]) -> Option<f64> {
+    const DAY_MS: f64 = 86_400_000.0;
+    const MAX_SAMPLE_DISTANCE_MS: f64 = 3_600_000.0;
+
+    let valid_points = points.iter().filter(|point| point[0].is_finite() && point[1].is_finite() && point[1] > 0.0);
+    let quote_timestamp = quote_timestamp
+        .filter(|timestamp| timestamp.is_finite() && *timestamp > 0.0)
+        .or_else(|| valid_points.clone().map(|point| point[0]).reduce(f64::max))?;
+    let target = quote_timestamp - DAY_MS;
+    let distance = |point: &[f64; 2]| (point[0] - target).abs();
+    let sample = valid_points.min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+    let change = ((current_price - sample[1]) / sample[1]) * 100.0;
+    (distance(sample) <= MAX_SAMPLE_DISTANCE_MS && change.is_finite() && change > -100.0).then_some(change)
 }
 
 #[derive(Debug, Deserialize)]
@@ -435,16 +437,15 @@ impl WalletNetwork {
                     }
                     Err(error) => Err(format!("{} ({}): {error}", account.chain, account.address)),
                 };
-                (account.address, result)
+                (account, result)
             });
         }
 
         let mut balances = Vec::new();
         let mut errors = Vec::new();
-        while let Some((address, result)) = tasks.next().await {
+        while let Some((account, result)) = tasks.next().await {
             match result {
-                Ok(Some(balance)) => balances.push((address, balance)),
-                Ok(None) => {}
+                Ok(balance) => balances.push((account.address, balance.unwrap_or_else(|| AssetBalance::new_zero_balance(account.chain.as_asset_id())))),
                 Err(error) => errors.push(error),
             }
         }
@@ -622,6 +623,28 @@ impl WalletNetwork {
     }
 
     pub async fn fetch_prices(&self, assets: &[Asset], include_monero: bool) -> PriceFetchOutcome {
+        let xbt_id = Chain::BitcoinBlake2b.as_asset_id();
+        let fetch_xbt = async {
+            if assets.iter().any(|asset| asset.id == xbt_id) {
+                Some(fetch_xbt_usd_price(&ReqwestClient::new(XBT_LIVE_API_URL.to_string(), reqwest_client())).await)
+            } else {
+                None
+            }
+        };
+        let (mut outcome, xbt_quote) = tokio::join!(self.fetch_market_usd_prices(assets, include_monero), fetch_xbt);
+        match xbt_quote {
+            Some(Ok(price)) => {
+                outcome.prices.insert(xbt_id.to_string(), price);
+            }
+            Some(Err(reason)) => {
+                outcome.errors.insert(xbt_id.to_string(), format!("XBT · XBT Live · {reason}"));
+            }
+            None => {}
+        }
+        outcome
+    }
+
+    async fn fetch_market_usd_prices(&self, assets: &[Asset], include_monero: bool) -> PriceFetchOutcome {
         if assets.is_empty() && !include_monero {
             return PriceFetchOutcome::default();
         }
@@ -671,50 +694,15 @@ impl WalletNetwork {
             outcome.errors.insert(MONERO_PRICE_KEY.to_string(), format!("XMR · CoinGecko · {reason}"));
         }
 
-        let mut xbt_error: Option<String> = None;
-        let missing_xbt: Vec<&Asset> = assets
-            .iter()
-            .filter(|asset| asset.chain() == Chain::BitcoinBlake2b && !asset.id.is_token() && !outcome.prices.contains_key(&asset.id.to_string()))
-            .collect();
-        if !missing_xbt.is_empty() {
-            let xbt_client = ReqwestClient::new(XBT_LIVE_API_URL.to_string(), reqwest_client());
-            match xbt_client.get::<XbtLiveWidgetResponse>("/api/widget").await {
-                Ok(widget) => {
-                    if let Some(price) = widget.price.filter(|value| value.is_finite() && *value > 0.0) {
-                        let change_24h = match widget.change_pct.filter(|value| value.is_finite()) {
-                            Some(pct) => pct,
-                            None => match xbt_client.get::<XbtLiveSeriesResponse>("/api/series?m=price&p=24h").await {
-                                Ok(series) => compute_xbt_24h_change_pct(price, &series.points).unwrap_or(0.0),
-                                Err(_) => 0.0,
-                            },
-                        };
-                        for asset in missing_xbt {
-                            outcome.prices.insert(asset.id.to_string(), Price::new(price, change_24h, DateTime::now(), PriceProvider::Coingecko));
-                        }
-                    }
-                }
-                Err(error) => {
-                    xbt_error = Some(client_error_reason(&error));
-                }
-            }
-        }
-
-        for asset in assets {
+        for asset in assets.iter().filter(|asset| asset.id != Chain::BitcoinBlake2b.as_asset_id()) {
             let key = asset.id.to_string();
             if outcome.prices.contains_key(&key) {
                 outcome.errors.remove(&key);
             } else {
                 let reason = outcome.errors.entry(key).or_insert_with(|| "asset missing from response".into());
                 *reason = format!("Gem API /v1/assets · {reason}");
-                if !asset.id.is_token() {
-                    let fallback = if asset.chain() == Chain::BitcoinBlake2b {
-                        Some(("XBT Live", xbt_error.as_deref()))
-                    } else {
-                        get_coingecko_market_id_for_chain(asset.chain()).map(|_| ("CoinGecko", cg_error.as_deref()))
-                    };
-                    if let Some((source, error)) = fallback {
-                        reason.push_str(&format!(" · {source} · {}", error.unwrap_or("no usable USD quote")));
-                    }
+                if asset.id.is_native() && get_coingecko_market_id_for_chain(asset.chain()).is_some() {
+                    reason.push_str(&format!(" · CoinGecko · {}", cg_error.as_deref().unwrap_or("no usable USD quote")));
                 }
                 if !asset.symbol.is_empty() && asset.symbol.len() <= 16 && asset.symbol.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
                     *reason = format!("{} · {reason}", asset.symbol);
@@ -1048,7 +1036,23 @@ pub fn resolve_transfer_amount(asset: &Asset, value: &BigUint, available_value: 
     transfer_amount.value.to_biguint().filter(|amount| *amount > BigUint::ZERO).ok_or_else(|| "insufficient balance after network fee".to_string())
 }
 
+async fn fetch_xbt_usd_price(client: &impl Client) -> Result<Price, String> {
+    let widget = client.get::<XbtLiveWidgetResponse>("/api/widget").await.map_err(|error| client_error_reason(&error))?;
+    let price = widget.price.filter(|value| value.is_finite() && *value > 0.0).ok_or("no usable USD quote")?;
+    let change_24h = match widget.change_pct.filter(|value| value.is_finite() && *value > -100.0 && *value != 0.0) {
+        Some(change) => change,
+        None => client
+            .get::<XbtLiveSeriesResponse>("/api/series?m=price&p=24h")
+            .await
+            .ok()
+            .and_then(|series| compute_xbt_24h_change_pct(price, widget.updated, &series.points))
+            .unwrap_or(0.0),
+    };
+    Ok(Price::new(price, change_24h, DateTime::now(), PriceProvider::Coingecko))
+}
+
 async fn fetch_gem_usd_prices<C: Client>(client: &GemApiClient<C>, mut pending: Vec<AssetId>) -> PriceFetchOutcome {
+    pending.retain(|id| *id != Chain::BitcoinBlake2b.as_asset_id());
     let mut outcome = PriceFetchOutcome::default();
     while !pending.is_empty() {
         match client.get_assets(pending.clone(), Some("USD".to_string())).await {
@@ -1103,7 +1107,8 @@ mod tests {
         let client = GemApiClient::new(MockClient::new().with_post(|path, body| {
             assert_eq!(path, "/v1/assets?currency=USD");
             let ids: Vec<String> = serde_json::from_slice(body).unwrap();
-            if let Some(index) = ids.iter().position(|id| matches!(id.as_str(), "bittensor" | "bitcoinblake2b")) {
+            assert!(!ids.iter().any(|id| id == "bitcoinblake2b"));
+            if let Some(index) = ids.iter().position(|id| id == "bittensor") {
                 return Err(ClientError::Response {
                     status: 422,
                     message: format!("Failed to deserialize the JSON body into the target type: [{index}]: Invalid AssetId at line 1 column 13"),
@@ -1122,9 +1127,8 @@ mod tests {
         let outcome = fetch_gem_usd_prices(&client, ids).await;
 
         assert_eq!(outcome.prices["solana"].price, 120.0);
-        assert_eq!(outcome.errors.len(), 2);
+        assert_eq!(outcome.errors.len(), 1);
         assert_eq!(outcome.errors["bittensor"], "HTTP 422 · Asset ID rejected by Gem API");
-        assert_eq!(outcome.errors["bitcoinblake2b"], "HTTP 422 · Asset ID rejected by Gem API");
     }
 
     #[test]
@@ -1249,6 +1253,35 @@ mod tests {
         assert_eq!(merged[1].address, "aldinh777.near");
     }
 
+    #[tokio::test]
+    #[ignore = "requires live market data"]
+    async fn test_xbt_live_price_fetch() {
+        let dir = std::env::temp_dir().join(format!("gemwallet_live_xbt_{}", std::process::id()));
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let network = WalletNetwork::new(store);
+        let assets = [Asset::from_chain(Chain::BitcoinBlake2b), Asset::from_chain(Chain::Bitcoin)];
+        let outcome = network.fetch_prices(&assets, false).await;
+        let _ = std::fs::remove_dir_all(dir);
+        let xbt = Chain::BitcoinBlake2b.as_asset_id().to_string();
+        assert!(outcome.prices.get(&xbt).is_some_and(|quote| quote.price > 0.0), "{:?}", outcome.errors);
+    }
+
+    #[tokio::test]
+    async fn test_xbt_zero_widget_change_uses_price_history() {
+        let client = gem_client::testkit::MockClient::new().with_get(|path| {
+            let response = match path {
+                "/api/widget" => r#"{"price": 120, "changePct": 0, "updated": 1796536800000}"#,
+                "/api/series?m=price&p=24h" => r#"{"points": [[1796450400000, 150], [1796454000000, 180], [1796540400000, 140]]}"#,
+                _ => panic!("unexpected XBT request {path}"),
+            };
+            Ok(response.as_bytes().to_vec())
+        });
+
+        let quote = fetch_xbt_usd_price(&client).await.unwrap();
+        assert_eq!(quote.price, 120.0);
+        assert_eq!(quote.price_change_percentage_24h, -20.0);
+    }
+
     #[test]
     fn test_xbt_live_widget_response_deserializes() {
         let parsed: XbtLiveWidgetResponse = serde_json::from_str(r#"{"price":165.34,"changePct":-13.62}"#).unwrap();
@@ -1260,7 +1293,7 @@ mod tests {
         assert_eq!(null_change.change_pct, None);
 
         let series: XbtLiveSeriesResponse = serde_json::from_str(r#"{"m":"price","unit":"usd","points":[[1796122845134,182.07],[1796209244570,165.61]]}"#).unwrap();
-        let pct = compute_xbt_24h_change_pct(165.11, &series.points).unwrap();
+        let pct = compute_xbt_24h_change_pct(165.11, None, &series.points).unwrap();
         assert!((pct - (-9.31509858845499)).abs() < 1e-6);
 
         assert_eq!(get_nodes_for_chain(Chain::BitcoinBlake2b).first().map(|n| n.url.as_str()), Some("https://mempool.guide"));

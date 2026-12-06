@@ -696,15 +696,19 @@ pub enum BackgroundEvent {
 }
 
 pub(crate) fn merge_staking_balance(balance: &mut AssetBalance, staking: AssetBalance) {
-    balance.balance.frozen = staking.balance.frozen;
-    balance.balance.locked = staking.balance.locked;
-    balance.balance.staked = staking.balance.staked;
-    balance.balance.pending = staking.balance.pending;
-    balance.balance.rewards = staking.balance.rewards;
-    if staking.balance.metadata.is_some() {
-        balance.balance.metadata = staking.balance.metadata;
-    }
     balance.is_active = staking.is_active;
+    merge_staking_fields(&mut balance.balance, staking.balance);
+}
+
+fn merge_staking_fields(balance: &mut primitives::Balance, staking: primitives::Balance) {
+    balance.frozen = staking.frozen;
+    balance.locked = staking.locked;
+    balance.staked = staking.staked;
+    balance.pending = staking.pending;
+    balance.rewards = staking.rewards;
+    if staking.metadata.is_some() {
+        balance.metadata = staking.metadata;
+    }
 }
 
 #[derive(Debug, Default)]
@@ -1385,6 +1389,34 @@ impl App {
         }
     }
 
+    fn save_spendable_balance_updates(&self, wallet_id: &WalletId, mut updates: Vec<(String, AssetBalance)>) {
+        if updates.is_empty() {
+            return;
+        }
+        let cached = self.store.wallet_account_balances(wallet_id);
+        let legacy = self.store.wallet_balances(wallet_id);
+        let wallet = self.wallets.iter().find(|wallet| &wallet.id == wallet_id);
+        for (address, balance) in &mut updates {
+            let chain = balance.asset_id.chain;
+            if !balance.asset_id.is_native() || !chain.supports_staking_balance() {
+                continue;
+            }
+            let key = balance.asset_id.to_string();
+            let previous = cached.get(address).and_then(|balances| balances.get(&key)).or_else(|| {
+                let mut accounts = wallet?.accounts.iter().filter(|account| account.chain == chain);
+                if accounts.next().is_some_and(|account| account.address == *address) && accounts.next().is_none() {
+                    legacy.get(&key)
+                } else {
+                    None
+                }
+            });
+            if let Some(previous) = previous {
+                merge_staking_fields(&mut balance.balance, previous.balance.clone());
+            }
+        }
+        let _ = self.store.save_account_balances(wallet_id, updates);
+    }
+
     pub fn holding_balance(&self, asset: &Asset, address: &str) -> Option<&AssetBalance> {
         let key = asset.id.to_string();
         if let Some(bal) = self.account_balances.get(address).and_then(|map| map.get(&key)) {
@@ -1789,6 +1821,14 @@ impl App {
         self.monero_error.is_none() && matches!((wallet.scan.next_height(), self.monero_tip), (Ok(next), Some(tip)) if next >= tip)
     }
 
+    pub fn synchronized_monero_balance(&self, wallet: &crate::storage::MoneroWalletState) -> Option<u64> {
+        if !self.monero_synchronized(wallet) {
+            return None;
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        wallet.scan.balance(now).ok().map(|balance| balance.total)
+    }
+
     pub fn history_selected_chain(&self) -> Option<Chain> {
         match &self.portfolio_screen {
             PortfolioScreen::History { chain, .. } => Some(*chain),
@@ -2089,7 +2129,7 @@ impl App {
                     }
                 }
                 if !updated_balances.is_empty() {
-                    let _ = self.store.save_account_balances(&wallet_id, updated_balances);
+                    self.save_spendable_balance_updates(&wallet_id, updated_balances);
                     if is_active {
                         self.balances = self.store.wallet_balances(&wallet_id);
                         self.account_balances = self.store.wallet_account_balances(&wallet_id);
@@ -2113,7 +2153,7 @@ impl App {
                 {
                     let _ = self.wallet_service.add_accounts(&wallet, discovered_accounts);
                 }
-                let _ = self.store.save_account_balances(&wallet_id, balances.clone());
+                self.save_spendable_balance_updates(&wallet_id, balances.clone());
                 let has_inline_prices = !prices.is_empty();
                 if has_inline_prices {
                     let _ = self.store.save_prices(prices.clone());
@@ -2139,6 +2179,10 @@ impl App {
                 }
             }
             BackgroundEvent::StakingBalancesLoaded { wallet_id, refresh_id, balances, errors } => {
+                if refresh_id != 0 && refresh_id != self.balance_refresh_id {
+                    return;
+                }
+                let is_active = self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id);
                 if !balances.is_empty() {
                     let current_balances = self.store.wallet_account_balances(&wallet_id);
                     let balances = balances
@@ -2155,12 +2199,11 @@ impl App {
                         })
                         .collect();
                     let _ = self.store.save_account_balances(&wallet_id, balances);
-                    if self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) {
+                    if is_active {
                         self.reload_active_wallet_data();
                     }
                 }
-                let is_current_refresh = refresh_id == 0 || refresh_id == self.balance_refresh_id;
-                if self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) && is_current_refresh {
+                if is_active {
                     for key in std::mem::take(&mut self.pending_staking_balances) {
                         if self.balance_statuses.get(&key) == Some(&FetchStatus::Pending) {
                             self.balance_statuses.insert(key, FetchStatus::Success);
@@ -2216,7 +2259,7 @@ impl App {
                     Ok(Some(updated_wallet)) => {
                         let kept_accounts: HashSet<(Chain, &str)> = updated_wallet.accounts.iter().map(|acc| (acc.chain, acc.address.as_str())).collect();
                         let filtered_balances: Vec<(String, AssetBalance)> = balances.into_iter().filter(|(addr, bal)| kept_accounts.contains(&(bal.asset_id.chain, addr.as_str()))).collect();
-                        let _ = self.store.save_account_balances(&wallet_id, filtered_balances.clone());
+                        self.save_spendable_balance_updates(&wallet_id, filtered_balances.clone());
                         let _ = self.store.save_prices(prices.clone());
                         self.reload_active_wallet_data();
                         if self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) {
@@ -2706,9 +2749,13 @@ impl App {
 
     fn handle_portfolio_overview_key(&mut self, key: KeyEvent) {
         let groups = self.filtered_portfolio_groups();
-        let monero = usize::from(self.portfolio_monero_wallet().is_some());
-        let selected_monero = monero == 1 && self.portfolio_selected == 0;
-        let len = groups.len() + monero;
+        let monero_index = self.portfolio_monero_wallet().map(|wallet| {
+            let usd = monero_usd_value(self.synchronized_monero_balance(&wallet), self.prices.get(MONERO_PRICE_KEY));
+            monero_portfolio_index(&groups, usd)
+        });
+        let selected_monero = monero_index == Some(self.portfolio_selected);
+        let selected_group_index = self.portfolio_selected - usize::from(monero_index.is_some_and(|index| index < self.portfolio_selected));
+        let len = groups.len() + usize::from(monero_index.is_some());
         match key.code {
             KeyCode::Down | KeyCode::Char('j') if len > 0 => {
                 self.portfolio_selected = (self.portfolio_selected + 1).min(len - 1);
@@ -2762,10 +2809,14 @@ impl App {
                     self.toggle_monero(wallet);
                 }
             }
-            KeyCode::Char('d') => self.remove_selected_asset(),
+            KeyCode::Char('d') => {
+                if let Some(group) = groups.get(selected_group_index) {
+                    self.remove_portfolio_group(group);
+                }
+            }
             KeyCode::Enter | KeyCode::Char('l') if selected_monero => self.portfolio_screen = PortfolioScreen::MoneroReceive,
             KeyCode::Enter | KeyCode::Char('l') => {
-                if let Some(group) = self.portfolio_selected.checked_sub(monero).and_then(|index| groups.get(index)) {
+                if let Some(group) = groups.get(selected_group_index) {
                     self.portfolio_screen = PortfolioScreen::AssetReceive {
                         symbol: group.symbol.clone(),
                         chain_index: 0,
@@ -2978,11 +3029,7 @@ impl App {
         self.modal = Some(Modal::MoneroSend(state));
     }
 
-    fn remove_selected_asset(&mut self) {
-        let monero = usize::from(self.portfolio_monero_wallet().is_some());
-        let Some(group) = self.portfolio_selected.checked_sub(monero).and_then(|index| self.filtered_portfolio_groups().into_iter().nth(index)) else {
-            return;
-        };
+    fn remove_portfolio_group(&mut self, group: &PortfolioGroup) {
         let mut removed_count = 0usize;
         let mut disabled_native = false;
         let mut last_error: Option<String> = None;
@@ -5106,6 +5153,19 @@ fn validate_new_passphrase(passphrase: &Zeroizing<String>, confirm: &Zeroizing<S
     Ok(())
 }
 
+pub(crate) fn monero_portfolio_index(groups: &[PortfolioGroup], usd: Option<f64>) -> usize {
+    groups.partition_point(|group| group.holdings.iter().any(|holding| holding.asset.id.is_native()) && !compare_usd_desc(group.total_usd, usd).is_gt())
+}
+
+pub(crate) fn monero_usd_value(balance: Option<u64>, price: Option<&Price>) -> Option<f64> {
+    let price = price?.price;
+    if !price.is_finite() || price <= 0.0 {
+        return None;
+    }
+    let usd = balance? as f64 / 1_000_000_000_000.0 * price;
+    usd.is_finite().then_some(usd)
+}
+
 pub(crate) fn compare_usd_desc(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
     match (a, b) {
         (Some(av), Some(bv)) => bv.total_cmp(&av),
@@ -5486,27 +5546,42 @@ mod tests {
         assert!(synchronized.contains("✓ XMR (Monero)"));
         assert!(!synchronized.contains("Syncing"));
         assert_eq!(app.monero_price_status(), FetchStatus::Pending);
+        app.store
+            .save_balances(
+                &wallet.id,
+                vec![
+                    AssetBalance::new(Chain::Ethereum.as_asset_id(), 1_000_000_000_000_000_000u64.into()),
+                    AssetBalance::new(Chain::Solana.as_asset_id(), 1_000_000_000u64.into()),
+                ],
+            )
+            .unwrap();
+        app.reload_active_wallet_data();
         app.handle_background(BackgroundEvent::PricesLoaded {
             wallet_id: Some(wallet.id.clone()),
             refresh_id: app.price_refresh_id,
             outcome: PriceFetchOutcome {
-                prices: [(MONERO_PRICE_KEY.to_string(), Price::new(297.0, 2.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko))].into(),
+                prices: [
+                    (MONERO_PRICE_KEY.to_string(), Price::new(297.0, 2.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko)),
+                    (Chain::Ethereum.as_asset_id().to_string(), Price::new(2100.0, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko)),
+                    (Chain::Solana.as_asset_id().to_string(), Price::new(90.0, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko)),
+                ]
+                .into(),
                 errors: HashMap::new(),
             },
         });
         assert_eq!(app.monero_price_status(), FetchStatus::Success);
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let buffer = terminal.backend().buffer();
-        let row = buffer
-            .content
-            .chunks(usize::from(buffer.area.width))
-            .map(|cells| cells.iter().map(|cell| cell.symbol()).collect::<String>())
-            .find(|row| row.contains("XMR (Monero)"))
-            .unwrap();
+        let rows: Vec<_> = buffer.content.chunks(usize::from(buffer.area.width)).map(|cells| cells.iter().map(|cell| cell.symbol()).collect::<String>()).collect();
+        let monero_row = rows.iter().position(|row| row.contains("XMR (Monero)")).unwrap();
+        assert!(rows.iter().position(|row| row.contains("ETH (Ethereum)")).unwrap() < monero_row);
+        assert!(monero_row < rows.iter().position(|row| row.contains("SOL (Solana)")).unwrap());
+        let row = &rows[monero_row];
         assert!(row.contains("$297"));
         assert!(row.contains("+2.00%"));
 
-        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroReceive);
         assert!(app.modal.is_none());
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
@@ -6605,6 +6680,13 @@ mod tests {
             .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
             .unwrap();
         app.onboarding = None;
+        let eth_id = Chain::Ethereum.as_asset_id();
+        let eth_addr = wallet.account(Chain::Ethereum).unwrap().address.clone();
+        let mut cached = AssetBalance::new(eth_id.clone(), 7u32.into());
+        cached.balance.staked = 3u32.into();
+        cached.balance.frozen = 4u32.into();
+        cached.balance.locked = 5u32.into();
+        app.store.save_account_balances(&wallet.id, vec![(eth_addr.clone(), cached)]).unwrap();
         app.reload_active_wallet_data();
 
         // 1. Price-only refresh marks prices Pending while balances stay Idle
@@ -6612,7 +6694,6 @@ mod tests {
         let eth_asset = Asset::from_chain(Chain::Ethereum);
         let btc_asset = Asset::from_chain(Chain::Bitcoin);
         let sol_asset = Asset::from_chain(Chain::Solana);
-        let eth_addr = wallet.account(Chain::Ethereum).unwrap().address.clone();
         let btc_addr = wallet.account(Chain::Bitcoin).unwrap().address.clone();
         let sol_addr = wallet.account(Chain::Solana).unwrap().address.clone();
 
@@ -6715,12 +6796,46 @@ mod tests {
             updates,
         });
         assert_eq!(app.holding_balance_status(&eth_asset, &eth_addr), FetchStatus::Pending);
+        let assert_cached_components = |app: &App, available: u128| {
+            let balance = &app.holding_balance(&eth_asset, &eth_addr).unwrap().balance;
+            assert_eq!(balance.available, available.into());
+            assert_eq!(balance.staked, 3u32.into());
+            assert_eq!(balance.frozen, 4u32.into());
+            assert_eq!(balance.locked, 5u32.into());
+        };
+        assert_cached_components(&app, 1_000_000_000_000_000_000);
+
+        app.handle_background(BackgroundEvent::BalancesLoaded {
+            wallet_id: wallet.id.clone(),
+            refresh_id: app.balance_refresh_id,
+            balances: vec![(eth_addr.clone(), AssetBalance::new(eth_id.clone(), 2_000_000_000_000_000_000u128.into()))],
+            discovered_accounts: Vec::new(),
+            prices: HashMap::new(),
+            errors: Vec::new(),
+        });
+        assert_cached_components(&app, 2_000_000_000_000_000_000);
+
+        app.handle_background(BackgroundEvent::StakingBalancesLoaded {
+            wallet_id: wallet.id.clone(),
+            refresh_id: app.balance_refresh_id + 99,
+            balances: vec![(eth_addr.clone(), AssetBalance::new_zero_balance(eth_id.clone()))],
+            errors: Vec::new(),
+        });
+        assert_cached_components(&app, 2_000_000_000_000_000_000);
+
+        let mut staking = AssetBalance::new_zero_balance(eth_id);
+        staking.balance.staked = 6u32.into();
         app.handle_background(BackgroundEvent::StakingBalancesLoaded {
             wallet_id: wallet.id.clone(),
             refresh_id: app.balance_refresh_id,
-            balances: Vec::new(),
+            balances: vec![(eth_addr.clone(), staking)],
             errors: Vec::new(),
         });
+        let balance = &app.holding_balance(&eth_asset, &eth_addr).unwrap().balance;
+        assert_eq!(balance.available, 2_000_000_000_000_000_000u128.into());
+        assert_eq!(balance.staked, 6u32.into());
+        assert_eq!(balance.frozen, 0u32.into());
+        assert_eq!(balance.locked, 0u32.into());
         assert_eq!(app.holding_balance_status(&eth_asset, &eth_addr), FetchStatus::Success);
         assert_eq!(app.holding_balance_status(&sol_asset, &sol_addr), FetchStatus::Success);
         let groups = app.portfolio_groups();

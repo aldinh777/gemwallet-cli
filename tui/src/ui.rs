@@ -14,8 +14,8 @@ use ratatui::widgets::{Block, Borders, Cell, Clear, Gauge, List, ListItem, ListS
 
 use crate::app::{
     App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageField, Modal, MoneroSendState, NodeChain, NodeFocus,
-    NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, WalletSecret, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, exportable_accounts, portfolio_totals,
-    signing_accounts,
+    NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, WalletSecret, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, exportable_accounts, monero_portfolio_index,
+    monero_usd_value, portfolio_totals, signing_accounts,
 };
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::message::MessageFormat;
@@ -361,9 +361,10 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let groups = app.filtered_portfolio_groups();
     let monero = app.portfolio_monero_wallet();
     let monero_count = usize::from(monero.is_some());
-    let monero_balance = monero.as_ref().and_then(|wallet| synchronized_monero_balance(app, wallet));
+    let monero_balance = monero.as_ref().and_then(|wallet| app.synchronized_monero_balance(wallet));
     let monero_price = app.prices.get(MONERO_PRICE_KEY);
     let monero_usd = monero_usd_value(monero_balance, monero_price);
+    let monero_index = monero.as_ref().map(|_| monero_portfolio_index(&groups, monero_usd));
     let native_group_count = groups.iter().take_while(|group| group.holdings.iter().any(|holding| holding.asset.id.is_native())).count() + monero_count;
     let total_count = groups.len() + monero_count;
 
@@ -382,6 +383,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         .iter()
         .enumerate()
         .map(|(index, group)| {
+            let row_index = index + usize::from(monero_index.is_some_and(|monero_index| index >= monero_index));
             let first_chain = group.holdings[0].asset.chain();
             let same_chain = group.holdings.iter().all(|holding| holding.asset.chain() == first_chain);
             let chain_label = if group.holdings.len() == 1 {
@@ -415,7 +417,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             for (label, amount) in [("Staked", &staked_amount), ("Frozen", &frozen_amount), ("Locked", &locked_amount)] {
                 if amount > &num_bigint::BigUint::ZERO {
                     let amount_text = format_unit_amount(Some(amount), component_decimals);
-                    let component_color = if index + monero_count == app.portfolio_selected { Color::LightBlue } else { Color::Blue };
+                    let component_color = if row_index == app.portfolio_selected { Color::LightBlue } else { Color::Blue };
                     balance_lines.push(Line::from(Span::styled(format!("{label}: {amount_text}"), Style::default().fg(component_color))));
                 }
             }
@@ -425,7 +427,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             let price_cell = format_usd_price_cell(group.representative_price.as_ref(), &price_status, app.spinner_tick);
             let usd_balance_text = group.total_usd.map(format_usd_balance).unwrap_or_else(|| "-".to_string());
 
-            let style = if index + monero_count == app.portfolio_selected {
+            let style = if row_index == app.portfolio_selected {
                 Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
@@ -434,7 +436,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             Row::new(vec![asset_cell, Cell::from(chain_label), balance_cell, price_cell, Cell::from(usd_balance_text)]).height(balance_height).style(style)
         })
         .collect();
-    if let Some(wallet) = monero {
+    if let Some((wallet, index)) = monero.zip(monero_index) {
         let height = wallet.scan.next_height();
         let (label, balance) = if app.monero_error.is_some() {
             ("! XMR (Monero)".into(), "Sync paused [r]".into())
@@ -454,12 +456,12 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             format_usd_price_cell(monero_price, &app.monero_price_status(), app.spinner_tick),
             Cell::from(monero_usd.map(format_usd_balance).unwrap_or_else(|| "-".into())),
         ]);
-        let row = if app.portfolio_selected == 0 {
+        let row = if app.portfolio_selected == index {
             row.style(Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD))
         } else {
             row
         };
-        rows.insert(0, row);
+        rows.insert(index, row);
     }
     let token_rows = rows.split_off(native_group_count);
     let native_table = portfolio_table(rows, "Native Assets");
@@ -637,28 +639,11 @@ fn render_receive_layout(frame: &mut Frame, area: Rect, symbol: &str, actions: &
     Layout::horizontal([Constraint::Length(48), Constraint::Min(30)]).areas(content)
 }
 
-fn synchronized_monero_balance(app: &App, wallet: &crate::storage::MoneroWalletState) -> Option<u64> {
-    if !app.monero_synchronized(wallet) {
-        return None;
-    }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    wallet.scan.balance(now).ok().map(|balance| balance.total)
-}
-
-fn monero_usd_value(balance: Option<u64>, price: Option<&Price>) -> Option<f64> {
-    let price = price?.price;
-    if !price.is_finite() || price <= 0.0 {
-        return None;
-    }
-    let usd = balance? as f64 / 1_000_000_000_000.0 * price;
-    usd.is_finite().then_some(usd)
-}
-
 fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
     let [chains, details] = render_receive_layout(frame, area, "XMR", "[l/Enter] Send  [H] History  [r] Refresh  [R] Rescan  [y] Copy Address  [d] Remove  [h/Esc] Back");
     let Some(wallet) = app.active_monero_wallet() else { return };
     let price = app.prices.get(MONERO_PRICE_KEY);
-    let balance = synchronized_monero_balance(app, &wallet);
+    let balance = app.synchronized_monero_balance(&wallet);
     let units = balance.map_or_else(|| "-".into(), |balance| format_unit_amount(Some(&balance.into()), 12));
     let usd = monero_usd_value(balance, price).map_or_else(|| "-".into(), format_usd_balance);
     let list = List::new([ListItem::new(format!("   Monero  {units} XMR ({usd})")).style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))]).block(Block::default().borders(Borders::ALL).title("Chains (1) [j/k]"));
@@ -2402,8 +2387,9 @@ mod tests {
             .collect();
         assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(!detail.contains("Staked"));
-        assert!(detail.lines().any(|line| line.contains(&first.name) && line.contains("ETH 1.500000000000000001") && line.contains("$3,000.00")));
-        assert!(detail.lines().any(|line| line.contains(&second.name) && line.contains("ETH 2.000000000000000000") && line.contains("$4,000.00")));
+        let first_eth_row = detail.lines().position(|line| line.contains(&first.name) && line.contains("ETH 1.500000000000000001") && line.contains("$3,000.00")).unwrap();
+        let second_eth_row = detail.lines().position(|line| line.contains(&second.name) && line.contains("ETH 2.000000000000000000") && line.contains("$4,000.00")).unwrap();
+        assert!(second_eth_row < first_eth_row);
         assert!(!detail.contains("[s] Send"));
         assert_eq!(app.active_wallet.as_ref().unwrap().id, active_wallet_id);
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -2415,8 +2401,9 @@ mod tests {
         let monero = buffer_text(terminal.backend().buffer());
         assert!(monero.contains("XMR (Monero)"));
         assert!(monero.contains("Total: 3.000000000000"));
-        assert!(monero.lines().any(|line| line.contains(&first.name) && line.contains("XMR 1.000000000000") && line.contains("$300.00")));
-        assert!(monero.lines().any(|line| line.contains(&second.name) && line.contains("XMR 2.000000000000") && line.contains("$600.00")));
+        let first_xmr_row = monero.lines().position(|line| line.contains(&first.name) && line.contains("XMR 1.000000000000") && line.contains("$300.00")).unwrap();
+        let second_xmr_row = monero.lines().position(|line| line.contains(&second.name) && line.contains("XMR 2.000000000000") && line.contains("$600.00")).unwrap();
+        assert!(second_xmr_row < first_xmr_row);
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         let mut disabled = app.store.monero_wallet(&second.id).unwrap();
         disabled.disabled = true;

@@ -31,7 +31,7 @@ flowchart LR
 | The user switches wallet | the screen is rebuilt for the new wallet | |
 | NFTs answer after the rest of a refresh | the loading row and the pull-to-refresh spinner end without them, and Collections appears when they arrive | a slow NFT lookup never holds back balances, tokens or transactions |
 | Search finds more assets than its preview shows | the Assets header opens the full list, also when some of the found assets are pinned | pinned rows share the fetched window, so they count toward more |
-| A native asset has staked, frozen or locked balances | the CLI portfolio shows each nonzero amount on its own line, includes them in USD Balance and the portfolio total, and keeps its fetch indicator loading until staking data returns | those funds are not available to send |
+| A native asset has staked, frozen or locked balances | the CLI portfolio shows each nonzero amount on its own line, includes them in USD Balance and the portfolio total, and keeps the previous amounts visible with a loading indicator until staking data returns | those funds are not available to send |
 
 Asset logos and charts follow the shared [Asset logos](../PRODUCT.md#asset-logos) and [Charts](../PRODUCT.md#charts) sections.
 
@@ -41,7 +41,7 @@ Press `4` to open Statistics. Balances and prices refresh automatically on the f
 
 Press `v` to sort by USD value, `p` to sort by price, or `n` to sort by 24-hour PnL in USD. Press `s` to toggle ascending or descending order within each table. Assets with a missing sort value appear last.
 
-Clicking an asset or pressing Enter opens its detail. The detail shows the combined balance at full asset precision, the price with its 24-hour change, and the USD value with its 24-hour PnL. A table lists each wallet’s balance and USD value. Esc returns to the asset list. The tab is read-only. It queries provider token discovery where available and checks tracked token contracts when discovery is unavailable. Missing prices and incomplete refreshes are visible in the tab. If Gem API identifies an unsupported asset in a price batch, the remaining assets still get a price update.
+Clicking an asset or pressing Enter opens its detail. The detail shows the combined balance at full asset precision, the price with its 24-hour change, and the USD value with its 24-hour PnL. A table lists each wallet’s balance and USD value, ordered from highest to lowest balance with unavailable balances last. Esc returns to the asset list. The tab is read-only. It queries provider token discovery where available and checks tracked token contracts when discovery is unavailable. Missing prices and incomplete refreshes are visible in the tab. If Gem API identifies an unsupported asset in a price batch, the remaining assets still get a price update.
 
 Press `0` to open Debug. Press `a` for all session logs, `i` for informational logs, or `e` for errors. Use the mouse wheel or up and down arrows to scroll and the left and right arrows to read long lines. Statistics logs identify the network and operation that failed. Price errors identify the pricing provider and whether the request failed or the provider omitted the quote. Provider errors include HTTP status or JSON-RPC code when available. Logs are kept in memory for the current session.
 

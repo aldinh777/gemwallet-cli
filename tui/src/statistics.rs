@@ -418,7 +418,7 @@ impl Statistics {
     }
 
     pub fn wallet_rows<'a>(&'a self, id: &StatisticsAssetId, wallets: &'a [Wallet]) -> Vec<(&'a str, StatisticsAsset<'a>)> {
-        match id {
+        let mut rows: Vec<_> = match id {
             StatisticsAssetId::Monero => wallets
                 .iter()
                 .filter_map(|wallet| {
@@ -439,7 +439,9 @@ impl Statistics {
                     })
                     .collect()
             }
-        }
+        };
+        rows.sort_by(|(_, a), (_, b)| b.quantity.cmp(&a.quantity));
+        rows
     }
 
     fn monero_row(&self, quantity: Option<BigUint>) -> StatisticsAsset<'_> {
