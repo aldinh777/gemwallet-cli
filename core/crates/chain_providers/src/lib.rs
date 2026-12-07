@@ -182,7 +182,6 @@ impl ProviderFactory {
             Chain::Solana => &settings.chains.solana,
             Chain::Polygon => &settings.chains.polygon,
             Chain::Thorchain => &settings.chains.thorchain,
-            Chain::Mayachain => &settings.chains.mayachain,
             Chain::Cosmos => &settings.chains.cosmos,
             Chain::Osmosis => &settings.chains.osmosis,
             Chain::Arbitrum => &settings.chains.arbitrum,

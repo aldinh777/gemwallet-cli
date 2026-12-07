@@ -51,7 +51,6 @@ pub(super) fn derivation_scheme(chain: Chain) -> Result<DerivationScheme, Accoun
         | Chain::InternetComputer
         | Chain::BitcoinCash
         | Chain::Thorchain
-        | Chain::Mayachain
         | Chain::Cosmos
         | Chain::Osmosis
         | Chain::Tron

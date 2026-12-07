@@ -37,7 +37,7 @@ pub fn default_derivation_path(chain: Chain) -> &'static str {
         Chain::Bitcoin | Chain::BitcoinBlake2b => "m/84'/0'/0'/0/0",
         Chain::BitcoinCash => "m/44'/145'/0'/0/0",
         Chain::Litecoin => "m/84'/2'/0'/0/0",
-        Chain::Thorchain | Chain::Mayachain => "m/44'/931'/0'/0/0",
+        Chain::Thorchain => "m/44'/931'/0'/0/0",
         Chain::Cosmos | Chain::Osmosis | Chain::Celestia | Chain::Noble | Chain::Sei | Chain::Axelar => "m/44'/118'/0'/0/0",
         Chain::Solana => "m/44'/501'/0'/0'",
         Chain::Ton => "m/44'/607'/0'",

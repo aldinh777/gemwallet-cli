@@ -56,7 +56,7 @@ impl<C: Client> CosmosClient<C> {
         let key = match self.chain {
             CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Noble | CosmosChain::Axelar => "query",
             CosmosChain::Sei => "events",
-            CosmosChain::Thorchain | CosmosChain::Mayachain => return Ok(vec![]),
+            CosmosChain::Thorchain => return Ok(vec![]),
         };
 
         let outbound_query = format!("message.sender='{address}'");
@@ -144,7 +144,7 @@ impl<C: Client> CosmosClient<C> {
                 let response: InjectiveBaseFeeResponse = self.client.get(CosmosTarget::GetBaseFee { chain: self.chain }).await?;
                 map_transfer_fee(&response.base_fee.base_fee)?
             }
-            CosmosChain::Celestia | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Thorchain | CosmosChain::Mayachain | CosmosChain::Axelar => BigInt::from(get_base_fee(self.chain)),
+            CosmosChain::Celestia | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Thorchain | CosmosChain::Axelar => BigInt::from(get_base_fee(self.chain)),
         })
     }
 

@@ -74,7 +74,6 @@ pub fn create_test_client(chain: CosmosChain) -> CosmosClient<ReqwestClient> {
         CosmosChain::Osmosis => chains.osmosis.url,
         CosmosChain::Celestia => chains.celestia.url,
         CosmosChain::Thorchain => chains.thorchain.url,
-        CosmosChain::Mayachain => chains.mayachain.url,
         CosmosChain::Injective => chains.injective.url,
         CosmosChain::Sei => chains.sei.url,
         CosmosChain::Noble => chains.noble.url,

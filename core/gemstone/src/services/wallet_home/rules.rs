@@ -170,7 +170,7 @@ mod tests {
         );
         assert_eq!(kinds(WalletType::Single, Chain::Ethereum), vec![Send, Receive, Buy, Swap]);
         assert_eq!(kinds(WalletType::PrivateKey, Chain::Solana), vec![Send, Receive, Buy, Swap]);
-        assert_eq!(kinds(WalletType::Single, Chain::Mayachain), vec![Send, Receive, Buy]);
+        assert_eq!(kinds(WalletType::Single, Chain::Celestia), vec![Send, Receive, Buy]);
         assert_eq!(header_actions(WalletType::View, &[Chain::Ethereum], true), GemHeaderActions::WatchOnly);
         assert!(buttons(WalletType::Multicoin, Chain::Ethereum, false).iter().all(|button| !button.is_enabled));
     }

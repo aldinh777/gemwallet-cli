@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const STATE_FILE_NAME: &str = "state.json";
-const RETIRED_CHAIN_ARCHIVES: &[(&str, &str)] = &[("blast", "state.before-blast-removal."), ("world", "state.before-world-removal.")];
+const RETIRED_CHAIN_ARCHIVES: &[(&str, &str)] = &[("blast", "state.before-blast-removal."), ("world", "state.before-world-removal."), ("mayachain", "state.before-mayachain-removal.")];
 const KEYSTORE_DIR_NAME: &str = "keystore";
 const BIP39_KEYSTORE_DIR_NAME: &str = "bip39_keystore";
 
@@ -733,6 +733,17 @@ fn remove_retired_chain(state: &mut Value, chain: &str) -> bool {
         changed |= count != wallets.len();
     }
 
+    if let Some(contacts) = state.get_mut("contacts").and_then(Value::as_array_mut) {
+        contacts.retain_mut(|contact| {
+            let Some(addresses) = contact.get_mut("addresses").and_then(Value::as_array_mut) else { return true };
+            let count = addresses.len();
+            addresses.retain(|address| !retired_reference(address));
+            let removed = addresses.len() != count;
+            changed |= removed;
+            !removed || !addresses.is_empty()
+        });
+    }
+
     for field in ["assets", "balances", "accountBalances", "transactions", "derivedWallets", "monero", "pendingMonero"] {
         let Some(entries) = state.get_mut(field).and_then(Value::as_object_mut) else { continue };
         let count = entries.len();
@@ -822,6 +833,11 @@ mod tests {
         check_retired_chain_migration("world", "state.before-world-removal.");
     }
 
+    #[test]
+    fn test_open_archives_mayachain_state_and_keeps_other_wallet_data() {
+        check_retired_chain_migration("mayachain", "state.before-mayachain-removal.");
+    }
+
     fn check_retired_chain_migration(chain: &str, archive_prefix: &str) {
         let dir = temp_dir(&format!("{chain}_removal"));
         let store = LocalStore::open(Some(dir.clone())).unwrap();
@@ -854,6 +870,22 @@ mod tests {
         old_wallet["type"] = Value::from("privateKey");
         legacy["wallets"].as_array_mut().unwrap().push(old_wallet);
         legacy["currentWalletId"] = Value::from(retired_id.as_str());
+        let contact = serde_json::json!({
+            "id": "contact1",
+            "name": "Savings",
+            "createdAt": DateTime::now(),
+            "updatedAt": DateTime::now(),
+        });
+        let retired_address = serde_json::json!({
+            "id": "retired", "contactId": "contact1", "address": "retired-address", "chain": chain,
+        });
+        let ethereum_address = serde_json::json!({
+            "id": "ethereum", "contactId": "contact1", "address": "0x123", "chain": "ethereum",
+        });
+        legacy["contacts"] = serde_json::json!([
+            { "contact": contact, "addresses": [retired_address, ethereum_address] },
+            { "contact": { "id": "retired-only" }, "addresses": [{ "chain": chain }] },
+        ]);
         let retired_token = format!("{chain}_0xtoken");
         let node_key = format!("node_{chain}");
         legacy["assets"][wallet.id.id()].as_array_mut().unwrap().push(serde_json::json!({ "id": chain }));
@@ -873,6 +905,10 @@ mod tests {
         assert_eq!(store.wallets().len(), 1);
         assert_eq!(store.current_wallet().unwrap().name, wallet.name);
         assert_eq!(store.current_wallet().unwrap().chains(), vec![Chain::Ethereum]);
+        let contacts = store.contacts();
+        assert_eq!(contacts.len(), 1);
+        assert_eq!(contacts[0].addresses.len(), 1);
+        assert_eq!(contacts[0].addresses[0].chain, Chain::Ethereum);
         assert_eq!(store.wallet_assets(&wallet.id), vec![Asset::from_chain(Chain::Ethereum)]);
         assert_eq!(store.wallet_balances(&wallet.id).len(), 1);
         assert_eq!(GemPreferencesStore::get(&store, node_key), None);

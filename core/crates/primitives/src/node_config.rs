@@ -83,7 +83,6 @@ pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
         Chain::Solana => vec![Node::new("https://api.mainnet-beta.solana.com", NodePriority::High)],
         Chain::Polygon => vec![Node::new("https://polygon.drpc.org", NodePriority::High)],
         Chain::Thorchain => vec![Node::new("https://gateway.liquify.com/chain/thorchain_api", NodePriority::High)],
-        Chain::Mayachain => vec![Node::new("https://mayanode.mayachain.info", NodePriority::High)],
         Chain::Cosmos => vec![
             Node::new("https://cosmos-rest.publicnode.com", NodePriority::High),
             Node::new("https://cosmos-api.polkachu.com", NodePriority::High),

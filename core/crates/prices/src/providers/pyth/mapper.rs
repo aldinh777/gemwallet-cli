@@ -65,7 +65,6 @@ pub fn price_feed_id_for_chain(chain: Chain) -> Option<&'static str> {
         | Chain::Gnosis
         | Chain::Monad
         | Chain::Plasma
-        | Chain::Mayachain
         | Chain::Dash
         | Chain::Tempo
         | Chain::BitcoinBlake2b
@@ -93,7 +92,6 @@ mod tests {
         assert!(!chains.contains(&AssetId::from_chain(Chain::Monad)));
         assert!(!chains.contains(&AssetId::from_chain(Chain::Polygon)));
         assert_eq!(price_feed_id_for_chain(Chain::Noble), Some(USDC_FEED_ID));
-        assert_eq!(price_feed_id_for_chain(Chain::Mayachain), None);
         assert!(asset_ids_for_feed_id("missing").is_empty());
     }
 }

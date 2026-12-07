@@ -3,9 +3,9 @@ mod explorers;
 use primitives::{AssetId, Chain, EVMChain, SwapProvider};
 
 use crate::explorers::{
-    AcrossScan, AlgorandAllo, AlgorandPera, BlockScout, BlockVision, Blocksec, BridgersScan, CardanoScan, ChainflipScan, EtherScan, Explorer, FlowScan, HyperliquidExplorer, HypurrScan, MantleExplorer, MayaScan, MayanScan, Metadata,
-    NearBlocks, NearIntents, OkxExplorer, RelayScan, RouteScan, RuneScan, SkipExplorer, SubScan, SwapsXyzScan, TempoExplorer, TonScan, TronScan, Viewblock, XrpScan, ZkSync, aptos, blockchair, mempool, mintscan, solana, stellar_expert, sui,
-    threexpl, ton,
+    AcrossScan, AlgorandAllo, AlgorandPera, BlockScout, BlockVision, Blocksec, BridgersScan, CardanoScan, ChainflipScan, EtherScan, Explorer, FlowScan, HyperliquidExplorer, HypurrScan, MantleExplorer, MayanScan, Metadata, NearBlocks,
+    NearIntents, OkxExplorer, RelayScan, RouteScan, RuneScan, SkipExplorer, SubScan, SwapsXyzScan, TempoExplorer, TonScan, TronScan, Viewblock, XrpScan, ZkSync, aptos, blockchair, mempool, mintscan, solana, stellar_expert, sui, threexpl,
+    ton,
 };
 
 #[derive(Debug, Default, Clone)]
@@ -77,7 +77,6 @@ pub fn get_block_explorers(chain: Chain) -> Vec<Box<dyn BlockExplorer>> {
         Chain::Plasma => vec![EtherScan::boxed(EVMChain::Plasma)],
         Chain::Solana => vec![solana::new_solscan(), solana::new_solana_fm(), blockchair::new_solana()],
         Chain::Thorchain => vec![RuneScan::boxed(), Viewblock::boxed()],
-        Chain::Mayachain => vec![MayaScan::boxed()],
 
         Chain::Cosmos => vec![mintscan::new_cosmos()],
         Chain::Osmosis => vec![mintscan::new_osmosis()],
@@ -157,7 +156,6 @@ pub fn swap_explorer(provider: SwapProvider, chain: Chain) -> Option<Box<dyn Blo
     match provider {
         SwapProvider::Mayan => Some(MayanScan::boxed()),
         SwapProvider::Thorchain => Some(RuneScan::boxed()),
-        SwapProvider::Mayachain => Some(MayaScan::boxed()),
         SwapProvider::Across => Some(AcrossScan::boxed()),
         SwapProvider::Chainflip => match chain {
             Chain::Polkadot => None,
@@ -172,6 +170,7 @@ pub fn swap_explorer(provider: SwapProvider, chain: Chain) -> Option<Box<dyn Blo
         | SwapProvider::UniswapV4
         | SwapProvider::PancakeswapV3
         | SwapProvider::Panora
+        | SwapProvider::Mayachain
         | SwapProvider::Jupiter
         | SwapProvider::Okx
         | SwapProvider::Oku

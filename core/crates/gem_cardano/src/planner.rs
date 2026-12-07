@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn test_plan_transfer_accepts_native_swap() {
         let mut input = TransactionLoadInput::mock_cardano(OWN_ADDRESS_1, "2000000");
-        let mut swap_data = SwapData::mock_transfer(SwapProvider::Mayachain, "2000000", "1000000000000000", TO_ADDRESS);
+        let mut swap_data = SwapData::mock_transfer(SwapProvider::NearIntents, "2000000", "1000000000000000", TO_ADDRESS);
         swap_data.data.memo = Some("=:e:0x1234567890abcdef:0/1/0:g1:50".to_string());
         input.input_type = TransactionInputType::Swap {
             from_asset: Asset::from_chain(Chain::Cardano),
@@ -352,7 +352,7 @@ mod tests {
         input.input_type = TransactionInputType::Swap {
             from_asset: Asset::mock_with_params(Chain::Cardano, Some("policy.asset".to_string()), "Cardano Token".to_string(), "TOKEN".to_string(), 0, AssetType::TOKEN),
             to_asset: Asset::from_chain(Chain::Ethereum),
-            swap_data: SwapData::mock_transfer(SwapProvider::Mayachain, "1", "1", TO_ADDRESS),
+            swap_data: SwapData::mock_transfer(SwapProvider::NearIntents, "1", "1", TO_ADDRESS),
         };
         assert_eq!(plan_transfer(&input).err().unwrap().to_string(), "Invalid input: unsupported Cardano token swap");
 

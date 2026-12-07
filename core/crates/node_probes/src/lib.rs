@@ -21,7 +21,6 @@ fn wallet_probe(chain: Chain) -> WalletProbe {
         Chain::Solana => ("8wytzyCBXco7yqgrLDiecpEt452MSuNWRe7xsLgAAX1H", Some("4dHnggcXjvmMJY2J6iGqse12PeCYQzuTySgwJa36K8MuntmwNrCNztvYRX5ZGpQXzKjaf7g5vaZM7LTuXLNbi2Zx")),
         Chain::Polygon => (DEFAULT_EVM_ADDRESS, Some("0x3d4eb72380e6095d0667c6ec3420719dbec7d1d8b1628464a03ee6850ee716ed")),
         Chain::Thorchain => ("thor1gjkawwc7m9ena873fgckvm20f5wh556a3ug890", None),
-        Chain::Mayachain => ("maya1cvh8mpz04az0x7vht6h6ekksg8wd650rh4cuda", None),
         Chain::Cosmos => ("cosmos1cvh8mpz04az0x7vht6h6ekksg8wd650r39ltwj", None),
         Chain::Osmosis => ("osmo1cvh8mpz04az0x7vht6h6ekksg8wd650re7vmcq", None),
         Chain::Arbitrum => (DEFAULT_EVM_ADDRESS, Some("0x6a38409d346190d38a28be23db35dcda5dc88df0de99c23049c967c388359857")),

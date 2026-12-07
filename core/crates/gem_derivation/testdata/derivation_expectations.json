@@ -8,7 +8,6 @@
   "solana": { "address": "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk", "path": "m/44'/501'/0'/0'" },
   "polygon": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },
   "thorchain": { "address": "thor1gm00vwsfcp48enm4uv9e5dhm37jtd0ye27wrx0", "path": "m/44'/931'/0'/0/0" },
-  "mayachain": { "address": "maya1gm00vwsfcp48enm4uv9e5dhm37jtd0ye2fs0sl", "path": "m/44'/931'/0'/0/0" },
   "cosmos": { "address": "cosmos19rl4cm2hmr8afy4kldpxz3fka4jguq0auqdal4", "path": "m/44'/118'/0'/0/0" },
   "osmosis": { "address": "osmo19rl4cm2hmr8afy4kldpxz3fka4jguq0a5m7df8", "path": "m/44'/118'/0'/0/0" },
   "arbitrum": { "address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "path": "m/44'/60'/0'/0/0" },

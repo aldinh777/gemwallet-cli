@@ -7,7 +7,7 @@ use crate::constants::{GAS_PRICE_DECIMALS, TRANSFER_GAS_LIMIT};
 
 pub fn calculate_fee_rates(chain: CosmosChain, base_fee: BigInt) -> Vec<FeeRate> {
     match chain {
-        CosmosChain::Thorchain | CosmosChain::Mayachain | CosmosChain::Noble => {
+        CosmosChain::Thorchain | CosmosChain::Noble => {
             vec![FeeRate::new(FeePriority::Normal, GasPriceType::regular(base_fee))]
         }
         CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Sei | CosmosChain::Injective | CosmosChain::Axelar => {
@@ -41,7 +41,7 @@ mod tests {
             assert_eq!(priorities(chain), vec![(FeePriority::Normal, BigInt::from(1_000)), (FeePriority::Fast, BigInt::from(2_000))]);
         }
 
-        for chain in [CosmosChain::Noble, CosmosChain::Thorchain, CosmosChain::Mayachain] {
+        for chain in [CosmosChain::Noble, CosmosChain::Thorchain] {
             assert_eq!(priorities(chain), vec![(FeePriority::Normal, BigInt::from(1_000))]);
         }
     }

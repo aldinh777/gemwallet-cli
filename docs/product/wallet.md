@@ -130,6 +130,8 @@ When opening saved state from a version with Blast support, the CLI archives the
 
 World Chain is retired in Core and the CLI. On upgrade the CLI archives the old state as `state.before-world-removal.<digest>.json` and removes World Chain accounts, cached activity, and node settings from active use. Wallets dedicated to World Chain disappear from the wallet list. The migration keeps their encrypted keystore files in place.
 
+MAYAChain is retired in Core and the CLI. On upgrade the CLI archives the old state as `state.before-mayachain-removal.<digest>.json` and removes MAYAChain accounts, contact addresses, cached activity, and node settings from active use. Wallets dedicated to MAYAChain disappear from the wallet list. The migration keeps their encrypted keystore files in place.
+
 ## Toasts
 
 Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.

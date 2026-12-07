@@ -18,7 +18,7 @@ impl<C: Client> ChainStaking for CosmosClient<C> {
     async fn get_staking_apy(&self) -> Result<Option<f64>, Box<dyn Error + Sync + Send>> {
         let chain = self.get_chain();
         match chain {
-            CosmosChain::Noble | CosmosChain::Thorchain | CosmosChain::Mayachain => Ok(None),
+            CosmosChain::Noble | CosmosChain::Thorchain => Ok(None),
             CosmosChain::Cosmos | CosmosChain::Injective | CosmosChain::Axelar => {
                 let denom = chain.denom();
                 let (inflation, supply, staking_pool) = try_join!(self.get_inflation(), self.get_supply_by_denom(denom.as_ref()), self.get_staking_pool())?;

@@ -42,7 +42,6 @@ pub fn chain_id(chain: Chain) -> Option<&'static str> {
         | Chain::BitcoinCash
         | Chain::Litecoin
         | Chain::Thorchain
-        | Chain::Mayachain
         | Chain::Cosmos
         | Chain::Osmosis
         | Chain::Doge

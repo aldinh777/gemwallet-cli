@@ -84,14 +84,6 @@ chain_types:
             method: GET
           - path: /thorchain/tx/status/**
             method: GET
-      mayachain:
-        allowlist:
-          - path: /mayachain/inbound_addresses
-            method: GET
-          - path: /mayachain/quote/swap
-            method: GET
-          - path: /mayachain/tx/status/**
-            method: GET
     cache:
       - path: /cosmos/staking/v1beta1/validators
         method: GET
