@@ -161,7 +161,7 @@ impl GemConfirmService {
                 msg: "no signed transactions".to_string(),
             });
         }
-        input_type.validate_approvals(&transactions)?;
+        input.validate_signed_transactions(&transactions)?;
         Ok(transactions)
     }
 }

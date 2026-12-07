@@ -521,6 +521,12 @@ impl GemSwapSession {
         self.current_quote().cloned()
     }
 
+    pub fn quote_for_review(&self, pay_price: Option<f64>, receive_price: Option<f64>) -> Option<SwapperQuote> {
+        self.current_quote()
+            .filter(|quote| self.held_quote_answers(quote, (quote.request.from_asset.decimals, pay_price), (quote.request.to_asset.decimals, receive_price)).is_none())
+            .cloned()
+    }
+
     pub fn refreshes_quotes(&self, is_screen_active: bool) -> bool {
         is_screen_active && !self.refresh_paused_until_restart && !self.is_transfer_loading() && !self.quote_phase.is_failed()
     }
@@ -615,11 +621,18 @@ impl GemSwapSession {
     }
 
     fn held_answers(&self, pay: Option<&AssetData>, receive: Option<&AssetData>) -> Option<&GemSwapQuoteAnswers> {
-        let answers = self.open_answers()?;
         let (pay, receive) = (pay?, receive?);
-        let quote = self.pair_quote(Some(pay), Some(receive)).filter(|quote| !self.is_quote_loading() && self.selected_provider != Some(quote.data.provider.id))?;
-        let paid = GemSwapValue::new(quote.from_value.clone(), pay.asset.decimals, price_value(pay));
-        let impact = paid.price_impact(&GemSwapValue::new(quote.to_value.clone(), receive.asset.decimals, price_value(receive)))?;
+        let quote = self.pair_quote(Some(pay), Some(receive))?;
+        self.held_quote_answers(quote, (pay.asset.decimals, price_value(pay)), (receive.asset.decimals, price_value(receive)))
+    }
+
+    fn held_quote_answers(&self, quote: &SwapperQuote, pay: (u32, Option<f64>), receive: (u32, Option<f64>)) -> Option<&GemSwapQuoteAnswers> {
+        let answers = self.open_answers()?;
+        if self.is_quote_loading() || self.selected_provider == Some(quote.data.provider.id) {
+            return None;
+        }
+        let paid = GemSwapValue::new(quote.from_value.clone(), pay.0, pay.1);
+        let impact = paid.price_impact(&GemSwapValue::new(quote.to_value.clone(), receive.0, receive.1))?;
         let hold_percent = f64::from(get_swap_config().quote_round.hold_price_impact_percent);
         (round_to_places(impact.percentage, 2) < -hold_percent).then_some(answers)
     }

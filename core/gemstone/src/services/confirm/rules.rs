@@ -50,7 +50,7 @@ use primitives::{TransactionInputType, TransferAmountInput, custom_fee_value};
 const BASE_FEE_INCREASE_PERCENT: u32 = 100;
 
 impl SendInput {
-    pub(super) fn signer_input(&self) -> Result<SignerInput, GemConfirmError> {
+    pub fn signer_input(&self) -> Result<SignerInput, GemConfirmError> {
         let GemConfirmInput { from, transfer } = &self.confirm.input;
         let chain = transfer.input_type.get_asset().chain();
         let sender_address = signing_address(&self.wallet, chain, &from.address)?;
@@ -65,7 +65,7 @@ impl SendInput {
 }
 
 impl GemTransferData {
-    pub(super) fn load_input(&self, sender_address: String, value: &BigInt, gas_price: GasPriceType, metadata: TransactionLoadMetadata) -> Result<TransactionLoadInput, GemConfirmError> {
+    pub fn load_input(&self, sender_address: String, value: &BigInt, gas_price: GasPriceType, metadata: TransactionLoadMetadata) -> Result<TransactionLoadInput, GemConfirmError> {
         Ok(TransactionLoadInput {
             input_type: self.input_type.clone(),
             sender_address,
@@ -509,7 +509,19 @@ pub fn insufficient_funds(transfer: &GemTransferData, metadata: &GemConfirmMetad
 }
 
 impl SendInput {
-    pub(super) fn pending_transactions(&self, hashes: &[String], transactions: &[GemSignedTransaction]) -> Result<Vec<Transaction>, GemConfirmError> {
+    pub fn validate_signed_transactions(&self, transactions: &[GemSignedTransaction]) -> Result<(), GemConfirmError> {
+        self.confirm.input.transfer.input_type.validate_approvals(transactions)
+    }
+
+    pub fn broadcast_options(&self) -> BroadcastOptions {
+        self.confirm.input.transfer.input_type.broadcast_options()
+    }
+
+    pub fn broadcast_delay(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(broadcast_delay_milliseconds(self.confirm.input.transfer.input_asset().chain()))
+    }
+
+    pub fn pending_transactions(&self, hashes: &[String], transactions: &[GemSignedTransaction]) -> Result<Vec<Transaction>, GemConfirmError> {
         let chain = self.confirm.input.transfer.input_type.get_asset().chain();
         let sender = self.wallet.account(chain).map(|account| account.address.clone()).ok_or_else(|| GemConfirmError::Record {
             msg: format!("wallet has no {chain} account"),
