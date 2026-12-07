@@ -106,7 +106,7 @@ fn bitcoin_address_from_private_key(private_key: &[u8], chain: Chain) -> Result<
     Ok(BitcoinAddress::from_public_key(bitcoin_chain, &public_key)?.encode())
 }
 
-pub(crate) fn bitcoin_address_from_private_key_by_type(private_key: &[u8], address_type: BitcoinAddressType) -> Result<String, AccountDerivationError> {
+pub fn bitcoin_address_from_private_key_by_type(private_key: &[u8], address_type: BitcoinAddressType) -> Result<String, AccountDerivationError> {
     let public_key = compressed_secp256k1_public_key(private_key)?;
     Ok(BitcoinAddress::from_bitcoin_public_key(address_type, &public_key)?.encode())
 }

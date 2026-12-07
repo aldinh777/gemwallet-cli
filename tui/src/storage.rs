@@ -158,6 +158,10 @@ impl LocalStore {
         self.lock_state().monero.get(&wallet_id.id()).is_some_and(|state| !state.disabled)
     }
 
+    pub fn enabled_monero_address(&self, wallet_id: &WalletId) -> Option<String> {
+        self.lock_state().monero.get(&wallet_id.id()).filter(|state| !state.disabled).map(|state| state.address.clone())
+    }
+
     pub fn pending_monero_hash(&self, wallet_id: &WalletId) -> Option<[u8; 32]> {
         let state = self.lock_state();
         let key = wallet_id.id();

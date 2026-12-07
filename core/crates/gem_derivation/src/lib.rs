@@ -6,14 +6,14 @@ mod wallet_id;
 
 pub use error::AccountDerivationError;
 pub use gem_bitcoin::BitcoinAddressType;
-pub use mnemonic::monero::{derive_monero_address_from_mnemonic, monero_scanner_from_mnemonic};
+pub use mnemonic::monero::{derive_monero_address_from_mnemonic, derive_monero_private_keys, monero_scanner_from_mnemonic};
 pub use mnemonic::{
     account_index_from_derivation_path, derive_accounts_from_mnemonic, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index, derive_bitcoin_account_from_mnemonic_with_passphrase,
     derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_bitcoin_accounts_from_mnemonic_with_passphrase, derive_bitcoin_private_key_from_mnemonic_with_passphrase,
     derive_bitcoin_private_key_from_mnemonic_with_passphrase_at_index, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic, derive_private_key_from_mnemonic_with_passphrase,
     derive_private_key_from_mnemonic_with_passphrase_at_index, derive_private_key_from_mnemonic_with_passphrase_for_account_path, supports_sibling_account_derivation,
 };
-pub use private_key::{ImportedPrivateKeyAccount, default_derivation_path, derive_account_from_private_key, derive_account_from_private_key_value, import_account_from_private_key};
+pub use private_key::{ImportedPrivateKeyAccount, bitcoin_address_from_private_key_by_type, default_derivation_path, derive_account_from_private_key, derive_account_from_private_key_value, import_account_from_private_key};
 pub use wallet_id::derive_wallet_id_from_account;
 
 pub(crate) fn read_array<const N: usize>(bytes: &[u8], offset: usize) -> [u8; N] {

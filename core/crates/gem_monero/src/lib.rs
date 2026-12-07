@@ -29,10 +29,30 @@ fn wallet_scalars(private_key: &[u8; 32]) -> Option<(Zeroizing<Scalar>, Zeroizin
 
 pub fn mainnet_address_from_bip32_key(private_key: &[u8; 32]) -> Option<String> {
     let (spend_key, view_key) = wallet_scalars(private_key)?;
+    Some(mainnet_address(&spend_key, &view_key))
+}
+
+pub struct PrivateKeys {
+    pub spend: Zeroizing<[u8; 32]>,
+    pub view: Zeroizing<[u8; 32]>,
+}
+
+pub fn private_keys_for_address(private_key: &[u8; 32], address: &str) -> Option<PrivateKeys> {
+    let (spend, view) = wallet_scalars(private_key)?;
+    if mainnet_address(&spend, &view) != address {
+        return None;
+    }
+    Some(PrivateKeys {
+        spend: Zeroizing::new(spend.to_bytes()),
+        view: Zeroizing::new(view.to_bytes()),
+    })
+}
+
+fn mainnet_address(spend_key: &Scalar, view_key: &Scalar) -> String {
     let mut payload = [0; 69];
     payload[0] = MAINNET_STANDARD_ADDRESS_PREFIX;
-    payload[1..33].copy_from_slice(&(&*spend_key * ED25519_BASEPOINT_TABLE).compress().to_bytes());
-    payload[33..65].copy_from_slice(&(&*view_key * ED25519_BASEPOINT_TABLE).compress().to_bytes());
+    payload[1..33].copy_from_slice(&(spend_key * ED25519_BASEPOINT_TABLE).compress().to_bytes());
+    payload[33..65].copy_from_slice(&(view_key * ED25519_BASEPOINT_TABLE).compress().to_bytes());
     let checksum = keccak256(&payload[..65]);
     payload[65..].copy_from_slice(&checksum[..4]);
 
@@ -44,5 +64,5 @@ pub fn mainnet_address_from_bip32_key(private_key: &[u8; 32]) -> Option<String> 
         address.extend(std::iter::repeat_n('1', width - encoded.len()));
         address.push_str(&encoded);
     }
-    Some(address)
+    address
 }

@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gem_derivation::{
-    BitcoinAddressType, account_index_from_derivation_path, derive_account_from_private_key, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index,
+    BitcoinAddressType, account_index_from_derivation_path, bitcoin_address_from_private_key_by_type, derive_account_from_private_key, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index,
     derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_bitcoin_private_key_from_mnemonic_with_passphrase, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase,
     derive_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account, supports_sibling_account_derivation,
 };
@@ -17,6 +17,14 @@ use crate::storage::{DerivedWalletOrigin, LocalStore};
 
 pub fn is_bitcoin_address_chain(chain: Chain) -> bool {
     matches!(chain, Chain::Bitcoin | Chain::BitcoinBlake2b)
+}
+
+pub fn can_export_account_key(wallet_type: WalletType, chain: Chain) -> bool {
+    match wallet_type {
+        WalletType::View => false,
+        WalletType::PrivateKey => true,
+        WalletType::Single | WalletType::Multicoin => chain != Chain::Cardano,
+    }
 }
 
 fn sibling_wallet_account_index(wallet: &Wallet) -> Option<u32> {
@@ -601,7 +609,7 @@ impl WalletService {
     }
 
     pub fn export_account_key(&self, wallet: &Wallet, account: &Account, password: Zeroizing<String>) -> Result<ExportedSecret, String> {
-        if !gemstone::services::wallet::rules::private_key_chains(wallet).contains(&account.chain) {
+        if !can_export_account_key(wallet.wallet_type, account.chain) {
             return Err("Private-key export is unavailable for this network".into());
         }
         let password = self.verify_passphrase(wallet, password)?;
@@ -609,6 +617,25 @@ impl WalletService {
         let secret = signer::encode_private_key(&account.chain, &key).map_err(|_| "Could not encode the private key for this network")?;
         Ok(ExportedSecret {
             secret: Zeroizing::new(secret),
+            bip39_passphrase: None,
+        })
+    }
+
+    pub fn export_monero_keys(&self, wallet: &Wallet, address: &str, lock_password: Zeroizing<String>) -> Result<ExportedSecret, String> {
+        let wallet = self.store.wallets().into_iter().find(|current| current.id == wallet.id).ok_or("Wallet no longer exists")?;
+        if wallet.wallet_type != WalletType::Multicoin || self.store.enabled_monero_address(&wallet.id).as_deref() != Some(address) {
+            return Err("The selected Monero account is no longer enabled for this wallet".into());
+        }
+        let password = self.verify_passphrase(&wallet, lock_password)?;
+        let keystore_id = self.keystore.keystore_id(wallet.id.id());
+        let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
+        let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_default();
+        let index = sibling_wallet_account_index(&wallet).unwrap_or_default();
+        let keys = gem_derivation::derive_monero_private_keys(&phrase, &bip39, index, address).map_err(|_| "Could not verify the selected Monero account keys")?;
+        let spend = Zeroizing::new(primitives::hex::encode(keys.spend.as_slice()));
+        let view = Zeroizing::new(primitives::hex::encode(keys.view.as_slice()));
+        Ok(ExportedSecret {
+            secret: Zeroizing::new(format!("Private spend key\n{}\n\nPrivate view key\n{}", spend.as_str(), view.as_str())),
             bip39_passphrase: None,
         })
     }
@@ -643,14 +670,20 @@ impl WalletService {
                 .map_err(|_| "Could not derive the selected account key")?
             }
         };
-        let derived = derive_account_from_private_key(&key, chain).map_err(|_| "Could not verify the selected account key")?;
+        let derived_address = if is_bitcoin_address_chain(chain) {
+            let address_type = BitcoinAddressType::from_address(&account.address).ok_or("Could not verify the selected Bitcoin address type")?;
+            bitcoin_address_from_private_key_by_type(&key, address_type)
+        } else {
+            derive_account_from_private_key(&key, chain).map(|derived| derived.address)
+        }
+        .map_err(|_| "Could not verify the selected account key")?;
         let matches = match chain.chain_type() {
-            ChainType::Ethereum => account.address.eq_ignore_ascii_case(&derived.address),
+            ChainType::Ethereum => account.address.eq_ignore_ascii_case(&derived_address),
             ChainType::Near if !is_implicit_address(&account.address) => {
-                let public_key = gem_near::address::address_to_public_key(&derived.address).ok();
+                let public_key = gem_near::address::address_to_public_key(&derived_address).ok();
                 public_key.is_some() && account.extended_public_key.as_deref() == public_key.as_deref()
             }
-            _ => account.address == derived.address,
+            _ => account.address == derived_address,
         };
         if !matches {
             return Err("The derived key does not match the selected account".into());

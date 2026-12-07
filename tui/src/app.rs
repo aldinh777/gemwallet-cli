@@ -21,7 +21,7 @@ use crate::network::{BalanceFetchUpdate, ChainScanStatus, HypercoreBalances, Hyp
 use crate::qr::{osc52_sequence, render_qr_lines};
 use crate::statistics::{Statistics, StatisticsUpdate};
 use crate::storage::LocalStore;
-use crate::wallet_service::{WalletImportKind, WalletService, is_bitcoin_address_chain, next_default_wallet_name};
+use crate::wallet_service::{WalletImportKind, WalletService, can_export_account_key, is_bitcoin_address_chain, next_default_wallet_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -420,6 +420,7 @@ pub enum MoneroSendState {
 pub enum WalletSecret {
     SeedPhrase,
     PrivateKey(Account),
+    MoneroKeys { address: String },
 }
 
 #[derive(Clone, Copy)]
@@ -441,8 +442,16 @@ pub fn signing_accounts(wallet: &Wallet) -> impl Iterator<Item = &Account> {
 }
 
 pub fn exportable_accounts(wallet: &Wallet) -> impl Iterator<Item = &Account> {
-    let chains = gemstone::services::wallet::rules::private_key_chains(wallet);
-    wallet.accounts.iter().filter(move |account| chains.contains(&account.chain))
+    wallet.accounts.iter().filter(|account| can_export_account_key(wallet.wallet_type, account.chain))
+}
+
+pub fn private_key_options<'a>(wallet: &'a Wallet, store: &LocalStore) -> impl Iterator<Item = WalletSecret> + use<'a> {
+    let monero = if wallet.wallet_type == WalletType::Multicoin {
+        store.enabled_monero_address(&wallet.id).map(|address| WalletSecret::MoneroKeys { address })
+    } else {
+        None
+    };
+    exportable_accounts(wallet).cloned().map(WalletSecret::PrivateKey).chain(monero)
 }
 
 pub struct VerifyMessageForm {
@@ -3818,10 +3827,10 @@ impl App {
     }
 
     fn open_private_key_export(&mut self, wallet: Wallet) {
-        let accounts: Vec<_> = exportable_accounts(&wallet).cloned().collect();
-        match accounts.as_slice() {
+        let options: Vec<_> = private_key_options(&wallet, &self.store).collect();
+        match options.as_slice() {
             [] => self.set_status("This wallet has no accounts with an exportable private key", true),
-            [account] => self.prompt_secret_export(wallet, WalletSecret::PrivateKey(account.clone()), None),
+            [option] => self.prompt_secret_export(wallet, option.clone(), None),
             _ => self.modal = Some(Modal::PickPrivateKey { wallet, selected: 0 }),
         }
     }
@@ -4611,11 +4620,11 @@ impl App {
                     }
                     return;
                 }
-                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(exportable_accounts(wallet).count().saturating_sub(1)),
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(private_key_options(wallet, &self.store).count().saturating_sub(1)),
                 KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
                 KeyCode::Enter => {
-                    if let Some(account) = exportable_accounts(wallet).nth(*selected) {
-                        self.prompt_secret_export(wallet.clone(), WalletSecret::PrivateKey(account.clone()), Some(*selected));
+                    if let Some(option) = private_key_options(wallet, &self.store).nth(*selected) {
+                        self.prompt_secret_export(wallet.clone(), option, Some(*selected));
                     }
                     return;
                 }
@@ -4852,13 +4861,14 @@ impl App {
                     let result = match kind {
                         WalletSecret::SeedPhrase => self.wallet_service.export_secret(wallet, attempt),
                         WalletSecret::PrivateKey(account) => self.wallet_service.export_account_key(wallet, account, attempt),
+                        WalletSecret::MoneroKeys { address } => self.wallet_service.export_monero_keys(wallet, address, attempt),
                     };
                     match result {
                         Ok(exported) => {
                             self.modal = Some(Modal::ExportSecretReveal {
                                 wallet_name: wallet.name.clone(),
                                 shared_networks: match kind {
-                                    WalletSecret::SeedPhrase => Vec::new(),
+                                    WalletSecret::SeedPhrase | WalletSecret::MoneroKeys { .. } => Vec::new(),
                                     WalletSecret::PrivateKey(account) => wallet
                                         .accounts
                                         .iter()
@@ -5511,6 +5521,121 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let app = App::new(store, wallet_service, network, tx);
         (app, dir)
+    }
+
+    #[tokio::test]
+    async fn wallet_export_shows_both_monero_private_keys() {
+        let (mut app, dir) = test_app("wallet_monero_export");
+        let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let bip39 = "test-bip39-passphrase";
+        let password = "wallet-test-phrase";
+        let wallet = app
+            .wallet_service
+            .create_wallet(
+                "Monero export test".into(),
+                Zeroizing::new(phrase.split_whitespace().map(str::to_owned).collect()),
+                Zeroizing::new(bip39.into()),
+                Some(Zeroizing::new(password.into())),
+            )
+            .unwrap();
+        let address = gem_derivation::derive_monero_address_from_mnemonic(phrase, bip39, 0).unwrap();
+        assert!(!private_key_options(&wallet, &app.store).any(|option| matches!(option, WalletSecret::MoneroKeys { .. })));
+        app.store
+            .save_monero_wallet(
+                &wallet.id,
+                crate::storage::MoneroWalletState {
+                    address: address.clone(),
+                    scan: gem_monero::ScanState::new(100),
+                    disabled: false,
+                },
+            )
+            .unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        app.tab = Tab::Wallets;
+        app.handle_key(KeyEvent::from(KeyCode::Char('e')));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        for _ in 0..exportable_accounts(&wallet).count() {
+            app.handle_key(KeyEvent::from(KeyCode::Down));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(&app.modal, Some(Modal::ExportSecretPrompt { kind: WalletSecret::MoneroKeys { address: selected }, .. }) if *selected == address));
+        app.handle_paste("wrong password");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(app.modal, Some(Modal::ExportSecretPrompt { error: Some(_), .. })));
+        app.handle_paste(password);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        let Some(Modal::ExportSecretReveal {
+            kind: WalletSecret::MoneroKeys { address: selected },
+            secret,
+            bip39_passphrase: None,
+            ..
+        }) = &app.modal
+        else {
+            panic!("expected the Monero private keys after authentication");
+        };
+        assert_eq!(selected, &address);
+        let keys = gem_derivation::derive_monero_private_keys(phrase, bip39, 0, &address).unwrap();
+        let lines: Vec<_> = secret.lines().collect();
+        assert!(lines[0] == "Private spend key" && lines[3] == "Private view key");
+        let spend = Zeroizing::new(primitives::hex::encode(keys.spend.as_slice()));
+        let view = Zeroizing::new(primitives::hex::encode(keys.view.as_slice()));
+        assert!(lines[1] == spend.as_str() && lines[4] == view.as_str());
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let rendered = Zeroizing::new(terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>());
+        assert!(rendered.contains("Private spend key") && rendered.contains(spend.as_str()));
+        assert!(rendered.contains("Private view key") && rendered.contains(view.as_str()));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.modal.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn wallet_export_selects_bitcoin_taproot_key() {
+        let (mut app, dir) = test_app("wallet_bitcoin_export");
+        let password = "wallet-test-phrase";
+        let wallet = app
+            .wallet_service
+            .create_wallet(
+                "Bitcoin export test".into(),
+                app.wallet_service.generate_mnemonic(12).unwrap(),
+                Zeroizing::new("test-bip39-passphrase".into()),
+                Some(Zeroizing::new(password.into())),
+            )
+            .unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        app.tab = Tab::Wallets;
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('e')));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        let address_type = gem_derivation::BitcoinAddressType::P2tr;
+        let selected = exportable_accounts(&wallet)
+            .position(|account| account.chain == Chain::Bitcoin && account.derivation_path == address_type.derivation_path())
+            .unwrap();
+        for _ in 0..selected {
+            app.handle_key(KeyEvent::from(KeyCode::Down));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_paste(password);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        let Some(Modal::ExportSecretReveal {
+            kind: WalletSecret::PrivateKey(account),
+            secret,
+            ..
+        }) = &app.modal
+        else {
+            panic!("expected the selected Bitcoin account's private key");
+        };
+        assert_eq!(account.chain, Chain::Bitcoin);
+        assert_eq!(account.derivation_path, address_type.derivation_path());
+        let payload = Zeroizing::new(gem_encoding::decode_base58_check(secret, gem_encoding::Base58Alphabet::Bitcoin).unwrap());
+        assert!(payload.len() == 34 && payload[0] == 0x80 && payload[33] == 1);
+        assert_eq!(gem_derivation::bitcoin_address_from_private_key_by_type(&payload[1..33], address_type).unwrap(), account.address);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

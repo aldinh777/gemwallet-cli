@@ -1,4 +1,5 @@
-use primitives::{Chain, ChainType};
+use gem_encoding::{Base58Alphabet, encode_base58_check};
+use primitives::{BitcoinChain, Chain, ChainType};
 use zeroize::Zeroizing;
 
 use super::encoding::KeyEncoding;
@@ -24,7 +25,6 @@ fn import_encodings_for_chain(chain: &Chain) -> &'static [KeyEncoding] {
 
 fn export_format_for_chain(chain: &Chain) -> (KeyLayout, KeyEncoding) {
     match chain.chain_type() {
-        ChainType::Bitcoin => (KeyLayout::PrivateKey, KeyEncoding::Base58),
         ChainType::Solana => (KeyLayout::Ed25519KeyPair, KeyEncoding::Base58),
         ChainType::Near => (KeyLayout::Ed25519KeyPair, KeyEncoding::NearBase58),
         ChainType::Aptos => (KeyLayout::PrivateKey, KeyEncoding::AptosHex),
@@ -73,6 +73,23 @@ pub fn decode_private_key(chain: &Chain, value: &str) -> Result<Zeroizing<Vec<u8
 }
 
 pub fn encode_private_key(chain: &Chain, private_key: &[u8]) -> Result<String, SignerError> {
+    if let Some(chain) = BitcoinChain::from_chain(*chain) {
+        if private_key.len() != 32 {
+            return Err(SignerError::invalid_input("Invalid WIF private key length"));
+        }
+        crate::secp256k1::validate_private_key(private_key)?;
+        let prefix = match chain {
+            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b | BitcoinChain::BitcoinCash | BitcoinChain::Zcash => 0x80,
+            BitcoinChain::Litecoin => 0xb0,
+            BitcoinChain::Doge => 0x9e,
+            BitcoinChain::Dash => 0xcc,
+        };
+        let mut payload = Zeroizing::new([0u8; 34]);
+        payload[0] = prefix;
+        payload[1..33].copy_from_slice(private_key);
+        payload[33] = 0x01;
+        return Ok(encode_base58_check(payload.as_slice(), Base58Alphabet::Bitcoin));
+    }
     let (layout, encoding) = export_format_for_chain(chain);
     match layout {
         KeyLayout::PrivateKey => encoding.encode(private_key),
@@ -88,7 +105,7 @@ pub fn encode_private_key(chain: &Chain, private_key: &[u8]) -> Result<String, S
 
 #[cfg(test)]
 mod tests {
-    use gem_encoding::{decode_base58, encode_base58};
+    use gem_encoding::{decode_base58, decode_base58_check, encode_base58};
     use primitives::hex;
 
     use super::*;
@@ -118,9 +135,27 @@ mod tests {
 
         assert_eq!(private_key.len(), 32);
         assert_eq!(encode_private_key(&Chain::Ethereum, &private_key).unwrap(), value);
-        assert_eq!(encode_private_key(&Chain::Bitcoin, &private_key).unwrap(), "4Hmr8TxnwVB7m6fzfPRcASMn2hLRgzUz3gDGwF4ZnpVK");
         assert_eq!(encode_private_key(&Chain::Ethereum, &[1u8; 16]).unwrap(), "0x01010101010101010101010101010101");
         assert!(decode_private_key(&Chain::Ethereum, "not_valid").is_err());
+    }
+
+    #[test]
+    fn test_bitcoin_family_private_key_export() {
+        for (chain, prefix) in [
+            (Chain::Bitcoin, 0x80),
+            (Chain::BitcoinBlake2b, 0x80),
+            (Chain::BitcoinCash, 0x80),
+            (Chain::Litecoin, 0xb0),
+            (Chain::Doge, 0x9e),
+            (Chain::Dash, 0xcc),
+            (Chain::Zcash, 0x80),
+        ] {
+            let exported = Zeroizing::new(encode_private_key(&chain, &SEED).unwrap());
+            let payload = Zeroizing::new(decode_base58_check(&exported, Base58Alphabet::Bitcoin).unwrap());
+            assert!(payload.len() == 34 && payload[0] == prefix && payload[33] == 1, "{chain}");
+            assert!(payload[1..33] == SEED, "{chain}");
+            assert!(encode_private_key(&chain, &SEED[1..]).is_err());
+        }
     }
 
     #[test]

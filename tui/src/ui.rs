@@ -14,8 +14,8 @@ use ratatui::widgets::{Block, Borders, Cell, Clear, Gauge, List, ListItem, ListS
 
 use crate::app::{
     App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, Modal, MoneroSendState, NodeChain,
-    NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, WalletSecret, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, exportable_accounts,
-    monero_portfolio_index, monero_usd_value, portfolio_totals, signing_accounts,
+    NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, WalletSecret, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, monero_portfolio_index,
+    monero_usd_value, portfolio_totals, private_key_options, signing_accounts,
 };
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::message::MessageFormat;
@@ -1784,6 +1784,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         let width = area.width.min(40);
         let height = area.height.min(6 + u16::from(error.is_some()));
         Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height)
+    } else if matches!(modal, Modal::ExportSecretReveal { kind: WalletSecret::MoneroKeys { .. }, .. }) {
+        centered_rect(94, 72, area)
     } else {
         centered_rect(72, 72, area)
     };
@@ -2047,17 +2049,20 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             );
         }
         Modal::PickPrivateKey { wallet, selected } => {
-            let accounts: Vec<_> = exportable_accounts(wallet).collect();
-            let items = accounts
-                .iter()
-                .map(|account| ListItem::new(format!("{}  {}", ChainAsset::from_chain(account.chain).network_name, account.address)))
+            let items = private_key_options(wallet, &app.store)
+                .filter_map(|option| match option {
+                    WalletSecret::PrivateKey(account) => Some(ListItem::new(format!("{}  {}", ChainAsset::from_chain(account.chain).network_name, account.address))),
+                    WalletSecret::MoneroKeys { address } => Some(ListItem::new(format!("Monero  {address}"))),
+                    WalletSecret::SeedPhrase => None,
+                })
                 .collect::<Vec<_>>();
+            let count = items.len();
             let mut state = ListState::default();
             let back = if wallet.wallet_type == primitives::WalletType::PrivateKey { "Close" } else { "Back" };
             let list = List::new(items)
                 .block(Block::default().borders(Borders::ALL).title(format!("Export Private Key  [↑/↓] Select  [l/Enter] Open  [h/Esc] {back}")))
                 .highlight_style(Style::default().bg(ACCENT).fg(Color::Black));
-            render_stateful_list(frame, box_area, list, *selected, accounts.len(), &mut state);
+            render_stateful_list(frame, box_area, list, *selected, count, &mut state);
         }
         Modal::WalletActions { wallet, selected } => {
             render_wallet_menu(frame, box_area, "Wallet Actions", &wallet.name, ["Sign Message", "Verify Message"], *selected, "[↑/↓] Select  [l/Enter] Open  [h/Esc] Close");
@@ -2206,6 +2211,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let (title, target) = match kind {
                 WalletSecret::SeedPhrase => ("Export Seed Phrase", wallet.name.clone()),
                 WalletSecret::PrivateKey(account) => ("Export Private Key", format!("{} · {} · {}", wallet.name, ChainAsset::from_chain(account.chain).network_name, account.address)),
+                WalletSecret::MoneroKeys { address } => ("Export Monero Keys", format!("{} · Monero · {address}", wallet.name)),
             };
             let back = if chain_selection.is_some() { "Back to chains" } else { "Cancel" };
             let mut lines = vec![
@@ -2230,6 +2236,10 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         } => {
             let (title, mut lines) = match kind {
                 WalletSecret::SeedPhrase => ("Seed Phrase", vec![Line::from(format!("Seed phrase for {wallet_name} · Keep offline"))]),
+                WalletSecret::MoneroKeys { address } => (
+                    "Monero Private Keys",
+                    vec![Line::from(format!("{wallet_name} · Monero · {address}")), Line::from("Anyone with the private spend key can control this account.")],
+                ),
                 WalletSecret::PrivateKey(account) => {
                     let mut lines = vec![
                         Line::from(format!("{} · {} · {}", wallet_name, ChainAsset::from_chain(account.chain).network_name, account.address)),
@@ -2243,7 +2253,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 }
             };
             lines.push(Line::from(""));
-            lines.push(Line::from(secret.as_str()));
+            lines.extend(secret.lines().map(Line::from));
             if let Some(bip39) = bip39_passphrase {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled("BIP-39 Passphrase:", Style::default().fg(WARN).add_modifier(Modifier::BOLD))));
