@@ -6,11 +6,13 @@ use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
 use gem_derivation::account_index_from_derivation_path;
+use gemstone::services::assets::GemAssetFilter;
 use gemstone::services::error::GemServiceError;
 use gemstone::services::node::GemNodeStore;
 use gemstone::services::preferences::{GemPreferencesStore, GemSecureStore};
+use gemstone::services::swap::{GemSwapPair, GemSwapStore};
 use primitives::node::Node;
-use primitives::{Asset, AssetBalance, AssetId, Chain, ContactData, DateTime, Price, Transaction, Wallet, WalletId};
+use primitives::{Asset, AssetBalance, AssetId, Chain, ContactData, DateTime, Price, RecentActivityType, Transaction, TransactionDirection, TransactionType, Wallet, WalletId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -600,13 +602,88 @@ impl LocalStore {
         let entry = state.transactions.entry(wallet_id.id()).or_default();
         for tx in incoming {
             if let Some(existing) = entry.iter_mut().find(|item| item.id == tx.id) {
-                *existing = tx;
+                if existing.transaction_type != TransactionType::Swap || (tx.transaction_type == TransactionType::Swap && existing.swap_metadata().is_none()) {
+                    *existing = tx;
+                }
             } else {
                 entry.push(tx);
             }
         }
         entry.sort_by_key(|tx| std::cmp::Reverse(tx.created_at));
         self.persist_locked(&state)
+    }
+}
+
+impl LocalStore {
+    pub(crate) fn replace_tracked_swap(&self, wallet_id: &WalletId, original: &Transaction, update: Transaction) -> Result<bool, String> {
+        let mut state = self.lock_state();
+        let Some(entries) = state.transactions.get_mut(&wallet_id.id()) else { return Ok(false) };
+        let Some(index) = entries.iter().position(|transaction| transaction == original) else { return Ok(false) };
+        let previous = std::mem::replace(&mut entries[index], update);
+        if let Err(error) = self.persist_locked(&state) {
+            if let Some(entries) = state.transactions.get_mut(&wallet_id.id()) {
+                entries[index] = previous;
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+}
+
+#[async_trait]
+impl GemSwapStore for LocalStore {
+    async fn get_swap_pairs(&self, wallet_id: WalletId) -> Result<Vec<GemSwapPair>, GemServiceError> {
+        Ok(self
+            .wallet_transactions(&wallet_id)
+            .into_iter()
+            .filter(|tx| tx.state == primitives::TransactionState::Confirmed)
+            .filter_map(|tx| tx.swap_metadata())
+            .map(|swap| GemSwapPair {
+                from_asset_id: swap.from_asset,
+                to_asset_id: swap.to_asset,
+            })
+            .collect())
+    }
+
+    async fn get_recent_asset_ids(&self, wallet_id: WalletId, types: Vec<RecentActivityType>, filters: Vec<GemAssetFilter>, limit: usize) -> Result<Vec<AssetId>, GemServiceError> {
+        let assets = self.get_asset_ids(wallet_id.clone(), filters, usize::MAX).await?;
+        let mut seen = std::collections::HashSet::new();
+        Ok(self
+            .wallet_transactions(&wallet_id)
+            .into_iter()
+            .flat_map(|tx| {
+                let activity = match (&tx.transaction_type, &tx.direction) {
+                    (TransactionType::Swap, _) => Some(RecentActivityType::Swap),
+                    (TransactionType::Transfer, TransactionDirection::Incoming) => Some(RecentActivityType::Receive),
+                    (TransactionType::Transfer, _) => Some(RecentActivityType::Transfer),
+                    _ => None,
+                };
+                if activity.is_some_and(|activity| types.contains(&activity)) { tx.asset_ids() } else { vec![] }
+            })
+            .filter(|asset| assets.contains(asset) && seen.insert(asset.clone()))
+            .take(limit)
+            .collect())
+    }
+
+    async fn get_asset_ids(&self, wallet_id: WalletId, filters: Vec<GemAssetFilter>, limit: usize) -> Result<Vec<AssetId>, GemServiceError> {
+        let balances = self.wallet_balances(&wallet_id);
+        Ok(self
+            .wallet_assets(&wallet_id)
+            .into_iter()
+            .filter(|asset| {
+                let balance = balances.get(&asset.id.to_string());
+                filters.iter().all(|filter| match filter {
+                    GemAssetFilter::Enabled => true,
+                    GemAssetFilter::Swappable => asset.chain().is_swap_supported(),
+                    GemAssetFilter::HasBalance | GemAssetFilter::HasAvailableBalance => balance.is_some_and(|balance| balance.balance.available != num_bigint::BigUint::ZERO),
+                    GemAssetFilter::ChainsOrAssetIds { chains, asset_ids } => chains.contains(&asset.chain()) || asset_ids.contains(&asset.id),
+                    GemAssetFilter::Chains { chains } => chains.contains(&asset.chain()),
+                    GemAssetFilter::Buyable | GemAssetFilter::Sellable => false,
+                })
+            })
+            .take(limit)
+            .map(|asset| asset.id)
+            .collect())
     }
 }
 

@@ -22,6 +22,7 @@ use gemstone::alien::{AlienError, AlienProvider, AlienResponse, AlienTarget};
 use gemstone::config::public::API_URL;
 use gemstone::gateway::{ChainClientFactory, GemGateway};
 use gemstone::services::node::{GemNodeService, rules as node_rules};
+use gemstone::{gem_swapper::GemSwapper, services::swap::GemSwapService};
 use num_bigint::{BigInt, BigUint};
 use number_formatter::{BigNumberFormatter, Decimal};
 use primitives::node::Node;
@@ -227,7 +228,12 @@ fn sum_hypercore_balances(balances: impl IntoIterator<Item = (i64, String)>) -> 
     Ok(totals)
 }
 
+mod swap;
+
+pub(crate) use swap::PreparedSwap;
+
 pub struct WalletNetwork {
+    pub(crate) swap: Arc<GemSwapService>,
     store: Arc<LocalStore>,
     nodes: Arc<GemNodeService>,
     chain_factory: Arc<ChainClientFactory>,
@@ -239,9 +245,11 @@ impl WalletNetwork {
         let alien: Arc<dyn AlienProvider> = Arc::new(ReqwestAlienProvider::new());
         let nodes = Arc::new(GemNodeService::new(store.clone(), store.clone()));
         let chain_factory = Arc::new(ChainClientFactory::new(alien.clone(), nodes.clone(), store.clone(), store.clone()));
+        let swapper = Arc::new(GemSwapper::new(alien.clone(), nodes.clone()));
+        let swap = Arc::new(GemSwapService::new(swapper, store.clone()));
         let gateway = Arc::new(GemGateway::new(alien, nodes.clone(), store.clone(), store.clone()));
 
-        Self { store, nodes, chain_factory, gateway }
+        Self { swap, store, nodes, chain_factory, gateway }
     }
 
     pub async fn seed_default_public_nodes(&self) {

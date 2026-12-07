@@ -8,6 +8,8 @@ use gem_derivation::{
 use gem_keystore::{FileKeystore, Keystore, Mnemonic};
 use gem_near::address::is_implicit_address;
 use gemstone::keystore::{GemImportType, GemKeystore, GemKeystoreAccount};
+use gemstone::message::{sign_type::SignMessage, signer::MessageSigner};
+use gemstone::models::transaction::GemSignedTransaction;
 use gemstone::signer::ChainTransactionSigner;
 use primitives::{Account, Asset, Chain, ChainType, SignerInput, Wallet, WalletId, WalletSource, WalletType};
 use zeroize::Zeroizing;
@@ -768,6 +770,20 @@ impl WalletService {
     }
 
     pub fn sign_transaction(&self, wallet: &Wallet, chain: Chain, input: SignerInput) -> Result<Vec<String>, String> {
+        Ok(self.sign_transaction_records(wallet, chain, input)?.into_iter().map(|transaction| transaction.data).collect())
+    }
+
+    pub(crate) fn sign_swap_permit(&self, wallet: &Wallet, account: &Account, message: SignMessage) -> Result<Vec<u8>, String> {
+        if account.chain != message.chain {
+            return Err("Permit network does not match the signing account".into());
+        }
+        let password = self.current_passphrase().ok_or("Unlock the wallet before signing")?;
+        let key = self.account_key(wallet, account, &password)?;
+        let signature = MessageSigner::new(message).sign(key).map_err(|error| error.to_string())?;
+        primitives::hex::decode_hex(&signature).map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn sign_transaction_records(&self, wallet: &Wallet, chain: Chain, input: SignerInput) -> Result<Vec<GemSignedTransaction>, String> {
         let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock before signing".to_string())?;
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
         if matches!(wallet.wallet_type, WalletType::Multicoin | WalletType::Single) && supports_sibling_account_derivation(chain) {
@@ -781,7 +797,7 @@ impl WalletService {
                 .keystore
                 .sign_with_account_path(keystore_id, chain, &account.derivation_path, input, password.to_vec(), bip39)
                 .map_err(|error| format!("signing failed: {error}"))?;
-            return Ok(signed.into_iter().map(|tx| tx.data).collect());
+            return Ok(signed);
         }
         let is_legacy_polkadot = chain == Chain::Polkadot
             && wallet
@@ -816,7 +832,7 @@ impl WalletService {
                 _ => self.keystore.sign(keystore_id, chain, input, password.to_vec()).map_err(|error| format!("signing failed: {error}"))?,
             }
         };
-        Ok(signed.into_iter().map(|tx| tx.data).collect())
+        Ok(signed)
     }
 }
 

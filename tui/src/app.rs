@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gem_keystore::Mnemonic;
@@ -495,6 +496,7 @@ pub enum UnlockAction {
 }
 
 pub enum Modal {
+    Swap(Box<crate::swap::SwapForm>),
     Help,
     PickRecipient {
         network: RecipientNetwork,
@@ -630,6 +632,7 @@ pub enum Modal {
 
 #[derive(Debug)]
 pub enum BackgroundEvent {
+    Swap(u64, crate::swap::SwapEvent),
     NearMessageKeyChecked {
         request: u64,
         result: Result<(), String>,
@@ -784,6 +787,10 @@ pub struct App {
     pub wallet_service: Arc<WalletService>,
     pub network: Arc<WalletNetwork>,
     message_key_request: u64,
+    pub(crate) swap_request: u64,
+    pub(crate) swap_poll_after: Instant,
+    pub(crate) swap_poll_running: bool,
+    pub(crate) swap_submitting: bool,
     pub event_tx: mpsc::UnboundedSender<BackgroundEvent>,
 
     pub should_quit: bool,
@@ -1236,6 +1243,10 @@ impl App {
             wallet_service,
             network,
             message_key_request: 0,
+            swap_request: 0,
+            swap_poll_after: Instant::now(),
+            swap_poll_running: false,
+            swap_submitting: false,
             event_tx,
             should_quit: false,
             tab: Tab::Portfolio,
@@ -2038,6 +2049,7 @@ impl App {
 
     pub fn on_tick(&mut self) {
         self.spinner_tick = self.spinner_tick.wrapping_add(1);
+        self.tick_swaps();
         self.start_monero_scan();
     }
 
@@ -2047,6 +2059,7 @@ impl App {
 
     pub fn handle_background(&mut self, event: BackgroundEvent) {
         match event {
+            BackgroundEvent::Swap(id, event) => self.handle_swap_event(id, event),
             BackgroundEvent::NearMessageKeyChecked { request, result } => {
                 if let Some(Modal::ReviewMessage {
                     wallet, account, message, near_check, error, ..
@@ -2587,6 +2600,9 @@ impl App {
     }
 
     pub fn handle_paste(&mut self, text: &str) {
+        if self.paste_swap_amount(text) {
+            return;
+        }
         match &mut self.modal {
             Some(Modal::ContactEditor(editor)) => {
                 let text = text.trim_end_matches(['\r', '\n']);
@@ -2714,7 +2730,14 @@ impl App {
 
     pub fn handle_key(&mut self, key: KeyEvent) {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-            self.should_quit = true;
+            if self.swap_submitting {
+                self.set_status("Wait while the swap is being submitted", true);
+            } else {
+                self.should_quit = true;
+            }
+            return;
+        }
+        if self.swap_submitting && self.modal.is_none() {
             return;
         }
 
@@ -2962,6 +2985,10 @@ impl App {
                 self.spawn_refresh_balances();
             }
 
+            KeyCode::Char('w') => self.open_swap(
+                groups.get(selected_group_index).and_then(|group| group.holdings.first()).map(|holding| (holding.asset.id.clone(), holding.address.clone())),
+                None,
+            ),
             KeyCode::Char('/') => self.portfolio_filtering = true,
             KeyCode::Esc if !self.portfolio_filter.is_empty() => {
                 self.portfolio_filter.clear();
@@ -3291,6 +3318,7 @@ impl App {
                     return_chain_index: current_index,
                 };
             }
+            KeyCode::Char('w') => self.open_swap(Some((holdings[current_index].asset.id.clone(), holdings[current_index].address.clone())), None),
             KeyCode::Char('H') => {
                 let chain = holdings[current_index].asset.chain();
                 let address = holdings[current_index].address.clone();
@@ -3669,6 +3697,13 @@ impl App {
                 self.history_selected = self.history_selected.saturating_sub(1);
             }
             KeyCode::Char('r') => self.spawn_refresh_history_for(chain, address),
+            KeyCode::Char('w') => {
+                if let Some(tx) = self.visible_transactions().get(self.history_selected)
+                    && let Some(swap) = tx.swap_metadata()
+                {
+                    self.open_swap(Some((swap.from_asset, tx.from.clone())), Some(swap.to_asset));
+                }
+            }
             KeyCode::Char('a') => {
                 let wallet_addresses: Vec<_> = self
                     .active_wallet
@@ -4449,6 +4484,14 @@ impl App {
             self.lock_wallet();
             return;
         }
+        if let Modal::Swap(form) = modal {
+            if key.code == KeyCode::Char('l') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                self.lock_wallet();
+            } else {
+                self.handle_swap_key(key, form);
+            }
+            return;
+        }
         if let Modal::MoneroSend(state) = modal {
             self.handle_monero_send_key(key, state);
             return;
@@ -4478,6 +4521,7 @@ impl App {
             key
         };
         match &mut modal {
+            Modal::Swap(_) => unreachable!(),
             Modal::Help => match key.code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') | KeyCode::Char('q') => return,
                 _ => {}
@@ -5759,6 +5803,83 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn test_swap_shows_the_quote_and_discards_answers_for_an_edited_amount() {
+        use gemstone::gem_swapper::{SwapperProvider, SwapperProviderType, SwapperQuote};
+        use gemstone::services::swap::{GemSwapProviderAnswer, GemSwapQuoteProviders, GemSwapRequest, rules::quote_request};
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (mut app, dir) = test_app("swap_quote");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = app
+            .wallet_service
+            .create_wallet("Swap test".into(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("test-password".into())))
+            .unwrap();
+        let pay = Asset::from_chain(Chain::Ethereum);
+        let receive = Asset::from_chain(Chain::Solana);
+        let address = wallet.account(pay.chain()).unwrap().address.clone();
+        app.store.save_account_balances(&wallet.id, vec![(address, AssetBalance::new(pay.id.clone(), 1_000_000_000_000_000_000u64.into()))]).unwrap();
+        app.reload_active_wallet_data();
+        app.assets = vec![pay.clone(), receive.clone()];
+        app.onboarding = None;
+        app.modal = None;
+        app.tab = Tab::Portfolio;
+        app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+        app.handle_paste("0.1");
+        let generation = app.swap_request;
+        let value = 100_000_000_000_000_000u64.into();
+        let request = quote_request(&wallet, &pay, &receive, value, false, None).unwrap();
+        let input = GemSwapRequest {
+            pay_asset_id: pay.id.clone(),
+            receive_asset_id: receive.id.clone(),
+            value: request.value.clone(),
+            slippage_bps: None,
+        };
+        let provider = SwapperProvider::NearIntents;
+        let quote = SwapperQuote::from_route(&request, &SwapperProviderType::new(provider), 2_000_000_000u64.into(), 100, &(), Some(25)).unwrap();
+        app.handle_background(BackgroundEvent::Swap(generation, crate::swap::SwapEvent::Providers(Ok(GemSwapQuoteProviders { request, providers: vec![provider] }))));
+        let answer = GemSwapProviderAnswer::Quote { provider, quote, leaves_no_dust: false };
+        app.handle_background(BackgroundEvent::Swap(generation, crate::swap::SwapEvent::Answer(input.clone(), Box::new(answer.clone()))));
+
+        let mut terminal = Terminal::new(TestBackend::new(100, 26)).unwrap();
+        let render = |terminal: &mut Terminal<TestBackend>, app: &mut App| {
+            terminal.draw(|frame| crate::ui::render(frame, app)).unwrap();
+            terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect::<String>()
+        };
+        let quoted = render(&mut terminal, &mut app);
+        assert!(quoted.contains("Near Intents") || quoted.contains("NEAR Intents"), "{quoted}");
+        assert!(quoted.contains("Minimum received  1.98"), "{quoted}");
+
+        app.handle_paste("0.2");
+        app.handle_background(BackgroundEvent::Swap(generation, crate::swap::SwapEvent::Answer(input, Box::new(answer))));
+        let edited = render(&mut terminal, &mut app);
+        assert!(edited.contains("0.2") && !edited.contains("Minimum received"), "{edited}");
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+
+        app.assets.insert(1, Asset::from_chain(Chain::Bitcoin));
+        let source = wallet.account(pay.chain()).unwrap().address.clone();
+        let swap = primitives::TransactionSwapMetadata::new(pay.id.clone(), 100_000_000_000_000_000u64.into(), receive.id, 2_000_000_000u64.into(), provider);
+        app.transactions = vec![Transaction {
+            asset_id: pay.id.clone(),
+            from: source.clone(),
+            transaction_type: primitives::TransactionType::Swap,
+            metadata: Some(serde_json::to_value(swap).unwrap()),
+            ..Transaction::mock()
+        }];
+        app.portfolio_screen = PortfolioScreen::History {
+            symbol: pay.symbol,
+            return_chain_index: 0,
+            chain: pay.id.chain,
+            address: source,
+        };
+        app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+        let again = render(&mut terminal, &mut app);
+        assert!(again.contains("Pay      ETH · Ethereum") && again.contains("Receive  SOL · Solana"), "{again}");
+        drop(app);
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[tokio::test]
     async fn test_send_picks_another_wallet_on_the_selected_network() {

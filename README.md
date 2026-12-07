@@ -41,6 +41,12 @@ Press `e` to export the seed phrase or choose an account for private-key export.
 
 Press `5` for Contacts. Use `Ctrl+P` in Send to choose a contact or another wallet’s address on the selected network. Use `Ctrl+S` in Send or `a` in transaction history to save a contact. Review shows the name alongside the full address and any memo or destination tag.
 
+## Swaps
+
+Press `w` from Portfolio or Receive with an unlocked wallet. Use Tab to switch fields and Up or Down to choose a pay asset, receive asset, or provider. Enter an amount or use F2, F3, or F4 for 25%, 50%, or the maximum available amount. Choose a receive asset on a network already enabled in the wallet. Clear the slippage field for Auto.
+
+Gem Wallet Core asks eligible providers for quotes. Review the estimated and minimum received, select a provider if desired, and press Enter to prepare the swap. Review the exact payment, destination, network fee, and any approval before pressing Enter to sign and submit. Expired quotes refresh through the same provider and require another review. Submitted swaps appear in the pay network's transaction history, including cross-chain swaps that are still in transit. Select a past swap and press `w` to reuse its asset pair.
+
 ## Monero Preview
 
 Unlock and select an existing BIP39 multicoin wallet. Open Portfolio, press `c` for Add Chain, and check Monero. After the mainnet node check, enter a restore block height or a UTC date in `YYYY-MM-DD` format. Use a restore point at or before your first XMR payment.

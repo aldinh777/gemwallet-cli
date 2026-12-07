@@ -6,6 +6,7 @@ mod network;
 mod qr;
 mod statistics;
 mod storage;
+mod swap;
 mod ui;
 mod wallet_service;
 
