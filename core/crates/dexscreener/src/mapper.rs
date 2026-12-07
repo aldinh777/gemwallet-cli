@@ -6,7 +6,6 @@ pub fn chain_id(chain: Chain) -> Option<&'static str> {
         Chain::AvalancheC => Some("avalanche"),
         Chain::SeiEvm => Some("sei"),
         Chain::Hyperliquid => Some("hyperevm"),
-        Chain::World => Some("worldchain"),
         Chain::ZkSync => Some("zksync"),
         Chain::Ethereum => Some("ethereum"),
         Chain::Solana => Some("solana"),

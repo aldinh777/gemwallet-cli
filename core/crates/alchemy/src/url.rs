@@ -21,7 +21,6 @@ pub fn alchemy_url(chain: Chain, base_url: &str, api: AlchemyApi) -> String {
         Chain::Linea => "linea-mainnet",
         Chain::Mantle => "mantle-mainnet",
         Chain::Celo => "celo-mainnet",
-        Chain::World => "worldchain-mainnet",
         Chain::Sonic => "sonic-mainnet",
         Chain::SeiEvm => "sei-mainnet",
         Chain::Abstract => "abstract-mainnet",

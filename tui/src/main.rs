@@ -70,7 +70,7 @@ fn parse_data_dir_arg() -> Result<Option<PathBuf>, String> {
                 data_dir = Some(PathBuf::from(value));
             }
             "--help" | "-h" => {
-                println!("Gem Wallet TUI\n\nUsage: gemwallet-tui [--data-dir <PATH>]");
+                println!("Gem Wallet TUI\n\nUsage: {} [--data-dir <PATH>]", env!("CARGO_BIN_NAME"));
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument: {other}")),

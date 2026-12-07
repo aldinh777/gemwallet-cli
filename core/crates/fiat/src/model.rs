@@ -2,7 +2,7 @@ use chain_primitives::format_token_id;
 use primitives::fiat_assets::FiatAssetLimits;
 use primitives::{
     Asset, AssetId, Chain, CosmosDenom, FiatAssetSymbol, FiatProviderName, RequestError, WalletType,
-    asset_constants::WORLD_WETH_TOKEN_ID,
+    asset_constants::BASE_WETH_TOKEN_ID,
     contract_constants::{EVM_ZERO_ADDRESS, SOLANA_SYSTEM_PROGRAM_ID, TON_ZERO_ADDRESS},
     known_assets::hypercore_spot_asset_id,
 };
@@ -88,7 +88,7 @@ pub fn filter_token_id(chain: Option<Chain>, token_id: Option<String>) -> Option
             "0x0000000000000000000000000000000000001010",
             EVM_ZERO_ADDRESS,
             "0x471ece3750da237f93b8e339c536989b8978a438",
-            WORLD_WETH_TOKEN_ID,
+            BASE_WETH_TOKEN_ID,
             CosmosDenom::Uosmo.as_ref(),
             CosmosDenom::Usei.as_ref(),
             CosmosDenom::Inj.as_ref(),

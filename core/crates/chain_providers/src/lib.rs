@@ -211,7 +211,6 @@ impl ProviderFactory {
             Chain::Mantle => &settings.chains.mantle,
             Chain::Celo => &settings.chains.celo,
             Chain::Near => &settings.chains.near,
-            Chain::World => &settings.chains.world,
             Chain::Plasma => &settings.chains.plasma,
             Chain::Stellar => &settings.chains.stellar,
             Chain::Sonic => &settings.chains.sonic,

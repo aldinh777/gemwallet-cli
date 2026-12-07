@@ -24,7 +24,6 @@ impl EtherScan {
             EVMChain::ZkSync => Explorer::boxed(Metadata::with_token("zkSync Era Explorer", "https://era.zksync.network")),
             EVMChain::Celo => Explorer::boxed(Metadata::with_token("CeloScan", "https://celoscan.io")),
             EVMChain::Mantle => Explorer::boxed(Metadata::with_token("MantleScan", "https://mantlescan.xyz")),
-            EVMChain::World => Explorer::boxed(Metadata::with_token("WorldScan", "https://worldscan.org")),
             EVMChain::Sonic => Explorer::boxed(Metadata::with_token("SonicScan", "https://sonicscan.org")),
             EVMChain::SeiEvm => Explorer::boxed(Metadata::with_token("Seiscan", "https://seiscan.io")),
             EVMChain::Abstract => Explorer::boxed(Metadata::with_token("Abscan", "https://abscan.org")),

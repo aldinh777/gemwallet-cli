@@ -36,7 +36,6 @@ pub fn map_token_chain(chain: Chain) -> Result<&'static str, String> {
         Chain::ZkSync => Ok("324"),
         Chain::Linea => Ok("59144"),
         Chain::Mantle => Ok("5000"),
-        Chain::World => Ok("480"),
         Chain::Sonic => Ok("146"),
         Chain::Plasma => Ok("9745"),
         Chain::Abstract => Ok("2741"),

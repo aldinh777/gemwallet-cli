@@ -17,7 +17,6 @@ pub fn default_derivation_path(chain: Chain) -> &'static str {
         | Chain::Linea
         | Chain::Mantle
         | Chain::Celo
-        | Chain::World
         | Chain::Sonic
         | Chain::SeiEvm
         | Chain::Abstract

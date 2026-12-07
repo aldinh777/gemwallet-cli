@@ -128,6 +128,8 @@ Choose Sign Message or Verify Message in Wallet Actions, then select the chain. 
 
 When opening saved state from a version with Blast support, the CLI archives the old state as `state.before-blast-removal.<digest>.json` in the wallet data directory. Blast entries disappear from the active wallet list and caches. The migration leaves the encrypted keystore files in place.
 
+World Chain is retired in Core and the CLI. On upgrade the CLI archives the old state as `state.before-world-removal.<digest>.json` and removes World Chain accounts, cached activity, and node settings from active use. Wallets dedicated to World Chain disappear from the wallet list. The migration keeps their encrypted keystore files in place.
+
 ## Toasts
 
 Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.

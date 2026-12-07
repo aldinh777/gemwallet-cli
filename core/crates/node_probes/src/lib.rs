@@ -50,7 +50,6 @@ fn wallet_probe(chain: Chain) -> WalletProbe {
         Chain::Mantle => (DEFAULT_EVM_ADDRESS, Some("0xf968326c238982141a97bca543f184f28e71d8db95882662558b4edc5476b30d")),
         Chain::Celo => (DEFAULT_EVM_ADDRESS, Some("0xa6dcede6af9e3c0324971790bb03e07c820c13f84396e71864ed3dd5643e8e12")),
         Chain::Near => ("051d30e6c78c4cf858389d62af5f703275450d318b85ff52a4ac963948cfdf95", None),
-        Chain::World => (DEFAULT_EVM_ADDRESS, Some("0x6bc975455d9552086286e75b5be6351d2b29f9b8be061f289cadc1ce5ca1de8f")),
         Chain::Stellar => ("GAN2JTIWVKGZIDN5R2AFYLUV4IUXLBG3MQA3R5ECIIM5RUYT74Y3LDOP", None),
         Chain::Sonic => (DEFAULT_EVM_ADDRESS, Some("0x46cffcb41f25a43ea91f05704eeb27bc45391f616e1bf7e2e30ace5ce263ceac")),
         Chain::Algorand => ("RXIOUIR5IGFZMIZ7CR7FJXDYY4JI7NZG5UCWCZZNWXUPFJRLG6K6X5ITXM", None),

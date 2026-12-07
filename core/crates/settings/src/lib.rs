@@ -327,7 +327,6 @@ pub struct Chains {
     pub mantle: Chain,
     pub celo: Chain,
     pub near: Chain,
-    pub world: Chain,
     pub plasma: Chain,
     pub stellar: Chain,
     pub sonic: Chain,

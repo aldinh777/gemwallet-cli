@@ -2,20 +2,9 @@ use primitives::{Chain, EVMChain};
 
 pub fn map_chain(chain: Chain) -> Result<u64, String> {
     match EVMChain::from_chain(chain) {
-        Some(
-            chain @ (EVMChain::Ethereum
-            | EVMChain::Polygon
-            | EVMChain::Arbitrum
-            | EVMChain::Optimism
-            | EVMChain::Base
-            | EVMChain::Gnosis
-            | EVMChain::Celo
-            | EVMChain::World
-            | EVMChain::Unichain
-            | EVMChain::Ink
-            | EVMChain::Robinhood
-            | EVMChain::Arc),
-        ) => Ok(chain.chain_id()),
+        Some(chain @ (EVMChain::Ethereum | EVMChain::Polygon | EVMChain::Arbitrum | EVMChain::Optimism | EVMChain::Base | EVMChain::Gnosis | EVMChain::Celo | EVMChain::Unichain | EVMChain::Ink | EVMChain::Robinhood | EVMChain::Arc)) => {
+            Ok(chain.chain_id())
+        }
         _ => Err(format!("Unsupported Blockscout chain: {chain}")),
     }
 }

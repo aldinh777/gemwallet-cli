@@ -67,7 +67,6 @@ pub fn map_asset_chain(asset: Asset) -> Option<Chain> {
         "sonic" => Some(Chain::Sonic),
         "celestia" => Some(Chain::Celestia),
         "noble" => Some(Chain::Noble),
-        "worldchain" => Some(Chain::World),
         "injective" => Some(Chain::Injective),
         "cardano" => Some(Chain::Cardano),
         "fantom" => Some(Chain::Fantom),

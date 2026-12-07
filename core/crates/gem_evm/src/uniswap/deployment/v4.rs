@@ -75,12 +75,6 @@ pub fn get_uniswap_deployment_by_chain(chain: &Chain) -> Option<V4Deployment> {
             permit2,
             "0xBA548cE7A95f87Bc66a0C7c6eAB1e428735F8b57",
         )),
-        Chain::World => Some(V4Deployment::v2_1(
-            "0x55d235b3fF2DaF7c3ede0defC9521f1d6Fe6c5c0",
-            "0x51D394718bc09297262e368c1A481217FdEB71eb",
-            permit2,
-            "0x8B844f885672f333Bc0042cB669255f93a4C1E6b",
-        )),
         Chain::Unichain => Some(V4Deployment::v2_1(
             UNICHAIN_UNISWAP_V4_QUOTER_CONTRACT,
             "0x86e8631A016F9068C3f085fAF484Ee3F5fDee8f2",
@@ -157,7 +151,6 @@ fn legacy_uniswap_router_abi_by_chain_contract(chain: &Chain, contract: &str) ->
         Chain::Base => "0x6fF5693b99212Da76ad316178A184AB56D299b43",
         Chain::SmartChain => "0x1906c1d672b88cD1B9aC7593301cA990F94Eae07",
         Chain::Linea => "0x661E93cca42AfacB172121EF892830cA3b70F08d",
-        Chain::World => "0x8ac7bEE993bb44dAb564Ea4bc9EA67Bf9Eb5e743",
         Chain::Unichain => UNICHAIN_UNISWAP_V4_UNIVERSAL_ROUTER_CONTRACT,
         Chain::Celo => "0xcb695bc5D3Aa22cAD1E6DF07801b061a05A0233A",
         Chain::Monad => "0x0D97Dc33264bfC1c226207428A79b26757fb9dc3",

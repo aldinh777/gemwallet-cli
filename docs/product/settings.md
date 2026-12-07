@@ -9,6 +9,8 @@ Reach the wallets, protect the app, tune currency, language and appearance, choo
 5. Notifications holds one switch for push and a link to Price Alerts; pushes cover the wallet's transactions, its Price Alerts and support replies.
 6. About Us: Terms of Services, Privacy Policy, Visit Website, Community links and Version.
 
+In the CLI, Nodes & Explorers lists active wallet networks first, with the standard networks ordered by portfolio value. The remaining networks are grouped by ecosystem. When Monero is disabled, its Nodes row appears in the privacy group after Zcash.
+
 ```mermaid
 flowchart LR
     A[Gem opens] --> C[Covered until Face ID, Touch ID or passcode]

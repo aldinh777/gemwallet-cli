@@ -29,7 +29,6 @@ pub(super) fn derivation_scheme(chain: Chain) -> Result<DerivationScheme, Accoun
         | Chain::Linea
         | Chain::Mantle
         | Chain::Celo
-        | Chain::World
         | Chain::Sonic
         | Chain::SeiEvm
         | Chain::Abstract

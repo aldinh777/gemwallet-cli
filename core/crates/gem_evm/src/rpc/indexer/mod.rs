@@ -137,7 +137,7 @@ impl<C: Client + Clone> EVMIndexer<C> {
             EVMChain::Gnosis => vec![ProviderKind::Ankr("gnosis"), ProviderKind::Blockscout],
             EVMChain::Linea => vec![ProviderKind::Ankr("linea")],
             EVMChain::XLayer => vec![ProviderKind::Ankr("xlayer")],
-            EVMChain::Celo | EVMChain::World | EVMChain::Unichain => vec![ProviderKind::Etherscan, ProviderKind::Blockscout, ProviderKind::Alchemy],
+            EVMChain::Celo | EVMChain::Unichain => vec![ProviderKind::Etherscan, ProviderKind::Blockscout, ProviderKind::Alchemy],
             EVMChain::Ink | EVMChain::Robinhood | EVMChain::Arc => vec![ProviderKind::Blockscout, ProviderKind::Alchemy],
             EVMChain::Abstract | EVMChain::Berachain | EVMChain::Hyperliquid | EVMChain::Monad => vec![ProviderKind::Etherscan, ProviderKind::Alchemy],
             EVMChain::ZkSync => vec![ProviderKind::ZkSync, ProviderKind::Alchemy],

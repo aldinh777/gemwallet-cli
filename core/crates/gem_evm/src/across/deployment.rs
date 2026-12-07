@@ -59,7 +59,6 @@ impl AcrossDeployment {
             Chain::Linea => LINEA_ACROSS_SPOKE_POOL_CONTRACT,
             Chain::Optimism => OPTIMISM_ACROSS_SPOKE_POOL_CONTRACT,
             Chain::Polygon => POLYGON_ACROSS_SPOKE_POOL_CONTRACT,
-            Chain::World => WORLD_ACROSS_SPOKE_POOL_CONTRACT,
             Chain::ZkSync => ZKSYNC_ACROSS_SPOKE_POOL_CONTRACT,
             Chain::Ink => INK_ACROSS_SPOKE_POOL_CONTRACT,
             Chain::Unichain => UNICHAIN_ACROSS_SPOKE_POOL_CONTRACT,
@@ -84,7 +83,7 @@ impl AcrossDeployment {
             Chain::Robinhood => ROBINHOOD_ACROSS_MULTICALL_HANDLER_CONTRACT,
             Chain::Arc => ARC_ACROSS_MULTICALL_HANDLER_CONTRACT,
             Chain::Tempo => TEMPO_ACROSS_MULTICALL_HANDLER_CONTRACT,
-            Chain::Ethereum | Chain::Arbitrum | Chain::Base | Chain::Optimism | Chain::Polygon | Chain::World | Chain::Ink | Chain::Unichain | Chain::Tron => ETHEREUM_ACROSS_MULTICALL_HANDLER_CONTRACT,
+            Chain::Ethereum | Chain::Arbitrum | Chain::Base | Chain::Optimism | Chain::Polygon | Chain::Ink | Chain::Unichain | Chain::Tron => ETHEREUM_ACROSS_MULTICALL_HANDLER_CONTRACT,
             _ => return None,
         };
         Some(Self { chain_id, spoke_pool, multicall_handler })
@@ -104,7 +103,6 @@ impl AcrossDeployment {
             Chain::Linea => (ETHER_PRICE, 210_000),
             Chain::Optimism => (ETHER_PRICE, 250_000),
             Chain::Polygon => (chainlink(POLYGON_CHAINLINK_POL_USD_FEED_CONTRACT), 610_000),
-            Chain::World => (ETHER_PRICE, 370_000),
             Chain::ZkSync => (ETHER_PRICE, 420_000),
             Chain::Ink => (ETHER_PRICE, 250_000),
             Chain::Unichain => (ETHER_PRICE, 280_000),
@@ -131,7 +129,6 @@ impl AcrossDeployment {
             (Chain::Hyperliquid, vec![HYPEREVM_USDC_ASSET_ID.clone(), HYPEREVM_USDT_ASSET_ID.clone()]),
             (Chain::Linea, vec![LINEA_USDT_ASSET_ID.clone(), LINEA_WETH_ASSET_ID.clone(), LINEA_USDC_E_ASSET_ID.clone()]),
             (Chain::ZkSync, vec![ZKSYNC_WETH_ASSET_ID.clone(), ZKSYNC_USDT_ASSET_ID.clone(), ZKSYNC_USDC_E_ASSET_ID.clone()]),
-            (Chain::World, vec![WORLD_WETH_ASSET_ID.clone(), WORLD_USDC_E_ASSET_ID.clone()]),
             (Chain::Ink, vec![INK_WETH_ASSET_ID.clone(), INK_USDT0_ASSET_ID.clone(), INK_USDC_ASSET_ID.clone()]),
             (Chain::Unichain, vec![UNICHAIN_WETH_ASSET_ID.clone(), UNICHAIN_USDC_ASSET_ID.clone(), UNICHAIN_USDT0_ASSET_ID.clone()]),
             (Chain::Monad, vec![MONAD_USDC_ASSET_ID.clone(), MONAD_USDT_ASSET_ID.clone()]),
@@ -197,7 +194,7 @@ impl AcrossDeployment {
             price: Some(TokenPrice::Dollar),
             set: assets.iter().chain(extra).map(|asset| (*asset).clone()).collect(),
         };
-        let usdc: [&AssetId; 13] = [
+        let usdc: [&AssetId; 12] = [
             &ARBITRUM_USDC_ASSET_ID,
             &AVALANCHE_USDC_ASSET_ID,
             &BASE_USDC_ASSET_ID,
@@ -210,7 +207,6 @@ impl AcrossDeployment {
             &INK_USDC_ASSET_ID,
             &ARC_USDC_ASSET_ID,
             &LINEA_USDC_E_ASSET_ID,
-            &WORLD_USDC_E_ASSET_ID,
         ];
         let usdt: [&AssetId; 12] = [
             &ARBITRUM_USDT_ASSET_ID,
@@ -243,7 +239,6 @@ impl AcrossDeployment {
                     OPTIMISM_WETH_ASSET_ID.clone(),
                     POLYGON_WETH_ASSET_ID.clone(),
                     ZKSYNC_WETH_ASSET_ID.clone(),
-                    WORLD_WETH_ASSET_ID.clone(),
                     INK_WETH_ASSET_ID.clone(),
                     UNICHAIN_WETH_ASSET_ID.clone(),
                     SMARTCHAIN_ETH_ASSET_ID.clone(),
@@ -251,7 +246,7 @@ impl AcrossDeployment {
                 ]),
             },
             dollar(usdc_cost(6), &usdc, &[&ROBINHOOD_USDG_ASSET_ID]),
-            dollar(usdc_cost(6), &[&ETHEREUM_USDC_ASSET_ID, &BASE_USDC_ASSET_ID, &LINEA_USDC_E_ASSET_ID, &WORLD_USDC_E_ASSET_ID], &[&ZKSYNC_USDC_E_ASSET_ID]),
+            dollar(usdc_cost(6), &[&ETHEREUM_USDC_ASSET_ID, &BASE_USDC_ASSET_ID, &LINEA_USDC_E_ASSET_ID], &[&ZKSYNC_USDC_E_ASSET_ID]),
             dollar(usdt_cost(6), &usdt, &[&ZKSYNC_USDT_ASSET_ID]),
             dollar(usdc_cost(6), &usdc, &[&TEMPO_BRIDGED_USDC_ASSET_ID, &TEMPO_PATHUSD_ASSET_ID]),
             dollar(usdc_cost(18), &usdc, &[&SMARTCHAIN_USDC_ASSET_ID]),
@@ -270,7 +265,6 @@ impl AcrossDeployment {
                     LINEA_WBTC_ASSET_ID.clone(),
                     OPTIMISM_WBTC_ASSET_ID.clone(),
                     POLYGON_WBTC_ASSET_ID.clone(),
-                    WORLD_WBTC_ASSET_ID.clone(),
                     ZKSYNC_WBTC_ASSET_ID.clone(),
                 ]),
             },

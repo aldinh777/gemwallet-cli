@@ -10,7 +10,7 @@ use gemstone::services::chain::rules::chain_matches_query;
 use gemstone::services::node::rules::node_url;
 use gemstone::services::preferences::GemPreferencesStore;
 use number_formatter::BigNumberFormatter;
-use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, FeePriority, Price, Transaction, TransactionInputType, Wallet, WalletId, WalletSource, WalletType};
+use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, ChainType, FeePriority, Price, Transaction, TransactionInputType, Wallet, WalletId, WalletSource, WalletType};
 use ratatui::widgets::{ListState, TableState};
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
@@ -1474,16 +1474,22 @@ impl App {
             let b_usd = asset_usd_value(b, balances.get(&b_key), prices.get(&b_key));
             compare_usd_desc(a_usd, b_usd)
         });
-        self.sort_nodes_by_usd_balance();
+        self.sort_node_chains();
     }
 
-    fn sort_nodes_by_usd_balance(&mut self) {
+    fn sort_node_chains(&mut self) {
         let active_chains = self.active_wallet_chains();
         let chain_usd: HashMap<Chain, Option<f64>> = self.nodes.iter().map(|overview| (overview.chain, self.chain_usd_value(overview.chain))).collect();
         self.nodes.sort_by(|a, b| {
             let a_active = active_chains.contains(&a.chain);
             let b_active = active_chains.contains(&b.chain);
-            b_active.cmp(&a_active).then_with(|| compare_usd_desc(chain_usd.get(&a.chain).copied().flatten(), chain_usd.get(&b.chain).copied().flatten()))
+            b_active.cmp(&a_active).then_with(|| {
+                if a_active {
+                    compare_usd_desc(chain_usd[&a.chain], chain_usd[&b.chain])
+                } else {
+                    node_chain_order(a.chain).cmp(&node_chain_order(b.chain))
+                }
+            })
         });
     }
 
@@ -1508,11 +1514,10 @@ impl App {
     pub fn ordered_node_chains(&self) -> Vec<Chain> {
         let mut chains = self.ordered_wallet_chains();
         let seen: HashSet<Chain> = chains.iter().copied().collect();
-        for chain in Chain::all() {
-            if !seen.contains(&chain) {
-                chains.push(chain);
-            }
-        }
+        let mut remaining = Chain::all();
+        remaining.retain(|chain| !seen.contains(chain));
+        remaining.sort_by_key(|chain| node_chain_order(*chain));
+        chains.extend(remaining);
         chains
     }
 
@@ -1601,12 +1606,12 @@ impl App {
     pub fn filtered_nodes(&self) -> Vec<NodeChain<'_>> {
         let mut nodes: Vec<_> = self.nodes.iter().filter(|overview| chain_matches_query(overview.chain, &self.node_filter)).map(NodeChain::Standard).collect();
         if monero_matches(&self.node_filter) {
-            let index = if self.monero_enabled() {
-                let active = self.active_wallet_chains();
-                nodes.iter().take_while(|node| matches!(node, NodeChain::Standard(overview) if active.contains(&overview.chain))).count()
-            } else {
-                nodes.len()
-            };
+            let active = self.active_wallet_chains();
+            let privacy_order = (!self.monero_enabled()).then(|| node_chain_order(Chain::Zcash));
+            let index = nodes
+                .iter()
+                .take_while(|node| matches!(node, NodeChain::Standard(overview) if active.contains(&overview.chain) || privacy_order.is_some_and(|order| node_chain_order(overview.chain) <= order)))
+                .count();
             nodes.insert(index, NodeChain::Monero);
         }
         nodes
@@ -2472,7 +2477,7 @@ impl App {
             }
             BackgroundEvent::NodesLoaded(nodes) => {
                 self.nodes = nodes;
-                self.sort_nodes_by_usd_balance();
+                self.sort_node_chains();
                 self.sort_available_nodes_by_latency();
                 self.clamp_selections();
             }
@@ -5383,6 +5388,22 @@ pub(crate) fn monero_usd_value(balance: Option<u64>, price: Option<&Price>) -> O
     usd.is_finite().then_some(usd)
 }
 
+fn node_chain_order(chain: Chain) -> (u8, Chain, Chain) {
+    let (group, position) = match (chain, chain.chain_type()) {
+        (Chain::Zcash, _) => (1, chain),
+        (Chain::Zetachain | Chain::SeiEvm, _) => (3, chain),
+        (Chain::Starknet, _) => (2, Chain::ZkSync),
+        (_, ChainType::Bitcoin | ChainType::Kaspa) => (0, chain),
+        (_, ChainType::Ethereum) => (2, chain),
+        (_, ChainType::Cosmos) => (3, chain),
+        (_, ChainType::Polkadot) => (4, chain),
+        (_, ChainType::Aptos | ChainType::Sui) => (5, chain),
+        (Chain::Hyperliquid | Chain::HyperCore, _) => (6, chain),
+        _ => (7, chain),
+    };
+    (group, position, chain)
+}
+
 pub(crate) fn compare_usd_desc(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
     match (a, b) {
         (Some(av), Some(bv)) => bv.total_cmp(&av),
@@ -7233,6 +7254,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_nodes_groups_inactive_chains_by_ecosystem() {
+        let (mut app, dir) = test_app("nodes_ecosystems");
+        app.onboarding = None;
+        app.tab = Tab::Nodes;
+        let nodes = [
+            Chain::InternetComputer,
+            Chain::Arc,
+            Chain::Axelar,
+            Chain::Kaspa,
+            Chain::Starknet,
+            Chain::Zetachain,
+            Chain::Injective,
+            Chain::Zcash,
+            Chain::ZkSync,
+            Chain::Bitcoin,
+        ]
+        .into_iter()
+        .map(|chain| NodeOverview {
+            chain,
+            active_url: String::new(),
+            available_nodes: Vec::new(),
+            active_explorer: String::new(),
+            available_explorers: Vec::new(),
+        })
+        .collect();
+        app.handle_background(BackgroundEvent::NodesLoaded(nodes));
+
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        let tickers = ["bitcoin", "kaspa", "zcash", "monero", "zksync", "starknet", "arc", "injective", "zetachain", "axelar", "internetcomputer"];
+        let positions = tickers.map(|ticker| rendered.find(&format!("({ticker})")).unwrap_or_else(|| panic!("missing {ticker} row")));
+        assert!(positions.windows(2).all(|rows| rows[0] < rows[1]));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn test_nodes_show_all_chains_with_active_first_and_global_selection() {
         let (mut app, dir) = test_app("nodes_global");
         let words1 = app.wallet_service.generate_mnemonic(12).unwrap();
@@ -7257,6 +7316,9 @@ mod tests {
         // ordered_node_chains includes every chain with active wallet chains at the top
         let ordered = app.ordered_node_chains();
         assert_eq!(ordered.len(), Chain::all().len());
+        assert!(ordered.iter().all(|chain| chain.as_ref() != "world"));
+        assert!(app.manage_chains_list("world").is_empty());
+        assert!(MessageFormat::verification_chains().all(|(chain, _)| chain.as_ref() != "world"));
         let active_count = app.active_wallet_chains().len();
         assert!(ordered[..active_count].iter().all(|c| app.active_wallet_chains().contains(c)));
         assert!(ordered[active_count..].iter().all(|c| !app.active_wallet_chains().contains(c)));
@@ -7388,6 +7450,8 @@ mod tests {
         assert!(app.node_filter.is_empty());
         assert_eq!(app.node_focus, NodeFocus::Chains);
         app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert!(matches!(app.filtered_nodes().get(app.node_chain_index), Some(NodeChain::Monero)));
+        app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         assert_eq!(app.selected_node_overview().map(|n| n.chain), Some(Chain::Polkadot));
         app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
         assert_eq!(app.node_focus, NodeFocus::Group(NodeGroup::Rpc));
@@ -7420,7 +7484,7 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.node_filter.is_empty());
         assert_eq!(app.filtered_nodes().len(), 4);
-        assert!(matches!(app.filtered_nodes().last(), Some(NodeChain::Monero)));
+        assert!(matches!(app.filtered_nodes().get(1), Some(NodeChain::Monero)));
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -7431,6 +7495,7 @@ mod tests {
         app.onboarding = None;
         app.modal = None;
         app.tab = Tab::Nodes;
+        app.node_filter = "ethereum".into();
         app.nodes = vec![NodeOverview {
             chain: Chain::Ethereum,
             active_url: "https://slow.eth".to_string(),

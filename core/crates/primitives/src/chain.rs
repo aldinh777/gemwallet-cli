@@ -48,7 +48,6 @@ pub enum Chain {
     Mantle,
     Celo,
     Near,
-    World,
     Stellar,
     Sonic,
     Algorand,
@@ -197,6 +196,8 @@ impl Chain {
 
 #[cfg(test)]
 mod tests {
+    use crate::EVMChain;
+
     use super::*;
 
     #[test]
@@ -224,6 +225,13 @@ mod tests {
     #[test]
     fn test_near_token_asset_type() {
         assert_eq!(Chain::Near.default_asset_type(), Some(AssetType::TOKEN));
+    }
+
+    #[test]
+    fn test_world_chain_is_unsupported() {
+        assert_eq!(Chain::from_chain_id(480), None);
+        assert!("world".parse::<Chain>().is_err());
+        assert!("world".parse::<EVMChain>().is_err());
     }
 
     #[test]

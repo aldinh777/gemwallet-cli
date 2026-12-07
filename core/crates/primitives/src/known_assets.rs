@@ -143,7 +143,6 @@ pub static USDC_ASSET_IDS: LazyLock<Vec<AssetId>> = LazyLock::new(|| {
         AssetId::from_token(Chain::Ink, INK_USDC_TOKEN_ID),
         AssetId::from_token(Chain::Near, NEAR_USDC_TOKEN_ID),
         AssetId::from_token(Chain::ZkSync, ZKSYNC_USDC_TOKEN_ID),
-        AssetId::from_token(Chain::World, WORLD_USDC_E_TOKEN_ID),
         AssetId::from_token(Chain::SeiEvm, SEIEVM_USDC_TOKEN_ID),
         AssetId::from_token(Chain::Plasma, PLASMA_USDC_TOKEN_ID),
         AssetId::from_token(Chain::Sonic, SONIC_USDC_TOKEN_ID),

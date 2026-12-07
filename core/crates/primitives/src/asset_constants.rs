@@ -104,9 +104,6 @@ pub static OPTIMISM_USDC_E_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetI
 pub const POLYGON_USDC_E_TOKEN_ID: &str = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174";
 pub static POLYGON_USDC_E_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::from_token(Chain::Polygon, POLYGON_USDC_E_TOKEN_ID));
 
-pub const WORLD_USDC_E_TOKEN_ID: &str = "0x79A02482A880bCE3F13e09Da970dC34db4CD24d1";
-pub static WORLD_USDC_E_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::from_token(Chain::World, WORLD_USDC_E_TOKEN_ID));
-
 pub const ZKSYNC_USDC_E_TOKEN_ID: &str = "0x3355df6D4c9C3035724Fd0e3914dE96A5a83aaf4";
 pub static ZKSYNC_USDC_E_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::from_token(Chain::ZkSync, ZKSYNC_USDC_E_TOKEN_ID));
 
@@ -213,9 +210,6 @@ pub static POLYGON_WBTC_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::
 
 pub const SONIC_WBTC_TOKEN_ID: &str = "0x0555E30da8f98308EdB960aa94C0Db47230d2B9c";
 
-pub const WORLD_WBTC_TOKEN_ID: &str = "0x03C7054BCB39f7b2e5B2c7AcB37583e32D70Cfa3";
-pub static WORLD_WBTC_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::from_token(Chain::World, WORLD_WBTC_TOKEN_ID));
-
 pub const ZKSYNC_WBTC_TOKEN_ID: &str = "0xBBeB516fb02a01611cBBE0453Fe3c580D7281011";
 pub static ZKSYNC_WBTC_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::from_token(Chain::ZkSync, ZKSYNC_WBTC_TOKEN_ID));
 
@@ -241,9 +235,6 @@ pub static POLYGON_WETH_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::
 
 pub const GNOSIS_WETH_TOKEN_ID: &str = "0x6A023CCd1ff6F2045C3309768eAd9E68F978f6e1";
 pub static GNOSIS_WETH_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::from_token(Chain::Gnosis, GNOSIS_WETH_TOKEN_ID));
-
-pub const WORLD_WETH_TOKEN_ID: &str = "0x4200000000000000000000000000000000000006";
-pub static WORLD_WETH_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::from_token(Chain::World, WORLD_WETH_TOKEN_ID));
 
 pub const INK_WETH_TOKEN_ID: &str = "0x4200000000000000000000000000000000000006";
 pub static INK_WETH_ASSET_ID: LazyLock<AssetId> = LazyLock::new(|| AssetId::from_token(Chain::Ink, INK_WETH_TOKEN_ID));

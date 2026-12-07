@@ -36,7 +36,6 @@ pub enum EVMChain {
     Linea,
     Mantle,
     Celo,
-    World,
     Sonic,
     SeiEvm,
     Abstract,

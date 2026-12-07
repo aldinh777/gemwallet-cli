@@ -475,11 +475,9 @@ mod tests {
         assert!(!Across::is_supported_route(&ARBITRUM_ACX_ASSET_ID, &ETHEREUM_ACX_ASSET_ID));
 
         assert!(Across::is_supported_route(&usdc_arb, &SMARTCHAIN_USDC_ASSET_ID));
-        assert!(Across::is_supported_route(&SMARTCHAIN_USDC_ASSET_ID, &WORLD_USDC_E_ASSET_ID));
         assert!(Across::is_supported_route(&SMARTCHAIN_USDT_ASSET_ID, &ARBITRUM_USDT_ASSET_ID));
         assert!(Across::is_supported_route(&usdt_tron, &SMARTCHAIN_USDT_ASSET_ID));
         assert!(Across::is_supported_route(&LINEA_USDC_E_ASSET_ID, &usdg_robinhood));
-        assert!(Across::is_supported_route(&WORLD_USDC_E_ASSET_ID, &usdc_monad));
         assert!(Across::is_supported_route(&ZKSYNC_USDC_E_ASSET_ID, &LINEA_USDC_E_ASSET_ID));
         assert!(!Across::is_supported_route(&ZKSYNC_USDC_E_ASSET_ID, &usdc_avalanche));
         assert!(!Across::is_supported_route(&ZKSYNC_USDT_ASSET_ID, &SMARTCHAIN_USDT_ASSET_ID));
@@ -633,7 +631,6 @@ mod tests {
                 (SMARTCHAIN_USDT_ASSET_ID.clone(), ETHEREUM_USDT_ASSET_ID.clone(), bsc_usdc),
                 (ARBITRUM_USDC_ASSET_ID.clone(), SMARTCHAIN_USDC_ASSET_ID.clone(), usdc),
                 (SMARTCHAIN_USDC_ASSET_ID.clone(), BASE_USDC_ASSET_ID.clone(), bsc_usdc),
-                (WORLD_USDC_E_ASSET_ID.clone(), SMARTCHAIN_USDC_ASSET_ID.clone(), usdc),
                 (SMARTCHAIN_USDT_ASSET_ID.clone(), ARBITRUM_USDT_ASSET_ID.clone(), bsc_usdc),
                 (LINEA_USDC_E_ASSET_ID.clone(), ROBINHOOD_USDG_ASSET_ID.clone(), usdc),
                 (TEMPO_BRIDGED_USDC_ASSET_ID.clone(), ARBITRUM_USDC_ASSET_ID.clone(), usdc),

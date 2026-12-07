@@ -13,7 +13,7 @@ Gem Wallet CLI is an open-source, self-custodial, multi-chain cryptocurrency wal
 
 ## Repository
 
-- `tui/`: Pure Rust interactive terminal wallet application (`gemwallet-cli`)
+- `tui/`: Pure Rust interactive terminal wallet application (`gw`)
 - `core/gemstone/` and `core/crates/`: Shared Rust blockchain engine, keystore, derivation, signers, RPC providers, and explorers
 
 ## Getting Started

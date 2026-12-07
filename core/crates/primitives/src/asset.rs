@@ -63,7 +63,6 @@ impl ChainAsset {
             Chain::Mantle => ChainAsset::new(chain, "Mantle", "MNT", 18),
             Chain::Celo => ChainAsset::new(chain, "Celo", "CELO", 18),
             Chain::Near => ChainAsset::new(chain, "Near", "NEAR", 24),
-            Chain::World => ChainAsset::with_network_name(chain, "World", "World ETH", "ETH", 18),
             Chain::Stellar => ChainAsset::new(chain, "Stellar", "XLM", 7),
             Chain::Sonic => ChainAsset::new(chain, "Sonic", "S", 18),
             Chain::Algorand => ChainAsset::new(chain, "Algorand", "ALGO", 6),

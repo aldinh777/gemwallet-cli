@@ -303,8 +303,6 @@ chains:
     url: ""
   zcash:
     url: https://blockbook.zec.zelcore.io
-  world:
-    url: https://worldchain-mainnet.g.alchemy.com/public
   plasma:
     url: https://rpc.plasma.to
   stellar:

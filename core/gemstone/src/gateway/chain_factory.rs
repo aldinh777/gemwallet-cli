@@ -102,9 +102,7 @@ impl ChainClientFactory {
                         EVMChain::Monad => EthereumProvider::new_rpc_only_with_provider(client.clone(), Box::new(MonadStakingClient::new(client))),
                         EVMChain::SmartChain => EthereumProvider::new_rpc_only_with_provider(client.clone(), Box::new(BscStakingClient::new(client))),
                         EVMChain::Mantle => EthereumProvider::new_rpc_only_with_provider(client.clone(), Box::new(MantleFeeCalculator::new(client))),
-                        EVMChain::Optimism | EVMChain::Base | EVMChain::OpBNB | EVMChain::Celo | EVMChain::World | EVMChain::Ink | EVMChain::Unichain => {
-                            EthereumProvider::new_rpc_only_with_provider(client.clone(), Box::new(OptimismGasOracle::new(client)))
-                        }
+                        EVMChain::Optimism | EVMChain::Base | EVMChain::OpBNB | EVMChain::Celo | EVMChain::Ink | EVMChain::Unichain => EthereumProvider::new_rpc_only_with_provider(client.clone(), Box::new(OptimismGasOracle::new(client))),
                         EVMChain::Polygon
                         | EVMChain::Plasma
                         | EVMChain::Arbitrum

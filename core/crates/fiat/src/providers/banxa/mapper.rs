@@ -32,7 +32,6 @@ pub fn map_asset_chain(chain: &str) -> Option<Chain> {
         "ALGO" => Some(Chain::Algorand),
         "ZKSYNC" => Some(Chain::ZkSync),
         "BCH" => Some(Chain::BitcoinCash),
-        "WLD" => Some(Chain::World),
         "OPTIMISM" => Some(Chain::Optimism),
         "LINEA" => Some(Chain::Linea),
         "UNICHAIN" => Some(Chain::Unichain),

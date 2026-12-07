@@ -2825,7 +2825,7 @@ mod tests {
 
         app.modal = None;
         app.tab = Tab::Nodes;
-        app.nodes = chains
+        let nodes = chains
             .iter()
             .map(|&chain| crate::network::NodeOverview {
                 chain,
@@ -2835,7 +2835,8 @@ mod tests {
                 available_explorers: Vec::new(),
             })
             .collect();
-        app.node_chain_index = last_index;
+        app.handle_background(crate::app::BackgroundEvent::NodesLoaded(nodes));
+        app.node_chain_index = app.filtered_nodes().iter().position(|node| matches!(node, NodeChain::Standard(overview) if overview.chain == last_chain)).unwrap();
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
 
         let buffer = terminal.backend().buffer();

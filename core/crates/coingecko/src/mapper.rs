@@ -26,7 +26,6 @@ const COINGECKO_CHAIN_PLATFORMS: &[(Chain, &str)] = &[
     (Chain::Celo, "celo"),
     (Chain::ZkSync, "zksync"),
     (Chain::Linea, "linea"),
-    (Chain::World, "world-chain"),
     (Chain::Near, "near-protocol"),
     (Chain::Ton, "the-open-network"),
     (Chain::Algorand, "algorand"),
@@ -82,7 +81,7 @@ pub fn get_coingecko_market_id_for_chain(chain: Chain) -> Option<&'static str> {
         Chain::Bitcoin => "bitcoin",
         Chain::BitcoinCash => "bitcoin-cash",
         Chain::Litecoin => "litecoin",
-        Chain::Ethereum | Chain::Base | Chain::Arbitrum | Chain::Optimism | Chain::ZkSync | Chain::Linea | Chain::Manta | Chain::World | Chain::Abstract | Chain::Ink | Chain::Unichain | Chain::Robinhood => "ethereum",
+        Chain::Ethereum | Chain::Base | Chain::Arbitrum | Chain::Optimism | Chain::ZkSync | Chain::Linea | Chain::Manta | Chain::Abstract | Chain::Ink | Chain::Unichain | Chain::Robinhood => "ethereum",
         Chain::SmartChain | Chain::OpBNB => "binancecoin",
         Chain::Solana => "solana",
         Chain::Polygon => "polygon-ecosystem-token",
@@ -150,8 +149,7 @@ mod tests {
         assert_eq!(get_coingecko_platform_id_for_chain(Chain::XLayer), Some("x-layer"));
         assert_eq!(get_chain_for_coingecko_platform_id("sei-v2"), Some(Chain::SeiEvm));
         assert_eq!(get_coingecko_platform_id_for_chain(Chain::SeiEvm), Some("sei-v2"));
-        assert_eq!(get_chain_for_coingecko_platform_id("world-chain"), Some(Chain::World));
-        assert_eq!(get_coingecko_platform_id_for_chain(Chain::World), Some("world-chain"));
+        assert_eq!(get_chain_for_coingecko_platform_id("world-chain"), None);
         assert_eq!(get_chain_for_coingecko_platform_id("unknown"), None);
         assert_eq!(get_coingecko_platform_id_for_chain(Chain::Bitcoin), None);
 

@@ -19,7 +19,6 @@ pub fn format_token_id(chain: Chain, token_id: String) -> Option<String> {
         | Chain::Linea
         | Chain::Mantle
         | Chain::Celo
-        | Chain::World
         | Chain::Sonic
         | Chain::SeiEvm
         | Chain::Abstract

@@ -79,7 +79,6 @@ pub fn deployment_by_chain(chain: &EVMChain) -> &'static str {
         | EVMChain::Linea
         | EVMChain::Mantle
         | EVMChain::Celo
-        | EVMChain::World
         | EVMChain::Sonic
         | EVMChain::SeiEvm
         | EVMChain::Berachain

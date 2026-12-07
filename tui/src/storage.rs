@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const STATE_FILE_NAME: &str = "state.json";
-const BLAST_ARCHIVE_PREFIX: &str = "state.before-blast-removal.";
+const RETIRED_CHAIN_ARCHIVES: &[(&str, &str)] = &[("blast", "state.before-blast-removal."), ("world", "state.before-world-removal.")];
 const KEYSTORE_DIR_NAME: &str = "keystore";
 const BIP39_KEYSTORE_DIR_NAME: &str = "bip39_keystore";
 
@@ -93,9 +93,9 @@ impl LocalStore {
             let bytes = fs::read(&state_path).map_err(|error| format!("failed to read {}: {error}", state_path.display()))?;
             let parse_error = |error| format!("failed to parse {}: {error}", state_path.display());
             let mut value: Value = serde_json::from_slice(&bytes).map_err(parse_error)?;
-            let migrated = remove_blast_state(&mut value);
-            let state = if migrated { serde_json::from_value(value) } else { serde_json::from_slice(&bytes) }.map_err(parse_error)?;
-            (state, migrated.then_some(bytes))
+            let archives: Vec<_> = RETIRED_CHAIN_ARCHIVES.iter().filter_map(|&(chain, prefix)| remove_retired_chain(&mut value, chain).then_some(prefix)).collect();
+            let state = if archives.is_empty() { serde_json::from_slice(&bytes) } else { serde_json::from_value(value) }.map_err(parse_error)?;
+            (state, (!archives.is_empty()).then_some((bytes, archives)))
         } else {
             (LocalState::default(), None)
         };
@@ -107,13 +107,15 @@ impl LocalStore {
             state_path,
             state: Mutex::new(state),
         };
-        if let Some(bytes) = backup {
+        if let Some((bytes, archives)) = backup {
             let digest = primitives::hex::encode(gem_hash::sha2::sha256(&bytes));
-            let archive = store.data_dir.join(format!("{BLAST_ARCHIVE_PREFIX}{digest}.json"));
-            match fs::hard_link(&store.state_path, &archive) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && fs::read(&archive).is_ok_and(|saved| saved == bytes) => {}
-                Err(error) => return Err(format!("failed to archive {}: {error}", store.state_path.display())),
+            for prefix in archives {
+                let archive = store.data_dir.join(format!("{prefix}{digest}.json"));
+                match fs::hard_link(&store.state_path, &archive) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && fs::read(&archive).is_ok_and(|saved| saved == bytes) => {}
+                    Err(error) => return Err(format!("failed to archive {}: {error}", store.state_path.display())),
+                }
             }
             store.persist_locked(&store.lock_state())?;
         }
@@ -380,7 +382,10 @@ impl LocalStore {
         for entry in fs::read_dir(&self.data_dir).map_err(|error| format!("failed to list wallet data: {error}"))? {
             let entry = entry.map_err(|error| format!("failed to read wallet data entry: {error}"))?;
             let name = entry.file_name();
-            let digest = name.to_str().and_then(|name| name.strip_prefix(BLAST_ARCHIVE_PREFIX)).and_then(|name| name.strip_suffix(".json"));
+            let digest = name
+                .to_str()
+                .and_then(|name| RETIRED_CHAIN_ARCHIVES.iter().find_map(|&(_, prefix)| name.strip_prefix(prefix)))
+                .and_then(|name| name.strip_suffix(".json"));
             if digest.is_some_and(|digest| digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())) {
                 fs::remove_file(entry.path()).map_err(|error| format!("failed to remove wallet archive: {error}"))?;
             }
@@ -659,26 +664,27 @@ pub fn resolve_data_dir(explicit: Option<PathBuf>) -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("gemwallet")
 }
 
-fn remove_blast_state(state: &mut Value) -> bool {
-    let blast_wallet = |id: &str| id.split_once('_').is_some_and(|(kind, rest)| matches!(kind, "single" | "privateKey" | "view") && rest.starts_with("blast_"));
-    let blast_id = |id: &str| id == "blast" || id.starts_with("blast_");
-    let blast_reference = |value: &Value| value.as_str().is_some_and(blast_id) || value.get("chain").and_then(Value::as_str) == Some("blast");
-    let blast_balance = |key: &str, balance: &Value| blast_id(key) || blast_reference(&balance["assetId"]);
+fn remove_retired_chain(state: &mut Value, chain: &str) -> bool {
+    let asset_prefix = format!("{chain}_");
+    let retired_wallet = |id: &str| id.split_once('_').is_some_and(|(kind, rest)| matches!(kind, "single" | "privateKey" | "view") && rest.starts_with(&asset_prefix));
+    let retired_asset_id = |id: &str| id == chain || id.starts_with(&asset_prefix);
+    let retired_reference = |value: &Value| value.as_str().is_some_and(retired_asset_id) || value.get("chain").and_then(Value::as_str) == Some(chain);
+    let retired_balance = |key: &str, balance: &Value| retired_asset_id(key) || retired_reference(&balance["assetId"]);
     let mut changed = false;
 
-    if state["currentWalletId"].as_str().is_some_and(blast_wallet) {
+    if state["currentWalletId"].as_str().is_some_and(retired_wallet) {
         state["currentWalletId"] = Value::Null;
         changed = true;
     }
     if let Some(wallets) = state.get_mut("wallets").and_then(Value::as_array_mut) {
         let count = wallets.len();
         wallets.retain_mut(|wallet| {
-            if wallet["id"].as_str().is_some_and(blast_wallet) {
+            if wallet["id"].as_str().is_some_and(retired_wallet) {
                 return false;
             }
             if let Some(accounts) = wallet.get_mut("accounts").and_then(Value::as_array_mut) {
                 let count = accounts.len();
-                accounts.retain(|account| account["chain"].as_str() != Some("blast"));
+                accounts.retain(|account| account["chain"].as_str() != Some(chain));
                 changed |= count != accounts.len();
             }
             true
@@ -689,7 +695,7 @@ fn remove_blast_state(state: &mut Value) -> bool {
     for field in ["assets", "balances", "accountBalances", "transactions", "derivedWallets", "monero", "pendingMonero"] {
         let Some(entries) = state.get_mut(field).and_then(Value::as_object_mut) else { continue };
         let count = entries.len();
-        entries.retain(|key, entry| !blast_wallet(key) && (field != "derivedWallets" || !entry["sourceWalletId"].as_str().is_some_and(blast_wallet)));
+        entries.retain(|key, entry| !retired_wallet(key) && (field != "derivedWallets" || !entry["sourceWalletId"].as_str().is_some_and(retired_wallet)));
         changed |= count != entries.len();
 
         for entry in entries.values_mut() {
@@ -697,15 +703,15 @@ fn remove_blast_state(state: &mut Value) -> bool {
                 "assets" | "transactions" => {
                     if let Some(records) = entry.as_array_mut() {
                         let count = records.len();
-                        records.retain(|record| !["id", "assetId", "feeAssetId"].iter().any(|key| blast_reference(&record[*key])));
+                        records.retain(|record| !["id", "assetId", "feeAssetId"].iter().any(|key| retired_reference(&record[*key])));
                         changed |= count != records.len();
                     }
                 }
-                "balances" => changed |= remove_blast_balances(entry, blast_balance),
+                "balances" => changed |= remove_retired_balances(entry, retired_balance),
                 "accountBalances" => {
                     if let Some(accounts) = entry.as_object_mut() {
                         for balances in accounts.values_mut() {
-                            changed |= remove_blast_balances(balances, blast_balance);
+                            changed |= remove_retired_balances(balances, retired_balance);
                         }
                     }
                 }
@@ -714,10 +720,11 @@ fn remove_blast_state(state: &mut Value) -> bool {
         }
     }
 
-    for (field, keys) in [("customNodes", &["blast"][..]), ("preferences", &["node_blast", "explorer_blast"][..]), ("prices", &["blast"][..])] {
+    let preferences = [format!("node_{chain}"), format!("explorer_{chain}")];
+    for (field, keys) in [("customNodes", &[chain][..]), ("preferences", &[preferences[0].as_str(), preferences[1].as_str()][..]), ("prices", &[][..])] {
         if let Some(entries) = state.get_mut(field).and_then(Value::as_object_mut) {
             let count = entries.len();
-            entries.retain(|key, _| !keys.contains(&key.as_str()) && (field != "prices" || !blast_id(key)));
+            entries.retain(|key, _| !keys.contains(&key.as_str()) && (field != "prices" || !retired_asset_id(key)));
             changed |= count != entries.len();
         }
     }
@@ -725,10 +732,10 @@ fn remove_blast_state(state: &mut Value) -> bool {
     changed
 }
 
-fn remove_blast_balances(value: &mut Value, is_blast: impl Fn(&str, &Value) -> bool) -> bool {
+fn remove_retired_balances(value: &mut Value, is_retired: impl Fn(&str, &Value) -> bool) -> bool {
     let Some(balances) = value.as_object_mut() else { return false };
     let count = balances.len();
-    balances.retain(|key, balance| !is_blast(key, balance));
+    balances.retain(|key, balance| !is_retired(key, balance));
     count != balances.len()
 }
 
@@ -766,12 +773,21 @@ mod tests {
 
     #[test]
     fn test_open_archives_blast_state_and_keeps_other_wallet_data() {
-        let dir = temp_dir("blast_removal");
+        check_retired_chain_migration("blast", "state.before-blast-removal.");
+    }
+
+    #[test]
+    fn test_open_archives_world_state_and_keeps_other_wallet_data() {
+        check_retired_chain_migration("world", "state.before-world-removal.");
+    }
+
+    fn check_retired_chain_migration(chain: &str, archive_prefix: &str) {
+        let dir = temp_dir(&format!("{chain}_removal"));
         let store = LocalStore::open(Some(dir.clone())).unwrap();
         let wallet = Wallet {
             id: WalletId::Multicoin("0x123".to_string()),
             external_id: None,
-            name: "Blast savings".to_string(),
+            name: format!("{chain} savings"),
             index: 0,
             wallet_type: WalletType::Multicoin,
             accounts: vec![Account {
@@ -789,17 +805,23 @@ mod tests {
         let state_path = dir.join(STATE_FILE_NAME);
         let mut legacy: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
         let mut account = legacy["wallets"][0]["accounts"][0].clone();
-        account["chain"] = Value::from("blast");
+        account["chain"] = Value::from(chain);
         legacy["wallets"][0]["accounts"].as_array_mut().unwrap().push(account);
         let mut old_wallet = legacy["wallets"][0].clone();
-        let retired_id = "privateKey_blast_0x123";
-        old_wallet["id"] = Value::from(retired_id);
+        let retired_id = format!("privateKey_{chain}_0x123");
+        old_wallet["id"] = Value::from(retired_id.as_str());
         old_wallet["type"] = Value::from("privateKey");
         legacy["wallets"].as_array_mut().unwrap().push(old_wallet);
-        legacy["currentWalletId"] = Value::from(retired_id);
-        legacy["assets"][wallet.id.id()].as_array_mut().unwrap().push(serde_json::json!({ "id": "blast" }));
-        legacy["balances"][wallet.id.id()]["blast_0xtoken"] = serde_json::json!({});
-        legacy["preferences"]["node_blast"] = Value::from("https://legacy.example");
+        legacy["currentWalletId"] = Value::from(retired_id.as_str());
+        let retired_token = format!("{chain}_0xtoken");
+        let node_key = format!("node_{chain}");
+        legacy["assets"][wallet.id.id()].as_array_mut().unwrap().push(serde_json::json!({ "id": chain }));
+        legacy["balances"][wallet.id.id()][&retired_token] = serde_json::json!({});
+        legacy["accountBalances"][wallet.id.id()]["0x123"][&retired_token] = serde_json::json!({});
+        legacy["transactions"][wallet.id.id()] = serde_json::json!([{ "id": { "chain": chain, "hash": "0x123" } }]);
+        legacy["prices"][&retired_token] = serde_json::json!({});
+        legacy["customNodes"][chain] = serde_json::json!([]);
+        legacy["preferences"][&node_key] = Value::from("https://legacy.example");
         let legacy = serde_json::to_vec(&legacy).unwrap();
         fs::write(&state_path, &legacy).unwrap();
         let key_file = store.keystore_dir().join("keystore-fixture");
@@ -808,17 +830,18 @@ mod tests {
 
         let store = LocalStore::open(Some(dir.clone())).unwrap();
         assert_eq!(store.wallets().len(), 1);
-        assert_eq!(store.current_wallet().unwrap().name, "Blast savings");
+        assert_eq!(store.current_wallet().unwrap().name, wallet.name);
         assert_eq!(store.current_wallet().unwrap().chains(), vec![Chain::Ethereum]);
         assert_eq!(store.wallet_assets(&wallet.id), vec![Asset::from_chain(Chain::Ethereum)]);
         assert_eq!(store.wallet_balances(&wallet.id).len(), 1);
-        assert_eq!(GemPreferencesStore::get(&store, "node_blast".to_string()), None);
+        assert_eq!(GemPreferencesStore::get(&store, node_key), None);
+        assert!(!store.lock_state().custom_nodes.contains_key(chain));
         assert_eq!(fs::read(&key_file).unwrap(), b"test fixture");
         let archives = || {
             fs::read_dir(&dir)
                 .unwrap()
                 .filter_map(Result::ok)
-                .filter(|entry| entry.file_name().to_string_lossy().starts_with(BLAST_ARCHIVE_PREFIX))
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(archive_prefix))
                 .collect::<Vec<_>>()
         };
         assert_eq!(archives().len(), 1);

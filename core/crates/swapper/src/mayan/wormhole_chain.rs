@@ -69,7 +69,6 @@ wormhole_chains! {
     Linea => { id: 38, chain: Chain::Linea, name: "linea" },
     Berachain => { id: 39, chain: Chain::Berachain, name: "berachain" },
     Unichain => { id: 44, chain: Chain::Unichain, name: "unichain" },
-    World => { id: 45, chain: Chain::World, name: "world" },
     Hyperevm => { id: 47, chain: Chain::Hyperliquid, name: "hyperevm" },
     Monad => { id: 48, chain: Chain::Monad, name: "monad" },
     Sonic => { id: 52, chain: Chain::Sonic, name: "sonic" },
