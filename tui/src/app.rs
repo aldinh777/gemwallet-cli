@@ -15,6 +15,7 @@ use ratatui::widgets::{ListState, TableState};
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
+use crate::contacts::{ContactEditor, ContactField, ContactRecipient, RecipientChoice, RecipientNetwork, RecipientSource, contact_addresses};
 use crate::debug_log::{DebugLog, LogLevel, error_reason};
 use crate::message::MessageFormat;
 use crate::network::{BalanceFetchUpdate, ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, WalletNetwork};
@@ -29,11 +30,12 @@ pub enum Tab {
     Portfolio,
     Nodes,
     Statistics,
+    Contacts,
     Debug,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Debug];
+    pub const ALL: [Tab; 6] = [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Contacts, Tab::Debug];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -41,6 +43,7 @@ impl Tab {
             Tab::Portfolio => "2:Portfolio",
             Tab::Nodes => "3:Nodes",
             Tab::Statistics => "4:Statistics",
+            Tab::Contacts => "5:Contacts",
             Tab::Debug => "0:Debug",
         }
     }
@@ -387,6 +390,7 @@ pub struct SendFormState {
     pub asset_index: usize,
     pub from_address: String,
     pub recipient: String,
+    recipient_source: Option<RecipientSource>,
     pub amount: String,
     pub memo: String,
     pub priority: FeePriority,
@@ -400,12 +404,22 @@ impl Default for SendFormState {
             asset_index: 0,
             from_address: String::new(),
             recipient: String::new(),
+            recipient_source: None,
             amount: String::new(),
             memo: String::new(),
             priority: FeePriority::Normal,
             is_max: false,
             focused: SendField::Recipient,
         }
+    }
+}
+
+impl SendFormState {
+    fn edit_recipient(&mut self) -> &mut String {
+        if self.recipient_source.take().is_some() {
+            self.memo.clear();
+        }
+        &mut self.recipient
     }
 }
 
@@ -482,6 +496,21 @@ pub enum UnlockAction {
 
 pub enum Modal {
     Help,
+    PickRecipient {
+        network: RecipientNetwork,
+        choices: Vec<RecipientChoice>,
+        selected: usize,
+    },
+    SaveToContact {
+        recipient: ContactRecipient,
+        selected: usize,
+    },
+    ContactEditor(Box<ContactEditor>),
+    RemoveContactAddress {
+        contact_id: String,
+        address_id: String,
+        name: String,
+    },
     MoneroSend(MoneroSendState),
     Monero {
         wallet_id: WalletId,
@@ -747,6 +776,7 @@ pub struct UiScrollState {
     pub node_explorers: ListState,
     pub wallets: TableState,
     pub manage_chains: ListState,
+    pub contacts: ListState,
 }
 
 pub struct App {
@@ -790,6 +820,7 @@ pub struct App {
     pub node_filtering: bool,
 
     pub wallets_selected: usize,
+    pub contact_selected: usize,
 
     monero_task: Option<tokio::task::JoinHandle<()>>,
     monero_request: u64,
@@ -1234,6 +1265,7 @@ impl App {
             node_filter: String::new(),
             node_filtering: false,
             wallets_selected: 0,
+            contact_selected: 0,
             monero_task: None,
             monero_request: 0,
             monero_send_request: 0,
@@ -2440,6 +2472,10 @@ impl App {
             }
             BackgroundEvent::TransferPrepared(result) => {
                 self.busy_label = None;
+                if self.tab == Tab::Contacts || matches!(self.modal, Some(Modal::PickRecipient { .. } | Modal::SaveToContact { .. } | Modal::ContactEditor(_) | Modal::RemoveContactAddress { .. })) {
+                    self.set_status("Transfer review canceled while editing the recipient", false);
+                    return;
+                }
                 match result {
                     Ok(prepared) => {
                         self.modal = Some(Modal::ConfirmSend { prepared: Box::new(prepared) });
@@ -2552,6 +2588,15 @@ impl App {
 
     pub fn handle_paste(&mut self, text: &str) {
         match &mut self.modal {
+            Some(Modal::ContactEditor(editor)) => {
+                let text = text.trim_end_matches(['\r', '\n']);
+                if text.chars().any(char::is_control) {
+                    editor.error = Some("Paste a single line of text".into());
+                } else if !text.is_empty() {
+                    editor.paste(text);
+                }
+                return;
+            }
             Some(Modal::SignMessage { message, field: MessageField::Message, .. }) => {
                 message.push_str(text);
                 return;
@@ -2655,7 +2700,7 @@ impl App {
 
         if self.is_in_send_view() {
             match self.send.focused {
-                SendField::Recipient => self.send.recipient.push_str(sanitized.trim()),
+                SendField::Recipient => self.send.edit_recipient().push_str(sanitized.trim()),
                 SendField::Amount => {
                     let filtered: String = sanitized.chars().filter(|ch| ch.is_ascii_digit() || *ch == '.').collect();
                     self.send.amount.push_str(&filtered);
@@ -2745,10 +2790,12 @@ impl App {
                     }
                 }
             }
+            KeyCode::Char('5') => self.tab = Tab::Contacts,
             _ => match self.tab {
                 Tab::Wallets => self.handle_wallets_key(key),
                 Tab::Portfolio => self.handle_portfolio_key(key),
                 Tab::Nodes => self.handle_nodes_key(key),
+                Tab::Contacts => self.handle_contacts_key(key),
                 Tab::Debug => self.debug_log.handle_key(key.code),
                 Tab::Statistics => {
                     if key.code == KeyCode::Char('r') {
@@ -2764,6 +2811,100 @@ impl App {
     fn refresh_statistics(&mut self) {
         self.debug_log.record(LogLevel::Info, "Statistics refresh started");
         self.statistics.refresh(&self.wallets, &self.store, self.network.clone(), self.event_tx.clone());
+    }
+
+    pub fn send_recipient_network(&self) -> Option<RecipientNetwork> {
+        match self.portfolio_screen {
+            PortfolioScreen::MoneroSend => Some(RecipientNetwork::Monero),
+            _ => self.selected_send_asset().map(|asset| RecipientNetwork::Chain(asset.chain())),
+        }
+    }
+
+    fn wallet_recipient_addresses(&self, wallet: &Wallet, network: RecipientNetwork) -> Vec<String> {
+        match network {
+            RecipientNetwork::Chain(chain) => wallet.accounts.iter().filter(|account| account.chain == chain).map(|account| account.address.clone()).collect(),
+            RecipientNetwork::Monero => self.store.enabled_monero_address(&wallet.id).into_iter().collect(),
+        }
+    }
+
+    fn send_recipients(&self, network: RecipientNetwork) -> Vec<RecipientChoice> {
+        let mut recipients = Vec::new();
+        if let RecipientNetwork::Chain(chain) = network {
+            let contacts = self.store.contacts();
+            recipients.extend(contact_addresses(&contacts).filter(|(_, address)| address.chain == chain).map(|(contact, address)| RecipientChoice {
+                source: RecipientSource::Contact(contact.contact.id.clone()),
+                name: contact.contact.name.clone(),
+                address: address.address.clone(),
+                memo: address.memo.clone(),
+            }));
+        }
+        for wallet in self.wallets.iter().filter(|wallet| self.active_wallet.as_ref().is_none_or(|active| wallet.id != active.id)) {
+            recipients.extend(self.wallet_recipient_addresses(wallet, network).into_iter().map(|address| RecipientChoice {
+                source: RecipientSource::Wallet(wallet.id.clone()),
+                name: wallet.name.clone(),
+                address,
+                memo: None,
+            }));
+        }
+        recipients
+    }
+
+    pub fn recipient_name(&self, network: RecipientNetwork, address: &str, memo: Option<&str>) -> Option<(&'static str, String)> {
+        let address = network.parse_address(address)?;
+        let memo = memo.map(str::trim).filter(|memo| !memo.is_empty());
+        if let Some(source @ RecipientSource::Wallet(id)) = &self.send.recipient_source
+            && memo.is_none()
+            && let Some(wallet) = self.wallets.iter().find(|wallet| &wallet.id == id)
+            && self.wallet_recipient_addresses(wallet, network).iter().any(|candidate| network.parse_address(candidate).as_deref() == Some(address.as_str()))
+        {
+            return Some((source.label(), wallet.name.clone()));
+        }
+        let RecipientNetwork::Chain(chain) = network else { return None };
+        let contacts = self.store.contacts();
+        let matches_address = |saved: &primitives::ContactAddress| saved.chain == chain && saved.address == address && saved.memo.as_deref() == memo;
+        if let Some(source @ RecipientSource::Contact(id)) = &self.send.recipient_source
+            && let Some(contact) = contacts.iter().find(|contact| &contact.contact.id == id && contact.addresses.iter().any(matches_address))
+        {
+            return Some((source.label(), contact.contact.name.clone()));
+        }
+        let mut matches = contacts.iter().filter(|contact| contact.addresses.iter().any(matches_address));
+        let contact = matches.next()?;
+        matches.next().is_none().then(|| ("Contact", contact.contact.name.clone()))
+    }
+
+    fn open_contact_save(&mut self, recipient: ContactRecipient) {
+        self.modal = Some(if self.store.contacts().is_empty() {
+            Modal::ContactEditor(Box::new(ContactEditor::new(None, None, Some(recipient))))
+        } else {
+            Modal::SaveToContact { recipient, selected: 0 }
+        });
+    }
+
+    fn handle_contacts_key(&mut self, key: KeyEvent) {
+        let contacts = self.store.contacts();
+        let count = contact_addresses(&contacts).count();
+        self.contact_selected = self.contact_selected.min(count.saturating_sub(1));
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => self.contact_selected = self.contact_selected.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => self.contact_selected = (self.contact_selected + 1).min(count.saturating_sub(1)),
+            KeyCode::Esc | KeyCode::Char('h') => self.open_wallets(),
+            KeyCode::Char('n') => self.modal = Some(Modal::ContactEditor(Box::new(ContactEditor::new(None, None, None)))),
+            KeyCode::Enter | KeyCode::Char('l' | 'a' | 'd') => {
+                let Some((contact, address)) = contact_addresses(&contacts).nth(self.contact_selected) else { return };
+                self.modal = Some(match key.code {
+                    KeyCode::Char('d') => Modal::RemoveContactAddress {
+                        contact_id: contact.contact.id.clone(),
+                        address_id: address.id.clone(),
+                        name: contact.contact.name.clone(),
+                    },
+                    _ => {
+                        let address = (key.code != KeyCode::Char('a')).then_some(address);
+                        Modal::ContactEditor(Box::new(ContactEditor::new(Some(contact.clone()), address, None)))
+                    }
+                });
+            }
+            _ => {}
+        }
     }
 
     fn lock_wallet(&mut self) {
@@ -3320,6 +3461,29 @@ impl App {
 
     fn handle_send_key(&mut self, key: KeyEvent) -> bool {
         let monero = self.portfolio_screen == PortfolioScreen::MoneroSend;
+        if key.modifiers == KeyModifiers::CONTROL
+            && let Some(network) = self.send_recipient_network()
+        {
+            match (key.code, network) {
+                (KeyCode::Char('p'), _) => {
+                    self.modal = Some(Modal::PickRecipient {
+                        network,
+                        choices: self.send_recipients(network),
+                        selected: 0,
+                    });
+                    return true;
+                }
+                (KeyCode::Char('s'), RecipientNetwork::Chain(chain)) => {
+                    self.open_contact_save(ContactRecipient {
+                        chain,
+                        address: self.send.recipient.clone(),
+                        memo: self.send.memo.clone(),
+                    });
+                    return true;
+                }
+                _ => {}
+            }
+        }
         let next = |field: SendField| if monero && field == SendField::Amount { SendField::Submit } else { field.next() };
         let prev = |field: SendField| if monero && field == SendField::Submit { SendField::Amount } else { field.prev() };
         let is_text_field = matches!(self.send.focused, SendField::Recipient | SendField::Amount | SendField::Memo);
@@ -3327,7 +3491,7 @@ impl App {
         let clear_field = key.code == KeyCode::Char('u') && key.modifiers == KeyModifiers::CONTROL;
         if clear_field && is_text_field {
             match self.send.focused {
-                SendField::Recipient => self.send.recipient.clear(),
+                SendField::Recipient => self.send.edit_recipient().clear(),
                 SendField::Amount => {
                     self.send.amount.clear();
                     self.send.is_max = false;
@@ -3342,7 +3506,7 @@ impl App {
             match key.code {
                 KeyCode::Char(ch) => {
                     match self.send.focused {
-                        SendField::Recipient => self.send.recipient.push(ch),
+                        SendField::Recipient => self.send.edit_recipient().push(ch),
                         SendField::Amount => {
                             if ch == 'm' && key.modifiers.is_empty() {
                                 self.fill_max_send_amount();
@@ -3359,7 +3523,7 @@ impl App {
                 KeyCode::Backspace => {
                     match self.send.focused {
                         SendField::Recipient => {
-                            self.send.recipient.pop();
+                            self.send.edit_recipient().pop();
                         }
                         SendField::Amount => {
                             self.send.amount.pop();
@@ -3505,6 +3669,21 @@ impl App {
                 self.history_selected = self.history_selected.saturating_sub(1);
             }
             KeyCode::Char('r') => self.spawn_refresh_history_for(chain, address),
+            KeyCode::Char('a') => {
+                let wallet_addresses: Vec<_> = self
+                    .active_wallet
+                    .iter()
+                    .flat_map(|wallet| &wallet.accounts)
+                    .filter(|account| account.chain == chain)
+                    .map(|account| account.address.as_str())
+                    .chain([address.as_str()])
+                    .collect();
+                if let Some(recipient) = self.visible_transactions().get(self.history_selected).and_then(|tx| ContactRecipient::from_transaction(tx, &wallet_addresses)) {
+                    self.open_contact_save(recipient);
+                } else {
+                    self.set_status("No transfer counterparty address to save", true);
+                }
+            }
             KeyCode::Char('y') => {
                 if let Some(tx) = self.visible_transactions().get(self.history_selected).copied() {
                     let text = self.network.explorer_tx_url(tx.asset_id.chain, tx.hash()).unwrap_or_else(|| tx.hash().to_string());
@@ -4264,7 +4443,7 @@ impl App {
             && key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(
                 modal,
-                Modal::ExportSecretPrompt { .. } | Modal::ExportSecretReveal { .. } | Modal::SignMessage { .. } | Modal::ReviewMessage { .. } | Modal::MessageSignature { .. }
+                Modal::ExportSecretPrompt { .. } | Modal::ExportSecretReveal { .. } | Modal::SignMessage { .. } | Modal::ReviewMessage { .. } | Modal::MessageSignature { .. } | Modal::PickRecipient { .. }
             )
         {
             self.lock_wallet();
@@ -4301,6 +4480,68 @@ impl App {
         match &mut modal {
             Modal::Help => match key.code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') | KeyCode::Char('q') => return,
+                _ => {}
+            },
+            Modal::PickRecipient { network, choices, selected } => match key.code {
+                KeyCode::Esc | KeyCode::Char('h') => return,
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(choices.len().saturating_sub(1)),
+                KeyCode::Enter | KeyCode::Char('l') => {
+                    if let Some(choice) = choices.get(*selected) {
+                        if self.send_recipient_network() != Some(*network) {
+                            self.set_status("The send network changed. Choose a recipient again.", true);
+                        } else if let Some(address) = network.parse_address(&choice.address) {
+                            self.send.recipient = address;
+                            self.send.memo = choice.memo.clone().unwrap_or_default();
+                            self.send.recipient_source = Some(choice.source.clone());
+                            self.send.focused = SendField::Amount;
+                        } else {
+                            self.set_status("Invalid address for the selected network", true);
+                        }
+                        return;
+                    }
+                }
+                _ => {}
+            },
+            Modal::SaveToContact { recipient, selected } => {
+                let contacts = self.store.contacts();
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('h') => return,
+                    KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(contacts.len().saturating_sub(1)),
+                    KeyCode::Char('n') => {
+                        self.modal = Some(Modal::ContactEditor(Box::new(ContactEditor::new(None, None, Some(recipient.clone())))));
+                        return;
+                    }
+                    KeyCode::Enter | KeyCode::Char('l') => {
+                        if let Some(contact) = contacts.get(*selected) {
+                            self.modal = Some(Modal::ContactEditor(Box::new(ContactEditor::new(Some(contact.clone()), None, Some(recipient.clone())))));
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Modal::ContactEditor(editor) => match key.code {
+                KeyCode::Esc => return,
+                KeyCode::Enter if editor.field == ContactField::Save => match editor.contact().and_then(|contact| self.store.save_contact(contact)) {
+                    Ok(()) => {
+                        self.set_status("Contact saved", false);
+                        return;
+                    }
+                    Err(error) => editor.error = Some(error),
+                },
+                _ => editor.handle_key(key),
+            },
+            Modal::RemoveContactAddress { contact_id, address_id, .. } => match key.code {
+                KeyCode::Esc | KeyCode::Char('n') => return,
+                KeyCode::Enter | KeyCode::Char('y') => {
+                    match self.store.remove_contact_address(contact_id, address_id) {
+                        Ok(()) => self.set_status("Contact address removed", false),
+                        Err(error) => self.set_status(error, true),
+                    }
+                    return;
+                }
                 _ => {}
             },
             Modal::MoneroSend(_) => unreachable!(),
@@ -5518,6 +5759,231 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn test_send_picks_another_wallet_on_the_selected_network() {
+        const SENDER: &str = "rnBFvgZphmN39GWzUJeUitaP22Fr9be75H";
+        const FIRST: &str = "rnCRC2AqXhFCnb9ULHtyCNrRYXgYuLBvZF";
+        const SECOND: &str = "rEb8TK3gBgk5auZkwc6sHnwrGVJH8DuaLh";
+        let (mut app, dir) = test_app("wallet_recipient");
+        app.onboarding = None;
+        let sender = Wallet::mock_with_accounts(vec![Account::mock(Chain::Xrp, SENDER)]);
+        let recipient = Wallet {
+            id: WalletId::View(Chain::Xrp, FIRST.into()),
+            wallet_type: WalletType::View,
+            name: "Savings".into(),
+            ..Wallet::mock_with_accounts(vec![
+                Account::mock(Chain::Xrp, FIRST),
+                Account::mock(Chain::Xrp, SECOND),
+                Account::mock(Chain::Ethereum, "0x0000000000000000000000000000000000000001"),
+            ])
+        };
+        app.active_wallet = Some(sender.clone());
+        app.wallets = vec![sender, recipient];
+        app.assets = vec![Asset::from_chain(Chain::Xrp)];
+        app.tab = Tab::Portfolio;
+        app.portfolio_screen = PortfolioScreen::Send { symbol: "XRP".into(), return_chain_index: 0 };
+        app.send.memo = "12345".into();
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        let Some(Modal::PickRecipient { choices, .. }) = &app.modal else { panic!("expected recipient picker") };
+        assert_eq!(choices.iter().map(|choice| choice.address.as_str()).collect::<Vec<_>>(), [FIRST, SECOND]);
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.send.recipient, SECOND);
+        assert!(app.send.memo.is_empty());
+        assert_eq!(app.recipient_name(RecipientNetwork::Chain(Chain::Xrp), SECOND, None), Some(("Wallet", "Savings".into())));
+        assert_eq!(app.recipient_name(RecipientNetwork::Chain(Chain::Xrp), SENDER, None), None);
+
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 35)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let rendered: String = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect();
+        assert!(rendered.contains(&format!("Savings · {SECOND}")));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_send_picks_other_monero_enabled_wallets() {
+        let (mut app, dir) = test_app("monero_wallet_recipient");
+        app.onboarding = None;
+        let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let address = gem_derivation::derive_monero_address_from_mnemonic(phrase, "wallet-recipient-test", 0).unwrap();
+        let sender = Wallet::mock();
+        let enabled = Wallet {
+            id: WalletId::Multicoin("enabled".into()),
+            name: "Monero savings".into(),
+            ..Wallet::mock()
+        };
+        let disabled = Wallet {
+            id: WalletId::Multicoin("disabled".into()),
+            ..Wallet::mock()
+        };
+        for (wallet, disabled) in [(&sender, false), (&enabled, false), (&disabled, true)] {
+            app.store.upsert_wallet(wallet.clone(), Vec::new()).unwrap();
+            app.store
+                .save_monero_wallet(
+                    &wallet.id,
+                    crate::storage::MoneroWalletState {
+                        address: address.clone(),
+                        scan: gem_monero::ScanState::new(100),
+                        disabled,
+                    },
+                )
+                .unwrap();
+        }
+        app.active_wallet = Some(sender.clone());
+        app.wallets = vec![sender, enabled, disabled];
+        app.tab = Tab::Portfolio;
+        app.portfolio_screen = PortfolioScreen::MoneroSend;
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        let Some(Modal::PickRecipient { choices, .. }) = &app.modal else { panic!("expected recipient picker") };
+        assert_eq!(choices.iter().map(|choice| choice.name.as_str()).collect::<Vec<_>>(), ["Monero savings"]);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.send.recipient, address);
+        assert_eq!(app.recipient_name(RecipientNetwork::Monero, &address, None), Some(("Wallet", "Monero savings".into())));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_contacts_paste_manage_pick_and_review() {
+        const XRP: &str = "rEb8TK3gBgk5auZkwc6sHnwrGVJH8DuaLh";
+        const ETH: &str = "0x0000000000000000000000000000000000000001";
+        let (mut app, dir) = test_app("contact_workflow");
+        app.onboarding = None;
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 35)).unwrap();
+        let key = |app: &mut App, key| app.handle_key(KeyEvent::from(key));
+        let shortcut = |app: &mut App, ch| app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
+
+        key(&mut app, KeyCode::Char('5'));
+        assert_eq!(app.tab, Tab::Contacts);
+        key(&mut app, KeyCode::Char('n'));
+        app.handle_paste("Exchange");
+        key(&mut app, KeyCode::Tab);
+        app.handle_paste("Deposit account");
+        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Tab);
+        app.handle_paste(&format!("ripple:{XRP}?amount=10&dt=12345"));
+        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Char('a'));
+        key(&mut app, KeyCode::Tab);
+        app.handle_paste(ETH);
+        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Enter);
+        let reopened = LocalStore::open(Some(dir.clone())).unwrap();
+        let saved = reopened.contacts();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].contact.description.as_deref(), Some("Deposit account"));
+        assert_eq!(saved[0].addresses.iter().map(|address| address.chain).collect::<Vec<_>>(), [Chain::Xrp, Chain::Ethereum]);
+
+        let asset = Asset::from_chain(Chain::Xrp);
+        app.tab = Tab::Portfolio;
+        app.portfolio_screen = PortfolioScreen::Send {
+            symbol: asset.symbol.clone(),
+            return_chain_index: 0,
+        };
+        app.assets = vec![asset.clone()];
+        shortcut(&mut app, 'p');
+        let Some(Modal::PickRecipient { choices, .. }) = &app.modal else { panic!("expected recipient picker") };
+        assert_eq!(choices.len(), 1);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.send.recipient, XRP);
+        assert_eq!(app.send.memo, "12345");
+        shortcut(&mut app, 's');
+        assert!(matches!(&app.modal, Some(Modal::SaveToContact { recipient, .. }) if recipient.address == XRP && recipient.memo == "12345"));
+        key(&mut app, KeyCode::Esc);
+
+        let fee = primitives::TransactionFee::new_from_fee(10u32.into(), asset.id.clone());
+        let memo = Some(app.send.memo.clone());
+        let load_input = primitives::TransactionLoadInput {
+            input_type: TransactionInputType::Transfer { asset: asset.clone() },
+            sender_address: "sender".into(),
+            destination_address: XRP.into(),
+            value: 1_000_000u32.into(),
+            gas_price: fee.gas_price_type.clone(),
+            memo: memo.clone(),
+            is_max_value: false,
+            metadata: primitives::TransactionLoadMetadata::None,
+        };
+        app.handle_background(BackgroundEvent::TransferPrepared(Ok(PreparedTransfer {
+            chain: Chain::Xrp,
+            asset,
+            from_address: load_input.sender_address.clone(),
+            to_address: XRP.into(),
+            value: load_input.value.clone(),
+            memo,
+            fee_priority: FeePriority::Normal,
+            load_input,
+            load_data: primitives::TransactionLoadData {
+                fee,
+                metadata: primitives::TransactionLoadMetadata::None,
+            },
+        })));
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let rendered: String = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect();
+        for text in ["Contact : Exchange", XRP, "Memo    : 12345"] {
+            assert!(rendered.contains(text), "missing review text {text}");
+        }
+        key(&mut app, KeyCode::Esc);
+        key(&mut app, KeyCode::Up);
+        shortcut(&mut app, 'u');
+        assert!(app.send.recipient.is_empty() && app.send.memo.is_empty());
+
+        app.tab = Tab::Contacts;
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Char('d'));
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.store.contacts()[0].addresses.len(), 1);
+        assert_eq!(app.store.contacts()[0].addresses[0].address, XRP);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_contacts_from_history_keep_only_outgoing_memos() {
+        const OWN: &str = "rnBFvgZphmN39GWzUJeUitaP22Fr9be75H";
+        const OTHER: &str = "rEb8TK3gBgk5auZkwc6sHnwrGVJH8DuaLh";
+        let (mut app, dir) = test_app("contact_history");
+        app.onboarding = None;
+        app.tab = Tab::Portfolio;
+        app.portfolio_screen = PortfolioScreen::History {
+            symbol: "XRP".into(),
+            return_chain_index: 0,
+            chain: Chain::Xrp,
+            address: OWN.into(),
+        };
+        app.transactions = vec![Transaction {
+            asset_id: Chain::Xrp.as_asset_id(),
+            from: OTHER.into(),
+            to: OWN.into(),
+            memo: Some("12345".into()),
+            ..Transaction::mock()
+        }];
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('a')));
+        let Some(Modal::ContactEditor(editor)) = &app.modal else { panic!("expected contact editor") };
+        assert_eq!(editor.recipient.address, OTHER);
+        assert!(editor.recipient.memo.is_empty());
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        app.transactions[0].from = OWN.into();
+        app.transactions[0].to = OTHER.into();
+        app.handle_key(KeyEvent::from(KeyCode::Char('a')));
+        let Some(Modal::ContactEditor(editor)) = &app.modal else { panic!("expected contact editor") };
+        assert_eq!(editor.recipient.address, OTHER);
+        assert_eq!(editor.recipient.memo, "12345");
+        app.handle_paste("Exchange");
+        app.handle_key(KeyEvent::from(KeyCode::Up));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.transactions[0].from = OTHER.into();
+        app.transactions[0].to = OWN.into();
+        app.handle_key(KeyEvent::from(KeyCode::Char('a')));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(&app.modal, Some(Modal::ContactEditor(editor)) if editor.error.is_some()));
+        assert_eq!(app.store.contacts()[0].addresses[0].memo.as_deref(), Some("12345"));
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn test_merge_staking_balance_preserves_available_amount() {
@@ -7631,7 +8097,7 @@ mod tests {
         app.onboarding = None;
         app.reload_active_wallet_data();
 
-        assert_eq!(Tab::ALL, [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Debug]);
+        assert_eq!(Tab::ALL, [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Contacts, Tab::Debug]);
         assert_eq!(Tab::Wallets.label(), "1:Wallets");
         assert_eq!(Tab::Portfolio.label(), "2:Portfolio");
         assert_eq!(Tab::Nodes.label(), "3:Nodes");

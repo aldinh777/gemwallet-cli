@@ -1,4 +1,5 @@
 mod app;
+mod contacts;
 mod debug_log;
 mod message;
 mod network;

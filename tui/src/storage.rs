@@ -10,7 +10,7 @@ use gemstone::services::error::GemServiceError;
 use gemstone::services::node::GemNodeStore;
 use gemstone::services::preferences::{GemPreferencesStore, GemSecureStore};
 use primitives::node::Node;
-use primitives::{Asset, AssetBalance, AssetId, Chain, Price, Transaction, Wallet, WalletId};
+use primitives::{Asset, AssetBalance, AssetId, Chain, ContactData, DateTime, Price, Transaction, Wallet, WalletId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -22,6 +22,8 @@ const BIP39_KEYSTORE_DIR_NAME: &str = "bip39_keystore";
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalState {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    contacts: Vec<ContactData>,
     #[serde(default)]
     pub wallets: Vec<Wallet>,
     #[serde(default)]
@@ -132,6 +134,44 @@ impl LocalStore {
 
     pub fn bip39_keystore_dir(&self) -> &Path {
         &self.bip39_keystore_dir
+    }
+
+    pub fn contacts(&self) -> Vec<ContactData> {
+        self.lock_state().contacts.clone()
+    }
+
+    pub fn save_contact(&self, contact: ContactData) -> Result<(), String> {
+        self.update_contacts(|contacts| {
+            if let Some(existing) = contacts.iter_mut().find(|data| data.contact.id == contact.contact.id) {
+                *existing = contact;
+            } else {
+                contacts.push(contact);
+            }
+        })
+    }
+
+    pub fn remove_contact_address(&self, contact_id: &str, address_id: &str) -> Result<(), String> {
+        self.update_contacts(|contacts| {
+            if let Some(index) = contacts.iter().position(|entry| entry.contact.id == contact_id) {
+                let entry = &mut contacts[index];
+                entry.addresses.retain(|address| address.id != address_id);
+                entry.contact.updated_at = DateTime::now();
+                if entry.addresses.is_empty() {
+                    contacts.remove(index);
+                }
+            }
+        })
+    }
+
+    fn update_contacts(&self, update: impl FnOnce(&mut Vec<ContactData>)) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let previous = state.contacts.clone();
+        update(&mut state.contacts);
+        if let Err(error) = self.persist_locked(&state) {
+            state.contacts = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, LocalState> {
@@ -368,6 +408,7 @@ impl LocalStore {
 
     pub fn clear_wallets(&self) -> Result<(), String> {
         let mut state = self.lock_state();
+        state.contacts.clear();
         state.wallets.clear();
         state.derived_wallets.clear();
         state.current_wallet_id = None;

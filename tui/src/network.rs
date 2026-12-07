@@ -866,6 +866,9 @@ impl WalletNetwork {
             }
         });
         let metadata = preload_res.map_err(|error| format!("failed to preload transaction: {error}"))?;
+        if metadata.is_memo_required() && !memo.as_deref().is_some_and(|memo| memo.trim().parse::<u32>().is_ok()) {
+            return Err("The recipient requires a valid XRP destination tag".into());
+        }
         let coin_balance = coin_balance_res.map_err(|error| format!("failed to fetch {chain} balance: {error}"))?.balance.available;
         let available_value = if asset.id.is_token() {
             token_balance_res

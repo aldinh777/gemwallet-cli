@@ -37,6 +37,10 @@ On the Wallets tab, select a wallet and press `x` for Sign Message or Verify Mes
 
 Press `e` to export the seed phrase or choose an account for private-key export. Re-enter the wallet password to reveal the secret. Private-key export is offered for the networks with an importable key format.
 
+## Contacts
+
+Press `5` for Contacts. Use `Ctrl+P` in Send to choose a contact or another wallet’s address on the selected network. Use `Ctrl+S` in Send or `a` in transaction history to save a contact. Review shows the name alongside the full address and any memo or destination tag.
+
 ## Monero Preview
 
 Unlock and select an existing BIP39 multicoin wallet. Open Portfolio, press `c` for Add Chain, and check Monero. After the mainnet node check, enter a restore block height or a UTC date in `YYYY-MM-DD` format. Use a restore point at or before your first XMR payment.

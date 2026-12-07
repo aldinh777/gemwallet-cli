@@ -86,7 +86,7 @@ Supported codes: a plain address; Bitcoin, Litecoin, Bitcoin Cash, Dogecoin, Das
 
 ## Platform differences
 
-None recorded.
+In the CLI, `Ctrl+P` in Send lists contacts and addresses in the other wallets on the selected network. For Monero, it lists other wallets with Monero enabled. Selecting a wallet address clears any previous memo. Review shows the selected wallet’s name and full recipient address.
 
 ## Rules
 

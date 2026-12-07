@@ -45,9 +45,11 @@ gem_near = { path = "../core/crates/gem_near", features = ["rpc"] }
 gem_reqwest = { path = "../core/crates/gem_reqwest" }
 gem_solana = { path = "../core/crates/gem_solana" }
 gem_stellar = { path = "../core/crates/gem_stellar" }
+gem_uuid = { path = "../core/crates/gem_uuid" }
 gem_xrp = { path = "../core/crates/gem_xrp" }
 gemstone = { path = "../core/gemstone" }
 number_formatter = { path = "../core/crates/number_formatter" }
+payment = { path = "../core/crates/payment" }
 primitives = { path = "../core/crates/primitives" }
 signer = { path = "../core/crates/signer" }
 

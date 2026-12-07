@@ -17,6 +17,7 @@ use crate::app::{
     NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, WalletSecret, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, monero_portfolio_index,
     monero_usd_value, portfolio_totals, private_key_options, signing_accounts,
 };
+use crate::contacts::{ContactEditor, ContactField, RecipientNetwork, contact_addresses};
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::message::MessageFormat;
 use crate::network::{ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY};
@@ -54,6 +55,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             PortfolioScreen::History { .. } | PortfolioScreen::MoneroHistory => render_history(frame, chunks[2], app),
         },
         Tab::Nodes => render_nodes(frame, chunks[2], app),
+        Tab::Contacts => render_contacts(frame, chunks[2], app),
         Tab::Debug => render_debug(frame, chunks[2], &mut app.debug_log),
         Tab::Wallets => render_wallets(frame, chunks[2], app),
         Tab::Statistics if app.wallet_service.is_unlocked() => render_statistics(frame, chunks[2], app),
@@ -164,7 +166,7 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
         spans.push(Span::styled(msg.as_str(), Style::default().fg(color)));
         spans.push(Span::raw("  |  "));
     }
-    spans.push(Span::styled("[1-4] Tabs  [0] Debug  [?] Help  [L] Lock  [q] Quit", Style::default().fg(MUTED)));
+    spans.push(Span::styled("[1-5] Tabs  [0] Debug  [?] Help  [L] Lock  [q] Quit", Style::default().fg(MUTED)));
 
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -958,12 +960,21 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     };
     let amount = vec![Span::styled(" Amount    : ", row_style(SendField::Amount)), Span::raw(amount_text), Span::styled("   [m] Max", Style::default().fg(MUTED))];
 
+    let shortcuts = if monero {
+        "Send Transaction  [Tab/↑/↓] Move  [Ctrl+P] Wallets  [Ctrl+U] Clear  [Esc] Back"
+    } else {
+        "[Tab/↑/↓] Move  [Ctrl+P] Pick recipient  [Ctrl+S] Save contact  [Ctrl+U] Clear  [Esc] Back"
+    };
+    let recipient = app
+        .send_recipient_network()
+        .and_then(|network| app.recipient_name(network, &app.send.recipient, Some(&app.send.memo)))
+        .map_or_else(|| app.send.recipient.clone(), |(_, name)| format!("{name} · {}", app.send.recipient));
     let mut lines = vec![
-        Line::from(Span::styled("Send Transaction  [Tab/↑/↓] Navigate  [Ctrl+U] Clear field  [Esc] Back", Style::default().fg(MUTED))),
+        Line::from(Span::styled(shortcuts, Style::default().fg(MUTED))),
         Line::from(""),
         Line::from(vec![Span::styled(" Asset     : ", Style::default().fg(MUTED)), Span::raw(asset_label)]),
         Line::from(""),
-        Line::from(vec![Span::styled(" Recipient : ", row_style(SendField::Recipient)), Span::raw(format!(" {}", app.send.recipient)), recipient_badge]),
+        Line::from(vec![Span::styled(" Recipient : ", row_style(SendField::Recipient)), Span::raw(format!(" {recipient}")), recipient_badge]),
         Line::from(""),
         Line::from(amount),
         Line::from(""),
@@ -1018,7 +1029,7 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
     } else {
         let chain_label = app
             .history_selected_chain()
-            .map(|chain| format!("Chain: {} ({})   [r] Fetch On-Chain History   [y] Copy Explorer Link   [h/Esc] Back", ChainAsset::from_chain(chain).network_name, chain))
+            .map(|chain| format!("{} ({chain})  [r] Refresh  [y] Copy link  [a] Save contact  [h/Esc] Back", ChainAsset::from_chain(chain).network_name))
             .unwrap_or_else(|| "No chain selected   [h/Esc] Back".to_string());
         let (rows, details) = asset_history_content(app);
         (chain_label, rows, details)
@@ -1152,6 +1163,39 @@ fn monero_history_content(app: &App) -> (Vec<Row<'static>>, Vec<Line<'static>>) 
         details.push(Line::from("No Monero transactions found in scanned blocks."));
     }
     (rows, details)
+}
+
+fn render_contacts(frame: &mut Frame, area: Rect, app: &mut App) {
+    let [actions, body] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
+    frame.render_widget(
+        Paragraph::new("[n] New  [Enter] Edit  [a] Add address  [d] Remove address  [h/Esc] Wallets").block(Block::bordered().title("Contacts")),
+        actions,
+    );
+    let contacts = app.store.contacts();
+    let rows: Vec<_> = contact_addresses(&contacts).collect();
+    if rows.is_empty() {
+        frame.render_widget(Paragraph::new("No contacts yet. Press [n] to add one."), body);
+        return;
+    }
+
+    let [list_area, detail_area] = Layout::horizontal([Constraint::Percentage(42), Constraint::Fill(1)]).areas(body);
+    let selected = app.contact_selected.min(rows.len() - 1);
+    let items = rows
+        .iter()
+        .map(|(contact, address)| ListItem::new(format!("{} · {} · {}", contact.contact.name, ChainAsset::from_chain(address.chain).network_name, shorten_mid(&address.address, 8, 6))));
+    let list = List::new(items).block(Block::bordered()).highlight_style(Style::default().fg(Color::Black).bg(ACCENT));
+    render_stateful_list(frame, list_area, list, selected, rows.len(), &mut app.scroll.contacts);
+
+    let (entry, address) = rows[selected];
+    let mut lines = vec![Line::from(ChainAsset::from_chain(address.chain).network_name), Line::from(address.address.as_str())];
+    if let Some(memo) = &address.memo {
+        lines.push(Line::from(format!("Memo / Tag  {memo}")));
+    }
+    if let Some(description) = &entry.contact.description {
+        lines.push(Line::from(""));
+        lines.push(Line::from(description.as_str()));
+    }
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::bordered().title(entry.contact.name.as_str())), detail_area);
 }
 
 fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
@@ -1779,6 +1823,41 @@ fn render_wallet_menu(frame: &mut Frame, area: Rect, title: &str, wallet: &str, 
     frame.render_widget(Paragraph::new(help_text).style(Style::default().fg(MUTED)), help);
 }
 
+fn render_contact_editor(frame: &mut Frame, area: Rect, editor: &ContactEditor) {
+    let mut lines = Vec::new();
+    for field in editor.fields() {
+        let style = if editor.field == field { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() };
+        let value = match field {
+            ContactField::Name => editor.name.clone(),
+            ContactField::Description => editor.description.clone(),
+            ContactField::Network => ChainAsset::from_chain(editor.recipient.chain).network_name,
+            ContactField::Address => editor.recipient.address.clone(),
+            ContactField::Memo => editor.recipient.memo.clone(),
+            ContactField::Save => String::new(),
+        };
+        lines.push(Line::from(vec![Span::styled(format!(" {} ", field.label()), style), Span::raw(format!(" {value}"))]));
+    }
+    if let Some(error) = &editor.error {
+        lines.push(Line::from(Span::styled(error.as_str(), Style::default().fg(DANGER))));
+    }
+    lines.push(Line::from(Span::styled("[↑/↓] Move  [←/→] Network  [Ctrl+U] Clear  [Enter] Select  [Esc] Cancel", Style::default().fg(MUTED))));
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::bordered().title("Edit Contact")), area);
+}
+
+fn render_recipient_options(frame: &mut Frame, area: Rect, title: &str, items: Vec<ListItem<'_>>, selected: usize, shortcuts: &str, empty: &str) {
+    let block = Block::bordered().title(title);
+    let [list_area, help] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(block.inner(area));
+    frame.render_widget(block, area);
+    if items.is_empty() {
+        frame.render_widget(Paragraph::new(empty), list_area);
+    } else {
+        let len = items.len();
+        let list = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(ACCENT));
+        render_stateful_list(frame, list_area, list, selected, len, &mut ListState::default());
+    }
+    frame.render_widget(Paragraph::new(shortcuts).style(Style::default().fg(MUTED)), help);
+}
+
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     let box_area = if let Modal::Unlock { error, .. } = modal {
         let width = area.width.min(40);
@@ -1796,7 +1875,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let lines = vec![
                 Line::from(Span::styled("Keyboard Shortcuts", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
                 Line::from(""),
-                Line::from("1-4, 0    Switch tabs (0 opens Debug)"),
+                Line::from("1-5, 0    Switch tabs (5 opens Contacts, 0 opens Debug)"),
                 Line::from("j/k, ↑/↓  Move selection"),
                 Line::from("l / Enter Open / Switch (Wallet -> Portfolio -> Receive -> Send; Nodes)"),
                 Line::from("h / Esc   Go back (Send -> Receive -> Portfolio -> Wallets; Nodes)"),
@@ -1814,6 +1893,38 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(Span::styled("[Esc / Enter] Close", Style::default().fg(MUTED))),
             ];
             frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Help")), box_area);
+        }
+        Modal::ContactEditor(editor) => render_contact_editor(frame, box_area, editor),
+        Modal::PickRecipient { network, choices, selected } => {
+            let items = choices
+                .iter()
+                .map(|choice| {
+                    let mut label = format!("{} · {} · {}", choice.source.label(), choice.name, shorten_mid(&choice.address, 8, 6));
+                    if let Some(memo) = &choice.memo {
+                        label.push_str(&format!(" · Memo / Tag {memo}"));
+                    }
+                    ListItem::new(label)
+                })
+                .collect();
+            let empty = if *network == RecipientNetwork::Monero {
+                "No other wallets have Monero enabled."
+            } else {
+                "No contacts or other wallets on this network."
+            };
+            render_recipient_options(frame, box_area, "Choose Recipient", items, *selected, "[Enter] Select  [Esc] Back", empty);
+        }
+        Modal::SaveToContact { selected, .. } => {
+            let contacts = app.store.contacts();
+            let items = contacts.iter().map(|contact| ListItem::new(contact.contact.name.as_str())).collect();
+            render_recipient_options(frame, box_area, "Save to Contact", items, *selected, "[Enter] Existing contact  [n] New contact  [Esc] Back", "No contacts yet.");
+        }
+        Modal::RemoveContactAddress { name, .. } => {
+            frame.render_widget(
+                Paragraph::new(format!("Remove the selected address from {name}?\n\n[Enter] Remove  [Esc] Cancel"))
+                    .wrap(Wrap { trim: false })
+                    .block(Block::bordered().title("Remove Contact Address")),
+                box_area,
+            );
         }
         Modal::Unlock { passphrase, error, .. } => {
             let mut lines = vec![
@@ -1876,6 +1987,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     transfer_lines.push(Line::from(format!("Total   : {} {}", total, prepared.asset.symbol)));
                 }
                 transfer_lines.push(Line::from(format!("Memo    : {}", prepared.memo.as_deref().unwrap_or("-"))));
+                if let Some((source, name)) = app.recipient_name(RecipientNetwork::Chain(prepared.chain), &prepared.to_address, prepared.memo.as_deref()) {
+                    transfer_lines.push(Line::from(format!("{source:<8}: {}", shorten_mid(&name, 24, 8))));
+                }
                 ("Review Transfer", transfer_lines)
             };
             lines.push(Line::from(""));
@@ -1911,18 +2025,18 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 MoneroSendState::Confirm { prepared, .. } => {
                     let total = u128::from(prepared.amount()) + u128::from(prepared.fee());
                     let total = BigNumberFormatter::plain_value(num_bigint::BigUint::from(total), 12).unwrap_or_else(|_| total.to_string());
-                    (
-                        "Confirm Monero Send",
-                        vec![
-                            Line::from("Network: Monero mainnet"),
-                            Line::from(format!("Recipient: {}", prepared.recipient())),
-                            Line::from(format!("Amount: {}", xmr(prepared.amount()))),
-                            Line::from(format!("Network fee: {}", xmr(prepared.fee()))),
-                            Line::from(format!("Total: {total} XMR")),
-                            Line::from(""),
-                            Line::from("[Enter] Sign and send   [Esc] Back"),
-                        ],
-                    )
+                    let mut lines = vec![
+                        Line::from("Network: Monero mainnet"),
+                        Line::from(format!("Recipient: {}", prepared.recipient())),
+                        Line::from(format!("Amount: {}", xmr(prepared.amount()))),
+                        Line::from(format!("Network fee: {}", xmr(prepared.fee()))),
+                        Line::from(format!("Total: {total} XMR")),
+                    ];
+                    if let Some((source, name)) = app.recipient_name(RecipientNetwork::Monero, prepared.recipient(), None) {
+                        lines.push(Line::from(format!("{source}: {}", shorten_mid(&name, 24, 8))));
+                    }
+                    lines.extend([Line::from(""), Line::from("[Enter] Sign and send   [Esc] Back")]);
+                    ("Confirm Monero Send", lines)
                 }
                 MoneroSendState::Signing { .. } => ("Send XMR", vec![Line::from("Signing Monero transaction locally…"), Line::from("[Esc] Cancel")]),
                 MoneroSendState::Pending { hash, sending, status } => {
@@ -2326,7 +2440,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(Span::styled("FORGOT LOCK PASSWORD — RESET LOCAL APP DATA?", Style::default().fg(DANGER).add_modifier(Modifier::BOLD))),
                 Line::from(""),
                 Line::from("Encrypted keystores cannot be recovered without the lock password."),
-                Line::from("Resetting erases all local wallets so you can re-import from your 12/24-word recovery phrases."),
+                Line::from("Resetting erases all local wallets and contacts. You can re-import wallets from your 12/24-word recovery phrases."),
                 Line::from(""),
                 Line::from(vec![Span::raw("Type RESET to confirm: "), Span::styled(confirmation.as_str(), Style::default().add_modifier(Modifier::BOLD))]),
                 Line::from(""),
@@ -2679,7 +2793,7 @@ mod tests {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).unwrap();
 
-        assert_eq!(Tab::ALL, [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Debug]);
+        assert_eq!(Tab::ALL, [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Contacts, Tab::Debug]);
 
         for tab in Tab::ALL {
             app.tab = tab;

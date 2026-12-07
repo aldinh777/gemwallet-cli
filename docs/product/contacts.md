@@ -33,7 +33,9 @@ Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.
 
 ## Platform differences
 
-None recorded.
+In the CLI, **5: Contacts** lists saved addresses. Press `n` to create a contact, `a` to add an address to the selected contact, `Enter` to edit, or `d` to remove an address. Removing the last address removes its contact. The editor accepts pasted addresses and supported payment URIs. It saves the recipient and memo, leaving out any payment amount.
+
+In Send, `Ctrl+P` opens the recipient picker for the selected network and `Ctrl+S` saves the current recipient to Contacts. Review shows the contact name, full address, and memo or tag. Manually changing a recipient after picking a contact clears the auto-filled memo. In transaction history, `a` saves a counterparty when the wallet can identify a single address. The Monero picker offers other wallets with Monero enabled.
 
 ## Rules
 
