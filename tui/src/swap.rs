@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -14,8 +15,9 @@ use num_bigint::BigUint;
 use number_formatter::BigNumberFormatter;
 use primitives::{Asset, AssetId, ChainAsset, TransactionType, Wallet, WalletType};
 
-use crate::app::{App, BackgroundEvent, Modal};
-use crate::network::PreparedSwap;
+use crate::app::{App, BackgroundEvent, ChainHolding, Modal, PortfolioGroup};
+use crate::contacts::RecipientNetwork;
+use crate::network::{PreparedSwap, SwapRecipient};
 
 const QUOTE_DEBOUNCE: Duration = Duration::from_millis(300);
 const QUOTE_REFRESH: Duration = Duration::from_secs(30);
@@ -25,14 +27,74 @@ const CONFIRM_REFRESH: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SwapField {
     Pay,
-    Receive,
     Amount,
-    Slippage,
+    Receive,
+    Recipient,
     Provider,
+    Slippage,
+    Review,
 }
 
 impl SwapField {
-    const FIELDS: [Self; 5] = [Self::Pay, Self::Receive, Self::Amount, Self::Slippage, Self::Provider];
+    const FIELDS: [Self; 7] = [Self::Pay, Self::Amount, Self::Receive, Self::Recipient, Self::Provider, Self::Slippage, Self::Review];
+}
+
+#[derive(Debug)]
+enum SwapChoice {
+    PayAsset(usize),
+    ReceiveAsset { index: usize, recipient: Option<SwapRecipient> },
+    Recipient(Option<SwapRecipient>),
+    Provider(SwapperProvider),
+}
+
+#[derive(Debug)]
+struct SwapPickerGroup {
+    name: Option<String>,
+    choices: Vec<(String, SwapChoice)>,
+}
+
+#[derive(Debug)]
+struct ReceiveWalletAssets {
+    name: String,
+    assets: Vec<(usize, Option<SwapRecipient>)>,
+}
+
+fn default_receive_recipient(groups: &[ReceiveWalletAssets], index: usize) -> Option<SwapRecipient> {
+    groups.iter().flat_map(|wallet| &wallet.assets).find(|(asset, _)| *asset == index).and_then(|(_, recipient)| recipient.clone())
+}
+
+#[derive(Debug)]
+pub(crate) struct SwapPicker {
+    pub title: &'static str,
+    groups: Vec<SwapPickerGroup>,
+    pub selected: usize,
+    pub search: Option<String>,
+}
+
+impl SwapPicker {
+    fn options(&self) -> impl Iterator<Item = (usize, Option<&str>, &str, &SwapChoice)> {
+        let query = self.search.as_deref().unwrap_or_default().to_lowercase();
+        self.groups.iter().enumerate().flat_map(move |(index, group)| {
+            let query = query.clone();
+            let group_matches = query.is_empty() || group.name.as_ref().is_some_and(|name| name.to_lowercase().contains(&query));
+            group
+                .choices
+                .iter()
+                .filter(move |(label, _)| group_matches || label.to_lowercase().contains(&query))
+                .map(move |(label, choice)| (index, group.name.as_deref(), label.as_str(), choice))
+        })
+    }
+
+    pub fn labels(&self) -> impl Iterator<Item = (usize, Option<&str>, &str)> {
+        self.options().map(|(group, name, label, _)| (group, name, label))
+    }
+
+    fn update_search(&mut self, edit: impl FnOnce(&mut String)) {
+        if let Some(search) = &mut self.search {
+            edit(search);
+            self.selected = 0;
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -48,9 +110,13 @@ enum SwapStage {
 pub(crate) struct SwapForm {
     wallet: Wallet,
     assets: Vec<Asset>,
+    pay_asset_count: usize,
+    receive_wallet_assets: Vec<ReceiveWalletAssets>,
     pay: usize,
     receive: usize,
+    recipient: Option<SwapRecipient>,
     field: usize,
+    pub(crate) picker: Option<SwapPicker>,
     amount: String,
     slippage: String,
     session: GemSwapSession,
@@ -87,6 +153,10 @@ fn asset_label(asset: &Asset) -> String {
 }
 
 impl SwapForm {
+    pub(crate) fn is_input(&self) -> bool {
+        matches!(self.stage, SwapStage::Input)
+    }
+
     fn pay(&self) -> &Asset {
         &self.assets[self.pay]
     }
@@ -174,8 +244,10 @@ impl SwapForm {
         let request = self.request;
         let wallet = self.wallet.clone();
         let assets = (self.pay().clone(), self.receive().clone());
+        let recipient = self.recipient.clone();
         tokio::spawn(async move {
-            let result = service.quote_providers(&wallet, &assets.0, &assets.1, &input);
+            let address = recipient.as_ref().map(|recipient| recipient.address.as_str());
+            let result = service.quote_providers_to(&wallet, &assets.0, &assets.1, &input, address);
             let _ = events.send(BackgroundEvent::Swap(request, SwapEvent::Providers(result.clone())));
             let Ok(result) = result else { return };
             let mut quotes = result.providers.into_iter().map(|provider| service.quote(&result.request, provider)).collect::<FuturesUnordered<_>>();
@@ -202,8 +274,9 @@ impl SwapForm {
         let request = self.request;
         let wallet = self.wallet.clone();
         let assets = (self.pay().clone(), self.receive().clone());
+        let recipient = self.recipient.clone();
         tokio::spawn(async move {
-            let result = network.prepare_swap(&wallet, quote, assets, quoted_at).await.map(Box::new);
+            let result = network.prepare_swap(&wallet, quote, assets, quoted_at, recipient).await.map(Box::new);
             let _ = events.send(BackgroundEvent::Swap(request, SwapEvent::Prepared(result)));
         });
     }
@@ -239,33 +312,190 @@ impl SwapForm {
         });
     }
 
-    fn select_asset(&mut self, app: &mut App, field: SwapField, forward: bool) {
-        let (selected, other) = if field == SwapField::Pay { (self.pay, self.receive) } else { (self.receive, self.pay) };
-        let len = self.assets.len();
-        let next = |index| if forward { (index + 1) % len } else { (index + len - 1) % len };
-        let changed = next(selected);
-        if changed == other {
-            std::mem::swap(&mut self.pay, &mut self.receive);
-            self.amount.clear();
-        } else if field == SwapField::Pay {
-            self.pay = changed;
-            self.amount.clear();
-        } else {
-            self.receive = changed;
+    fn select_pay_asset(&mut self, app: &mut App, index: usize) {
+        if index == self.pay {
+            return;
         }
+        if index == self.receive {
+            self.receive = self.pay;
+            self.recipient = None;
+        }
+        self.pay = index;
+        self.amount.clear();
         self.session = GemSwapSession::default();
         self.change_input(app);
     }
 
-    fn select_provider(&mut self, forward: bool) {
-        let providers: Vec<SwapperProvider> = self.session.quotes.iter().flat_map(|result| result.quotes.iter().map(|quote| quote.data.provider.id)).collect();
-        let len = providers.len();
-        if len == 0 {
+    fn select_receive_asset(&mut self, app: &mut App, index: usize, recipient: &Option<SwapRecipient>) {
+        let keep_address = self.receive().chain() == self.assets[index].chain() && recipient.as_ref().zip(self.recipient.as_ref()).is_some_and(|(selected, current)| selected.wallet_id == current.wallet_id);
+        if index == self.receive && (keep_address || recipient == &self.recipient) {
             return;
         }
-        let current = self.session.selected_quote.as_ref().and_then(|quote| providers.iter().position(|provider| *provider == quote.data.provider.id)).unwrap_or(0);
-        let next = if forward { (current + 1) % len } else { (current + len - 1) % len };
-        self.session = self.session.on_provider_selected(providers[next]);
+        if index == self.pay {
+            self.pay = self.receive;
+            self.amount.clear();
+        }
+        if !keep_address {
+            self.recipient.clone_from(recipient);
+        }
+        self.receive = index;
+        self.session = GemSwapSession::default();
+        self.change_input(app);
+    }
+
+    fn open_receive_picker(&mut self) {
+        let groups = self
+            .receive_wallet_assets
+            .iter()
+            .map(|group| {
+                let choices = group
+                    .assets
+                    .iter()
+                    .filter_map(|(index, recipient)| {
+                        let mut label = asset_label(&self.assets[*index]);
+                        if *index == self.pay {
+                            if recipient.is_some() || self.receive >= self.pay_asset_count {
+                                return None;
+                            }
+                            label.push_str("  (reverse pair)");
+                        }
+                        Some((label, SwapChoice::ReceiveAsset { index: *index, recipient: recipient.clone() }))
+                    })
+                    .collect();
+                SwapPickerGroup { name: Some(group.name.clone()), choices }
+            })
+            .collect();
+        let mut picker = SwapPicker {
+            title: "Receive asset",
+            groups,
+            selected: 0,
+            search: None,
+        };
+        let selected = picker.options().position(|(_, _, _, choice)| matches!(choice, SwapChoice::ReceiveAsset { index, recipient } if *index == self.receive && recipient.as_ref().map(|recipient| &recipient.wallet_id) == self.recipient.as_ref().map(|recipient| &recipient.wallet_id)));
+        picker.selected = selected.unwrap_or_default();
+        self.picker = Some(picker);
+    }
+
+    fn recipient_choices(&self, app: &App) -> Vec<(String, SwapChoice)> {
+        let network = RecipientNetwork::Chain(self.receive().chain());
+        let active_address = self.wallet.account(self.receive().chain()).map(|account| account.address.as_str());
+        let mut choices = Vec::new();
+        if let Some(address) = active_address {
+            choices.push((format!("{}  {address}", self.wallet.name), SwapChoice::Recipient(None)));
+        }
+        for wallet in app.wallets.iter().filter(|wallet| wallet.id != self.wallet.id) {
+            for address in app.wallet_recipient_addresses(wallet, network) {
+                if Some(address.as_str()) != active_address && network.parse_address(&address).is_some() {
+                    choices.push((
+                        format!("{}  {address}", wallet.name),
+                        SwapChoice::Recipient(Some(SwapRecipient {
+                            wallet_id: wallet.id.clone(),
+                            name: wallet.name.clone(),
+                            address,
+                        })),
+                    ));
+                }
+            }
+        }
+        choices
+    }
+
+    fn open_picker(&mut self, app: &App, field: SwapField) {
+        let (title, choices, selected) = match field {
+            SwapField::Pay => {
+                let choices = self
+                    .assets
+                    .iter()
+                    .take(self.pay_asset_count)
+                    .enumerate()
+                    .map(|(index, asset)| {
+                        let mut label = asset_label(asset);
+                        if index == self.receive {
+                            label.push_str("  (reverse pair)");
+                        }
+                        (label, SwapChoice::PayAsset(index))
+                    })
+                    .collect();
+                ("Pay asset", choices, self.pay)
+            }
+            SwapField::Receive => {
+                self.open_receive_picker();
+                return;
+            }
+            SwapField::Recipient => {
+                let choices = self.recipient_choices(app);
+                let selected = choices.iter().position(|(_, choice)| matches!(choice, SwapChoice::Recipient(recipient) if recipient == &self.recipient)).unwrap_or_default();
+                ("Receive wallet", choices, selected)
+            }
+            SwapField::Provider => {
+                let quotes = self.session.quotes.iter().flat_map(|result| &result.quotes);
+                let asset = self.receive();
+                let choices: Vec<_> = quotes
+                    .map(|quote| {
+                        let provider = quote.data.provider.id;
+                        (format!("{}  {} {}", provider.name(), amount_text(&quote.to_value, asset.decimals), asset.symbol), SwapChoice::Provider(provider))
+                    })
+                    .collect();
+                let selected = choices
+                    .iter()
+                    .position(|(_, choice)| matches!(choice, SwapChoice::Provider(provider) if self.session.selected_quote.as_ref().is_some_and(|quote| quote.data.provider.id == *provider)))
+                    .unwrap_or_default();
+                ("Swap provider", choices, selected)
+            }
+            SwapField::Amount | SwapField::Slippage | SwapField::Review => return,
+        };
+        if choices.is_empty() {
+            self.error = Some("A quote is needed before choosing a provider".into());
+        } else {
+            self.picker = Some(SwapPicker {
+                title,
+                groups: vec![SwapPickerGroup { name: None, choices }],
+                selected,
+                search: None,
+            });
+        }
+    }
+
+    fn handle_picker_key(&mut self, app: &mut App, key: KeyEvent, mut picker: SwapPicker) {
+        let searching = picker.search.is_some();
+        match key.code {
+            KeyCode::Esc if searching => {
+                picker.search = None;
+                picker.selected = 0;
+            }
+            KeyCode::Esc | KeyCode::Char('h') if !searching => return,
+            KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
+            KeyCode::Char('k') if !searching => picker.selected = picker.selected.saturating_sub(1),
+            KeyCode::Down => picker.selected = (picker.selected + 1).min(picker.options().count().saturating_sub(1)),
+            KeyCode::Char('j') if !searching => picker.selected = (picker.selected + 1).min(picker.options().count().saturating_sub(1)),
+            KeyCode::Char('/') if !searching => {
+                picker.search = Some(String::new());
+                picker.selected = 0;
+            }
+            KeyCode::Char('u') if searching && key.modifiers == KeyModifiers::CONTROL => picker.update_search(String::clear),
+            KeyCode::Backspace if searching => picker.update_search(|search| {
+                search.pop();
+            }),
+            KeyCode::Enter | KeyCode::Char('l') if key.code == KeyCode::Enter || !searching => {
+                if let Some((_, _, _, choice)) = picker.options().nth(picker.selected) {
+                    match choice {
+                        SwapChoice::PayAsset(index) => self.select_pay_asset(app, *index),
+                        SwapChoice::ReceiveAsset { index, recipient } => self.select_receive_asset(app, *index, recipient),
+                        SwapChoice::Recipient(recipient) if recipient != &self.recipient => {
+                            self.recipient.clone_from(recipient);
+                            self.session = GemSwapSession::default();
+                            self.change_input(app);
+                        }
+                        SwapChoice::Provider(provider) => self.session = self.session.on_provider_selected(*provider),
+                        SwapChoice::Recipient(_) => {}
+                    }
+                    return;
+                }
+            }
+            KeyCode::Char(ch) if searching && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => picker.update_search(|search| search.push(ch)),
+            _ => {}
+        }
+        self.picker = Some(picker);
     }
 
     pub fn lines(&self, app: &App) -> Vec<String> {
@@ -273,26 +503,27 @@ impl SwapForm {
         match &self.stage {
             SwapStage::Input => {
                 let label = |field| if SwapField::FIELDS[self.field] == field { ">" } else { " " };
-                let asset_field = |field, asset: &Asset, pos: usize| format!("{} {}   ({}/{})", label(field), asset_label(asset), pos + 1, self.assets.len());
-                lines.push(format!("Pay    {}", asset_field(SwapField::Pay, self.pay(), self.pay)));
-                lines.push(format!("Receive{}", asset_field(SwapField::Receive, self.receive(), self.receive)));
-                lines.push(format!(
-                    "{} Amount  {}  (available {} {})",
-                    label(SwapField::Amount),
-                    self.amount,
-                    amount_text(self.available(app), self.pay().decimals),
-                    self.pay().symbol
+                let row = |field, name, value| format!("{} {name:<15} {value}", label(field));
+                lines.push(row(SwapField::Pay, "Pay asset", asset_label(self.pay())));
+                lines.push(row(
+                    SwapField::Amount,
+                    "Amount",
+                    format!("{}  (available {} {})", self.amount, amount_text(self.available(app), self.pay().decimals), self.pay().symbol),
                 ));
+                lines.push(row(SwapField::Receive, "Receive asset", asset_label(self.receive())));
                 let slippage = if self.slippage.is_empty() { "Auto".into() } else { format!("{}%", self.slippage) };
-                lines.push(format!("{} Slippage  {}", label(SwapField::Slippage), slippage));
+                let wallet = self.recipient.as_ref().map_or(self.wallet.name.as_str(), |recipient| recipient.name.as_str());
+                lines.push(row(SwapField::Recipient, "Receive wallet", wallet.to_owned()));
+                if let Some(recipient) = &self.recipient {
+                    lines.push(format!("                  {}", recipient.address));
+                }
+                let provider = self.session.selected_quote.as_ref().map(|quote| quote.data.provider.id.name()).unwrap_or("Auto");
+                lines.push(row(SwapField::Provider, "Provider", provider.to_owned()));
+                lines.push(row(SwapField::Slippage, "Slippage", slippage));
+                lines.push(format!("{} Review swap", label(SwapField::Review)));
                 if let Some(quote) = self.quote_for_review(app) {
                     let summary = self.summary(app, &quote);
-                    lines.push(format!(
-                        "{} Provider  {} ({})",
-                        label(SwapField::Provider),
-                        quote.data.provider.id.name(),
-                        self.session.quotes.as_ref().map_or(0, |result| result.quotes.len())
-                    ));
+                    lines.push(String::new());
                     lines.extend(self.quote_lines(&summary));
                 } else if self.session.quote().is_some() || matches!(self.session.quote_phase, GemSwapQuotePhase::Loading { .. }) {
                     lines.push("Requesting provider quotes…".into());
@@ -315,7 +546,9 @@ impl SwapForm {
                     lines.push(format!("{} · {}", input.wallet.name, quote.data.provider.id.name()));
                     lines.push(format!("Pay  {} {}", amount_text(&input.value, self.pay().decimals), asset_label(self.pay())));
                     lines.push(format!("From  {}", confirm.input.from.address));
-                    lines.push(format!("Receive on {}  {}", self.receive().chain(), confirm.input.transfer.recipient.address));
+                    let wallet = prepared.recipient.as_ref().map_or(input.wallet.name.as_str(), |recipient| recipient.name.as_str());
+                    lines.push(format!("Receive on {} · {wallet}", self.receive().chain()));
+                    lines.push(confirm.input.transfer.recipient.address.clone());
                     lines.extend(self.quote_lines(&self.summary(app, quote)));
                 }
                 let fee_asset = self
@@ -363,7 +596,7 @@ impl SwapForm {
 
     pub(crate) fn footer(&self) -> &'static str {
         match self.stage {
-            SwapStage::Input => "Tab fields · ↑/↓ assets or provider · F2 25% · F3 50% · F4 Max · Enter review · Ctrl+R refresh · Esc close",
+            SwapStage::Input => "↑/↓ or j/k Move  ·  Enter/l Open  ·  Esc/h Back\nCtrl+P Wallet  ·  F2 25%  ·  F3 50%  ·  m/F4 Max  ·  Ctrl+R Refresh",
             SwapStage::HighImpact { .. } => "Enter continue · Esc back",
             SwapStage::Preparing { .. } => "Esc back",
             SwapStage::Confirm { .. } if self.scroll < self.scroll_end.get() => "↑/↓ scroll · Enter read remaining details · Esc back",
@@ -400,7 +633,40 @@ impl SwapForm {
 }
 
 impl App {
-    pub(crate) fn open_swap(&mut self, pay: Option<(AssetId, String)>, receive_hint: Option<AssetId>) {
+    pub(crate) fn portfolio_swap_holding<'a>(&self, groups: &'a [PortfolioGroup], monero_index: Option<usize>) -> Option<&'a ChainHolding> {
+        if monero_index == Some(self.portfolio_selected) {
+            return None;
+        }
+        let index = self.portfolio_selected - usize::from(monero_index.is_some_and(|index| index < self.portfolio_selected));
+        groups.get(index)?.holdings.iter().find(|holding| self.can_swap_from(&holding.asset.id, &holding.address, None))
+    }
+
+    pub(crate) fn can_swap_from(&self, pay: &AssetId, address: &str, receive: Option<&AssetId>) -> bool {
+        let Some(wallet) = self.active_wallet.as_ref().filter(|wallet| wallet.wallet_type != WalletType::View) else {
+            return false;
+        };
+        if self.swap_submitting
+            || !self.wallet_service.is_unlocked()
+            || !pay.chain.is_swap_supported()
+            || !self.assets.iter().any(|asset| &asset.id == pay)
+            || !wallet.accounts.iter().any(|account| account.chain == pay.chain && account.address == address)
+        {
+            return false;
+        }
+        let eligible = |asset: &Asset| asset.chain().is_swap_supported() && receive.is_none_or(|receive| receive == &asset.id);
+        self.assets
+            .iter()
+            .filter(|asset| eligible(asset))
+            .any(|asset| wallet.account(asset.chain()).is_some() && self.network.swap.supports_pair(pay, &asset.id, false))
+            || self.wallets.iter().filter(|other| other.id != wallet.id).any(|other| {
+                self.store.wallet_assets(&other.id).iter().filter(|asset| eligible(asset)).any(|asset| {
+                    let network = RecipientNetwork::Chain(asset.chain());
+                    self.network.swap.supports_pair(pay, &asset.id, true) && self.wallet_recipient_addresses(other, network).iter().any(|address| network.parse_address(address).is_some())
+                })
+            })
+    }
+
+    pub(crate) fn open_swap(&mut self, pay: (AssetId, String), receive_hint: Option<AssetId>) {
         if self.swap_submitting {
             self.set_status("A swap is already being submitted", true);
             return;
@@ -413,33 +679,61 @@ impl App {
             self.set_status("Unlock the wallet to open Swap", true);
             return;
         }
-        let assets = self.assets.iter().filter(|asset| asset.chain().is_swap_supported() && wallet.account(asset.chain()).is_some()).cloned().collect::<Vec<_>>();
+        let mut assets = self.assets.iter().filter(|asset| asset.chain().is_swap_supported() && wallet.account(asset.chain()).is_some()).cloned().collect::<Vec<_>>();
+        let pay_asset_count = assets.len();
+        if pay_asset_count == 0 {
+            self.set_status("Enable a pay asset before swapping", true);
+            return;
+        }
+        let (pay_asset, address) = pay;
+        if let Some(index) = wallet.accounts.iter().position(|account| account.chain == pay_asset.chain && account.address == address) {
+            wallet.accounts.swap(0, index);
+        }
+        let Some(pay_index) = assets.iter().position(|asset| asset.id == pay_asset) else { return };
+        let mut asset_indices: HashMap<_, _> = assets.iter().enumerate().map(|(index, asset)| (asset.id.clone(), index)).collect();
+        let mut receive_wallet_assets = vec![ReceiveWalletAssets {
+            name: wallet.name.clone(),
+            assets: (0..pay_asset_count).map(|index| (index, None)).collect(),
+        }];
+        for other in self.wallets.iter().filter(|other| other.id != wallet.id) {
+            let mut wallet_assets = Vec::new();
+            for asset in self.store.wallet_assets(&other.id).into_iter().filter(|asset| asset.chain().is_swap_supported()) {
+                let network = RecipientNetwork::Chain(asset.chain());
+                if let Some(address) = self.wallet_recipient_addresses(other, network).into_iter().find(|address| network.parse_address(address).is_some()) {
+                    let index = *asset_indices.entry(asset.id.clone()).or_insert_with(|| {
+                        let index = assets.len();
+                        assets.push(asset);
+                        index
+                    });
+                    wallet_assets.push((
+                        index,
+                        Some(SwapRecipient {
+                            wallet_id: other.id.clone(),
+                            name: other.name.clone(),
+                            address,
+                        }),
+                    ));
+                }
+            }
+            if !wallet_assets.is_empty() {
+                receive_wallet_assets.push(ReceiveWalletAssets {
+                    name: other.name.clone(),
+                    assets: wallet_assets,
+                });
+            }
+        }
         if assets.len() < 2 {
             self.set_status("Enable a receive network or add another asset before swapping", true);
             return;
         }
-        if let Some((asset, address)) = &pay
-            && let Some(index) = wallet.accounts.iter().position(|account| account.chain == asset.chain && &account.address == address)
-        {
-            wallet.accounts.swap(0, index);
-        }
-        let pay_index = pay
-            .as_ref()
-            .and_then(|(id, _)| assets.iter().position(|asset| &asset.id == id))
-            .or_else(|| {
-                assets.iter().position(|asset| {
-                    wallet
-                        .account(asset.chain())
-                        .and_then(|account| self.holding_balance(asset, &account.address))
-                        .is_some_and(|balance| balance.balance.available > BigUint::ZERO)
-                })
-            })
-            .unwrap_or(0);
-        let receive_index = receive_hint.and_then(|id| assets.iter().position(|asset| asset.id == id && asset.id != assets[pay_index].id));
-        let receive = receive_index.unwrap_or_else(|| usize::from(pay_index == 0));
+        let destination = receive_wallet_assets.iter().flat_map(|wallet| &wallet.assets).find(|(index, recipient)| {
+            let asset = &assets[*index].id;
+            receive_hint.as_ref().is_none_or(|hint| hint == asset) && self.network.swap.supports_pair(&pay_asset, asset, recipient.is_some())
+        });
+        let Some((receive, recipient)) = destination.cloned() else { return };
         self.swap_request += 1;
         let slippage = self.swap_slippage();
-        if receive_index.is_none() {
+        if receive_hint.is_none() {
             let service = self.network.swap.clone();
             let events = self.event_tx.clone();
             let request = self.swap_request;
@@ -453,9 +747,13 @@ impl App {
         self.modal = Some(Modal::Swap(Box::new(SwapForm {
             wallet,
             assets,
+            pay_asset_count,
+            receive_wallet_assets,
             pay: pay_index,
             receive,
-            field: 2,
+            recipient,
+            field: SwapField::Amount as usize,
+            picker: None,
             amount: String::new(),
             slippage,
             session: GemSwapSession::default(),
@@ -476,7 +774,9 @@ impl App {
 
     pub(crate) fn paste_swap_amount(&mut self, text: &str) -> bool {
         let Some(Modal::Swap(mut form)) = self.modal.take_if(|modal| matches!(modal, Modal::Swap(_))) else { return false };
-        if matches!(form.stage, SwapStage::Input) {
+        if let Some(picker) = &mut form.picker {
+            picker.update_search(|search| search.push_str(text.trim()));
+        } else if matches!(form.stage, SwapStage::Input) {
             match SwapField::FIELDS[form.field] {
                 SwapField::Amount => {
                     form.amount = number_format().sanitize(text.trim().to_string(), Some(form.pay().decimals as usize), Some(30));
@@ -494,16 +794,23 @@ impl App {
     }
 
     pub(crate) fn handle_swap_key(&mut self, key: KeyEvent, mut form: Box<SwapForm>) {
+        if let Some(picker) = form.picker.take() {
+            form.handle_picker_key(self, key, picker);
+            self.modal = Some(Modal::Swap(form));
+            return;
+        }
         match &form.stage {
             SwapStage::Input => {
                 let field = SwapField::FIELDS[form.field];
                 match key.code {
-                    KeyCode::Esc => return,
-                    KeyCode::Tab => form.field = (form.field + 1) % SwapField::FIELDS.len(),
-                    KeyCode::BackTab => form.field = (form.field + SwapField::FIELDS.len() - 1) % SwapField::FIELDS.len(),
-                    KeyCode::Up | KeyCode::Down if matches!(field, SwapField::Pay | SwapField::Receive) => form.select_asset(self, field, key.code == KeyCode::Down),
-                    KeyCode::Up | KeyCode::Down if field == SwapField::Provider => form.select_provider(key.code == KeyCode::Down),
-                    KeyCode::F(2) | KeyCode::F(3) | KeyCode::F(4) => {
+                    KeyCode::Esc | KeyCode::Char('h') => return,
+                    KeyCode::Tab | KeyCode::Down | KeyCode::Char('j') => form.field = (form.field + 1).min(SwapField::FIELDS.len() - 1),
+                    KeyCode::BackTab | KeyCode::Up | KeyCode::Char('k') => form.field = form.field.saturating_sub(1),
+                    KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        form.field = SwapField::Recipient as usize;
+                        form.open_picker(self, SwapField::Recipient);
+                    }
+                    KeyCode::F(2) | KeyCode::F(3) | KeyCode::F(4) | KeyCode::Char('m') => {
                         let percent = match key.code {
                             KeyCode::F(2) => 25,
                             KeyCode::F(3) => 50,
@@ -513,7 +820,7 @@ impl App {
                         form.change_input(self);
                     }
                     KeyCode::Char('r') if key.modifiers.contains(KeyModifiers::CONTROL) => form.quote_round(self),
-                    KeyCode::Enter => {
+                    KeyCode::Enter | KeyCode::Char('l') if field == SwapField::Review => {
                         if let Some((quote, quoted_at)) = form.quote_for_review(self).zip(form.quote_at) {
                             let summary = form.summary(self, &quote);
                             if quoted_at.elapsed() >= quote.data.provider.id.mode().quote_lifetime() {
@@ -525,8 +832,12 @@ impl App {
                             }
                         } else if form.session.input.is_some() && form.session.quote().is_none() && !matches!(form.session.quote_phase, GemSwapQuotePhase::Loading { .. }) {
                             form.quote_round(self);
+                        } else if form.amount.is_empty() {
+                            form.error = Some("Enter an amount to get a quote".into());
                         }
                     }
+                    KeyCode::Enter | KeyCode::Char('l') if matches!(field, SwapField::Pay | SwapField::Receive | SwapField::Recipient | SwapField::Provider) => form.open_picker(self, field),
+                    KeyCode::Enter | KeyCode::Char('l') => form.field = (form.field + 1).min(SwapField::FIELDS.len() - 1),
                     _ if matches!(field, SwapField::Amount | SwapField::Slippage) => {
                         let decimals = if field == SwapField::Amount { form.pay().decimals as usize } else { 2 };
                         let text = if field == SwapField::Amount { &mut form.amount } else { &mut form.slippage };
@@ -550,7 +861,7 @@ impl App {
                 }
             }
             SwapStage::HighImpact { quote, quoted_at } => match key.code {
-                KeyCode::Esc => form.stage = SwapStage::Input,
+                KeyCode::Esc | KeyCode::Char('h') => form.stage = SwapStage::Input,
                 KeyCode::Enter if quoted_at.elapsed() < quote.data.provider.id.mode().quote_lifetime() => {
                     form.prepare(self, *quote.clone(), *quoted_at);
                 }
@@ -560,15 +871,15 @@ impl App {
                 }
                 _ => {}
             },
-            SwapStage::Preparing { .. } if key.code == KeyCode::Esc => {
+            SwapStage::Preparing { .. } if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) => {
                 form.stage = SwapStage::Input;
                 form.change_input(self);
             }
             SwapStage::Confirm { prepared, loaded_at } => match key.code {
-                KeyCode::Up => form.scroll = form.scroll.saturating_sub(1),
-                KeyCode::Down => form.scroll = form.scroll.saturating_add(1).min(form.scroll_end.get()),
+                KeyCode::Up | KeyCode::Char('k') => form.scroll = form.scroll.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => form.scroll = form.scroll.saturating_add(1).min(form.scroll_end.get()),
                 KeyCode::Enter if form.scroll < form.scroll_end.get() => form.scroll = form.scroll_end.get(),
-                KeyCode::Esc => {
+                KeyCode::Esc | KeyCode::Char('h') => {
                     form.stage = SwapStage::Input;
                     form.scroll = 0;
                     form.change_input(self);
@@ -612,7 +923,7 @@ impl App {
                         form.first_quote_at = None;
                     }
                 }
-                if form.refresh_at.is_some_and(|time| now >= time) && form.session.refreshes_quotes(true) {
+                if form.picker.is_none() && form.refresh_at.is_some_and(|time| now >= time) && form.session.refreshes_quotes(true) {
                     form.quote_round(self);
                 }
             }
@@ -666,11 +977,15 @@ impl App {
             return;
         }
         match event {
-            SwapEvent::Suggested(Ok(Some(pair))) if matches!(form.stage, SwapStage::Input) => {
+            SwapEvent::Suggested(Ok(Some(pair))) if form.is_input() && form.picker.is_none() => {
                 if let Some(receive) = pair.receive_asset_id
-                    && let Some(index) = form.assets.iter().position(|asset| asset.id == receive && asset.id != form.pay().id)
+                    && let Some(index) = form.assets.iter().position(|asset| asset.id == receive)
                 {
-                    form.receive = index;
+                    let recipient = default_receive_recipient(&form.receive_wallet_assets, index);
+                    if self.network.swap.supports_pair(&form.pay().id, &receive, recipient.is_some()) {
+                        form.receive = index;
+                        form.recipient = recipient;
+                    }
                 }
             }
             SwapEvent::Providers(Ok(result)) if matches!(form.stage, SwapStage::Input) => {

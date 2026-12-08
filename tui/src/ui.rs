@@ -372,6 +372,10 @@ fn statistics_row(row: &StatisticsAsset<'_>) -> Row<'static> {
     ])
 }
 
+fn swap_action(label: &'static str, enabled: bool) -> Span<'static> {
+    if enabled { Span::raw(label) } else { Span::styled(label, Style::default().fg(MUTED)) }
+}
+
 fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Length(1), Constraint::Min(6)]).split(area);
     let groups = app.filtered_portfolio_groups();
@@ -388,11 +392,14 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let total_count = groups.len() + monero_count;
 
     let filter_label = if app.portfolio_filtering {
-        format!("Filter (typing): {}_", app.portfolio_filter)
-    } else if app.portfolio_filter.is_empty() {
-        "[/] Filter  [l/Enter] Open  [r] Refresh  [w] Swap  [c] Add Chain  [t] Add Token  [d] Remove  [h/Esc] Wallets".to_string()
+        Line::from(format!("Filter (typing): {}_", app.portfolio_filter))
     } else {
-        format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [l/Enter] Open  [r] Refresh", app.portfolio_filter)
+        let swap = swap_action("[w] Swap", app.portfolio_swap_holding(&groups, monero_index).is_some());
+        if app.portfolio_filter.is_empty() {
+            Line::from(vec![Span::raw("[/] Filter  [l/Enter] Open  [r] Refresh  "), swap, Span::raw("  [c] Add Chain  [t] Add Token  [d] Remove  [h/Esc] Wallets")])
+        } else {
+            Line::from(vec![Span::raw(format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [l/Enter] Open  [r] Refresh  ", app.portfolio_filter)), swap])
+        }
     };
     let bar = Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Portfolio Actions"));
     frame.render_widget(bar, chunks[0]);
@@ -718,14 +725,14 @@ fn portfolio_title(groups: &[PortfolioGroup], prices: &std::collections::HashMap
     Line::from(spans)
 }
 
-fn render_receive_layout(frame: &mut Frame, area: Rect, symbol: &str, actions: &str) -> [Rect; 2] {
+fn render_receive_layout(frame: &mut Frame, area: Rect, symbol: &str, actions: Line<'_>) -> [Rect; 2] {
     let [header, content] = Layout::vertical([Constraint::Length(3), Constraint::Min(6)]).areas(area);
     frame.render_widget(Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title(format!("Receive — {symbol}"))), header);
     Layout::horizontal([Constraint::Length(48), Constraint::Min(30)]).areas(content)
 }
 
 fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
-    let [chains, details] = render_receive_layout(frame, area, "XMR", "[l/Enter] Send  [H] History  [r] Refresh  [R] Rescan  [y] Copy Address  [d] Remove  [h/Esc] Back");
+    let [chains, details] = render_receive_layout(frame, area, "XMR", Line::from("[l/Enter] Send  [H] History  [r] Refresh  [R] Rescan  [y] Copy Address  [d] Remove  [h/Esc] Back"));
     let Some(wallet) = app.active_monero_wallet() else { return };
     let price = app.prices.get(MONERO_PRICE_KEY);
     let balance = app.synchronized_monero_balance(&wallet);
@@ -770,17 +777,17 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     let supports_fetch_addresses = holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain()) || matches!(h.asset.chain(), Chain::Polkadot | Chain::Near));
     let show_activate = selected_holding.is_some_and(|h| h.asset.chain() == Chain::Starknet && !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
 
-    let mut hint_parts = vec!["[l/Enter] Send", "[w] Swap", "[H] Fetch History", "[r] Refresh"];
+    let can_swap = selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address, None));
+    let mut hint_parts = vec![Span::raw("[l/Enter] Send  "), swap_action("[w] Swap", can_swap), Span::raw("  [H] Fetch History  [r] Refresh")];
     if show_activate {
-        hint_parts.push("[A] Activate");
+        hint_parts.push(Span::raw("  [A] Activate"));
     }
     if supports_fetch_addresses {
-        hint_parts.push("[F] Fetch Addresses");
+        hint_parts.push(Span::raw("  [F] Fetch Addresses"));
     }
-    hint_parts.extend(["[y] Copy Address", "[d] Remove", "[h/Esc] Back"]);
-    let action_hint = hint_parts.join("  ");
+    hint_parts.push(Span::raw("  [y] Copy Address  [d] Remove  [h/Esc] Back"));
 
-    let chunks = render_receive_layout(frame, area, symbol, &action_hint);
+    let chunks = render_receive_layout(frame, area, symbol, Line::from(hint_parts));
 
     let holding_len = holdings.len();
     let multi_same_chain = holdings.iter().any(|h| holdings.iter().filter(|other| other.asset.chain() == h.asset.chain()).count() > 1);
@@ -1025,21 +1032,22 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
 
     let (chain_label, rows, detail_lines) = if app.portfolio_screen == PortfolioScreen::MoneroHistory {
         let (rows, details) = monero_history_content(app);
-        ("Chain: Monero (XMR)   [r] Refresh   [y] Copy Transaction Hash   [h/Esc] Back".to_string(), rows, details)
+        (Line::from("Chain: Monero (XMR)   [r] Refresh   [y] Copy Transaction Hash   [h/Esc] Back"), rows, details)
     } else {
-        let swap_again = if app
-            .visible_transactions()
-            .get(app.history_selected)
-            .is_some_and(|tx| tx.transaction_type == primitives::TransactionType::Swap && tx.swap_metadata().is_some())
-        {
-            "  [w] Swap again"
-        } else {
-            ""
-        };
-        let chain_label = app
-            .history_selected_chain()
-            .map(|chain| format!("{} ({chain})  [r] Refresh  [y] Copy link  [a] Save contact{swap_again}  [h/Esc] Back", ChainAsset::from_chain(chain).network_name))
-            .unwrap_or_else(|| "No chain selected   [h/Esc] Back".to_string());
+        let chain_label = app.history_selected_chain().map_or_else(
+            || Line::from("No chain selected   [h/Esc] Back"),
+            |chain| {
+                let mut actions = vec![Span::raw(format!("{} ({chain})  [r] Refresh  [y] Copy link  [a] Save contact", ChainAsset::from_chain(chain).network_name))];
+                if let Some(tx) = app.visible_transactions().get(app.history_selected)
+                    && tx.transaction_type == primitives::TransactionType::Swap
+                    && let Some(swap) = tx.swap_metadata()
+                {
+                    actions.push(swap_action("  [w] Swap again", app.can_swap_from(&swap.from_asset, &tx.from, Some(&swap.to_asset))));
+                }
+                actions.push(Span::raw("  [h/Esc] Back"));
+                Line::from(actions)
+            },
+        );
         let (rows, details) = asset_history_content(app);
         (chain_label, rows, details)
     };
@@ -1887,7 +1895,7 @@ fn render_contact_editor(frame: &mut Frame, area: Rect, editor: &ContactEditor) 
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::bordered().title("Edit Contact")), area);
 }
 
-fn render_recipient_options(frame: &mut Frame, area: Rect, title: &str, items: Vec<ListItem<'_>>, selected: usize, shortcuts: &str, empty: &str) {
+fn render_picker_options(frame: &mut Frame, area: Rect, title: &str, items: Vec<ListItem<'_>>, selected: usize, shortcuts: &str, empty: &str) {
     let block = Block::bordered().title(title);
     let [list_area, help] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(block.inner(area));
     frame.render_widget(block, area);
@@ -1917,16 +1925,68 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
 
     match modal {
         Modal::Swap(form) => {
+            if let Some(picker) = &form.picker {
+                let area = if let Some(search) = &picker.search {
+                    let [filter, list] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(box_area);
+                    frame.render_widget(Paragraph::new(search.as_str()).block(Block::bordered().title(" Search ")), filter);
+                    list
+                } else {
+                    box_area
+                };
+                let shortcuts = if picker.search.is_some() {
+                    "[↑/↓] Move  [Enter] Select  [Esc] Clear search"
+                } else {
+                    "[j/k or ↑/↓] Move  [l/Enter] Select  [/] Filter  [h/Esc] Back"
+                };
+                let mut items = Vec::new();
+                let mut current_group = None;
+                let mut selected = 0;
+                for (index, (group, name, label)) in picker.labels().enumerate() {
+                    if Some(group) != current_group {
+                        if let Some(name) = name {
+                            items.push(ListItem::new(name).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)));
+                        }
+                        current_group = Some(group);
+                    }
+                    if index == picker.selected {
+                        selected = items.len();
+                    }
+                    let item = if name.is_some() { ListItem::new(format!("  {label}")) } else { ListItem::new(label) };
+                    items.push(item);
+                }
+                render_picker_options(frame, area, picker.title, items, selected, shortcuts, "No matching options");
+                return;
+            }
             let block = Block::default().borders(Borders::ALL).title(" Swap ");
-            let [details, footer] = Layout::vertical([Constraint::Fill(1), Constraint::Length(2)]).areas(block.inner(box_area));
-            let lines = form.lines(app).into_iter().map(Line::from).collect::<Vec<_>>();
+            let inner = block.inner(box_area);
+            let hint = Paragraph::new(form.footer()).wrap(Wrap { trim: false }).style(Style::default().fg(MUTED));
+            let hint_height = u16::try_from(hint.line_count(inner.width)).unwrap_or(u16::MAX).min(inner.height / 2);
+            let [details, footer] = Layout::vertical([Constraint::Fill(1), Constraint::Length(hint_height)]).areas(inner);
+            let mut focused_row = None;
+            let lines = form
+                .lines(app)
+                .into_iter()
+                .enumerate()
+                .map(|(index, line)| {
+                    if form.is_input() && line.starts_with("> ") {
+                        focused_row = Some(index);
+                        Line::from(line).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
+                    } else {
+                        Line::from(line)
+                    }
+                })
+                .collect::<Vec<_>>();
+            let scroll = focused_row.map_or(form.scroll, |index| {
+                let through_focus = Paragraph::new(lines[..=index].to_vec()).wrap(Wrap { trim: false }).line_count(details.width);
+                u16::try_from(through_focus).unwrap_or(u16::MAX).saturating_sub(details.height)
+            });
             let content = Paragraph::new(lines).wrap(Wrap { trim: false });
             let height = content.line_count(details.width);
             let scroll_end = u16::try_from(height).unwrap_or(u16::MAX).saturating_sub(details.height);
             form.scroll_end.set(scroll_end);
             frame.render_widget(block, box_area);
-            frame.render_widget(content.scroll((form.scroll.min(scroll_end), 0)), details);
-            frame.render_widget(Paragraph::new(form.footer()).wrap(Wrap { trim: false }).style(Style::default().fg(MUTED)), footer);
+            frame.render_widget(content.scroll((scroll.min(scroll_end), 0)), details);
+            frame.render_widget(hint, footer);
         }
         Modal::Help => {
             let lines = vec![
@@ -1969,12 +2029,12 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             } else {
                 "No contacts or other wallets on this network."
             };
-            render_recipient_options(frame, box_area, "Choose Recipient", items, *selected, "[Enter] Select  [Esc] Back", empty);
+            render_picker_options(frame, box_area, "Choose Recipient", items, *selected, "[Enter] Select  [Esc] Back", empty);
         }
         Modal::SaveToContact { selected, .. } => {
             let contacts = app.store.contacts();
             let items = contacts.iter().map(|contact| ListItem::new(contact.contact.name.as_str())).collect();
-            render_recipient_options(frame, box_area, "Save to Contact", items, *selected, "[Enter] Existing contact  [n] New contact  [Esc] Back", "No contacts yet.");
+            render_picker_options(frame, box_area, "Save to Contact", items, *selected, "[Enter] Existing contact  [n] New contact  [Esc] Back", "No contacts yet.");
         }
         Modal::RemoveContactAddress { name, .. } => {
             frame.render_widget(

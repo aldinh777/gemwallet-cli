@@ -11,7 +11,7 @@ use gemstone::services::chain::rules::chain_matches_query;
 use gemstone::services::node::rules::node_url;
 use gemstone::services::preferences::GemPreferencesStore;
 use number_formatter::BigNumberFormatter;
-use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, ChainType, FeePriority, Price, Transaction, TransactionInputType, Wallet, WalletId, WalletSource, WalletType};
+use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, ChainType, FeePriority, Price, Transaction, TransactionInputType, TransactionType, Wallet, WalletId, WalletSource, WalletType};
 use ratatui::widgets::{ListState, TableState};
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
@@ -2843,7 +2843,7 @@ impl App {
         }
     }
 
-    fn wallet_recipient_addresses(&self, wallet: &Wallet, network: RecipientNetwork) -> Vec<String> {
+    pub(crate) fn wallet_recipient_addresses(&self, wallet: &Wallet, network: RecipientNetwork) -> Vec<String> {
         match network {
             RecipientNetwork::Chain(chain) => wallet.accounts.iter().filter(|account| account.chain == chain).map(|account| account.address.clone()).collect(),
             RecipientNetwork::Monero => self.store.enabled_monero_address(&wallet.id).into_iter().collect(),
@@ -2985,10 +2985,11 @@ impl App {
                 self.spawn_refresh_balances();
             }
 
-            KeyCode::Char('w') => self.open_swap(
-                groups.get(selected_group_index).and_then(|group| group.holdings.first()).map(|holding| (holding.asset.id.clone(), holding.address.clone())),
-                None,
-            ),
+            KeyCode::Char('w') => {
+                if let Some(holding) = self.portfolio_swap_holding(&groups, monero_index) {
+                    self.open_swap((holding.asset.id.clone(), holding.address.clone()), None);
+                }
+            }
             KeyCode::Char('/') => self.portfolio_filtering = true,
             KeyCode::Esc if !self.portfolio_filter.is_empty() => {
                 self.portfolio_filter.clear();
@@ -3318,7 +3319,12 @@ impl App {
                     return_chain_index: current_index,
                 };
             }
-            KeyCode::Char('w') => self.open_swap(Some((holdings[current_index].asset.id.clone(), holdings[current_index].address.clone())), None),
+            KeyCode::Char('w') => {
+                let holding = &holdings[current_index];
+                if self.can_swap_from(&holding.asset.id, &holding.address, None) {
+                    self.open_swap((holding.asset.id.clone(), holding.address.clone()), None);
+                }
+            }
             KeyCode::Char('H') => {
                 let chain = holdings[current_index].asset.chain();
                 let address = holdings[current_index].address.clone();
@@ -3699,9 +3705,11 @@ impl App {
             KeyCode::Char('r') => self.spawn_refresh_history_for(chain, address),
             KeyCode::Char('w') => {
                 if let Some(tx) = self.visible_transactions().get(self.history_selected)
+                    && tx.transaction_type == TransactionType::Swap
                     && let Some(swap) = tx.swap_metadata()
+                    && self.can_swap_from(&swap.from_asset, &tx.from, Some(&swap.to_asset))
                 {
-                    self.open_swap(Some((swap.from_asset, tx.from.clone())), Some(swap.to_asset));
+                    self.open_swap((swap.from_asset, tx.from.clone()), Some(swap.to_asset));
                 }
             }
             KeyCode::Char('a') => {
@@ -5805,6 +5813,57 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[tokio::test]
+    async fn test_swap_action_is_disabled_for_an_asset_without_a_route() {
+        use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+        let (mut app, dir) = test_app("unavailable_swap");
+        let mut wallet = app
+            .wallet_service
+            .create_wallet(
+                "Swap test".into(),
+                app.wallet_service.generate_mnemonic(12).unwrap(),
+                Zeroizing::new(String::new()),
+                Some(Zeroizing::new("test-password".into())),
+            )
+            .unwrap();
+        if wallet.account(Chain::Starknet).is_none() {
+            wallet.accounts.push(Account::mock(Chain::Starknet, "0x1234"));
+        }
+        let mut unsupported = Asset::from_chain(Chain::Starknet);
+        unsupported.id = AssetId::from_token(Chain::Starknet, "0x1234");
+        unsupported.symbol = "STARKTEST".into();
+        app.reload_active_wallet_data();
+        app.active_wallet = Some(wallet);
+        app.assets = vec![Asset::from_chain(Chain::Ethereum), Asset::from_chain(Chain::Solana), unsupported];
+        app.onboarding = None;
+        app.modal = None;
+        app.tab = Tab::Portfolio;
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 26)).unwrap();
+        let swap_color = |terminal: &mut Terminal<TestBackend>, app: &mut App| {
+            terminal.draw(|frame| crate::ui::render(frame, app)).unwrap();
+            let cells = terminal.backend().buffer().content();
+            cells.windows(8).find(|cells| cells.iter().map(|cell| cell.symbol()).eq(["[", "w", "]", " ", "S", "w", "a", "p"])).unwrap()[0].fg
+        };
+        app.portfolio_selected = app.filtered_portfolio_groups().iter().position(|group| group.symbol == "STARKTEST").unwrap();
+        assert_eq!(swap_color(&mut terminal, &mut app), Color::DarkGray);
+        app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(swap_color(&mut terminal, &mut app), Color::DarkGray);
+        app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.portfolio_selected = app.filtered_portfolio_groups().iter().position(|group| group.symbol == "ETH").unwrap();
+        assert_ne!(swap_color(&mut terminal, &mut app), Color::DarkGray);
+        app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Swap(_))));
+        drop(app);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn test_swap_shows_the_quote_and_discards_answers_for_an_edited_amount() {
         use gemstone::gem_swapper::{SwapperProvider, SwapperProviderType, SwapperQuote};
         use gemstone::services::swap::{GemSwapProviderAnswer, GemSwapQuoteProviders, GemSwapRequest, rules::quote_request};
@@ -5822,6 +5881,13 @@ mod tests {
         app.store.save_account_balances(&wallet.id, vec![(address, AssetBalance::new(pay.id.clone(), 1_000_000_000_000_000_000u64.into()))]).unwrap();
         app.reload_active_wallet_data();
         app.assets = vec![pay.clone(), receive.clone()];
+        const SAVINGS_ADDRESS: &str = "GvhwZwtV32kYUXUw965CUM3KGPdtBsDwPVpi92brY5R2";
+        app.wallets.push(Wallet {
+            id: WalletId::View(Chain::Solana, SAVINGS_ADDRESS.into()),
+            wallet_type: WalletType::View,
+            name: "Savings".into(),
+            ..Wallet::mock_with_accounts(vec![Account::mock(Chain::Solana, SAVINGS_ADDRESS)])
+        });
         app.onboarding = None;
         app.modal = None;
         app.tab = Tab::Portfolio;
@@ -5851,6 +5917,29 @@ mod tests {
         assert!(quoted.contains("Near Intents") || quoted.contains("NEAR Intents"), "{quoted}");
         assert!(quoted.contains("Minimum received  1.98"), "{quoted}");
 
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.swap_request, generation, "moving focus preserves the current quote");
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        app.handle_paste("solana");
+        let asset_picker = render(&mut terminal, &mut app);
+        assert!(asset_picker.contains("Receive asset") && asset_picker.contains("SOL · Solana") && !asset_picker.contains("ETH · Ethereum"), "{asset_picker}");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.swap_request, generation, "reselecting the same asset keeps the quote");
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.swap_request, generation, "highlighting a wallet keeps the quote until it is selected");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_background(BackgroundEvent::Swap(generation, crate::swap::SwapEvent::Answer(input.clone(), Box::new(answer.clone()))));
+        let external = render(&mut terminal, &mut app);
+        assert!(external.contains("Receive wallet  Savings") && external.contains(SAVINGS_ADDRESS) && !external.contains("Minimum received"), "{external}");
+        assert_ne!(app.swap_request, generation);
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
         app.handle_paste("0.2");
         app.handle_background(BackgroundEvent::Swap(generation, crate::swap::SwapEvent::Answer(input, Box::new(answer))));
         let edited = render(&mut terminal, &mut app);
@@ -5876,7 +5965,80 @@ mod tests {
         };
         app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
         let again = render(&mut terminal, &mut app);
-        assert!(again.contains("Pay      ETH · Ethereum") && again.contains("Receive  SOL · Solana"), "{again}");
+        assert!(again.contains("Pay asset       ETH · Ethereum") && again.contains("Receive asset   SOL · Solana"), "{again}");
+        drop(app);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_swap_receive_picker_lists_assets_from_other_saved_wallets() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        const SOLANA: &str = "GvhwZwtV32kYUXUw965CUM3KGPdtBsDwPVpi92brY5R2";
+        const SOLANA_BACKUP: &str = "HWjmoUNYckccg9Qrwi43JTzBcGcM1nbdAtATf9GXmz16";
+        const STARKNET: &str = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let (mut app, dir) = test_app("swap_receive_wallet_assets");
+        let mut payer = app
+            .wallet_service
+            .create_wallet(
+                "Pay wallet".into(),
+                app.wallet_service.generate_mnemonic(12).unwrap(),
+                Zeroizing::new(String::new()),
+                Some(Zeroizing::new("test-password".into())),
+            )
+            .unwrap();
+        payer.accounts.retain(|account| account.chain == Chain::Ethereum);
+        for (chain, address, name) in [(Chain::Solana, SOLANA, "Solana wallet"), (Chain::Solana, SOLANA_BACKUP, "Backup wallet"), (Chain::Starknet, STARKNET, "Starknet wallet")] {
+            let wallet = Wallet {
+                id: WalletId::View(chain, address.into()),
+                wallet_type: WalletType::View,
+                name: name.into(),
+                ..Wallet::mock_with_accounts(vec![Account::mock(chain, address)])
+            };
+            app.store.upsert_wallet(wallet, vec![Asset::from_chain(chain)]).unwrap();
+        }
+        app.reload_active_wallet_data();
+        app.active_wallet = Some(payer);
+        app.assets = vec![Asset::from_chain(Chain::Ethereum)];
+        app.onboarding = None;
+        app.modal = None;
+        app.tab = Tab::Portfolio;
+
+        let mut terminal = Terminal::new(TestBackend::new(100, 26)).unwrap();
+        let render = |terminal: &mut Terminal<TestBackend>, app: &mut App| {
+            terminal.draw(|frame| crate::ui::render(frame, app)).unwrap();
+            terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect::<String>()
+        };
+        for key in [KeyCode::Char('w'), KeyCode::Up, KeyCode::Enter] {
+            app.handle_key(KeyEvent::new(key, KeyModifiers::NONE));
+        }
+        let pay = render(&mut terminal, &mut app);
+        assert!(pay.contains("ETH · Ethereum") && !pay.contains("STRK · Starknet") && !pay.contains("SOL · Solana"), "{pay}");
+        for key in [KeyCode::Esc, KeyCode::Down, KeyCode::Down, KeyCode::Enter] {
+            app.handle_key(KeyEvent::new(key, KeyModifiers::NONE));
+        }
+        let receive = render(&mut terminal, &mut app);
+        let solana_group = receive.find("Solana wallet").unwrap();
+        let backup_group = receive.find("Backup wallet").unwrap();
+        let starknet_group = receive.find("Starknet wallet").unwrap();
+        assert!(receive[solana_group..backup_group].contains("SOL · Solana"), "{receive}");
+        assert!(receive[backup_group..starknet_group].contains("SOL · Solana"), "{receive}");
+        assert!(receive[starknet_group..].contains("STRK · Starknet"), "{receive}");
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let backup = render(&mut terminal, &mut app);
+        assert!(backup.contains("Receive wallet  Backup wallet") && backup.contains(SOLANA_BACKUP), "{backup}");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        app.handle_paste("Starknet wallet");
+        let filtered = render(&mut terminal, &mut app);
+        assert!(filtered.contains("STRK · Starknet") && !filtered.contains("Backup wallet"), "{filtered}");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let selected = render(&mut terminal, &mut app);
+        assert!(selected.contains("Receive wallet  Starknet wallet") && selected.contains(STARKNET), "{selected}");
+        app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        let wallets = render(&mut terminal, &mut app);
+        assert!(wallets.contains("Starknet wallet") && !wallets.contains("Pay wallet") && !wallets.contains("Solana wallet"), "{wallets}");
         drop(app);
         let _ = fs::remove_dir_all(dir);
     }

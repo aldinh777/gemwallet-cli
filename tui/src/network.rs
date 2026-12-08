@@ -230,7 +230,7 @@ fn sum_hypercore_balances(balances: impl IntoIterator<Item = (i64, String)>) -> 
 
 mod swap;
 
-pub(crate) use swap::PreparedSwap;
+pub(crate) use swap::{PreparedSwap, SwapRecipient};
 
 pub struct WalletNetwork {
     pub(crate) swap: Arc<GemSwapService>,

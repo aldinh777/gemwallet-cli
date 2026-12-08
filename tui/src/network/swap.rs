@@ -8,17 +8,25 @@ use gemstone::services::transaction_state::GemPendingTransaction;
 use gemstone::services::transaction_state::rules::{new_hash, pending_nonces, state_update};
 use gemstone::services::transfer::GemTransferData;
 use num_bigint::{BigInt, BigUint};
-use primitives::{Account, Asset, DateTime, FeePriority, FeeRate, Transaction, TransactionPreloadInput, TransactionState, TransactionType, TransactionUpdate, TransferAmountInput, Wallet, WalletType};
+use primitives::{Account, Asset, Chain, DateTime, FeePriority, FeeRate, Transaction, TransactionPreloadInput, TransactionState, TransactionType, TransactionUpdate, TransferAmountInput, Wallet, WalletId, WalletType};
 
 use primitives::swap::SwapQuoteDataType;
 
 use super::{WalletNetwork, near_public_key_reference};
 use crate::wallet_service::WalletService;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SwapRecipient {
+    pub wallet_id: WalletId,
+    pub name: String,
+    pub address: String,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedSwap {
     pub input: SendInput,
     pub quoted_at: Instant,
+    pub recipient: Option<SwapRecipient>,
 }
 
 impl PreparedSwap {
@@ -29,17 +37,18 @@ impl PreparedSwap {
 }
 
 impl WalletNetwork {
-    pub(crate) async fn prepare_swap(&self, wallet: &Wallet, quote: SwapperQuote, assets: (Asset, Asset), quoted_at: Instant) -> Result<PreparedSwap, String> {
+    pub(crate) async fn prepare_swap(&self, wallet: &Wallet, quote: SwapperQuote, assets: (Asset, Asset), quoted_at: Instant, recipient: Option<SwapRecipient>) -> Result<PreparedSwap, String> {
         let sender = wallet.account(assets.0.chain()).cloned().ok_or("No account for the pay network")?;
-        let recipient = wallet.account(assets.1.chain()).ok_or("No account for the receive network")?;
-        if wallet.wallet_type == WalletType::View || !quote_matches_wallet(&quote, &assets, &sender.address, &recipient.address) {
+        let destination = self.swap_destination(wallet, assets.1.chain(), recipient.as_ref())?;
+        if wallet.wallet_type == WalletType::View || !quote_matches_wallet(&quote, &assets, &sender.address, destination) {
             return Err("The quote does not match the selected wallet and assets".into());
         }
         if quoted_at.elapsed() >= quote.data.provider.id.mode().quote_lifetime() {
             return Err("The quote expired. Request a fresh quote.".into());
         }
-        let transfer = self.swap.build_transfer(wallet, &quote, assets, QuoteDataInput::None).await.map_err(|error| error.to_string())?;
-        self.load_swap_review(wallet, sender, transfer, quote, quoted_at).await
+        let address = recipient.as_ref().map(|recipient| recipient.address.as_str());
+        let transfer = self.swap.build_transfer_to(wallet, &quote, assets, QuoteDataInput::None, address).await.map_err(|error| error.to_string())?;
+        self.load_swap_review(wallet, sender, transfer, quote, quoted_at, recipient).await
     }
 
     pub(crate) async fn refresh_swap_review(&self, prepared: PreparedSwap) -> Result<PreparedSwap, String> {
@@ -47,42 +56,60 @@ impl WalletNetwork {
         let input = prepared.input;
         let mut transfer = input.confirm.input.transfer;
         let mut quote = input.swap_quote.ok_or("Missing quote for swap review")?;
+        let recipient = prepared.recipient;
+        let address = recipient.as_ref().map(|recipient| recipient.address.as_str());
+        let destination = self.swap_destination(&input.wallet, quote.request.to_asset.chain(), recipient.as_ref())?;
         let mut at = prepared.quoted_at;
         if expired {
             at = Instant::now();
-            let refreshed = self.swap.requote(&input.wallet, &transfer).await.map_err(|error| error.to_string())?;
+            let refreshed = self.swap.requote_at_to(&input.wallet, &transfer, &transfer.value, address).await.map_err(|error| error.to_string())?;
             let assets = swap_assets(&refreshed.transfer).map_err(|error| error.to_string())?;
-            let recipient = input.wallet.account(assets.1.chain()).ok_or("No account for the receive network")?;
-            if !quote_matches_wallet(&refreshed.quote, &assets, &input.confirm.input.from.address, &recipient.address) || refreshed.quote.data.provider.id != quote.data.provider.id {
+            if !quote_matches_wallet(&refreshed.quote, &assets, &input.confirm.input.from.address, destination) || refreshed.quote.data.provider.id != quote.data.provider.id {
                 return Err("The refreshed quote changed the route".into());
             }
             (transfer, quote) = (refreshed.transfer, refreshed.quote);
         }
-        self.load_swap_review(&input.wallet, input.confirm.input.from, transfer, quote, at).await
+        self.load_swap_review(&input.wallet, input.confirm.input.from, transfer, quote, at, recipient).await
     }
 
-    async fn load_swap_review(&self, wallet: &Wallet, sender: Account, transfer: GemTransferData, quote: SwapperQuote, quoted_at: Instant) -> Result<PreparedSwap, String> {
-        let prepared = self.load_swap(wallet, sender.clone(), transfer.clone(), quote.clone(), quoted_at).await?;
+    fn swap_destination<'a>(&self, wallet: &'a Wallet, chain: Chain, recipient: Option<&'a SwapRecipient>) -> Result<&'a str, String> {
+        let Some(recipient) = recipient else {
+            return wallet.account(chain).map(|account| account.address.as_str()).ok_or_else(|| "No account for the receive network".into());
+        };
+        let found = self
+            .store
+            .wallets()
+            .iter()
+            .any(|wallet| wallet.id == recipient.wallet_id && wallet.accounts.iter().any(|account| account.chain == chain && account.address == recipient.address));
+        found.then_some(recipient.address.as_str()).ok_or_else(|| "The selected receive wallet address changed".into())
+    }
+
+    async fn load_swap_review(&self, wallet: &Wallet, sender: Account, transfer: GemTransferData, quote: SwapperQuote, quoted_at: Instant, recipient: Option<SwapRecipient>) -> Result<PreparedSwap, String> {
+        let prepared = self.load_swap(wallet, sender.clone(), transfer.clone(), quote.clone(), quoted_at, recipient.clone()).await?;
         let swap = transfer.input_type.get_swap_data()?;
         if !transfer.use_max_amount || !transfer.input_asset().id.is_native() || swap.data.data_type.has_fixed_value() || prepared.input.value.to_biguint().as_ref() == Some(&quote.from_value) {
             return Ok(prepared);
         }
         let at = Instant::now();
-        let refreshed = self.swap.requote_at(wallet, &transfer, &prepared.input.value).await.map_err(|error| error.to_string())?;
+        let address = recipient.as_ref().map(|recipient| recipient.address.as_str());
+        let refreshed = self.swap.requote_at_to(wallet, &transfer, &prepared.input.value, address).await.map_err(|error| error.to_string())?;
         let assets = swap_assets(&refreshed.transfer).map_err(|error| error.to_string())?;
-        let recipient = wallet.account(assets.1.chain()).ok_or("No account for the receive network")?;
-        if !quote_matches_wallet(&refreshed.quote, &assets, &sender.address, &recipient.address) || refreshed.quote.data.provider.id != quote.data.provider.id {
+        let destination = self.swap_destination(wallet, assets.1.chain(), recipient.as_ref())?;
+        if !quote_matches_wallet(&refreshed.quote, &assets, &sender.address, destination) || refreshed.quote.data.provider.id != quote.data.provider.id {
             return Err("The refreshed quote changed the route".into());
         }
         let from_value = refreshed.quote.from_value.clone();
-        let prepared = self.load_swap(wallet, sender, refreshed.transfer, refreshed.quote, at).await?;
+        let prepared = self.load_swap(wallet, sender, refreshed.transfer, refreshed.quote, at, recipient).await?;
         if prepared.input.value.to_biguint().as_ref() != Some(&from_value) {
             return Err("The network fee changed. Enter a smaller swap amount and request a new quote.".into());
         }
         Ok(prepared)
     }
 
-    async fn load_swap(&self, wallet: &Wallet, sender: Account, transfer: GemTransferData, quote: SwapperQuote, quoted_at: Instant) -> Result<PreparedSwap, String> {
+    async fn load_swap(&self, wallet: &Wallet, sender: Account, transfer: GemTransferData, quote: SwapperQuote, quoted_at: Instant, recipient: Option<SwapRecipient>) -> Result<PreparedSwap, String> {
+        if transfer.recipient.address != quote.request.destination_address {
+            return Err("The transfer changed the reviewed receive address".into());
+        }
         let asset = transfer.input_asset();
         let chain = asset.chain();
         let provider = self.provider(chain)?;
@@ -192,7 +219,7 @@ impl WalletNetwork {
             },
             swap_quote: Some(quote),
         };
-        let prepared = PreparedSwap { input, quoted_at };
+        let prepared = PreparedSwap { input, quoted_at, recipient };
         if prepared.expired(Instant::now()) {
             return Err("The quote expired during preparation. Request a fresh quote.".into());
         }
@@ -205,6 +232,12 @@ impl WalletNetwork {
         }
         let mut input = prepared.input;
         let chain = input.confirm.input.transfer.input_asset().chain();
+        let quote = input.swap_quote.as_ref().ok_or("Missing swap quote")?;
+        let assets = swap_assets(&input.confirm.input.transfer).map_err(|error| error.to_string())?;
+        let destination = self.swap_destination(&input.wallet, assets.1.chain(), prepared.recipient.as_ref())?;
+        if input.confirm.input.transfer.recipient.address != destination || !quote_matches_wallet(quote, &assets, &input.confirm.input.from.address, destination) {
+            return Err("The swap no longer matches the reviewed addresses".into());
+        }
         if !self
             .store
             .wallets()
@@ -215,7 +248,6 @@ impl WalletNetwork {
         }
         let before = input.confirm.input.transfer.input_type.get_swap_data()?;
         if let Some(approval) = before.data.permit2.clone() {
-            let quote = input.swap_quote.as_ref().ok_or("Missing quote for Permit2")?;
             let refreshed = self
                 .swap
                 .transfer_with_permit(&input.wallet, quote, &input.confirm.input.transfer, &approval, |message| {
@@ -239,7 +271,6 @@ impl WalletNetwork {
             }
             input.confirm.input.transfer = refreshed;
         }
-        let quote = input.swap_quote.as_ref().ok_or("Missing swap quote")?;
         if prepared.quoted_at.elapsed() >= quote.data.provider.id.mode().quote_lifetime() {
             return Err("The quote expired before signing. Review a fresh quote.".into());
         }

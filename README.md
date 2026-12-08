@@ -43,9 +43,13 @@ Press `5` for Contacts. Use `Ctrl+P` in Send to choose a contact or another wall
 
 ## Swaps
 
-Press `w` from Portfolio or Receive with an unlocked wallet. Use Tab to switch fields and Up or Down to choose a pay asset, receive asset, or provider. Enter an amount or use F2, F3, or F4 for 25%, 50%, or the maximum available amount. Choose a receive asset on a network already enabled in the wallet. Clear the slippage field for Auto.
+Press `w` from Portfolio or Receive with an unlocked wallet. Move between rows with Up and Down or `j` and `k`. Press Enter or `l` to open a picker, and `/` to filter its choices. Type an amount or press F2, F3, or F4 for 25%, 50%, or the maximum available. The Receive asset picker groups eligible assets by saved wallet. Choose a token under the wallet that should receive it. Clear the slippage field for Auto.
 
-Gem Wallet Core asks eligible providers for quotes. Review the estimated and minimum received, select a provider if desired, and press Enter to prepare the swap. Review the exact payment, destination, network fee, and any approval before pressing Enter to sign and submit. Expired quotes refresh through the same provider and require another review. Submitted swaps appear in the pay network's transaction history, including cross-chain swaps that are still in transit. Select a past swap and press `w` to reuse its asset pair.
+The `[w] Swap` hint is gray when the selected asset has no eligible destination or the wallet cannot sign.
+
+Swap preselects a saved wallet when the receive asset is enabled only in another wallet. Open the Receive wallet picker with `Ctrl+P` or from its row to choose another address on the same network. Swaps to another wallet use NEAR Intents when it quotes the pair. Review shows the selected wallet and its full receiving address. The paying wallet remains the refund address.
+
+Gem Wallet Core asks eligible providers for quotes. Review the estimated and minimum received, select a provider if desired, and open **Review swap**. Check the exact payment, destination, network fee, and any approval before pressing Enter to sign and submit. Expired quotes refresh through the same provider and require another review. Submitted swaps appear in the pay network's transaction history, including cross-chain swaps that are still in transit. Select a past swap and press `w` to reuse its asset pair.
 
 ## Monero Preview
 
