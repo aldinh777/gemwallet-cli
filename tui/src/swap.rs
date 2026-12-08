@@ -250,7 +250,21 @@ impl SwapForm {
             let result = service.quote_providers_to(&wallet, &assets.0, &assets.1, &input, address);
             let _ = events.send(BackgroundEvent::Swap(request, SwapEvent::Providers(result.clone())));
             let Ok(result) = result else { return };
-            let mut quotes = result.providers.into_iter().map(|provider| service.quote(&result.request, provider)).collect::<FuturesUnordered<_>>();
+            let mut quotes = result
+                .providers
+                .into_iter()
+                .map(|provider| {
+                    let service = &service;
+                    let request = &result.request;
+                    async move {
+                        if address.is_some() {
+                            service.quote_for_other_wallet(request, provider).await
+                        } else {
+                            service.quote(request, provider).await
+                        }
+                    }
+                })
+                .collect::<FuturesUnordered<_>>();
             while let Some(answer) = quotes.next().await {
                 if events.send(BackgroundEvent::Swap(request, SwapEvent::Answer(input.request.clone(), Box::new(answer)))).is_err() {
                     break;

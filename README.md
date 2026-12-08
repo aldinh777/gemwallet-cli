@@ -47,7 +47,7 @@ Press `w` from Portfolio or Receive with an unlocked wallet. Move between rows w
 
 The `[w] Swap` hint is gray when the selected asset has no eligible destination or the wallet cannot sign.
 
-Swap preselects a saved wallet when the receive asset is enabled only in another wallet. Open the Receive wallet picker with `Ctrl+P` or from its row to choose another address on the same network. Swaps to another wallet use NEAR Intents when it quotes the pair. Review shows the selected wallet and its full receiving address. The paying wallet remains the refund address.
+Swap preselects a saved wallet when the receive asset is enabled only in another wallet. Open the Receive wallet picker with `Ctrl+P` or from its row to choose another address on the same network. NEAR Intents, Across, THORChain, Chainflip vault swaps, and Relay direct EVM deposits can quote payouts to another wallet when the route supports it. Review shows the selected wallet and its full receiving address. Origin-chain refunds go to the paying wallet.
 
 Gem Wallet Core asks eligible providers for quotes. Review the estimated and minimum received, select a provider if desired, and open **Review swap**. Check the exact payment, destination, network fee, and any approval before pressing Enter to sign and submit. Expired quotes refresh through the same provider and require another review. Submitted swaps appear in the pay network's transaction history, including cross-chain swaps that are still in transit. Select a past swap and press `w` to reuse its asset pair.
 

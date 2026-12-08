@@ -38,7 +38,7 @@ flowchart LR
 4. Slippage is Auto (`1%`, `3%` on Solana) or a chosen value between `0.1%` and `20%`.
 5. Swap prepares the trade with the chosen provider and opens the confirmation screen, which asks that provider again once the quote is old and signs the trade with one authentication.
 
-In the terminal, the receive picker groups enabled assets by saved wallet on swap-enabled networks. Choosing an asset also chooses the wallet that receives it. The user can choose a different saved address on the receive network for a pair NEAR Intents supports. Changing the receiving address invalidates the old quote. Confirmation shows the receiving wallet and full address. The paying address remains the refund address.
+In the terminal, the receive picker groups enabled assets by saved wallet on swap-enabled networks. Choosing an asset also chooses the wallet that receives it. NEAR Intents, Across, THORChain, Chainflip vault swaps, and Relay direct EVM deposits can pay out to another saved address when the route supports it. Changing the receiving address invalidates the old quote. Confirmation shows the receiving wallet and full address. Origin-chain refunds go to the paying address.
 
 ## Asking the providers
 
