@@ -47,11 +47,19 @@ impl GemSwapService {
 
 impl GemSwapService {
     pub fn quote_providers(&self, wallet: &Wallet, from_asset: &Asset, to_asset: &Asset, input: &GemSwapQuoteInput) -> Result<GemSwapQuoteProviders, SwapperError> {
-        let request = rules::quote_request(wallet, from_asset, to_asset, input.request.value.clone(), input.use_max_amount, input.request.slippage_bps)?;
-        Ok(GemSwapQuoteProviders {
-            providers: self.swapper.get_providers(&request)?,
-            request,
-        })
+        self.quote_providers_to(wallet, from_asset, to_asset, input, None)
+    }
+
+    pub fn quote_providers_to(&self, wallet: &Wallet, from_asset: &Asset, to_asset: &Asset, input: &GemSwapQuoteInput, recipient: Option<&str>) -> Result<GemSwapQuoteProviders, SwapperError> {
+        let request = rules::quote_request_to(wallet, from_asset, to_asset, input.request.value.clone(), input.use_max_amount, input.request.slippage_bps, recipient)?;
+        let mut providers = self.swapper.get_providers(&request)?;
+        if recipient.is_some() {
+            providers.retain(|provider| *provider == SwapperProvider::NearIntents);
+            if providers.is_empty() {
+                return Err(SwapperError::NoAvailableProvider);
+            }
+        }
+        Ok(GemSwapQuoteProviders { providers, request })
     }
 
     pub async fn quote(&self, request: &QuoteRequest, provider: SwapperProvider) -> GemSwapProviderAnswer {
@@ -74,6 +82,17 @@ impl GemSwapService {
     }
 
     pub async fn build_transfer(&self, wallet: &Wallet, quote: &Quote, assets: (Asset, Asset), data: QuoteDataInput) -> Result<GemTransferData, SwapperError> {
+        self.build_transfer_to(wallet, quote, assets, data, None).await
+    }
+
+    pub async fn build_transfer_to(&self, wallet: &Wallet, quote: &Quote, assets: (Asset, Asset), data: QuoteDataInput, recipient: Option<&str>) -> Result<GemTransferData, SwapperError> {
+        if let Some(recipient) = recipient {
+            if quote.data.provider.id != SwapperProvider::NearIntents || quote.request.destination_address != recipient {
+                return Err(SwapperError::InvalidRoute);
+            }
+            let data = self.swapper.get_quote_data(quote, data).await?;
+            return Ok(rules::swap_transfer_to(quote, data, assets, recipient.to_owned()));
+        }
         let data = self.swapper.get_quote_data(quote, data).await?;
         rules::swap_transfer(wallet, quote, data, assets)
     }
@@ -83,9 +102,13 @@ impl GemSwapService {
     }
 
     pub async fn requote_at(&self, wallet: &Wallet, transfer: &GemTransferData, value: &GemBigInt) -> Result<GemSwapRequote, SwapperError> {
-        let (provider, request) = rules::requote_request(wallet, transfer, value)?;
+        self.requote_at_to(wallet, transfer, value, None).await
+    }
+
+    pub async fn requote_at_to(&self, wallet: &Wallet, transfer: &GemTransferData, value: &GemBigInt, recipient: Option<&str>) -> Result<GemSwapRequote, SwapperError> {
+        let (provider, request) = rules::requote_request_to(wallet, transfer, value, recipient)?;
         let quote = self.swapper.get_quote_by_provider(&provider, &request).await?;
-        let transfer = self.build_transfer(wallet, &quote, rules::swap_assets(transfer)?, QuoteDataInput::None).await?;
+        let transfer = self.build_transfer_to(wallet, &quote, rules::swap_assets(transfer)?, QuoteDataInput::None, recipient).await?;
         Ok(GemSwapRequote { quote, transfer })
     }
 
@@ -108,6 +131,10 @@ impl GemSwapService {
 
     pub fn supported_assets(&self, asset_id: AssetId) -> AssetList {
         self.swapper.supported_chains_for_from_asset(&asset_id)
+    }
+
+    pub fn supports_pair(&self, from: &AssetId, to: &AssetId, other_wallet: bool) -> bool {
+        self.swapper.supports_pair(from, to, other_wallet.then_some(SwapperProvider::NearIntents))
     }
 }
 
@@ -161,13 +188,55 @@ impl GemSwapService {
 
 #[cfg(test)]
 mod tests {
-    use primitives::{Chain, asset_constants::SMARTCHAIN_USDT_TOKEN_ID};
+    use primitives::{Account, Chain, asset_constants::SMARTCHAIN_USDT_TOKEN_ID};
 
     use super::testkit::{MemorySwapStore, SilentSwapper};
     use super::*;
     use crate::services::assets::GemAssetFilter;
     use futures::executor::block_on;
     use swapper::testkit::{MockSwapper, mock_quote};
+    use swapper::{SwapperChainAsset, SwapperQuoteData};
+
+    #[test]
+    fn test_another_recipient_keeps_the_funding_address_through_requote() {
+        block_on(async {
+            let sender = "0x514BCb1F9AAbb904e6106Bd1052B66d2706dBbb7";
+            let recipient = "GvhwZwtV32kYUXUw965CUM3KGPdtBsDwPVpi92brY5R2";
+            let wallet = Wallet::mock_with_accounts(vec![Account::mock(Chain::Ethereum, sender)]);
+            let supported = vec![SwapperChainAsset::All(Chain::Ethereum), SwapperChainAsset::All(Chain::Solana)];
+            let near = MockSwapper::new(SwapperProvider::NearIntents, |request| Ok(Quote::mock_with_request(request)))
+                .with_supported_assets(supported.clone())
+                .with_quote_data(SwapperQuoteData::new_transfer("0x85F17Cf997934a597031b2E18a9aB6ebD4B9f6a4".into(), 100u32.into(), None));
+            let relay = MockSwapper::new(SwapperProvider::Relay, |request| Ok(Quote::mock_with_request(request))).with_supported_assets(supported);
+            let service = GemSwapService::mock_with_swappers(vec![Box::new(near), Box::new(relay)]);
+            let (pay, receive) = (Asset::from_chain(Chain::Ethereum), Asset::from_chain(Chain::Solana));
+            let input = GemSwapQuoteInput {
+                request: GemSwapRequest::mock(),
+                use_max_amount: false,
+            };
+
+            assert!(matches!(service.quote_providers(&wallet, &pay, &receive, &input), Err(SwapperError::NotSupportedChain)));
+            let routes = service.quote_providers_to(&wallet, &pay, &receive, &input, Some(recipient)).unwrap();
+            assert_eq!(routes.providers, vec![SwapperProvider::NearIntents]);
+            assert_eq!(routes.request.wallet_address, sender);
+            assert_eq!(routes.request.destination_address, recipient);
+
+            let answer = service.quote(&routes.request, SwapperProvider::NearIntents).await;
+            let quote = answer.quote().unwrap();
+            assert_eq!(
+                service
+                    .build_transfer_to(&wallet, quote, (pay.clone(), receive.clone()), QuoteDataInput::None, Some("11111111111111111111111111111111"))
+                    .await
+                    .unwrap_err(),
+                SwapperError::InvalidRoute
+            );
+            let transfer = service.build_transfer_to(&wallet, quote, (pay, receive), QuoteDataInput::None, Some(recipient)).await.unwrap();
+            let requote = service.requote_at_to(&wallet, &transfer, &transfer.value, Some(recipient)).await.unwrap();
+            assert_eq!(requote.quote.request.wallet_address, sender);
+            assert_eq!(requote.quote.request.destination_address, recipient);
+            assert_eq!(requote.transfer.recipient.address, recipient);
+        });
+    }
 
     #[test]
     fn test_a_provider_silent_past_the_timeout_or_failing_hard_is_left_out() {

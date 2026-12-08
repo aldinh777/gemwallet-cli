@@ -7,6 +7,7 @@ use primitives::{Asset, AssetId, Chain, TransactionInputType, Wallet};
 use swapper::permit2_data::{Permit2Detail, PermitSingle};
 use swapper::{AssetList, Options, Permit2ApprovalData, Quote, QuoteRequest, SwapperError, SwapperProvider, SwapperQuoteAsset, SwapperSlippage, SwapperSlippageMode};
 
+use crate::address::parse_address;
 use crate::config::swap_config::{SwapConfig, get_default_slippage};
 use crate::formatted_number::GemValueTone;
 use crate::models::swap::GemSlippageCheck;
@@ -44,8 +45,16 @@ fn price_impact_tone(impact_type: SwapPriceImpactType) -> GemValueTone {
 }
 
 pub fn quote_request(wallet: &Wallet, from_asset: &Asset, to_asset: &Asset, value: BigUint, use_max_amount: bool, slippage_bps: Option<u32>) -> Result<QuoteRequest, SwapperError> {
+    quote_request_to(wallet, from_asset, to_asset, value, use_max_amount, slippage_bps, None)
+}
+
+pub(super) fn quote_request_to(wallet: &Wallet, from_asset: &Asset, to_asset: &Asset, value: BigUint, use_max_amount: bool, slippage_bps: Option<u32>, recipient: Option<&str>) -> Result<QuoteRequest, SwapperError> {
     let wallet_address = account_address(wallet, from_asset.chain())?;
-    let destination_address = account_address(wallet, to_asset.chain())?;
+    let destination_address = match recipient {
+        Some(recipient) if parse_address(recipient, to_asset.chain()).is_some() => recipient.to_owned(),
+        Some(_) => return Err(SwapperError::TransactionError("Invalid address for the receive network".into())),
+        None => account_address(wallet, to_asset.chain())?,
+    };
     Ok(QuoteRequest {
         from_asset: SwapperQuoteAsset::from(from_asset),
         to_asset: SwapperQuoteAsset::from(to_asset),
@@ -123,10 +132,14 @@ pub fn slippage_check(bps: u32, config: &SwapConfig) -> GemSlippageCheck {
 
 pub fn swap_transfer(wallet: &Wallet, quote: &Quote, data: SwapQuoteData, (from_asset, to_asset): (Asset, Asset)) -> Result<GemTransferData, SwapperError> {
     let to_chain = AssetId::new(&quote.request.to_asset.id).ok_or(SwapperError::NotSupportedAsset)?.chain;
-    Ok(GemTransferData {
+    Ok(swap_transfer_to(quote, data, (from_asset, to_asset), account_address(wallet, to_chain)?))
+}
+
+pub(super) fn swap_transfer_to(quote: &Quote, data: SwapQuoteData, (from_asset, to_asset): (Asset, Asset), recipient: String) -> GemTransferData {
+    GemTransferData {
         recipient: GemRecipient {
             memo: data.memo.clone(),
-            ..GemRecipient::address(account_address(wallet, to_chain)?)
+            ..GemRecipient::address(recipient)
         },
         input_type: TransactionInputType::Swap {
             from_asset,
@@ -135,7 +148,7 @@ pub fn swap_transfer(wallet: &Wallet, quote: &Quote, data: SwapQuoteData, (from_
         },
         value: quote.request.value.clone().into(),
         use_max_amount: quote.request.options.use_max_amount,
-    })
+    }
 }
 
 pub fn swap_assets(transfer: &GemTransferData) -> Result<(Asset, Asset), SwapperError> {
@@ -146,16 +159,24 @@ pub fn swap_assets(transfer: &GemTransferData) -> Result<(Asset, Asset), Swapper
 }
 
 pub fn requote_request(wallet: &Wallet, transfer: &GemTransferData, value: &BigInt) -> Result<(SwapperProvider, QuoteRequest), SwapperError> {
+    requote_request_to(wallet, transfer, value, None)
+}
+
+pub(super) fn requote_request_to(wallet: &Wallet, transfer: &GemTransferData, value: &BigInt, recipient: Option<&str>) -> Result<(SwapperProvider, QuoteRequest), SwapperError> {
     let TransactionInputType::Swap { from_asset, to_asset, swap_data } = &transfer.input_type else {
         return Err(SwapperError::NotSupportedAsset);
     };
+    let provider = swap_data.quote.provider_data.provider;
+    if recipient.is_some_and(|recipient| provider != SwapperProvider::NearIntents || transfer.recipient.address != recipient) {
+        return Err(SwapperError::InvalidRoute);
+    }
     let value = value.to_biguint().filter(|value| *value > BigUint::ZERO).ok_or(SwapperError::InputAmountError { min_amount: None })?;
     let slippage_bps = match swap_data.quote.slippage_mode {
         SwapperSlippageMode::Auto => None,
         SwapperSlippageMode::Exact => Some(swap_data.quote.slippage_bps),
     };
-    let request = quote_request(wallet, from_asset, to_asset, value, transfer.use_max_amount, slippage_bps)?;
-    Ok((swap_data.quote.provider_data.provider, request))
+    let request = quote_request_to(wallet, from_asset, to_asset, value, transfer.use_max_amount, slippage_bps, recipient)?;
+    Ok((provider, request))
 }
 
 pub fn swap_rate(from_asset: &Asset, from_value: &BigUint, to_asset: &Asset, to_value: &BigUint) -> Option<GemSwapRate> {

@@ -33,6 +33,10 @@ impl GemSwapper {
 }
 
 impl GemSwapper {
+    pub fn supports_pair(&self, from: &AssetId, to: &AssetId, provider: Option<SwapperProvider>) -> bool {
+        self.inner.supports_pair(from, to, provider)
+    }
+
     pub fn get_providers(&self, request: &SwapperQuoteRequest) -> Result<Vec<SwapperProvider>, SwapperError> {
         Ok(self.inner.get_providers_for_request(request)?.into_iter().map(|provider| provider.id).collect())
     }
