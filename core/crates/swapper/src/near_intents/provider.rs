@@ -238,6 +238,10 @@ where
         self.supported_assets.clone()
     }
 
+    fn supports_other_wallet(&self, from: &AssetId, to: &AssetId) -> bool {
+        chain::supports_destination(to.chain) && get_near_asset_id(&from.clone().into()).is_ok() && get_near_asset_id(&to.clone().into()).is_ok()
+    }
+
     fn amount_mode(&self, request: &QuoteRequest) -> SwapAmountMode {
         chain::swap_type(request.from_asset.chain()).amount_mode()
     }

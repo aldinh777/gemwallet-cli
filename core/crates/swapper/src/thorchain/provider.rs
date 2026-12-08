@@ -83,6 +83,10 @@ where
             .collect()
     }
 
+    fn supports_other_wallet(&self, from: &AssetId, to: &AssetId) -> bool {
+        THORChainAsset::from_asset_id(&from.to_string()).is_some() && THORChainAsset::from_asset_id(&to.to_string()).is_some()
+    }
+
     fn amount_mode(&self, request: &QuoteRequest) -> SwapAmountMode {
         match request.from_asset.chain().chain_type() {
             ChainType::Ethereum => SwapAmountMode::Fixed,

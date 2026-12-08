@@ -347,6 +347,10 @@ where
         SUPPORTED_ASSETS.clone()
     }
 
+    fn supports_other_wallet(&self, from: &AssetId, to: &AssetId) -> bool {
+        is_vault_swap(from.chain) == Ok(true) && ChainflipAsset::from_asset_id(from).is_ok() && ChainflipAsset::from_asset_id(to).is_ok()
+    }
+
     fn amount_mode(&self, request: &QuoteRequest) -> SwapAmountMode {
         match is_vault_swap(request.from_asset.chain()) {
             Ok(false) => SwapAmountMode::Flexible,

@@ -15,6 +15,12 @@ pub trait Swapper: Send + Sync + Debug {
     fn provider(&self) -> &ProviderType;
     fn supported_assets(&self) -> Vec<SwapperChainAsset>;
     fn amount_mode(&self, request: &QuoteRequest) -> SwapAmountMode;
+    fn supports_other_wallet(&self, _from: &AssetId, _to: &AssetId) -> bool {
+        false
+    }
+    fn validate_other_wallet_quote(&self, _quote: &Quote) -> Result<(), SwapperError> {
+        Ok(())
+    }
     fn native_attachment(&self) -> Option<BigUint> {
         None
     }

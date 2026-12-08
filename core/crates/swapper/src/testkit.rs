@@ -197,6 +197,7 @@ pub struct MockSwapper {
     response: MockResponse,
     amount_mode: SwapAmountMode,
     pending_permit: Option<Permit2ApprovalData>,
+    other_wallet: bool,
     contracts: Vec<&'static str>,
     quote_data: SwapperQuoteData,
     builds: Arc<Mutex<Vec<QuoteDataInput>>>,
@@ -210,6 +211,7 @@ impl MockSwapper {
             response,
             amount_mode: SwapAmountMode::Fixed,
             pending_permit: None,
+            other_wallet: false,
             contracts: Vec::new(),
             quote_data: SwapperQuoteData::mock(),
             builds: Arc::default(),
@@ -218,6 +220,10 @@ impl MockSwapper {
 
     pub fn with_contracts(self, contracts: Vec<&'static str>) -> Self {
         Self { contracts, ..self }
+    }
+
+    pub fn with_other_wallet(self) -> Self {
+        Self { other_wallet: true, ..self }
     }
 
     pub fn with_quote_data(self, quote_data: SwapperQuoteData) -> Self {
@@ -253,6 +259,10 @@ impl Swapper for MockSwapper {
 
     fn amount_mode(&self, _request: &QuoteRequest) -> SwapAmountMode {
         self.amount_mode
+    }
+
+    fn supports_other_wallet(&self, _from: &AssetId, _to: &AssetId) -> bool {
+        self.other_wallet
     }
 
     fn contracts(&self, _from_asset: &AssetId) -> Contracts {

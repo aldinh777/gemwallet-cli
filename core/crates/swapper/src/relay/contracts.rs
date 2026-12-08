@@ -19,6 +19,13 @@ const TRON_DEPOSITORY: &str = "TXtEs6t2oUWQsNos7m68gbHdE9Q5n6x2oN";
 const TON_DEPOSITORY: &str = "EQCrdGsDTqA2t6xRR4N6V4J705F7w_VQbUdHnofsh-8lVIPs";
 const XRP_DEPOSITORY: &str = "rJBdWA9p5KwBoqSQTyMdg3UHLsJVzGVu5m";
 
+pub(super) fn evm_depository(chain: Chain) -> &'static str {
+    match chain {
+        Chain::Mantle | Chain::Linea => MANTLE_LINEA_DEPOSITORY,
+        _ => DEPOSITORY,
+    }
+}
+
 const RECEIVERS: &[Deployment] = &[
     Deployment::new(Chain::Ethereum, "0xa5F565650890fBA1824Ee0F21EbBbF660a179934"),
     Deployment::new(Chain::Optimism, "0xa5F565650890fBA1824Ee0F21EbBbF660a179934"),

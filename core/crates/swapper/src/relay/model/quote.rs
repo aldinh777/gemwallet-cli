@@ -43,6 +43,8 @@ pub struct RelayAppFee {
 pub struct RelayQuoteResponse {
     pub steps: Vec<Step>,
     pub details: QuoteDetails,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) protocol: Option<RelayProtocol>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,15 +67,17 @@ struct DepositStep {
     deposit_address: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-struct RelayProtocol {
-    v2: Option<RelayProtocolOrder>,
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(crate) struct RelayProtocol {
+    pub(crate) v2: Option<RelayProtocolOrder>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct RelayProtocolOrder {
-    order_id: Option<String>,
+pub(crate) struct RelayProtocolOrder {
+    pub(crate) order_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) order_data: Option<serde_json::Value>,
 }
 
 impl RelayQuoteResponse {
@@ -194,6 +198,12 @@ impl StepData {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuoteDetails {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency_in: Option<CurrencyAmount>,
     pub currency_out: CurrencyAmount,
     pub time_estimate: Option<f64>,
     pub slippage_tolerance: Option<RelaySlippageTolerance>,
@@ -218,6 +228,15 @@ impl QuoteDetails {
 #[serde(rename_all = "camelCase")]
 pub struct CurrencyAmount {
     pub amount: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<QuoteCurrency>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuoteCurrency {
+    pub chain_id: u64,
+    pub address: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -272,7 +291,10 @@ mod tests {
         let tron: DepositResponse = serde_json::from_str(include_str!("../testdata/quote_tron_to_base_usdc.json")).unwrap();
         let order_id = "0x5018b8125a7aec15f5a9e8bf07786e79cc1b52b6d97fb1a92930fc5aeea6ddf0";
         let protocol = Some(RelayProtocol {
-            v2: Some(RelayProtocolOrder { order_id: Some(order_id.to_string()) }),
+            v2: Some(RelayProtocolOrder {
+                order_id: Some(order_id.to_string()),
+                order_data: None,
+            }),
         });
 
         assert_eq!(bitcoin.deposit_id().as_deref(), Some("bc1qa0z550eacdsxytnxf9yk7xvvhqzqvlx2tl44z2"));

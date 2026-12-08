@@ -5,6 +5,7 @@ mod contracts;
 mod mapper;
 mod model;
 mod provider;
+mod recipient;
 mod solana;
 mod target;
 #[cfg(test)]

@@ -16,7 +16,7 @@ use super::{
     client::RelayClient,
     contracts, mapper,
     model::{RelayAppFee, RelayQuoteRequest, RelayQuoteResponse},
-    solana, ton,
+    recipient, solana, ton,
 };
 use crate::{
     Contracts, ProviderType, Quote, QuoteDataInput, QuoteRequest, RpcClient, RpcProvider, SwapAmountMode, SwapResult, SwapResultRequest, Swapper, SwapperChainAsset, SwapperError, SwapperProvider, SwapperQuoteData,
@@ -64,6 +64,18 @@ where
 {
     fn provider(&self) -> &ProviderType {
         &self.provider
+    }
+
+    fn supports_other_wallet(&self, from: &AssetId, to: &AssetId) -> bool {
+        from.chain != to.chain
+            && from.chain.chain_type() == primitives::ChainType::Ethereum
+            && to.chain.chain_type() == primitives::ChainType::Ethereum
+            && self.supported_assets().iter().any(|asset| asset.supports(from))
+            && self.supported_assets().iter().any(|asset| asset.supports(to))
+    }
+
+    fn validate_other_wallet_quote(&self, quote: &Quote) -> Result<(), SwapperError> {
+        recipient::validate(quote)
     }
 
     fn supported_assets(&self) -> Vec<SwapperChainAsset> {

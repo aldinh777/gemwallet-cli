@@ -136,12 +136,12 @@ impl GemSwapper {
         from_asset.chain == to_asset.chain && ((from_asset.is_native() && to_asset.is_native_mirror()) || (from_asset.is_native_mirror() && to_asset.is_native()))
     }
 
-    pub fn supports_pair(&self, from: &AssetId, to: &AssetId, provider: Option<SwapperProvider>) -> bool {
+    pub fn supports_pair(&self, from: &AssetId, to: &AssetId, other_wallet: bool) -> bool {
         from != to
             && !Self::is_native_mirror_pair(from, to)
             && self.swappers.iter().any(|swapper| {
                 let details = swapper.provider();
-                if provider.is_some_and(|provider| provider != details.id) || !Self::filter_by_provider_mode(&details.mode, from.chain, to.chain) {
+                if !Self::filter_by_provider_mode(&details.mode, from.chain, to.chain) || (other_wallet && !swapper.supports_other_wallet(from, to)) {
                     return false;
                 }
                 if details.id == SwapperProvider::NearIntents && !near_intents::supports_destination(to.chain) {
@@ -150,6 +150,21 @@ impl GemSwapper {
                 let assets = swapper.supported_assets();
                 assets.iter().any(|asset| asset.supports(from)) && assets.iter().any(|asset| asset.supports(to))
             })
+    }
+
+    pub fn supports_other_wallet(&self, provider: SwapperProvider, from: &AssetId, to: &AssetId) -> bool {
+        self.get_swapper_by_provider(&provider)
+            .is_ok_and(|swapper| Self::filter_by_provider_mode(&swapper.provider().mode, from.chain, to.chain) && swapper.supports_other_wallet(from, to))
+    }
+
+    pub fn validate_other_wallet_quote(&self, quote: &Quote) -> Result<(), SwapperError> {
+        let from = quote.request.from_asset.asset_id();
+        let to = quote.request.to_asset.asset_id();
+        let provider = quote.data.provider.id;
+        if !self.supports_other_wallet(provider, &from, &to) {
+            return Err(SwapperError::InvalidRoute);
+        }
+        self.get_swapper_by_provider(&provider)?.validate_other_wallet_quote(quote)
     }
 
     pub fn get_providers_for_request(&self, request: &QuoteRequest) -> Result<Vec<ProviderType>, SwapperError> {

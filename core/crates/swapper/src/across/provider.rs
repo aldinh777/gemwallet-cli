@@ -233,6 +233,44 @@ impl Swapper for Across {
         &self.provider
     }
 
+    fn supports_other_wallet(&self, from: &AssetId, to: &AssetId) -> bool {
+        Self::is_supported_route(from, to)
+    }
+
+    fn validate_other_wallet_quote(&self, quote: &Quote) -> Result<(), SwapperError> {
+        let request = &quote.request;
+        let from_chain = request.from_asset.chain();
+        let to_chain = request.to_asset.chain();
+        let depositor = eth_address::parse(from_chain, &request.wallet_address)?;
+        let recipient = eth_address::parse(to_chain, &request.destination_address)?;
+        let input = AcrossAsset::from_asset(&request.from_asset.asset_id()).ok_or(SwapperError::InvalidRoute)?;
+        let output = AcrossAsset::from_asset(&request.to_asset.asset_id()).ok_or(SwapperError::InvalidRoute)?;
+        let input_token = eth_address::parse_asset_id(&input.asset_id)?;
+        let output_token = eth_address::parse_asset_id(&output.asset_id)?;
+        let route = quote.data.routes.first().ok_or(SwapperError::InvalidRoute)?;
+        let encoded = HexDecode(&route.route_data).map_err(|_| SwapperError::InvalidRoute)?;
+        let data = V3RelayData::abi_decode(&encoded).map_err(|_| SwapperError::InvalidRoute)?;
+        let input_amount = biguint_to_u256(&quote.from_value).ok_or(SwapperError::InvalidRoute)? / input.scale;
+        let (message, output_amount) = Self::message_and_to_value(&data.outputAmount, &output, &output_token, &recipient, to_chain)?;
+        let payout = if message.is_empty() {
+            recipient
+        } else {
+            let deployment = AcrossDeployment::deployment_by_chain(&to_chain).ok_or(SwapperError::InvalidRoute)?;
+            eth_address::parse(to_chain, deployment.multicall_handler())?
+        };
+        if data.depositor != depositor
+            || data.recipient != payout
+            || data.message.as_ref() != message
+            || data.inputToken != input_token
+            || data.outputToken != output_token
+            || data.inputAmount != input_amount
+            || u256_to_biguint(&output_amount) != quote.to_value
+        {
+            return Err(SwapperError::InvalidRoute);
+        }
+        Ok(())
+    }
+
     fn supported_assets(&self) -> Vec<SwapperChainAsset> {
         let supported_assets = AcrossDeployment::supported_assets();
         Chain::all()
@@ -527,6 +565,31 @@ mod tests {
                 is_unlimited: true,
             })
         );
+    }
+
+    #[test]
+    fn test_other_wallet_quote_binds_the_across_payout_and_refund() {
+        let provider = Across::new(Arc::new(ProviderMock::new(String::new())));
+        let mut request = Quote::mock_across_tron().request;
+        request.destination_address = "0x85F17Cf997934a597031b2E18a9aB6ebD4B9f6a4".into();
+        let recipient = eth_address::parse(Chain::Ethereum, &request.destination_address).unwrap();
+        let output = AcrossAsset::from_asset(&request.to_asset.asset_id()).unwrap();
+        let mut data = mock_v3_relay_data();
+        let (message, amount) = Across::message_and_to_value(&data.outputAmount, &output, &data.outputToken, &recipient, Chain::Ethereum).unwrap();
+        data.recipient = if message.is_empty() {
+            recipient
+        } else {
+            eth_address::parse(Chain::Ethereum, AcrossDeployment::deployment_by_chain(&Chain::Ethereum).unwrap().multicall_handler()).unwrap()
+        };
+        data.message = message.into();
+        let mut quote = Quote::mock_across(request, data);
+        quote.to_value = u256_to_biguint(&amount);
+        assert_eq!(provider.validate_other_wallet_quote(&quote), Ok(()));
+        let mut wrong_sender = quote.clone();
+        wrong_sender.request.wallet_address = "TMMM79YyyHXtUZXufrq468XVXsLairbwHx".into();
+        assert!(provider.validate_other_wallet_quote(&wrong_sender).is_err());
+        quote.request.destination_address = "0x0000000000000000000000000000000000000001".into();
+        assert_eq!(provider.validate_other_wallet_quote(&quote), Err(SwapperError::InvalidRoute));
     }
 
     #[tokio::test]

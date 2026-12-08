@@ -4,14 +4,21 @@ use super::model::{CurrencyAmount, EvmStepData, QuoteDetails, RelayChainInfo, Re
 
 impl RelayQuoteResponse {
     pub fn mock_with_steps(steps: Vec<Step>) -> Self {
-        Self { steps, details: QuoteDetails::mock() }
+        Self {
+            steps,
+            details: QuoteDetails::mock(),
+            protocol: None,
+        }
     }
 }
 
 impl QuoteDetails {
     pub fn mock() -> Self {
         Self {
-            currency_out: CurrencyAmount { amount: "0".to_string() },
+            sender: None,
+            recipient: None,
+            currency_in: None,
+            currency_out: CurrencyAmount { amount: "0".to_string(), currency: None },
             time_estimate: None,
             slippage_tolerance: None,
         }
