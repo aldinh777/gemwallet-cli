@@ -167,7 +167,7 @@ pub(super) fn requote_request_to(wallet: &Wallet, transfer: &GemTransferData, va
         return Err(SwapperError::NotSupportedAsset);
     };
     let provider = swap_data.quote.provider_data.provider;
-    if recipient.is_some_and(|recipient| provider != SwapperProvider::NearIntents || transfer.recipient.address != recipient) {
+    if recipient.is_some_and(|recipient| transfer.recipient.address != recipient) {
         return Err(SwapperError::InvalidRoute);
     }
     let value = value.to_biguint().filter(|value| *value > BigUint::ZERO).ok_or(SwapperError::InputAmountError { min_amount: None })?;
