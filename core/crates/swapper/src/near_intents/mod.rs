@@ -1,5 +1,6 @@
 mod assets;
 mod chain;
+pub(crate) use chain::supports_destination;
 mod client;
 mod config;
 mod model;

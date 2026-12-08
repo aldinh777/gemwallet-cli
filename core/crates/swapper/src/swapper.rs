@@ -136,6 +136,22 @@ impl GemSwapper {
         from_asset.chain == to_asset.chain && ((from_asset.is_native() && to_asset.is_native_mirror()) || (from_asset.is_native_mirror() && to_asset.is_native()))
     }
 
+    pub fn supports_pair(&self, from: &AssetId, to: &AssetId, provider: Option<SwapperProvider>) -> bool {
+        from != to
+            && !Self::is_native_mirror_pair(from, to)
+            && self.swappers.iter().any(|swapper| {
+                let details = swapper.provider();
+                if provider.is_some_and(|provider| provider != details.id) || !Self::filter_by_provider_mode(&details.mode, from.chain, to.chain) {
+                    return false;
+                }
+                if details.id == SwapperProvider::NearIntents && !near_intents::supports_destination(to.chain) {
+                    return false;
+                }
+                let assets = swapper.supported_assets();
+                assets.iter().any(|asset| asset.supports(from)) && assets.iter().any(|asset| asset.supports(to))
+            })
+    }
+
     pub fn get_providers_for_request(&self, request: &QuoteRequest) -> Result<Vec<ProviderType>, SwapperError> {
         if request.from_asset.id == request.to_asset.id || Self::is_native_mirror_pair(&request.from_asset.asset_id(), &request.to_asset.asset_id()) {
             return Err(SwapperError::NoQuoteAvailable);

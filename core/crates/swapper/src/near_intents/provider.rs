@@ -264,11 +264,23 @@ where
     async fn get_quote_data(&self, quote: &Quote, _data: QuoteDataInput) -> Result<SwapperQuoteData, SwapperError> {
         let route = quote.data.routes.first().ok_or(SwapperError::InvalidRoute)?;
         let mut quote_request: NearQuoteRequest = serde_json::from_str(&route.route_data)?;
+        if quote_request.recipient != quote.request.destination_address || quote_request.refund_to != quote.request.wallet_address {
+            return Err(SwapperError::InvalidRoute);
+        }
         let request_deposit_mode = quote_request.deposit_mode.clone();
         quote_request.dry = false;
 
         let response: QuoteResponse = Self::extract_quote(self.client.get_quote(&quote_request).await?, quote.request.from_asset.decimals)?;
-        let QuoteResponse { quote_request: _, quote: near_quote } = response;
+        let QuoteResponse { quote_request: accepted, quote: near_quote } = response;
+        if accepted.recipient != quote_request.recipient
+            || accepted.recipient_type != quote_request.recipient_type
+            || accepted.refund_to != quote_request.refund_to
+            || accepted.refund_type != quote_request.refund_type
+            || accepted.origin_asset != quote_request.origin_asset
+            || accepted.destination_asset != quote_request.destination_asset
+        {
+            return Err(SwapperError::InvalidRoute);
+        }
 
         let deposit_address = near_quote.deposit_address.ok_or_else(|| SwapperError::ComputeQuoteError("Missing depositAddress in Near Intents response".into()))?;
         let deposit_mode = near_quote
@@ -348,6 +360,18 @@ mod tests {
 
         assert_eq!(quote.from_value, BigUint::from(10002430500_u64));
         assert_eq!(data, SwapperQuoteData::new_transfer("0x1085c5f70F7F7591D97da281A64688385455c2bD".into(), BigUint::from(10002430500_u64), None));
+    }
+
+    #[tokio::test]
+    async fn test_near_intents_rejects_a_deposit_with_a_different_recipient() {
+        let fixture = include_str!("testdata/quote_hypercore_to_ethereum_usdc.json");
+        let request = mock_hypercore_quote_request();
+        let provider = NearIntents::new(Arc::new(ProviderMock::new(fixture.to_string())));
+        let quote = provider.get_quote(&request).await.unwrap();
+        let mut response: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        response["quoteRequest"]["recipient"] = json!("0x514BCb1F9AAbb904e6106Bd1052B66d2706dBbb7");
+        let provider = NearIntents::new(Arc::new(ProviderMock::new(response.to_string())));
+        assert_eq!(provider.get_quote_data(&quote, QuoteDataInput::None).await.unwrap_err(), SwapperError::InvalidRoute);
     }
 
     #[tokio::test]

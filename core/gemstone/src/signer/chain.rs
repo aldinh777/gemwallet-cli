@@ -439,6 +439,41 @@ mod tests {
     }
 
     #[test]
+    fn test_sign_input_starknet_swap_pays_strk_into_the_deposit_address() {
+        let mut key = Zeroizing::new(vec![0; 32]);
+        key[31] = 1;
+        let sender = gem_starknet::openzeppelin_address(&key).unwrap();
+        let input = SignerInput::mock_with_input_type(
+            TransactionInputType::Swap {
+                from_asset: Asset::from_chain(Chain::Starknet),
+                to_asset: Asset::from_chain(Chain::Base),
+                swap_data: SwapData::mock_transfer(SwapProvider::NearIntents, "100", "10", "0x1234"),
+            },
+            &sender,
+            TEST_EVM_RECIPIENT,
+            "100",
+            TransactionLoadMetadata::Starknet {
+                nonce: 3,
+                chain_id: gem_starknet::address::SN_MAIN_CHAIN_ID.into(),
+                is_deployed: true,
+                class_hash: gem_starknet::OPENZEPPELIN_ACCOUNT_CLASS_HASH.into(),
+                l1_gas_price: "0x100".into(),
+                l2_gas_price: "0x100".into(),
+                l1_data_gas_price: "0x100".into(),
+            },
+        );
+
+        let transactions = ChainTransactionSigner::new(Chain::Starknet).sign_input(input, key).unwrap();
+        let [transaction] = transactions.as_slice() else { panic!("expected a single Starknet swap") };
+        assert_eq!(transaction.transaction_type, TransactionType::Swap);
+        let bundle: gem_starknet::model::StarknetSignedBundle = serde_json::from_str(&transaction.data).unwrap();
+        assert!(bundle.deploy_account.is_none());
+        let invoke = bundle.invoke.unwrap();
+        assert_eq!(gem_starknet::StarknetAddress::try_parse(&invoke.calldata[1]), gem_starknet::StarknetAddress::try_parse(gem_starknet::STRK_TOKEN_CONTRACT));
+        assert_eq!(invoke.calldata[4..], ["0x1234", "0x64", "0x0"]);
+    }
+
+    #[test]
     fn test_sign_input_xrp_transfer_swap_destination_tag() {
         let key = hex::decode("a5576c0f63da10e584568c8d134569ff44017b0a249eb70657127ae04f38cc77").unwrap();
         let mut swap_data = SwapData::mock_transfer(SwapProvider::Thorchain, "10", "7", "rU893viamSnsfP3zjzM2KPxjqZjXSXK6VF");
