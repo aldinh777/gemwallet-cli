@@ -265,7 +265,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     let selected = statistics.selected.min((asset_count + defi_count).saturating_sub(1));
     let (tables, defi) = if statistics.has_hypercore_defi() {
         let [assets, area] = hyperliquid_defi_areas(tables, asset_count, defi_count);
-        let table = hyperliquid_defi_table(defi_tokens, statistics.hypercore_balances.as_ref(), |_| false);
+        let table = hyperliquid_defi_table(defi_tokens, statistics.hypercore_balances.as_ref(), None, |_| false);
         (assets, Some((area, table)))
     } else {
         (tables, None)
@@ -348,27 +348,18 @@ fn statistics_summary(rows: &[StatisticsAsset<'_>], sort_label: &str, defi: Opti
 }
 
 fn statistics_table(rows: Vec<Row<'static>>, title: String) -> Table<'static> {
-    Table::new(rows, [Constraint::Fill(3), Constraint::Fill(2), Constraint::Fill(2), Constraint::Fill(2), Constraint::Fill(4)])
-        .header(Row::new(["Asset", "Balance", "USD Value", "Price", "24h PnL"]).style(Style::default().fg(ACCENT)))
+    Table::new(rows, [Constraint::Fill(2), Constraint::Fill(2), Constraint::Fill(3), Constraint::Fill(3)])
+        .header(Row::new(["Asset", "Balance", "Price", "USD Value"]).style(Style::default().fg(ACCENT)))
         .block(Block::default().borders(Borders::ALL).title(title))
         .row_highlight_style(Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD))
 }
 
 fn statistics_row(row: &StatisticsAsset<'_>) -> Row<'static> {
-    let pnl = row.pnl().map_or_else(
-        || Span::raw("-"),
-        |(amount, percentage)| {
-            let (amount, color) = format_pnl_amount(amount, percentage);
-            Span::styled(format!("{amount} {percentage:+.2}%"), Style::default().fg(color))
-        },
-    );
-    let price = row.price.map_or_else(|| "-".to_string(), |price| ValueFormatter::format_f64_currency(ValueStyle::Auto, price.price, "$"));
     Row::new([
         Cell::from(row.symbol.to_string()),
         Cell::from(format_unit_amount(row.quantity.as_ref(), row.decimals)),
-        Cell::from(row.usd.map(format_usd_balance).unwrap_or_else(|| "-".to_string())),
-        Cell::from(price),
-        Cell::from(Line::from(pnl)),
+        Cell::from(Line::from(format_price_spans(row.price))),
+        Cell::from(portfolio_usd_balance(row.usd, row.pnl().map(|(amount, _)| amount), u16::MAX)),
     ])
 }
 
@@ -455,7 +446,8 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             let balance_cell = Cell::from(Text::from(balance_lines));
 
             let price_cell = format_usd_price_cell(group.representative_price.as_ref(), &price_status, app.spinner_tick);
-            let usd_balance_text = group.total_usd.map(format_usd_balance).unwrap_or_else(|| "-".to_string());
+            let usd_balance = portfolio_usd_balance(group.total_usd, group.pnl_24h_usd, area.width.saturating_sub(6) / 5);
+            let row_height = balance_height.max(usd_balance.height() as u16);
 
             let style = if row_index == app.portfolio_selected {
                 Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD)
@@ -463,7 +455,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
                 Style::default()
             };
 
-            Row::new(vec![asset_cell, Cell::from(chain_label), balance_cell, price_cell, Cell::from(usd_balance_text)]).height(balance_height).style(style)
+            Row::new(vec![asset_cell, Cell::from(chain_label), balance_cell, price_cell, Cell::from(usd_balance)]).height(row_height).style(style)
         })
         .collect();
     if let Some((wallet, index)) = monero.zip(monero_index) {
@@ -480,13 +472,17 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             (format!("{} XMR (Monero)", spinner_glyph(app.spinner_tick)), progress)
         };
         let label = pinned_asset_label(label, app.portfolio_pins.contains(MONERO_PRICE_KEY));
+        let pnl = monero_usd.zip(monero_price).and_then(|(usd, price)| crate::app::market_pnl_24h(usd, price));
+        let usd_balance = portfolio_usd_balance(monero_usd, pnl, area.width.saturating_sub(6) / 5);
+        let row_height = usd_balance.height() as u16;
         let row = Row::new([
             Cell::from(label),
             Cell::from("Monero"),
             Cell::from(balance),
             format_usd_price_cell(monero_price, &app.monero_price_status(), app.spinner_tick),
-            Cell::from(monero_usd.map(format_usd_balance).unwrap_or_else(|| "-".into())),
-        ]);
+            Cell::from(usd_balance),
+        ])
+        .height(row_height);
         let row = if app.portfolio_selected == index {
             row.style(Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD))
         } else {
@@ -496,7 +492,9 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     }
     let asset_area = if show_defi {
         let [assets, defi] = hyperliquid_defi_areas(chunks[2], total_count, defi_count);
-        let table = hyperliquid_defi_table(app.filtered_hypercore_tokens(), app.hypercore_balances.as_ref(), |token| app.portfolio_pins.contains(&format!("defi:{}", token.index)));
+        let table = hyperliquid_defi_table(app.filtered_hypercore_tokens(), app.hypercore_balances.as_ref(), Some(defi.width.saturating_sub(5) / 7 * 2), |token| {
+            app.portfolio_pins.contains(&format!("defi:{}", token.index))
+        });
         render_stateful_table(frame, defi, table, app.portfolio_selected.checked_sub(total_count), defi_count, &mut app.scroll.portfolio_defi);
         if total_count == 0 {
             return;
@@ -559,7 +557,7 @@ fn pinned_asset_label(label: String, pinned: bool) -> Line<'static> {
     }
 }
 
-fn hyperliquid_defi_table<'a>(tokens: impl IntoIterator<Item = &'a HypercoreTokenBalance>, balances: Option<&HypercoreBalances>, is_pinned: impl Fn(&HypercoreTokenBalance) -> bool) -> Table<'static> {
+fn hyperliquid_defi_table<'a>(tokens: impl IntoIterator<Item = &'a HypercoreTokenBalance>, balances: Option<&HypercoreBalances>, pnl_width: Option<u16>, is_pinned: impl Fn(&HypercoreTokenBalance) -> bool) -> Table<'static> {
     let format_amount = |amount: Option<&Decimal>| amount.map_or_else(|| "—".to_string(), |amount| amount.normalized().to_plain_string());
     let mut subtotal = None;
     let mut unpriced = false;
@@ -572,12 +570,21 @@ fn hyperliquid_defi_table<'a>(tokens: impl IntoIterator<Item = &'a HypercoreToke
             } else {
                 unpriced = true;
             }
+            let balance = match pnl_width {
+                Some(width) => {
+                    let pnl = token.price.and_then(|(_, previous)| previous).filter(|value| value.is_finite() && *value > 0.0).map(|_| token.market_pnl());
+                    portfolio_usd_balance(usd, pnl, width)
+                }
+                None => Text::from(usd.map_or_else(|| "—".to_string(), format_usd_balance)),
+            };
+            let height = balance.height() as u16;
             Row::new([
                 Cell::from(pinned_asset_label(token.symbol.clone(), is_pinned(token))),
                 Cell::from(format_amount(token.spot.as_ref())),
                 Cell::from(format_amount(token.earn.as_ref())),
-                Cell::from(usd.map_or_else(|| "—".to_string(), format_usd_balance)),
+                Cell::from(balance),
             ])
+            .height(height)
         })
         .collect();
     let len = rows.len();
@@ -696,6 +703,19 @@ fn format_usd_price_cell(price: Option<&Price>, status: &FetchStatus, spinner_ti
         spans.push(indicator);
     }
     Cell::from(Line::from(spans))
+}
+
+fn portfolio_usd_balance(usd: Option<f64>, pnl: Option<f64>, width: u16) -> Text<'static> {
+    let Some(value) = usd else { return Text::from("-") };
+    let balance = format_usd_balance(value);
+    let Some(pnl) = pnl.filter(|amount| amount.is_finite()) else { return Text::from(balance) };
+    let (amount, color) = format_pnl_amount(pnl, 0.0);
+    let change = Span::styled(format!("({amount})"), Style::default().fg(color));
+    if balance.len() + 1 + change.width() <= usize::from(width) {
+        Text::from(Line::from(vec![Span::raw(balance), Span::raw(" "), change]))
+    } else {
+        Text::from(vec![Line::from(balance), Line::from(change)])
+    }
 }
 
 fn format_pnl_span_parts(pnl_usd: f64, pct: f64) -> (String, Color) {
@@ -2748,7 +2768,7 @@ mod tests {
         let eth_rows: Vec<_> = overview.lines().filter(|line| line.starts_with("│ETH ")).collect();
         assert_eq!(eth_rows.len(), 1);
         let eth_row = eth_rows[0];
-        assert!(eth_row.contains("3.5") && eth_row.contains("$7,000.00") && eth_row.contains("+$1,400.00 +25.00%"));
+        assert_eq!(eth_row.trim_matches('│').split_whitespace().collect::<Vec<_>>(), ["ETH", "3.5", "$2,000.00", "(+25.00%)", "$7,000.00", "(+$1,400.00)"]);
         assert!(!eth_row.contains("Ethereum") && !eth_row.contains("Base"));
 
         assert!(overview.contains("Total $7,900.00  |  24h PnL +$1,580.00 +25.00%"));
@@ -2784,7 +2804,7 @@ mod tests {
         assert_eq!(app.statistics.defi_scroll.selected(), Some(0));
         app.statistics.selected = 0;
         let xmr_row = overview.lines().find(|line| line.starts_with("│XMR ")).unwrap();
-        assert!(xmr_row.contains("$900.00") && xmr_row.contains("$300.00") && xmr_row.contains("+$180.00 +25.00%"));
+        assert!(xmr_row.contains("$900.00") && xmr_row.contains("$300.00") && xmr_row.contains("(+$180.00)") && xmr_row.contains("(+25.00%)"));
         let native_header = overview.lines().position(|line| line.contains("Native Assets")).unwrap();
         let token_header = overview.lines().position(|line| line.contains("Contract Tokens")).unwrap();
         let token_row = overview.lines().position(|line| line.starts_with("│TEST ")).unwrap();
@@ -3170,10 +3190,13 @@ mod tests {
         assert!(native_table_row < contract_table_row);
         assert!(all_text.contains("BONK (Bonk)"));
 
-        let has_green = (0..buffer.area.height).any(|y| (0..buffer.area.width).any(|x| buffer[(x, y)].fg == SUCCESS));
-        let has_red = (0..buffer.area.height).any(|y| (0..buffer.area.width).any(|x| buffer[(x, y)].fg == DANGER));
-        assert!(has_green, "expected green profit PnL cells");
-        assert!(has_red, "expected red loss PnL cells");
+        for (asset, change, color) in [("ETH (Ethereum)", "(+$100.00)", SUCCESS), ("SOL (Solana)", "(-$10.00)", DANGER)] {
+            let row = all_text.lines().position(|line| line.contains(asset)).unwrap() as u16;
+            let line = all_text.lines().nth(usize::from(row)).unwrap();
+            let (prefix, _) = line.split_once(change).unwrap();
+            let column = prefix.chars().count() as u16;
+            assert_eq!(buffer[(column, row)].fg, color);
+        }
 
         app.portfolio_selected = app.portfolio_groups().iter().position(|group| group.symbol == "TRX").unwrap();
         terminal.draw(|frame| render(frame, &mut app)).unwrap();

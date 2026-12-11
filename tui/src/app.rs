@@ -110,6 +110,7 @@ pub struct PortfolioGroup {
     pub display_name: String,
     pub holdings: Vec<ChainHolding>,
     pub total_usd: Option<f64>,
+    pub pnl_24h_usd: Option<f64>,
     pub representative_price: Option<Price>,
 }
 
@@ -1787,6 +1788,7 @@ impl App {
 
                 let mut total_usd = 0.0;
                 let mut has_any_usd = false;
+                let mut pnl_24h_usd = Some(0.0);
                 let mut representative_price: Option<Price> = self.prices.get(&primary.id.to_string()).filter(|p| p.price.is_finite() && p.price > 0.0).copied();
 
                 for holding in &holdings {
@@ -1799,6 +1801,7 @@ impl App {
                     if let Some(usd) = holding.usd_value {
                         has_any_usd = true;
                         total_usd += usd;
+                        pnl_24h_usd = pnl_24h_usd.zip(self.prices.get(&key).and_then(|price| market_pnl_24h(usd, price))).map(|(total, pnl)| total + pnl);
                     }
                 }
 
@@ -1809,6 +1812,7 @@ impl App {
                     display_name,
                     holdings,
                     total_usd: has_any_usd.then_some(total_usd),
+                    pnl_24h_usd: pnl_24h_usd.filter(|_| has_any_usd),
                     representative_price,
                 }
             })
@@ -5780,6 +5784,11 @@ pub fn asset_usd_value(asset: &Asset, balance: Option<&AssetBalance>, price: Opt
         None => 0.0,
     };
     Some(qty * price.price)
+}
+
+pub fn market_pnl_24h(usd: f64, price: &Price) -> Option<f64> {
+    let change = price.price_change_percentage_24h;
+    (usd.is_finite() && change.is_finite() && change > -100.0).then(|| asset_24h_pnl_usd(usd, change))
 }
 
 pub fn asset_24h_pnl_usd(usd_value: f64, pct_24h: f64) -> f64 {
