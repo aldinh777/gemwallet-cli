@@ -334,8 +334,6 @@ pub struct Chains {
     pub kusama: Chain,
     pub bittensor: Chain,
     pub cardano: Chain,
-    #[serde(rename = "abstract")]
-    pub abstract_chain: Chain,
     pub berachain: Chain,
     pub ink: Chain,
     pub unichain: Chain,
@@ -347,7 +345,6 @@ pub struct Chains {
     pub stable: Chain,
     pub tempo: Chain,
     pub arc: Chain,
-    pub zetachain: Chain,
     pub axelar: Chain,
     pub kaspa: Chain,
     pub starknet: Chain,

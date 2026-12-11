@@ -1141,7 +1141,7 @@ mod tests {
         let all_accounts = service.derive_all_chain_accounts(&wallet).unwrap();
         assert_eq!(all_accounts.len(), Chain::all().len() + 1 + (BitcoinAddressType::ALL.len() - 1) * 2);
 
-        for (chain, prefix) in [(Chain::Zetachain, "0x"), (Chain::Axelar, "axelar1"), (Chain::Kaspa, "kaspa:"), (Chain::Starknet, "0x"), (Chain::InternetComputer, "")] {
+        for (chain, prefix) in [(Chain::Axelar, "axelar1"), (Chain::Kaspa, "kaspa:"), (Chain::Starknet, "0x"), (Chain::InternetComputer, "")] {
             let derived = all_accounts.iter().find(|acc| acc.chain == chain).unwrap_or_else(|| panic!("missing account for {chain:?}"));
             assert!(derived.address.starts_with(prefix), "unexpected address prefix for {chain:?}: {}", derived.address);
             assert!(gemstone::address::validate_address(&derived.address, chain), "address validation failed for {chain:?}");

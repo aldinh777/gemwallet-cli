@@ -6,7 +6,6 @@ use primitives::{AssetId, OptionStringExt, chain::Chain, known_assets::hypercore
 const COINGECKO_CHAIN_PLATFORMS: &[(Chain, &str)] = &[
     (Chain::Ethereum, "ethereum"),
     (Chain::AvalancheC, "avalanche"),
-    (Chain::Abstract, "abstract"),
     (Chain::Optimism, "optimistic-ethereum"),
     (Chain::Base, "base"),
     (Chain::Arbitrum, "arbitrum-one"),
@@ -44,7 +43,6 @@ const COINGECKO_CHAIN_PLATFORMS: &[(Chain, &str)] = &[
     (Chain::XLayer, "x-layer"),
     (Chain::Tempo, "tempo"),
     (Chain::Arc, "arc"),
-    (Chain::Zetachain, "zetachain"),
     (Chain::Starknet, "starknet"),
     (Chain::InternetComputer, "internet-computer"),
 ];
@@ -81,7 +79,7 @@ pub fn get_coingecko_market_id_for_chain(chain: Chain) -> Option<&'static str> {
         Chain::Bitcoin => "bitcoin",
         Chain::BitcoinCash => "bitcoin-cash",
         Chain::Litecoin => "litecoin",
-        Chain::Ethereum | Chain::Base | Chain::Arbitrum | Chain::Optimism | Chain::ZkSync | Chain::Linea | Chain::Manta | Chain::Abstract | Chain::Ink | Chain::Unichain | Chain::Robinhood => "ethereum",
+        Chain::Ethereum | Chain::Base | Chain::Arbitrum | Chain::Optimism | Chain::ZkSync | Chain::Linea | Chain::Manta | Chain::Ink | Chain::Unichain | Chain::Robinhood => "ethereum",
         Chain::SmartChain | Chain::OpBNB => "binancecoin",
         Chain::Solana => "solana",
         Chain::Polygon => "polygon-ecosystem-token",
@@ -123,7 +121,6 @@ pub fn get_coingecko_market_id_for_chain(chain: Chain) -> Option<&'static str> {
         Chain::Stable => "tether",
         Chain::Tempo | Chain::BitcoinBlake2b => return None,
         Chain::Arc => "usd-coin",
-        Chain::Zetachain => "zetachain",
         Chain::Axelar => "axelar",
         Chain::Kaspa => "kaspa",
         Chain::Starknet => "starknet",

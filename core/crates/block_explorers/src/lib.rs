@@ -108,7 +108,6 @@ pub fn get_block_explorers(chain: Chain) -> Vec<Box<dyn BlockExplorer>> {
             validator_path: None,
         })],
         Chain::Cardano => vec![CardanoScan::boxed()],
-        Chain::Abstract => vec![EtherScan::boxed(EVMChain::Abstract)],
         Chain::Berachain => vec![EtherScan::boxed(EVMChain::Berachain)],
         Chain::Ink => vec![RouteScan::new_ink(), BlockScout::new_ink(), OkxExplorer::new_ink()],
         Chain::Unichain => vec![EtherScan::boxed(EVMChain::Unichain)],
@@ -120,7 +119,6 @@ pub fn get_block_explorers(chain: Chain) -> Vec<Box<dyn BlockExplorer>> {
         Chain::Stable => vec![EtherScan::boxed(EVMChain::Stable)],
         Chain::Tempo => vec![TempoExplorer::boxed()],
         Chain::Arc => vec![BlockScout::new_arc(), EtherScan::boxed(EVMChain::Arc)],
-        Chain::Zetachain => vec![EtherScan::boxed(EVMChain::Zetachain)],
         Chain::Axelar => vec![mintscan::new_axelar()],
         Chain::Kaspa => vec![Explorer::boxed(Metadata {
             name: "Kaspa Explorer",

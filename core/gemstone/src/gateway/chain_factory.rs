@@ -114,15 +114,13 @@ impl ChainClientFactory {
                         | EVMChain::Linea
                         | EVMChain::Sonic
                         | EVMChain::SeiEvm
-                        | EVMChain::Abstract
                         | EVMChain::Berachain
                         | EVMChain::Hyperliquid
                         | EVMChain::XLayer
                         | EVMChain::Robinhood
                         | EVMChain::Stable
                         | EVMChain::Tempo
-                        | EVMChain::Arc
-                        | EVMChain::Zetachain => EthereumProvider::new_rpc_only(client),
+                        | EVMChain::Arc => EthereumProvider::new_rpc_only(client),
                     })
                 });
                 Ok(Arc::from(provider))

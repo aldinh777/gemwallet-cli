@@ -31,7 +31,6 @@ pub(super) fn derivation_scheme(chain: Chain) -> Result<DerivationScheme, Accoun
         | Chain::Celo
         | Chain::Sonic
         | Chain::SeiEvm
-        | Chain::Abstract
         | Chain::Berachain
         | Chain::Ink
         | Chain::Unichain
@@ -44,7 +43,6 @@ pub(super) fn derivation_scheme(chain: Chain) -> Result<DerivationScheme, Accoun
         | Chain::Stable
         | Chain::Tempo
         | Chain::Arc
-        | Chain::Zetachain
         | Chain::Axelar
         | Chain::Kaspa
         | Chain::Starknet

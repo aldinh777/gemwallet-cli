@@ -143,7 +143,6 @@ pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
         Chain::Bittensor => vec![Node::new("https://rpc.blockmachine.io", NodePriority::High), Node::new("https://entrypoint-finney.opentensor.ai:443", NodePriority::High)],
         Chain::Plasma => vec![Node::new("https://rpc.plasma.to", NodePriority::High)],
         Chain::Cardano => vec![],
-        Chain::Abstract => vec![Node::new("https://api.mainnet.abs.xyz", NodePriority::High)],
         Chain::Berachain => vec![Node::new("https://rpc.berachain.com", NodePriority::High)],
         Chain::Ink => vec![Node::new("https://rpc-qnd.inkonchain.com", NodePriority::High), Node::new("https://rpc-gel.inkonchain.com", NodePriority::High)],
         Chain::Unichain => vec![Node::new("https://mainnet.unichain.org", NodePriority::High), Node::new("https://unichain-rpc.publicnode.com", NodePriority::High)],
@@ -160,10 +159,6 @@ pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
         Chain::Stable => vec![Node::new("https://rpc.stable.xyz", NodePriority::High)],
         Chain::Tempo => vec![Node::new("https://rpc.tempo.xyz", NodePriority::High)],
         Chain::Arc => vec![Node::new("https://rpc.mainnet.arc.io", NodePriority::High), Node::new("https://rpc.blockdaemon.mainnet.arc.io", NodePriority::Low)],
-        Chain::Zetachain => vec![
-            Node::new("https://zetachain-evm.blockpi.network/v1/rpc/public", NodePriority::High),
-            Node::new("https://7000.rpc.thirdweb.com", NodePriority::High),
-        ],
         Chain::Axelar => vec![Node::new("https://axelar-rest.publicnode.com", NodePriority::High), Node::new("https://lcd-axelar.keplr.app", NodePriority::High)],
         Chain::Kaspa => vec![Node::new("https://api.kaspa.org", NodePriority::High)],
         Chain::Starknet => vec![Node::new("https://starknet-rpc.publicnode.com", NodePriority::High), Node::new("https://starknet.api.onfinality.io/public", NodePriority::High)],

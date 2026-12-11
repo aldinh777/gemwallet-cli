@@ -25,7 +25,6 @@ pub fn chain_id(chain: Chain) -> Option<&'static str> {
         Chain::Celo => Some("celo"),
         Chain::Near => Some("near"),
         Chain::Sonic => Some("sonic"),
-        Chain::Abstract => Some("abstract"),
         Chain::Berachain => Some("berachain"),
         Chain::Ink => Some("ink"),
         Chain::Unichain => Some("unichain"),
@@ -35,7 +34,6 @@ pub fn chain_id(chain: Chain) -> Option<&'static str> {
         Chain::Robinhood => Some("robinhood"),
         Chain::Stable => Some("stable"),
         Chain::Tempo => Some("tempo"),
-        Chain::Zetachain => Some("zetachain"),
         Chain::Starknet => Some("starknet"),
         Chain::Bitcoin
         | Chain::BitcoinBlake2b

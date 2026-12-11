@@ -5684,7 +5684,7 @@ pub(crate) fn monero_usd_value(balance: Option<u64>, price: Option<&Price>) -> O
 fn node_chain_order(chain: Chain) -> (u8, Chain, Chain) {
     let (group, position) = match (chain, chain.chain_type()) {
         (Chain::Zcash, _) => (1, chain),
-        (Chain::Zetachain | Chain::SeiEvm, _) => (3, chain),
+        (Chain::SeiEvm, _) => (3, chain),
         (Chain::Starknet, _) => (2, Chain::ZkSync),
         (_, ChainType::Bitcoin | ChainType::Kaspa) => (0, chain),
         (_, ChainType::Ethereum) => (2, chain),
@@ -8007,33 +8007,22 @@ mod tests {
         let (mut app, dir) = test_app("nodes_ecosystems");
         app.onboarding = None;
         app.tab = Tab::Nodes;
-        let nodes = [
-            Chain::InternetComputer,
-            Chain::Arc,
-            Chain::Axelar,
-            Chain::Kaspa,
-            Chain::Starknet,
-            Chain::Zetachain,
-            Chain::Injective,
-            Chain::Zcash,
-            Chain::ZkSync,
-            Chain::Bitcoin,
-        ]
-        .into_iter()
-        .map(|chain| NodeOverview {
-            chain,
-            active_url: String::new(),
-            available_nodes: Vec::new(),
-            active_explorer: String::new(),
-            available_explorers: Vec::new(),
-        })
-        .collect();
+        let nodes = [Chain::InternetComputer, Chain::Arc, Chain::Axelar, Chain::Kaspa, Chain::Starknet, Chain::Injective, Chain::Zcash, Chain::ZkSync, Chain::Bitcoin]
+            .into_iter()
+            .map(|chain| NodeOverview {
+                chain,
+                active_url: String::new(),
+                available_nodes: Vec::new(),
+                active_explorer: String::new(),
+                available_explorers: Vec::new(),
+            })
+            .collect();
         app.handle_background(BackgroundEvent::NodesLoaded(nodes));
 
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 24)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
-        let tickers = ["bitcoin", "kaspa", "zcash", "monero", "zksync", "starknet", "arc", "injective", "zetachain", "axelar", "internetcomputer"];
+        let tickers = ["bitcoin", "kaspa", "zcash", "monero", "zksync", "starknet", "arc", "injective", "axelar", "internetcomputer"];
         let positions = tickers.map(|ticker| rendered.find(&format!("({ticker})")).unwrap_or_else(|| panic!("missing {ticker} row")));
         assert!(positions.windows(2).all(|rows| rows[0] < rows[1]));
 

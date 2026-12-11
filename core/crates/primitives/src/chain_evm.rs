@@ -38,7 +38,6 @@ pub enum EVMChain {
     Celo,
     Sonic,
     SeiEvm,
-    Abstract,
     Berachain,
     Ink,
     Unichain,
@@ -49,7 +48,6 @@ pub enum EVMChain {
     Stable,
     Tempo,
     Arc,
-    Zetachain,
 }
 
 impl EVMChain {

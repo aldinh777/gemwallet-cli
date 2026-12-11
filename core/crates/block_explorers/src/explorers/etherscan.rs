@@ -26,7 +26,6 @@ impl EtherScan {
             EVMChain::Mantle => Explorer::boxed(Metadata::with_token("MantleScan", "https://mantlescan.xyz")),
             EVMChain::Sonic => Explorer::boxed(Metadata::with_token("SonicScan", "https://sonicscan.org")),
             EVMChain::SeiEvm => Explorer::boxed(Metadata::with_token("Seiscan", "https://seiscan.io")),
-            EVMChain::Abstract => Explorer::boxed(Metadata::with_token("Abscan", "https://abscan.org")),
             EVMChain::Berachain => Explorer::boxed(Metadata::with_token("Berascan", "https://berascan.com")),
             EVMChain::Unichain => Explorer::boxed(Metadata::with_token("Uniscan", "https://uniscan.xyz")),
             EVMChain::Monad => Explorer::boxed(Metadata::with_token("Monadscan", "https://monadscan.com")),
@@ -36,7 +35,6 @@ impl EtherScan {
             EVMChain::Tempo => TempoExplorer::boxed(),
             EVMChain::Ink => RouteScan::new_ink(),
             EVMChain::Arc => Explorer::boxed(Metadata::with_token("ArcScan", "https://arc.etherscan.io")),
-            EVMChain::Zetachain => Explorer::boxed(Metadata::with_token("ZetaScan", "https://zetascan.com")),
             EVMChain::XLayer => OkxExplorer::new_xlayer(),
         }
     }

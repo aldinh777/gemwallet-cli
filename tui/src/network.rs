@@ -1417,7 +1417,6 @@ mod tests {
         );
 
         for (chain, cg_id, node_prefix) in [
-            (Chain::Zetachain, "zetachain", "https://zetachain-evm.blockpi.network"),
             (Chain::Axelar, "axelar", "https://axelar-rest.publicnode.com"),
             (Chain::Kaspa, "kaspa", "https://api.kaspa.org"),
             (Chain::Starknet, "starknet", "https://starknet-rpc.publicnode.com"),

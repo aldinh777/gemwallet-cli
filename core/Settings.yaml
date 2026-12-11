@@ -317,8 +317,6 @@ chains:
     url: https://rpc.blockmachine.io
   cardano:
     url: ""
-  abstract:
-    url: https://api.mainnet.abs.xyz
   berachain:
     url: https://rpc.berachain.com
   ink:
@@ -341,8 +339,6 @@ chains:
     url: https://rpc.tempo.xyz
   arc:
     url: https://rpc.mainnet.arc.io
-  zetachain:
-    url: https://zetachain-evm.blockpi.network/v1/rpc/public
   axelar:
     url: https://axelar-rest.publicnode.com
   kaspa:

@@ -89,7 +89,6 @@ pub const NEAR_INTENTS_XLAYER_USDT: &str = "nep245:v2_1.omni.hot.tg:196_2fezDCvV
 pub const NEAR_INTENTS_XLAYER_USDC: &str = "nep245:v2_1.omni.hot.tg:196_2dK9kLNR7Ekq7su8FxNGiUW3djTw";
 pub const NEAR_INTENTS_PLASMA_NATIVE: &str = "nep141:plasma.omft.near";
 pub const NEAR_INTENTS_PLASMA_USDT: &str = "nep141:plasma-0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb.omft.near";
-pub const NEAR_INTENTS_ABSTRACT_NATIVE: &str = "nep141:abs.omdep.near";
 pub const NEAR_INTENTS_STARKNET_NATIVE: &str = "nep141:starknet.omft.near";
 pub const NEAR_INTENTS_HOOD_NATIVE: &str = "nep141:hood.omft.near";
 pub const NEAR_INTENTS_HOOD_USDG: &str = "nep141:hood-0x5fc5360d0400a0fd4f2af552add042d716f1d168.omft.near";
@@ -266,7 +265,6 @@ pub static NEAR_INTENTS_ASSETS: LazyLock<HashMap<Chain, AssetsMap>> = LazyLock::
         HashMap::from([(Chain::Plasma.as_asset_id(), NEAR_INTENTS_PLASMA_NATIVE), (PLASMA_USDT_ASSET_ID.clone(), NEAR_INTENTS_PLASMA_USDT)]),
     );
 
-    map.insert(Chain::Abstract, HashMap::from([(Chain::Abstract.as_asset_id(), NEAR_INTENTS_ABSTRACT_NATIVE)]));
     map.insert(Chain::Starknet, HashMap::from([(Chain::Starknet.as_asset_id(), NEAR_INTENTS_STARKNET_NATIVE)]));
 
     map.insert(
@@ -352,7 +350,6 @@ mod tests {
     #[test]
     fn test_new_asset_mappings() {
         let mappings = [
-            (Chain::Abstract.as_asset_id(), NEAR_INTENTS_ABSTRACT_NATIVE),
             (Chain::Starknet.as_asset_id(), NEAR_INTENTS_STARKNET_NATIVE),
             (ETHEREUM_WETH_ASSET_ID.clone(), NEAR_INTENTS_ETH_WETH),
             (ARBITRUM_WETH_ASSET_ID.clone(), NEAR_INTENTS_ARB_WETH),

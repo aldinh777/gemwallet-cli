@@ -38,7 +38,6 @@ pub fn map_token_chain(chain: Chain) -> Result<&'static str, String> {
         Chain::Mantle => Ok("5000"),
         Chain::Sonic => Ok("146"),
         Chain::Plasma => Ok("9745"),
-        Chain::Abstract => Ok("2741"),
         Chain::Berachain => Ok("80094"),
         Chain::Unichain => Ok("130"),
         Chain::Monad => Ok("143"),

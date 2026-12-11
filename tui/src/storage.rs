@@ -17,7 +17,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const STATE_FILE_NAME: &str = "state.json";
-const RETIRED_CHAIN_ARCHIVES: &[(&str, &str)] = &[("blast", "state.before-blast-removal."), ("world", "state.before-world-removal."), ("mayachain", "state.before-mayachain-removal.")];
+const RETIRED_CHAIN_ARCHIVES: &[(&str, &str)] = &[
+    ("abstract", "state.before-abstract-removal."),
+    ("zetachain", "state.before-zetachain-removal."),
+    ("blast", "state.before-blast-removal."),
+    ("world", "state.before-world-removal."),
+    ("mayachain", "state.before-mayachain-removal."),
+];
 const KEYSTORE_DIR_NAME: &str = "keystore";
 const BIP39_KEYSTORE_DIR_NAME: &str = "bip39_keystore";
 
@@ -913,6 +919,12 @@ mod tests {
     #[test]
     fn test_open_archives_mayachain_state_and_keeps_other_wallet_data() {
         check_retired_chain_migration("mayachain", "state.before-mayachain-removal.");
+    }
+
+    #[test]
+    fn archives_abstract_and_zetachain_on_upgrade() {
+        check_retired_chain_migration("abstract", "state.before-abstract-removal.");
+        check_retired_chain_migration("zetachain", "state.before-zetachain-removal.");
     }
 
     fn check_retired_chain_migration(chain: &str, archive_prefix: &str) {

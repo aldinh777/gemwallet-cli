@@ -21,7 +21,6 @@ pub fn format_token_id(chain: Chain, token_id: String) -> Option<String> {
         | Chain::Celo
         | Chain::Sonic
         | Chain::SeiEvm
-        | Chain::Abstract
         | Chain::Berachain
         | Chain::Ink
         | Chain::Unichain
@@ -32,8 +31,7 @@ pub fn format_token_id(chain: Chain, token_id: String) -> Option<String> {
         | Chain::Robinhood
         | Chain::Stable
         | Chain::Tempo
-        | Chain::Arc
-        | Chain::Zetachain => Address::from_str(&token_id).ok().map(|address| address.to_checksum(None)),
+        | Chain::Arc => Address::from_str(&token_id).ok().map(|address| address.to_checksum(None)),
         Chain::Solana | Chain::Ton | Chain::Near | Chain::HyperCore => Some(token_id),
         Chain::Tron => (token_id.len() == 34 && token_id.starts_with('T')).then_some(token_id),
         Chain::Xrp => {
