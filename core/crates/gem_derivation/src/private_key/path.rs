@@ -10,7 +10,6 @@ pub fn default_derivation_path(chain: Chain) -> &'static str {
         | Chain::Base
         | Chain::AvalancheC
         | Chain::OpBNB
-        | Chain::Fantom
         | Chain::Gnosis
         | Chain::Manta
         | Chain::ZkSync
@@ -36,7 +35,7 @@ pub fn default_derivation_path(chain: Chain) -> &'static str {
         Chain::BitcoinCash => "m/44'/145'/0'/0/0",
         Chain::Litecoin => "m/84'/2'/0'/0/0",
         Chain::Thorchain => "m/44'/931'/0'/0/0",
-        Chain::Cosmos | Chain::Osmosis | Chain::Celestia | Chain::Noble | Chain::Sei | Chain::Axelar => "m/44'/118'/0'/0/0",
+        Chain::Cosmos | Chain::Osmosis | Chain::Celestia | Chain::Axelar => "m/44'/118'/0'/0/0",
         Chain::Solana => "m/44'/501'/0'/0'",
         Chain::Ton => "m/44'/607'/0'",
         Chain::Tron => "m/44'/195'/0'/0/0",

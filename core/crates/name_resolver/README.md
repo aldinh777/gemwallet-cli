@@ -13,7 +13,7 @@ Resolves human-readable names to addresses. Every provider lives in `src/provide
 - [Aptos Names](https://www.aptosnames.com/) - `.apt`
 - [SuiNS](https://suins.io/) - `.sui`
 - [Injective Name Service](https://injective.id/) - `.inj`
-- [Interchain Nameservice](https://www.icns.xyz/) - `.cosmos`, `.osmo`, `.celestia`, `.sei`
+- [Interchain Nameservice](https://www.icns.xyz/) - `.cosmos`, `.osmo`, `.celestia`
 - [d.id](https://d.id/) - `.bit`
 - [Lens](https://www.lens.xyz/) - `.lens`
 - [Space ID](https://space.id) - `.bnb`, `.arb`

@@ -68,7 +68,6 @@ pub fn get_block_explorers(chain: Chain) -> Vec<Box<dyn BlockExplorer>> {
         Chain::Base => vec![EtherScan::boxed(EVMChain::Base), blockchair::new_base(), Blocksec::new_base()],
         Chain::AvalancheC => vec![EtherScan::boxed(EVMChain::AvalancheC), RouteScan::new_avax(), blockchair::new_avalanche()],
         Chain::OpBNB => vec![EtherScan::boxed(EVMChain::OpBNB), blockchair::new_opbnb()],
-        Chain::Fantom => vec![EtherScan::boxed(EVMChain::Fantom), blockchair::new_fantom()],
         Chain::Gnosis => vec![EtherScan::boxed(EVMChain::Gnosis), blockchair::new_gnosis()],
         Chain::Manta => vec![BlockScout::new_manta()],
         Chain::Linea => vec![EtherScan::boxed(EVMChain::Linea), blockchair::new_linea()],
@@ -82,9 +81,7 @@ pub fn get_block_explorers(chain: Chain) -> Vec<Box<dyn BlockExplorer>> {
         Chain::Osmosis => vec![mintscan::new_osmosis()],
         Chain::Celestia => vec![mintscan::new_celestia()],
         Chain::Injective => vec![mintscan::new_injective()],
-        Chain::Sei => vec![mintscan::new_sei()],
         Chain::SeiEvm => vec![Explorer::boxed(Metadata::with_token("Seiscan", "https://seiscan.io"))],
-        Chain::Noble => vec![mintscan::new_noble()],
         Chain::Mantle => vec![MantleExplorer::boxed(), EtherScan::boxed(EVMChain::Mantle)],
 
         Chain::Ton => vec![ton::new_ton_viewer(), TonScan::boxed(), blockchair::new_ton()],
@@ -218,7 +215,6 @@ mod tests {
         assert_eq!(get_block_explorer(Chain::Aptos, "").name(), "AptosExplorer");
         assert_eq!(get_block_explorer(Chain::Aptos, "AptosScan").name(), "AptosExplorer");
         assert_eq!(get_block_explorer(Chain::Cosmos, "").name(), "Mintscan");
-        assert_eq!(get_block_explorer(Chain::Noble, "").name(), "Mintscan");
         assert_eq!(get_block_explorer(Chain::Tron, "").name(), "TRONSCAN");
         assert_eq!(get_block_explorer(Chain::Thorchain, "").name(), "RuneScan");
     }

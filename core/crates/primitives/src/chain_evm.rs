@@ -29,7 +29,6 @@ pub enum EVMChain {
     Base,
     AvalancheC,
     OpBNB,
-    Fantom,
     Gnosis,
     Manta,
     ZkSync,

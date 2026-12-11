@@ -12,7 +12,6 @@ pub fn format_token_id(chain: Chain, token_id: String) -> Option<String> {
         | Chain::Base
         | Chain::AvalancheC
         | Chain::OpBNB
-        | Chain::Fantom
         | Chain::Gnosis
         | Chain::Manta
         | Chain::ZkSync
@@ -68,8 +67,6 @@ pub fn format_token_id(chain: Chain, token_id: String) -> Option<String> {
         | Chain::Dash
         | Chain::Zcash
         | Chain::Injective
-        | Chain::Noble
-        | Chain::Sei
         | Chain::Axelar
         | Chain::Kaspa
         | Chain::InternetComputer

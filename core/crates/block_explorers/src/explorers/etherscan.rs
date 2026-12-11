@@ -17,7 +17,6 @@ impl EtherScan {
             EVMChain::Base => Explorer::boxed(Metadata::with_token("BaseScan", "https://basescan.org")),
             EVMChain::AvalancheC => Explorer::boxed(Metadata::with_token("SnowScan", "https://snowscan.xyz")),
             EVMChain::OpBNB => Explorer::boxed(Metadata::with_token("opBNBScan", "https://opbnb.bscscan.com")),
-            EVMChain::Fantom => Explorer::boxed(Metadata::new("Fantom Explorer", "https://explorer.fantom.network")),
             EVMChain::Gnosis => Explorer::boxed(Metadata::with_token("GnosisScan", "https://gnosisscan.io")),
             EVMChain::Manta => BlockScout::new_manta(),
             EVMChain::Linea => Explorer::boxed(Metadata::with_token("LineaScan", "https://lineascan.build")),

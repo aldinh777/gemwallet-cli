@@ -15,7 +15,6 @@ const DEFILLAMA_CHAIN_SLUGS: &[(Chain, &str)] = &[
     (Chain::AvalancheC, "avax"),
     (Chain::Solana, "solana"),
     (Chain::Tron, "tron"),
-    (Chain::Fantom, "fantom"),
     (Chain::Gnosis, "xdai"),
     (Chain::Linea, "linea"),
     (Chain::ZkSync, "era"),

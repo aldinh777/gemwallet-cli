@@ -18,6 +18,9 @@ use serde_json::Value;
 
 const STATE_FILE_NAME: &str = "state.json";
 const RETIRED_CHAIN_ARCHIVES: &[(&str, &str)] = &[
+    ("fantom", "state.before-fantom-removal."),
+    ("noble", "state.before-noble-removal."),
+    ("sei", "state.before-sei-removal."),
     ("abstract", "state.before-abstract-removal."),
     ("zetachain", "state.before-zetachain-removal."),
     ("blast", "state.before-blast-removal."),
@@ -922,6 +925,13 @@ mod tests {
     }
 
     #[test]
+    fn archives_fantom_noble_and_cosmos_sei_on_upgrade() {
+        check_retired_chain_migration("fantom", "state.before-fantom-removal.");
+        check_retired_chain_migration("noble", "state.before-noble-removal.");
+        check_retired_chain_migration("sei", "state.before-sei-removal.");
+    }
+
+    #[test]
     fn archives_abstract_and_zetachain_on_upgrade() {
         check_retired_chain_migration("abstract", "state.before-abstract-removal.");
         check_retired_chain_migration("zetachain", "state.before-zetachain-removal.");
@@ -937,7 +947,7 @@ mod tests {
             index: 0,
             wallet_type: WalletType::Multicoin,
             accounts: vec![Account {
-                chain: Chain::Ethereum,
+                chain: Chain::SeiEvm,
                 address: "0x123".to_string(),
                 derivation_path: "m/44'/60'/0'/0/0".to_string(),
                 extended_public_key: None,
@@ -946,8 +956,8 @@ mod tests {
             image_url: None,
             source: WalletSource::Create,
         };
-        store.upsert_wallet(wallet.clone(), vec![Asset::from_chain(Chain::Ethereum)]).unwrap();
-        store.save_balances(&wallet.id, vec![AssetBalance::new(Chain::Ethereum.as_asset_id(), 42u32.into())]).unwrap();
+        store.upsert_wallet(wallet.clone(), vec![Asset::from_chain(Chain::SeiEvm)]).unwrap();
+        store.save_balances(&wallet.id, vec![AssetBalance::new(Chain::SeiEvm.as_asset_id(), 42u32.into())]).unwrap();
         let state_path = dir.join(STATE_FILE_NAME);
         let mut legacy: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
         let mut account = legacy["wallets"][0]["accounts"][0].clone();
@@ -968,11 +978,11 @@ mod tests {
         let retired_address = serde_json::json!({
             "id": "retired", "contactId": "contact1", "address": "retired-address", "chain": chain,
         });
-        let ethereum_address = serde_json::json!({
-            "id": "ethereum", "contactId": "contact1", "address": "0x123", "chain": "ethereum",
+        let sei_evm_address = serde_json::json!({
+            "id": "seievm", "contactId": "contact1", "address": "0x123", "chain": "seievm",
         });
         legacy["contacts"] = serde_json::json!([
-            { "contact": contact, "addresses": [retired_address, ethereum_address] },
+            { "contact": contact, "addresses": [retired_address, sei_evm_address] },
             { "contact": { "id": "retired-only" }, "addresses": [{ "chain": chain }] },
         ]);
         let retired_token = format!("{chain}_0xtoken");
@@ -993,12 +1003,12 @@ mod tests {
         let store = LocalStore::open(Some(dir.clone())).unwrap();
         assert_eq!(store.wallets().len(), 1);
         assert_eq!(store.current_wallet().unwrap().name, wallet.name);
-        assert_eq!(store.current_wallet().unwrap().chains(), vec![Chain::Ethereum]);
+        assert_eq!(store.current_wallet().unwrap().chains(), vec![Chain::SeiEvm]);
         let contacts = store.contacts();
         assert_eq!(contacts.len(), 1);
         assert_eq!(contacts[0].addresses.len(), 1);
-        assert_eq!(contacts[0].addresses[0].chain, Chain::Ethereum);
-        assert_eq!(store.wallet_assets(&wallet.id), vec![Asset::from_chain(Chain::Ethereum)]);
+        assert_eq!(contacts[0].addresses[0].chain, Chain::SeiEvm);
+        assert_eq!(store.wallet_assets(&wallet.id), vec![Asset::from_chain(Chain::SeiEvm)]);
         assert_eq!(store.wallet_balances(&wallet.id).len(), 1);
         assert_eq!(GemPreferencesStore::get(&store, node_key), None);
         assert!(!store.lock_state().custom_nodes.contains_key(chain));

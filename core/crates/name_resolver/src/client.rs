@@ -212,7 +212,6 @@ mod tests {
             (NameProvider::Suins, "sui", Chain::Sui),
             (NameProvider::Aptos, "apt", Chain::Aptos),
             (NameProvider::Injective, "inj", Chain::Injective),
-            (NameProvider::Icns, "sei", Chain::Sei),
             (NameProvider::Icns, "cosmos", Chain::Cosmos),
             (NameProvider::Icns, "osmo", Chain::Osmosis),
             (NameProvider::Icns, "celestia", Chain::Celestia),

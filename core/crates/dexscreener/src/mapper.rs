@@ -17,7 +17,6 @@ pub fn chain_id(chain: Chain) -> Option<&'static str> {
         Chain::Tron => Some("tron"),
         Chain::Sui => Some("sui"),
         Chain::OpBNB => Some("opbnb"),
-        Chain::Fantom => Some("fantom"),
         Chain::Gnosis => Some("gnosischain"),
         Chain::Manta => Some("manta"),
         Chain::Linea => Some("linea"),
@@ -49,8 +48,6 @@ pub fn chain_id(chain: Chain) -> Option<&'static str> {
         | Chain::Xrp
         | Chain::Celestia
         | Chain::Injective
-        | Chain::Sei
-        | Chain::Noble
         | Chain::Axelar
         | Chain::Kaspa
         | Chain::InternetComputer

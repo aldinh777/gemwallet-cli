@@ -64,9 +64,7 @@ fn encode_send(chain: CosmosChain, from_address: &str, to_address: &str, amount:
             let parse = |addr: &str| CosmosAddress::try_parse(addr).ok_or_else(|| SignerError::invalid_input(format!("invalid cosmos address: {addr}")));
             [encode_bytes_field(1, parse(from_address)?.as_bytes()), encode_bytes_field(2, parse(to_address)?.as_bytes())].concat()
         }
-        CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Axelar => {
-            [encode_string_field(1, from_address), encode_string_field(2, to_address)].concat()
-        }
+        CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Axelar => [encode_string_field(1, from_address), encode_string_field(2, to_address)].concat(),
     };
     Ok([address_fields, coin_fields].concat())
 }
@@ -151,7 +149,7 @@ impl CosmosMessage {
         match self {
             Self::Send { .. } => match chain {
                 CosmosChain::Thorchain => MESSAGE_SEND,
-                CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Axelar => MESSAGE_SEND_BETA,
+                CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Axelar => MESSAGE_SEND_BETA,
             },
             Self::ExecuteContract { .. } => MESSAGE_EXECUTE_CONTRACT,
             Self::IbcTransfer { .. } => MESSAGE_IBC_TRANSFER,

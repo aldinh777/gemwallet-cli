@@ -34,7 +34,6 @@ pub fn map_asset_chain(chain: String) -> Option<Chain> {
         "AVALANCHE" => Some(Chain::AvalancheC),
         "RIPPLE" => Some(Chain::Xrp),
         "LITECOIN" => Some(Chain::Litecoin),
-        "FANTOM" => Some(Chain::Fantom),
         "DOGECOIN" => Some(Chain::Doge),
         "CELESTIA" => Some(Chain::Celestia),
         "NEWTON" => Some(Chain::Ton),

@@ -67,10 +67,6 @@ pub fn new_opbnb() -> Box<dyn BlockExplorer> {
     Metadata::blockchair(NAME, "https://blockchair.com/opbnb").explorer()
 }
 
-pub fn new_fantom() -> Box<dyn BlockExplorer> {
-    Metadata::blockchair(NAME, "https://blockchair.com/fantom").explorer()
-}
-
 pub fn new_gnosis() -> Box<dyn BlockExplorer> {
     Metadata::blockchair(NAME, "https://blockchair.com/gnosis-chain").explorer()
 }

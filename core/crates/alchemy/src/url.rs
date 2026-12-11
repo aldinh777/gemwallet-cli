@@ -32,7 +32,6 @@ pub fn alchemy_url(chain: Chain, base_url: &str, api: AlchemyApi) -> String {
         Chain::Robinhood => "robinhood-mainnet",
         Chain::Stable => "stable-mainnet",
         Chain::Arc => "arc-mainnet",
-        Chain::Fantom => "fantom-mainnet",
         Chain::Manta => "manta-mainnet",
         _ => panic!("Alchemy is not supported for {chain}"),
     };

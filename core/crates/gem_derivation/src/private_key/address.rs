@@ -52,7 +52,7 @@ pub(super) fn public_key_from_private_key(private_key: &[u8], chain: Chain) -> R
         ChainType::Kaspa => secp256k1_xonly_public_key(private_key).map_err(|_| AccountDerivationError::InvalidPrivateKey)?.to_vec(),
         ChainType::Cosmos => match CosmosChain::from_chain(chain).ok_or_else(|| AccountDerivationError::unsupported_chain(chain))? {
             CosmosChain::Injective => uncompressed_secp256k1_public_key(private_key)?,
-            CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Axelar => compressed_secp256k1_public_key(private_key)?,
+            CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Axelar => compressed_secp256k1_public_key(private_key)?,
         },
         ChainType::Polkadot if private_key.len() == 33 && private_key.first() == Some(&1) => Sr25519KeyPair::from_private_key(private_key)?.public_key_bytes.to_vec(),
         ChainType::Solana | ChainType::Aptos | ChainType::Sui | ChainType::Near | ChainType::Stellar | ChainType::Algorand | ChainType::Ton | ChainType::Polkadot => {
@@ -86,7 +86,7 @@ fn cosmos_address_from_public_key(public_key: &[u8], chain: Chain) -> Result<Str
     let cosmos_chain = CosmosChain::from_chain(chain).ok_or_else(|| AccountDerivationError::unsupported_chain(chain))?;
     let public_key_hash = match cosmos_chain {
         CosmosChain::Injective => secp256k1_keccak_address_hash(public_key)?,
-        CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Sei | CosmosChain::Noble | CosmosChain::Axelar => hash160(compressed_public_key(public_key)?),
+        CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Axelar => hash160(compressed_public_key(public_key)?),
     };
     Ok(CosmosAddress::from_public_key_hash(chain, public_key_hash).ok_or_else(|| AccountDerivationError::unsupported_chain(chain))?.encode())
 }

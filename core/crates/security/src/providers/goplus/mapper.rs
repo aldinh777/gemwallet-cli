@@ -60,6 +60,6 @@ mod tests {
     #[test]
     fn test_rejects_unsupported_chains() {
         assert!(map_address_chain(Chain::Solana).is_err());
-        assert!(map_token_chain(Chain::Fantom).is_err());
+        assert!(map_token_chain(Chain::SeiEvm).is_err());
     }
 }

@@ -16,7 +16,7 @@ pub(super) fn chain_id(chain: &Chain) -> Result<&str, Box<dyn Error + Send + Syn
         Chain::AvalancheC => Ok("avalanche"),
         Chain::Gnosis => Ok("xdai"),
         Chain::ZkSync => Ok("zksync-era"),
-        Chain::Ethereum | Chain::Polygon | Chain::Arbitrum | Chain::Optimism | Chain::Base | Chain::Fantom | Chain::Linea | Chain::Celo => Ok(chain.as_ref()),
+        Chain::Ethereum | Chain::Polygon | Chain::Arbitrum | Chain::Optimism | Chain::Base | Chain::Linea | Chain::Celo => Ok(chain.as_ref()),
         _ => Err(format!("Unsupported chain for Zerion: {:?}", chain).into()),
     }
 }

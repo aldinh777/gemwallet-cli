@@ -107,7 +107,6 @@ impl ChainClientFactory {
                         | EVMChain::Plasma
                         | EVMChain::Arbitrum
                         | EVMChain::AvalancheC
-                        | EVMChain::Fantom
                         | EVMChain::Gnosis
                         | EVMChain::Manta
                         | EVMChain::ZkSync

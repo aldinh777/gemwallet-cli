@@ -70,7 +70,6 @@ pub fn deployment_by_chain(chain: &EVMChain) -> &'static str {
         | EVMChain::Optimism
         | EVMChain::Arbitrum
         | EVMChain::AvalancheC
-        | EVMChain::Fantom
         | EVMChain::SmartChain
         | EVMChain::Polygon
         | EVMChain::OpBNB

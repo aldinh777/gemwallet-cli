@@ -57,7 +57,6 @@ wormhole_chains! {
     Bsc => { id: 4, chain: Chain::SmartChain, name: "bsc" },
     Polygon => { id: 5, chain: Chain::Polygon, name: "polygon" },
     Avalanche => { id: 6, chain: Chain::AvalancheC, name: "avalanche" },
-    Fantom => { id: 10, chain: Chain::Fantom, name: "fantom" },
     Ton => { id: 13, chain: Chain::Ton, name: "ton" },
     Celo => { id: 14, chain: Chain::Celo, name: "celo" },
     Near => { id: 15, chain: Chain::Near, name: "near" },

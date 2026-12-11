@@ -20,7 +20,6 @@ impl<C: Client> DefiProviderTrait for ZerionClient<C> {
             Chain::Optimism,
             Chain::Base,
             Chain::AvalancheC,
-            Chain::Fantom,
             Chain::Gnosis,
             Chain::ZkSync,
             Chain::Linea,

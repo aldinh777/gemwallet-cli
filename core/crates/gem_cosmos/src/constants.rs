@@ -28,9 +28,7 @@ pub fn get_base_fee(chain: CosmosChain) -> u64 {
         CosmosChain::Cosmos => 3_000,
         CosmosChain::Osmosis => 10_000,
         CosmosChain::Celestia => 3_000,
-        CosmosChain::Sei => 20_000,
         CosmosChain::Injective => 100_000_000_000_000,
-        CosmosChain::Noble => 25_000,
         CosmosChain::Axelar => 2_000,
     }
 }

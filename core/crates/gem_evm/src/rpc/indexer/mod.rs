@@ -133,7 +133,6 @@ impl<C: Client + Clone> EVMIndexer<C> {
             EVMChain::Arbitrum => vec![ProviderKind::Etherscan, ProviderKind::Ankr("arbitrum"), ProviderKind::Blockscout],
             EVMChain::Optimism => vec![ProviderKind::Ankr("optimism"), ProviderKind::Blockscout],
             EVMChain::Base => vec![ProviderKind::Ankr("base"), ProviderKind::Blockscout],
-            EVMChain::Fantom => vec![ProviderKind::Ankr("fantom")],
             EVMChain::Gnosis => vec![ProviderKind::Ankr("gnosis"), ProviderKind::Blockscout],
             EVMChain::Linea => vec![ProviderKind::Ankr("linea")],
             EVMChain::XLayer => vec![ProviderKind::Ankr("xlayer")],

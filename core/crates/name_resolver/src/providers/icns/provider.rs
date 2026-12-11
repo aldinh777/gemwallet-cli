@@ -8,7 +8,7 @@ use super::client::IcnsClient;
 use crate::model::NameQuery;
 use crate::resolver::NameResolver;
 
-const DOMAINS: &[(&str, Chain)] = &[("cosmos", Chain::Cosmos), ("osmo", Chain::Osmosis), ("celestia", Chain::Celestia), ("sei", Chain::Sei)];
+const DOMAINS: &[(&str, Chain)] = &[("cosmos", Chain::Cosmos), ("osmo", Chain::Osmosis), ("celestia", Chain::Celestia)];
 
 pub struct IcnsProvider {
     client: IcnsClient,

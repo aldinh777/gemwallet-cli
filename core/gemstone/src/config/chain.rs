@@ -15,10 +15,7 @@ pub fn get_chain_config(chain: Chain) -> ChainConfig {
 }
 
 pub fn icon_chain(chain: Chain) -> Chain {
-    match chain {
-        Chain::SeiEvm => Chain::Sei,
-        chain => chain,
-    }
+    chain
 }
 
 pub(crate) fn badge_chain(chain: Chain) -> Option<Chain> {
@@ -73,7 +70,7 @@ mod tests {
     #[test]
     fn test_chain_icon_is_its_own_logo_and_only_ethereum_layer2_chains_badge() {
         assert_eq!(icon_chain(Chain::Base), Chain::Base);
-        assert_eq!(icon_chain(Chain::SeiEvm), Chain::Sei);
+        assert_eq!(icon_chain(Chain::SeiEvm), Chain::SeiEvm);
         assert_eq!(icon_chain(Chain::OpBNB), Chain::OpBNB);
         assert_eq!(icon_chain(Chain::Ethereum), Chain::Ethereum);
 

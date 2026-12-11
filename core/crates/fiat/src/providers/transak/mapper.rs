@@ -23,7 +23,6 @@ pub fn map_asset_chain(network: &str, coin_id: Option<&str>) -> Option<Chain> {
         "avaxcchain" => Some(Chain::AvalancheC),
         "ton" => Some(Chain::Ton),
         "osmosis" => Some(Chain::Osmosis),
-        "fantom" => Some(Chain::Fantom),
         "injective" => Some(Chain::Injective),
         "sei" => Some(Chain::SeiEvm),
         "linea" => Some(Chain::Linea),

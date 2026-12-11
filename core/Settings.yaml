@@ -245,8 +245,6 @@ chains:
     url: https://opbnb-mainnet-rpc.bnbchain.org
   avalanchec:
     url: https://api.avax.network/ext/bc/C/rpc
-  fantom:
-    url: https://fantom.publicnode.com
   gnosis:
     url: https://gnosis.publicnode.com
   ton:
@@ -269,14 +267,10 @@ chains:
     url: https://celestia-api.polkachu.com
   injective:
     url: https://injective-rest.publicnode.com
-  sei:
-    url: https://sei-api.polkachu.com
   seievm:
     url: https://evm-rpc.sei-apis.com
   manta:
     url: https://pacific-rpc.manta.network/http
-  noble:
-    url: https://rest.cosmos.directory/noble
   zksync:
     url: https://mainnet.era.zksync.io
   linea:

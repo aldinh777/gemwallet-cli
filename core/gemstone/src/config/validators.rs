@@ -16,10 +16,6 @@ pub fn get_validators() -> HashMap<String, Vec<String>> {
         (Chain::Celestia.to_string(), vec!["celestiavaloper1dlsl4u42ycahzjfwc6td6upgsup9tt7cz8vqm4".to_string()]),
         (Chain::Injective.to_string(), vec!["injvaloper134dct56cq5v7uerxcy2cn4m06mqf4dxrlgpp24".to_string()]),
         (
-            Chain::Sei.to_string(),
-            vec!["seivaloper1ummny4p645xraxc4m7nphf7vxawfzt3p5hn47t".to_string(), "seivaloper1eqgnd7ey0hnha8rrfukjrsawulhna0zagcg6a4".to_string()],
-        ),
-        (
             Chain::Sui.to_string(),
             vec![
                 "0xbba318294a51ddeafa50c335c8e77202170e1f272599a2edc40592100863f638".to_string(),

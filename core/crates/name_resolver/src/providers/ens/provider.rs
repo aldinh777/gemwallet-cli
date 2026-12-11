@@ -31,17 +31,7 @@ impl<C: Client + Clone> NameResolver for EnsProvider<C> {
     }
 
     fn chains(&self) -> Vec<Chain> {
-        vec![
-            Chain::Ethereum,
-            Chain::SmartChain,
-            Chain::Polygon,
-            Chain::Optimism,
-            Chain::Arbitrum,
-            Chain::Base,
-            Chain::AvalancheC,
-            Chain::Fantom,
-            Chain::Gnosis,
-        ]
+        vec![Chain::Ethereum, Chain::SmartChain, Chain::Polygon, Chain::Optimism, Chain::Arbitrum, Chain::Base, Chain::AvalancheC, Chain::Gnosis]
     }
 
     async fn resolve(&self, query: &NameQuery, chain: Chain) -> Result<Option<String>, Box<dyn Error + Send + Sync>> {

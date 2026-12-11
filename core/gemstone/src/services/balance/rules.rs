@@ -344,18 +344,18 @@ mod tests {
 
     #[test]
     fn test_balance_requests_match_tokens_by_typed_chain() {
-        let sei = AssetId::from_chain(Chain::Sei);
+        let cosmos = AssetId::from_chain(Chain::Cosmos);
         let sei_evm_token = AssetId::from_token(Chain::SeiEvm, "0xtoken");
         let ethereum_token = AssetId::from_token(Chain::Ethereum, "0xusdc");
 
-        let requests = balance_requests(&[Account::mock(Chain::Sei, "sei-address"), Account::mock(Chain::Ethereum, "0xaddress")], &[sei, sei_evm_token, ethereum_token.clone()]);
+        let requests = balance_requests(&[Account::mock(Chain::Cosmos, "cosmos-address"), Account::mock(Chain::Ethereum, "0xaddress")], &[cosmos, sei_evm_token, ethereum_token.clone()]);
 
         assert_eq!(
             requests,
             vec![
                 BalanceRequest {
-                    chain: Chain::Sei,
-                    address: "sei-address".into(),
+                    chain: Chain::Cosmos,
+                    address: "cosmos-address".into(),
                     coin: true,
                     token_ids: vec![],
                 },

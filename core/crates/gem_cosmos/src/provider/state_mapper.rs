@@ -7,10 +7,10 @@ use crate::constants::{GAS_PRICE_DECIMALS, TRANSFER_GAS_LIMIT};
 
 pub fn calculate_fee_rates(chain: CosmosChain, base_fee: BigInt) -> Vec<FeeRate> {
     match chain {
-        CosmosChain::Thorchain | CosmosChain::Noble => {
+        CosmosChain::Thorchain => {
             vec![FeeRate::new(FeePriority::Normal, GasPriceType::regular(base_fee))]
         }
-        CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Sei | CosmosChain::Injective | CosmosChain::Axelar => {
+        CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Injective | CosmosChain::Axelar => {
             vec![
                 FeeRate::new(FeePriority::Normal, GasPriceType::regular(base_fee.clone())),
                 FeeRate::new(FeePriority::Fast, GasPriceType::regular(&base_fee * BigInt::from(2))),
@@ -37,13 +37,11 @@ mod tests {
     fn test_only_chains_that_order_by_gas_price_offer_a_fast_rate() {
         let priorities = |chain| calculate_fee_rates(chain, BigInt::from(1_000)).into_iter().map(|rate| (rate.priority, rate.gas_price_type.gas_price())).collect::<Vec<_>>();
 
-        for chain in [CosmosChain::Cosmos, CosmosChain::Osmosis, CosmosChain::Celestia, CosmosChain::Sei, CosmosChain::Injective] {
+        for chain in [CosmosChain::Cosmos, CosmosChain::Osmosis, CosmosChain::Celestia, CosmosChain::Injective] {
             assert_eq!(priorities(chain), vec![(FeePriority::Normal, BigInt::from(1_000)), (FeePriority::Fast, BigInt::from(2_000))]);
         }
 
-        for chain in [CosmosChain::Noble, CosmosChain::Thorchain] {
-            assert_eq!(priorities(chain), vec![(FeePriority::Normal, BigInt::from(1_000))]);
-        }
+        assert_eq!(priorities(CosmosChain::Thorchain), vec![(FeePriority::Normal, BigInt::from(1_000))]);
     }
 
     #[test]

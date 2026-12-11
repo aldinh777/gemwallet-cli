@@ -14,8 +14,6 @@ pub enum CosmosChain {
     Celestia,
     Thorchain,
     Injective,
-    Sei,
-    Noble,
     Axelar,
 }
 
@@ -39,8 +37,6 @@ impl CosmosChain {
             Self::Celestia => "celestia",
             Self::Thorchain => "thor",
             Self::Injective => "inj",
-            Self::Sei => "sei",
-            Self::Noble => "noble",
             Self::Axelar => "axelar",
         }
     }
@@ -52,8 +48,6 @@ impl CosmosChain {
             Self::Celestia => CosmosDenom::Utia,
             Self::Thorchain => CosmosDenom::Rune,
             Self::Injective => CosmosDenom::Inj,
-            Self::Sei => CosmosDenom::Usei,
-            Self::Noble => CosmosDenom::Uusdc,
             Self::Axelar => CosmosDenom::Uaxl,
         }
     }
@@ -68,7 +62,5 @@ pub enum CosmosDenom {
     Uosmo,
     Utia,
     Inj,
-    Usei,
-    Uusdc,
     Uaxl,
 }

@@ -125,7 +125,7 @@ mod tests {
         assert_eq!(
             asset_icon(&AssetId::from_chain(Chain::SeiEvm)),
             GemAssetIcon {
-                image: GemAssetIconImage::Local { chain: Chain::Sei },
+                image: GemAssetIconImage::Local { chain: Chain::SeiEvm },
                 badge: None,
                 placeholder: Some("ERC20".to_string())
             }
@@ -252,7 +252,7 @@ mod tests {
             GemAssetIconImage::mock_remote(&same_symbol_elsewhere),
             "a token is matched by id, never by its USDS symbol"
         );
-        let unlisted_chain = AssetId::from_token(Chain::Fantom, USDE_OFT_TOKEN_ID);
+        let unlisted_chain = AssetId::from_token(Chain::Gnosis, USDE_OFT_TOKEN_ID);
         assert_eq!(
             asset_icon(&unlisted_chain).image,
             GemAssetIconImage::mock_remote(&unlisted_chain),
@@ -297,7 +297,7 @@ mod tests {
             asset_icon(&sei_token),
             GemAssetIcon {
                 image: GemAssetIconImage::mock_remote(&sei_token),
-                badge: Some(Chain::Sei),
+                badge: Some(Chain::SeiEvm),
                 placeholder: Some("ERC20".to_string())
             }
         );

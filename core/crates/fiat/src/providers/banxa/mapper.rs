@@ -18,7 +18,6 @@ pub fn map_asset_chain(chain: &str) -> Option<Chain> {
         "ATOM" => Some(Chain::Cosmos),
         "AVAX-C" => Some(Chain::AvalancheC),
         "XRP" => Some(Chain::Xrp),
-        "FTM" => Some(Chain::Fantom),
         "DOGE" => Some(Chain::Doge),
         "APT" => Some(Chain::Aptos),
         "TON" => Some(Chain::Ton),

@@ -14,7 +14,6 @@ const COINMARKETCAP_PLATFORM_NAMES: &[(Chain, &str)] = &[
     (Chain::ZkSync, "zkSync Era"),
     (Chain::Manta, "Manta Pacific"),
     (Chain::SeiEvm, "Sei v2"),
-    (Chain::Sei, "Sei Network"),
     (Chain::XLayer, "X Layer"),
 ];
 
@@ -27,7 +26,6 @@ const COINMARKETCAP_PLATFORM_SLUGS: &[(Chain, &str)] = &[
     (Chain::Optimism, "optimism-ethereum"),
     (Chain::Base, "base"),
     (Chain::AvalancheC, "avalanche"),
-    (Chain::Fantom, "fantom"),
     (Chain::Gnosis, "gnosis-gno"),
     (Chain::Tron, "tron"),
     (Chain::ZkSync, "zksync"),
@@ -42,7 +40,6 @@ const COINMARKETCAP_PLATFORM_SLUGS: &[(Chain, &str)] = &[
     (Chain::Aptos, "aptos"),
     (Chain::Algorand, "algorand"),
     (Chain::Stellar, "stellar"),
-    (Chain::Sei, "sei"),
     (Chain::Injective, "injective"),
     (Chain::Osmosis, "osmosis"),
     (Chain::Manta, "manta-network"),
