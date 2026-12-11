@@ -104,6 +104,8 @@ pub struct ChainHolding {
 
 #[derive(Debug, Clone)]
 pub struct PortfolioGroup {
+    pub pin_key: String,
+    pub pinned: bool,
     pub symbol: String,
     pub display_name: String,
     pub holdings: Vec<ChainHolding>,
@@ -801,6 +803,8 @@ pub struct App {
     pub wallets: Vec<Wallet>,
     pub active_wallet: Option<Wallet>,
     pub assets: Vec<Asset>,
+    pub portfolio_pins: BTreeSet<String>,
+    opened_portfolio_group: Option<String>,
     pub balances: HashMap<String, AssetBalance>,
     pub account_balances: HashMap<String, HashMap<String, AssetBalance>>,
     pub prices: HashMap<String, Price>,
@@ -1255,6 +1259,8 @@ impl App {
             wallets,
             active_wallet,
             assets: Vec::new(),
+            portfolio_pins: BTreeSet::new(),
+            opened_portfolio_group: None,
             balances: HashMap::new(),
             account_balances: HashMap::new(),
             prices: HashMap::new(),
@@ -1315,6 +1321,7 @@ impl App {
         }
         if self.active_wallet.as_ref().map(|w| &w.id) != prev_wallet_id.as_ref() {
             self.portfolio_screen = PortfolioScreen::Overview;
+            self.opened_portfolio_group = None;
             self.balance_statuses.clear();
             self.pending_staking_balances.clear();
             self.price_statuses.clear();
@@ -1323,6 +1330,7 @@ impl App {
         }
         self.prices = self.store.prices();
         if let Some(wallet) = &self.active_wallet {
+            self.portfolio_pins = self.store.portfolio_pins(&wallet.id);
             self.assets = self.store.wallet_assets(&wallet.id);
             self.balances = self.store.wallet_balances(&wallet.id);
             self.account_balances = self.store.wallet_account_balances(&wallet.id);
@@ -1332,6 +1340,7 @@ impl App {
             self.price_statuses.retain(|asset_key, _| active_asset_keys.contains(asset_key) || (monero_enabled && asset_key == MONERO_PRICE_KEY));
             self.balance_statuses.retain(|(asset_key, _), _| active_asset_keys.contains(asset_key));
         } else {
+            self.portfolio_pins.clear();
             self.assets.clear();
             self.balances.clear();
             self.account_balances.clear();
@@ -1744,7 +1753,9 @@ impl App {
 
         let mut groups: Vec<PortfolioGroup> = grouped
             .into_iter()
-            .map(|(_, _, assets)| {
+            .map(|(symbol, native, assets)| {
+                let kind = if native { "native" } else { "token" };
+                let pin_key = format!("{kind}:{symbol}");
                 let mut holdings = Vec::new();
                 for asset in &assets {
                     let matching_accounts: Vec<&Account> = self.active_wallet.as_ref().map(|wallet| wallet.accounts.iter().filter(|acc| acc.chain == asset.chain()).collect()).unwrap_or_default();
@@ -1792,6 +1803,8 @@ impl App {
                 }
 
                 PortfolioGroup {
+                    pinned: self.portfolio_pins.contains(&pin_key),
+                    pin_key,
                     symbol: primary.symbol,
                     display_name,
                     holdings,
@@ -1812,7 +1825,9 @@ impl App {
 
     pub fn filtered_portfolio_groups(&self) -> Vec<PortfolioGroup> {
         let query = self.portfolio_filter.trim().to_lowercase();
-        self.portfolio_groups()
+        let mut groups = self.portfolio_groups();
+        groups.sort_by_key(|group| !group.pinned);
+        groups
             .into_iter()
             .filter(|group| {
                 if query.is_empty() {
@@ -1832,7 +1847,11 @@ impl App {
 
     pub fn group_holdings(&self, symbol: &str) -> Vec<ChainHolding> {
         let target = symbol.to_uppercase();
-        self.portfolio_groups().into_iter().find(|group| group.symbol.to_uppercase() == target).map(|group| group.holdings).unwrap_or_default()
+        self.portfolio_groups()
+            .into_iter()
+            .find(|group| group.symbol.to_uppercase() == target && self.opened_portfolio_group.as_ref().is_none_or(|key| key == &group.pin_key))
+            .map(|group| group.holdings)
+            .unwrap_or_default()
     }
 
     pub fn combined_holdings_balance(&self, holdings: &[ChainHolding]) -> Option<(num_bigint::BigUint, u32)> {
@@ -2962,12 +2981,25 @@ impl App {
         }
     }
 
+    fn portfolio_pin_keys(&self, groups: &[PortfolioGroup], monero_index: Option<usize>) -> Vec<String> {
+        let mut keys: Vec<_> = groups.iter().map(|group| group.pin_key.clone()).collect();
+        if let Some(index) = monero_index {
+            keys.insert(index, MONERO_PRICE_KEY.to_owned());
+        }
+        keys.extend(self.filtered_hypercore_tokens().map(|token| format!("defi:{}", token.index)));
+        keys
+    }
+
+    fn visible_monero_index(&self, groups: &[PortfolioGroup]) -> Option<usize> {
+        self.portfolio_monero_wallet().map(|wallet| {
+            let usd = monero_usd_value(self.synchronized_monero_balance(&wallet), self.prices.get(MONERO_PRICE_KEY));
+            monero_portfolio_index(groups, usd, self.portfolio_pins.contains(MONERO_PRICE_KEY))
+        })
+    }
+
     fn handle_portfolio_overview_key(&mut self, key: KeyEvent) {
         let groups = self.filtered_portfolio_groups();
-        let monero_index = self.portfolio_monero_wallet().map(|wallet| {
-            let usd = monero_usd_value(self.synchronized_monero_balance(&wallet), self.prices.get(MONERO_PRICE_KEY));
-            monero_portfolio_index(&groups, usd)
-        });
+        let monero_index = self.visible_monero_index(&groups);
         let selected_monero = monero_index == Some(self.portfolio_selected);
         let selected_group_index = self.portfolio_selected - usize::from(monero_index.is_some_and(|index| index < self.portfolio_selected));
         let len = groups.len() + usize::from(monero_index.is_some()) + self.filtered_hypercore_tokens().count();
@@ -2985,6 +3017,23 @@ impl App {
                 self.spawn_refresh_balances();
             }
 
+            KeyCode::Char('p') => {
+                let Some(wallet) = &self.active_wallet else { return };
+                let keys = self.portfolio_pin_keys(&groups, monero_index);
+                let Some(key) = keys.get(self.portfolio_selected) else { return };
+                match self.store.toggle_portfolio_pin(&wallet.id, key) {
+                    Ok(pins) => self.portfolio_pins = pins,
+                    Err(error) => {
+                        self.set_status(error, true);
+                        return;
+                    }
+                }
+                let groups = self.filtered_portfolio_groups();
+                let keys = self.portfolio_pin_keys(&groups, self.visible_monero_index(&groups));
+                if let Some(position) = keys.iter().position(|candidate| candidate == key) {
+                    self.portfolio_selected = position;
+                }
+            }
             KeyCode::Char('w') => {
                 if let Some(holding) = self.portfolio_swap_holding(&groups, monero_index) {
                     self.open_swap((holding.asset.id.clone(), holding.address.clone()), None);
@@ -3037,6 +3086,7 @@ impl App {
             KeyCode::Enter | KeyCode::Char('l') if selected_monero => self.portfolio_screen = PortfolioScreen::MoneroReceive,
             KeyCode::Enter | KeyCode::Char('l') => {
                 if let Some(group) = groups.get(selected_group_index) {
+                    self.opened_portfolio_group = Some(group.pin_key.clone());
                     self.portfolio_screen = PortfolioScreen::AssetReceive {
                         symbol: group.symbol.clone(),
                         chain_index: 0,
@@ -5356,10 +5406,14 @@ impl App {
 
     pub fn filtered_hypercore_tokens(&self) -> impl Iterator<Item = &HypercoreTokenBalance> {
         let query = self.portfolio_filter.trim().to_ascii_lowercase();
-        self.hypercore_balances
+        let mut tokens: Vec<_> = self
+            .hypercore_balances
             .iter()
             .flat_map(|balances| &balances.tokens)
-            .filter(move |token| "hyperliquid defi".contains(&query) || token.symbol.to_ascii_lowercase().contains(&query))
+            .filter(|token| "hyperliquid defi".contains(&query) || token.symbol.to_ascii_lowercase().contains(&query))
+            .collect();
+        tokens.sort_by_key(|token| !self.portfolio_pins.contains(&format!("defi:{}", token.index)));
+        tokens.into_iter()
     }
 
     pub fn hypercore_portfolio_value(&self, groups: &[PortfolioGroup]) -> Option<(f64, f64, f64)> {
@@ -5668,8 +5722,14 @@ fn validate_new_passphrase(passphrase: &Zeroizing<String>, confirm: &Zeroizing<S
     Ok(())
 }
 
-pub(crate) fn monero_portfolio_index(groups: &[PortfolioGroup], usd: Option<f64>) -> usize {
-    groups.partition_point(|group| group.holdings.iter().any(|holding| holding.asset.id.is_native()) && !compare_usd_desc(group.total_usd, usd).is_gt())
+pub(crate) fn monero_portfolio_index(groups: &[PortfolioGroup], usd: Option<f64>, pinned: bool) -> usize {
+    groups.partition_point(|group| {
+        if group.pinned != pinned {
+            group.pinned
+        } else {
+            group.holdings.iter().any(|holding| holding.asset.id.is_native()) && !compare_usd_desc(group.total_usd, usd).is_gt()
+        }
+    })
 }
 
 pub(crate) fn monero_usd_value(balance: Option<u64>, price: Option<&Price>) -> Option<f64> {
@@ -7295,6 +7355,35 @@ mod tests {
         assert_eq!(groups[2].symbol, "BTC");
         assert_eq!(groups[first_token_group].symbol, "SOL");
         assert_eq!(groups[first_token_group + 1].symbol, "BONK");
+
+        app.portfolio_filter = "SOL".into();
+        let groups = app.filtered_portfolio_groups();
+        app.portfolio_selected = groups.iter().position(|group| group.pin_key == "token:SOL").unwrap();
+        let toggle = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE);
+        app.handle_portfolio_overview_key(toggle);
+        assert_eq!(app.portfolio_selected, 0);
+        app.portfolio_filter.clear();
+        let groups = app.filtered_portfolio_groups();
+        assert_eq!(groups[0].pin_key, "token:SOL");
+        assert_eq!(groups.iter().filter(|group| group.pinned).count(), 1);
+        let reopened = LocalStore::open(Some(dir.clone())).unwrap();
+        assert!(reopened.portfolio_pins(&wallet.id).contains("token:SOL"));
+        assert!(reopened.portfolio_pins(&WalletId::Multicoin("other".into())).is_empty());
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 32)).unwrap();
+        app.tab = Tab::Portfolio;
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(rendered.contains("★ SOL (Wrapped SOL)"));
+        let star = terminal.backend().buffer().content.iter().find(|cell| cell.symbol() == "★").unwrap();
+        assert_eq!(star.fg, ratatui::style::Color::Yellow);
+        app.handle_portfolio_overview_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.group_holdings("SOL")[0].asset.id, sol_token.id);
+        app.handle_portfolio_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.handle_portfolio_overview_key(toggle);
+        assert!(app.portfolio_pins.is_empty());
+        let groups = app.filtered_portfolio_groups();
+        assert_eq!(groups[app.portfolio_selected].pin_key, "token:SOL");
+        assert_eq!(groups[0].pin_key, "native:SOL");
 
         let _ = fs::remove_dir_all(dir);
     }

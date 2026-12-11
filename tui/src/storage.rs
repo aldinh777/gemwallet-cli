@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -43,6 +43,8 @@ pub struct LocalState {
     pub current_wallet_id: Option<WalletId>,
     #[serde(default)]
     pub assets: HashMap<String, Vec<Asset>>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    portfolio_pins: HashMap<String, BTreeSet<String>>,
     #[serde(default)]
     pub balances: HashMap<String, HashMap<String, AssetBalance>>,
     #[serde(default)]
@@ -187,6 +189,31 @@ impl LocalStore {
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, LocalState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn portfolio_pins(&self, wallet: &WalletId) -> BTreeSet<String> {
+        self.lock_state().portfolio_pins.get(&wallet.id()).cloned().unwrap_or_default()
+    }
+
+    pub fn toggle_portfolio_pin(&self, wallet: &WalletId, pin: &str) -> Result<BTreeSet<String>, String> {
+        let mut state = self.lock_state();
+        let id = wallet.id();
+        let previous = state.portfolio_pins.remove(&id);
+        let mut pins = previous.clone().unwrap_or_default();
+        if !pins.remove(pin) {
+            pins.insert(pin.to_owned());
+        }
+        if !pins.is_empty() {
+            state.portfolio_pins.insert(id.clone(), pins.clone());
+        }
+        if let Err(error) = self.persist_locked(&state) {
+            state.portfolio_pins.remove(&id);
+            if let Some(previous) = previous {
+                state.portfolio_pins.insert(id, previous);
+            }
+            return Err(error);
+        }
+        Ok(pins)
     }
 
     fn persist_locked(&self, state: &LocalState) -> Result<(), String> {
@@ -406,6 +433,7 @@ impl LocalStore {
         let key = wallet_id.id();
         state.derived_wallets.remove(&key);
         state.assets.remove(&key);
+        state.portfolio_pins.remove(&key);
         state.balances.remove(&key);
         state.account_balances.remove(&key);
         state.transactions.remove(&key);
@@ -424,6 +452,7 @@ impl LocalStore {
         state.derived_wallets.clear();
         state.current_wallet_id = None;
         state.assets.clear();
+        state.portfolio_pins.clear();
         state.balances.clear();
         state.account_balances.clear();
         state.transactions.clear();

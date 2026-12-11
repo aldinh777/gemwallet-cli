@@ -14,7 +14,7 @@ flowchart LR
 ```
 
 1. The screen opens instantly with what the app already knows: wallet name, total with its 24h change, the action buttons, the asset rows with balance, price and value, and any banner.
-2. Pinned assets come first, then the rest by value.
+2. Press `p` on a Portfolio row to pin or unpin it for the selected wallet. A star marks pinned rows. Pinned assets come first, and pinned Hyperliquid DeFi positions come first within their separate table. A pin follows the displayed group across its holdings. Native coins and contract tokens with the same symbol can be pinned independently.
 3. Send, Receive and Buy show for every wallet that can sign, and Swap where a swap is possible.
 4. Pull-to-refresh fetches balances, discovers new tokens, and loads new transactions and NFTs, all as separate requests at the same time.
 5. One search covers assets, perpetuals and NFTs, grouped, and an asset the wallet does not have can be added from the result.

@@ -265,7 +265,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     let selected = statistics.selected.min((asset_count + defi_count).saturating_sub(1));
     let (tables, defi) = if statistics.has_hypercore_defi() {
         let [assets, area] = hyperliquid_defi_areas(tables, asset_count, defi_count);
-        let table = hyperliquid_defi_table(defi_tokens, statistics.hypercore_balances.as_ref());
+        let table = hyperliquid_defi_table(defi_tokens, statistics.hypercore_balances.as_ref(), |_| false);
         (assets, Some((area, table)))
     } else {
         (tables, None)
@@ -384,7 +384,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let monero_balance = monero.as_ref().and_then(|wallet| app.synchronized_monero_balance(wallet));
     let monero_price = app.prices.get(MONERO_PRICE_KEY);
     let monero_usd = monero_usd_value(monero_balance, monero_price);
-    let monero_index = monero.as_ref().map(|_| monero_portfolio_index(&groups, monero_usd));
+    let monero_index = monero.as_ref().map(|_| monero_portfolio_index(&groups, monero_usd, app.portfolio_pins.contains(MONERO_PRICE_KEY)));
     let native_group_count = groups.iter().take_while(|group| group.holdings.iter().any(|holding| holding.asset.id.is_native())).count() + monero_count;
     let defi_count = app.filtered_hypercore_tokens().count();
     let show_defi = app.has_hypercore_account() && (app.portfolio_filter.trim().is_empty() || defi_count > 0);
@@ -396,9 +396,13 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     } else {
         let swap = swap_action("[w] Swap", app.portfolio_swap_holding(&groups, monero_index).is_some());
         if app.portfolio_filter.is_empty() {
-            Line::from(vec![Span::raw("[/] Filter  [l/Enter] Open  [r] Refresh  "), swap, Span::raw("  [c] Add Chain  [t] Add Token  [d] Remove  [h/Esc] Wallets")])
+            Line::from(vec![
+                Span::raw("[/] Filter  [p] Pin/Unpin  [l/Enter] Open  [r] Refresh  "),
+                swap,
+                Span::raw("  [c] Add Chain  [t] Add Token  [d] Remove  [h/Esc] Wallets"),
+            ])
         } else {
-            Line::from(vec![Span::raw(format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [l/Enter] Open  [r] Refresh  ", app.portfolio_filter)), swap])
+            Line::from(vec![Span::raw(format!("Filter: '{}' ([/] edit, [Esc] clear)  [p] Pin/Unpin  [l/Enter] Open  [r] Refresh  ", app.portfolio_filter)), swap])
         }
     };
     let bar = Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Portfolio Actions"));
@@ -429,11 +433,10 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             let asset_status = app.group_fetch_status(group);
             let (staked_amount, frozen_amount, locked_amount, component_decimals) = app.combined_holdings_balance_components(&group.holdings);
 
-            let asset_label = format!("{} ({})", group.symbol, group.display_name);
-            let asset_cell = match fetch_status_span(&asset_status, app.spinner_tick) {
-                Some(indicator) => Cell::from(Line::from(vec![indicator, Span::raw(format!(" {asset_label}"))])),
-                None => Cell::from(format!("  {asset_label}")),
-            };
+            let indicator = fetch_status_span(&asset_status, app.spinner_tick).unwrap_or_else(|| Span::raw(" "));
+            let mut asset_label = pinned_asset_label(format!("{} ({})", group.symbol, group.display_name), group.pinned);
+            asset_label.spans.splice(0..0, [indicator, Span::raw(" ")]);
+            let asset_cell = Cell::from(asset_label);
 
             let mut balance_spans = vec![Span::raw(balance_text)];
             if let Some(indicator) = fetch_status_span(&balance_status, app.spinner_tick) {
@@ -476,6 +479,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             };
             (format!("{} XMR (Monero)", spinner_glyph(app.spinner_tick)), progress)
         };
+        let label = pinned_asset_label(label, app.portfolio_pins.contains(MONERO_PRICE_KEY));
         let row = Row::new([
             Cell::from(label),
             Cell::from("Monero"),
@@ -492,7 +496,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     }
     let asset_area = if show_defi {
         let [assets, defi] = hyperliquid_defi_areas(chunks[2], total_count, defi_count);
-        let table = hyperliquid_defi_table(app.filtered_hypercore_tokens(), app.hypercore_balances.as_ref());
+        let table = hyperliquid_defi_table(app.filtered_hypercore_tokens(), app.hypercore_balances.as_ref(), |token| app.portfolio_pins.contains(&format!("defi:{}", token.index)));
         render_stateful_table(frame, defi, table, app.portfolio_selected.checked_sub(total_count), defi_count, &mut app.scroll.portfolio_defi);
         if total_count == 0 {
             return;
@@ -501,6 +505,11 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     } else {
         chunks[2]
     };
+    if groups.iter().any(|group| group.pinned) || (monero_count > 0 && app.portfolio_pins.contains(MONERO_PRICE_KEY)) {
+        let selected = (app.portfolio_selected < total_count).then_some(app.portfolio_selected);
+        render_stateful_table(frame, asset_area, portfolio_table(rows, "Assets"), selected, total_count, &mut app.scroll.portfolio_native);
+        return;
+    }
     let selected_native = (app.portfolio_selected < native_group_count).then_some(app.portfolio_selected);
     let selected_token = app.portfolio_selected.checked_sub(native_group_count);
     let token_rows = rows.split_off(native_group_count);
@@ -542,7 +551,15 @@ fn hyperliquid_defi_areas(area: Rect, asset_count: usize, defi_count: usize) -> 
     Layout::vertical([Constraint::Fill(1), Constraint::Length(defi_height)]).areas(area)
 }
 
-fn hyperliquid_defi_table<'a>(tokens: impl IntoIterator<Item = &'a HypercoreTokenBalance>, balances: Option<&HypercoreBalances>) -> Table<'static> {
+fn pinned_asset_label(label: String, pinned: bool) -> Line<'static> {
+    if pinned {
+        Line::from(vec![Span::styled("★ ", Style::default().fg(Color::Yellow)), Span::raw(label)])
+    } else {
+        Line::from(label)
+    }
+}
+
+fn hyperliquid_defi_table<'a>(tokens: impl IntoIterator<Item = &'a HypercoreTokenBalance>, balances: Option<&HypercoreBalances>, is_pinned: impl Fn(&HypercoreTokenBalance) -> bool) -> Table<'static> {
     let format_amount = |amount: Option<&Decimal>| amount.map_or_else(|| "—".to_string(), |amount| amount.normalized().to_plain_string());
     let mut subtotal = None;
     let mut unpriced = false;
@@ -556,10 +573,10 @@ fn hyperliquid_defi_table<'a>(tokens: impl IntoIterator<Item = &'a HypercoreToke
                 unpriced = true;
             }
             Row::new([
-                token.symbol.clone(),
-                format_amount(token.spot.as_ref()),
-                format_amount(token.earn.as_ref()),
-                usd.map_or_else(|| "—".to_string(), format_usd_balance),
+                Cell::from(pinned_asset_label(token.symbol.clone(), is_pinned(token))),
+                Cell::from(format_amount(token.spot.as_ref())),
+                Cell::from(format_amount(token.earn.as_ref())),
+                Cell::from(usd.map_or_else(|| "—".to_string(), format_usd_balance)),
             ])
         })
         .collect();
@@ -1256,7 +1273,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     } else if app.node_filter.is_empty() {
         "[/] Filter  [l/Enter] Open/Select  [h/Esc] Back".to_string()
     } else {
-        format!("Filter: '{}' ([/] edit, [Esc] clear)  |  [l/Enter] Open/Select", app.node_filter)
+        format!("Filter: '{}' ([/] edit, [Esc] clear)  [p] Pin/Unpin  [l/Enter] Open/Select", app.node_filter)
     };
     frame.render_widget(Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Nodes & Explorers")), outer[0]);
 
