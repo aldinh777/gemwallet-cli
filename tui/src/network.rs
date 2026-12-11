@@ -252,13 +252,22 @@ impl WalletNetwork {
         Self { swap, store, nodes, chain_factory, gateway }
     }
 
+    pub async fn fiat_rates() -> Result<Vec<primitives::FiatRate>, String> {
+        let client = CoinGeckoClient::new(RemoteProviderConfig {
+            url: "https://api.coingecko.com".into(),
+            key: String::new(),
+        });
+        client.get_fiat_rates().await.map(crate::display_currency::supported_fiat_rates).map_err(|e| e.to_string())
+    }
+
     pub async fn seed_default_public_nodes(&self) {
         for chain in Chain::all() {
             let key = format!("node_{}", chain.as_ref());
             let current = gemstone::services::preferences::GemPreferencesStore::get(self.store.as_ref(), key);
             let is_retired_default = matches!(
                 (chain, current.as_deref()),
-                (Chain::Robinhood, Some("https://rpc.mainnet.chain.robinhood.com"))
+                (Chain::Near, Some("https://rpc.mainnet.near.org"))
+                    | (Chain::Robinhood, Some("https://rpc.mainnet.chain.robinhood.com"))
                     | (Chain::OpBNB, Some("https://opbnb.drpc.org"))
                     | (Chain::Polkadot, Some("https://polkadot-relay-rest-api.parity.io"))
                     | (Chain::Kusama, Some("https://kusama-relay-rest-api.parity.io"))
@@ -1434,6 +1443,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gemwallet_tui_nodes_{nanos}"));
         let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
 
+        gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_near".into(), "https://rpc.mainnet.near.org".into()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_robinhood".to_string(), "https://rpc.mainnet.chain.robinhood.com".to_string()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_opbnb".to_string(), "https://opbnb.drpc.org".to_string()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_polkadot".to_string(), "https://polkadot-relay-rest-api.parity.io".to_string()).unwrap();
@@ -1444,6 +1454,7 @@ mod tests {
         network.seed_default_public_nodes().await;
 
         assert_eq!(gemstone::services::preferences::GemPreferencesStore::get(store.as_ref(), "node_world".to_string()), None);
+        assert_eq!(network.active_url(Chain::Near), "https://free.rpc.fastnear.com");
         assert_eq!(network.active_url(Chain::Robinhood), "https://robinhood.drpc.org");
         assert_eq!(network.active_url(Chain::OpBNB), "https://opbnb-mainnet-rpc.bnbchain.org");
         assert_eq!(network.active_url(Chain::Polkadot), "https://polkadot-hub-rest-api.parity.io");

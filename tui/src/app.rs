@@ -1,3 +1,4 @@
+use crate::display_currency::DisplayCurrency;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
@@ -499,6 +500,11 @@ pub enum UnlockAction {
 }
 
 pub enum Modal {
+    DisplayCurrency {
+        choices: Vec<DisplayCurrency>,
+        search: String,
+        selected: usize,
+    },
     Swap(Box<crate::swap::SwapForm>),
     Help,
     PickRecipient {
@@ -635,6 +641,7 @@ pub enum Modal {
 
 #[derive(Debug)]
 pub enum BackgroundEvent {
+    FiatRates(Result<Vec<primitives::FiatRate>, String>),
     Swap(u64, crate::swap::SwapEvent),
     NearMessageKeyChecked {
         request: u64,
@@ -786,6 +793,9 @@ pub struct UiScrollState {
 }
 
 pub struct App {
+    pub display_currency: DisplayCurrency,
+    pub fiat_rates: Vec<primitives::FiatRate>,
+    pub fiat_rates_pending: bool,
     pub store: Arc<LocalStore>,
     pub wallet_service: Arc<WalletService>,
     pub network: Arc<WalletNetwork>,
@@ -1244,6 +1254,9 @@ impl App {
         }
 
         let mut app = Self {
+            display_currency: DisplayCurrency::load(&store),
+            fiat_rates: Vec::new(),
+            fiat_rates_pending: false,
             store,
             wallet_service,
             network,
@@ -1306,6 +1319,7 @@ impl App {
             last_price_errors: HashMap::new(),
         };
         app.reload_active_wallet_data();
+        app.refresh_display_rates();
         app.spawn_refresh_nodes();
         app.spawn_refresh_prices();
         app.spawn_refresh_hypercore_balances();
@@ -2082,6 +2096,18 @@ impl App {
 
     pub fn handle_background(&mut self, event: BackgroundEvent) {
         match event {
+            BackgroundEvent::FiatRates(result) => {
+                self.fiat_rates_pending = false;
+                match result {
+                    Ok(rates) => {
+                        self.fiat_rates = rates;
+                        if self.display_rate().units_per_usd.is_none() {
+                            self.set_status("Exchange rate unavailable", true);
+                        }
+                    }
+                    Err(error) => self.set_status(format!("Fiat rate refresh failed: {error}"), true),
+                }
+            }
             BackgroundEvent::Swap(id, event) => self.handle_swap_event(id, event),
             BackgroundEvent::NearMessageKeyChecked { request, result } => {
                 if let Some(Modal::ReviewMessage {
@@ -2804,6 +2830,7 @@ impl App {
 
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Char('b') if matches!(self.tab, Tab::Wallets | Tab::Statistics) || (self.tab == Tab::Portfolio && self.portfolio_screen == PortfolioScreen::Overview) => self.open_display_currency(),
             KeyCode::Char('?') => self.modal = Some(Modal::Help),
             KeyCode::Char('L') => self.lock_wallet(),
             KeyCode::Char('u') => {
@@ -2855,6 +2882,7 @@ impl App {
     }
 
     fn refresh_statistics(&mut self) {
+        self.refresh_display_rates();
         self.debug_log.record(LogLevel::Info, "Statistics refresh started");
         self.statistics.refresh(&self.wallets, &self.store, self.network.clone(), self.event_tx.clone());
     }
@@ -4584,6 +4612,28 @@ impl App {
         };
         match &mut modal {
             Modal::Swap(_) => unreachable!(),
+            Modal::DisplayCurrency { choices, selected, search } => match key.code {
+                KeyCode::Esc => return,
+                KeyCode::Up => *selected = selected.saturating_sub(1),
+                KeyCode::Down => *selected = (*selected + 1).min(DisplayCurrency::search(choices, search).len().saturating_sub(1)),
+                KeyCode::Enter => {
+                    if let Some(currency) = DisplayCurrency::search(choices, search).get(*selected) {
+                        if let Err(error) = self.select_display_currency((*currency).clone()) {
+                            self.set_status(error, true);
+                        }
+                        return;
+                    }
+                }
+                KeyCode::Backspace => {
+                    search.pop();
+                    *selected = 0;
+                }
+                KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
+                    search.push(c);
+                    *selected = 0;
+                }
+                _ => {}
+            },
             Modal::Help => match key.code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') | KeyCode::Char('q') => return,
                 _ => {}
@@ -5405,6 +5455,7 @@ impl App {
     }
 
     pub fn spawn_refresh_balances(&mut self) {
+        self.refresh_display_rates();
         self.spawn_refresh_balances_inner(false);
     }
 
@@ -5482,7 +5533,7 @@ impl App {
         };
         self.spawn_refresh_hypercore_balances();
         let assets = self.assets.clone();
-        let include_monero = self.monero_enabled();
+        let (assets_prices, include_monero) = self.display_price_assets();
         let network = self.network.clone();
         let tx = self.event_tx.clone();
         self.balance_refresh_id = self.balance_refresh_id.wrapping_add(1);
@@ -5510,7 +5561,6 @@ impl App {
             });
 
             let network_prices = network.clone();
-            let assets_prices = assets.clone();
             let tx_prices = tx.clone();
             let price_wallet_id = wallet.id.clone();
             let price_fut = async move {
@@ -5602,8 +5652,7 @@ impl App {
     }
 
     pub fn spawn_refresh_prices(&mut self) {
-        let assets = self.assets.clone();
-        let include_monero = self.monero_enabled();
+        let (assets, include_monero) = self.display_price_assets();
         if assets.is_empty() && !include_monero {
             return;
         }

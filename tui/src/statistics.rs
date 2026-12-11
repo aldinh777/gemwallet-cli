@@ -109,12 +109,20 @@ impl StatisticsAsset<'_> {
 }
 
 impl Statistics {
-    pub fn sort_label(&self) -> String {
+    pub fn display_price(&self, id: Option<&AssetId>, wallet_price: Option<&Price>) -> Option<Price> {
+        let quote = match id {
+            Some(id) => self.prices.get(&normalized_id(id)),
+            None => self.monero_price.as_ref(),
+        };
+        quote.into_iter().chain(wallet_price).filter(|p| p.price.is_finite() && p.price > 0.0).max_by_key(|p| p.updated_at).copied()
+    }
+
+    pub fn sort_label(&self, currency: &str) -> String {
         let metric = match self.sort_metric {
-            SortMetric::Value => "USD Value",
-            SortMetric::Price => "Price",
-            SortMetric::PnlUsd => "24h PnL $",
-            SortMetric::PnlPercentage => "24h PnL %",
+            SortMetric::Value => format!("{currency} Value"),
+            SortMetric::Price => "Price".into(),
+            SortMetric::PnlUsd => format!("24h PnL {currency}"),
+            SortMetric::PnlPercentage => "24h PnL %".into(),
         };
         let direction = if self.ascending { "↑" } else { "↓" };
         format!("{metric} {direction}")
@@ -650,14 +658,15 @@ impl Statistics {
 }
 
 fn statistics_asset_id(id: &AssetId) -> AssetId {
-    if id.is_native() {
-        match id.chain {
-            Chain::HyperCore => return Chain::Hyperliquid.as_asset_id(),
-            chain if ChainAsset::from_chain(chain).asset.symbol == "ETH" => return Chain::Ethereum.as_asset_id(),
-            _ => {}
-        }
+    if id.is_native() { native_quote_chain(id.chain).as_asset_id() } else { normalized_id(id) }
+}
+
+pub(crate) fn native_quote_chain(chain: Chain) -> Chain {
+    match chain {
+        Chain::HyperCore => Chain::Hyperliquid,
+        chain if ChainAsset::from_chain(chain).asset.symbol == "ETH" => Chain::Ethereum,
+        chain => chain,
     }
-    normalized_id(id)
 }
 
 fn asset_includes_chain(asset: &Asset, chain: Chain) -> bool {

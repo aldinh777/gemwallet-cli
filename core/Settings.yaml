@@ -224,7 +224,7 @@ name:
   alldomains:
     url: https://solana-rpc.publicnode.com
   near:
-    url: https://rpc.mainnet.near.org
+    url: https://free.rpc.fastnear.com
 
 chains:
   solana:

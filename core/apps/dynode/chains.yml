@@ -205,7 +205,6 @@ chains:
   - chain: near
     poll_interval_seconds: 60
     urls:
-      - url: https://rpc.mainnet.near.org
       - url: https://free.rpc.fastnear.com
 
   # Hypercore

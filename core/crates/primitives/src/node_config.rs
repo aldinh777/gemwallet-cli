@@ -127,7 +127,7 @@ pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
         Chain::Linea => vec![Node::new("https://rpc.linea.build", NodePriority::High)],
         Chain::Mantle => vec![Node::new("https://rpc.mantle.xyz", NodePriority::High)],
         Chain::Celo => vec![],
-        Chain::Near => vec![Node::new("https://rpc.mainnet.near.org", NodePriority::High)],
+        Chain::Near => vec![Node::new("https://free.rpc.fastnear.com", NodePriority::High)],
         Chain::Stellar => vec![Node::new("https://horizon.stellar.org", NodePriority::High)],
         Chain::Sonic => vec![Node::new("https://rpc.soniclabs.com", NodePriority::High)],
         Chain::Algorand => vec![Node::new("https://mainnet-api.algonode.cloud", NodePriority::High)],

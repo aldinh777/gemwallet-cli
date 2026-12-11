@@ -1,6 +1,7 @@
 mod app;
 mod contacts;
 mod debug_log;
+mod display_currency;
 mod message;
 mod network;
 mod qr;
