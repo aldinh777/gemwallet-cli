@@ -1,4 +1,4 @@
-use primitives::{Chain, ChainSigner, SignerError, SignerInput, TransactionLoadInput};
+use primitives::{ChainSigner, SignerError, SignerInput, TransactionLoadInput};
 use signer::{Ed25519KeyPair, Sr25519KeyPair};
 
 use crate::address::PolkadotAddress;
@@ -16,9 +16,6 @@ impl ChainSigner for PolkadotChainSigner {
 impl PolkadotChainSigner {
     fn sign_transaction(input: &TransactionLoadInput, private_key: &[u8]) -> Result<String, SignerError> {
         let chain = input.input_type.get_asset().chain();
-        if chain == Chain::Bittensor {
-            return SignerError::invalid_input_err("Bittensor transaction signing is not supported");
-        }
         let sender = PolkadotAddress::parse_for_chain(&input.sender_address, chain)?;
         if private_key.len() == 33 && private_key.first() == Some(&1) {
             let key_pair = Sr25519KeyPair::from_private_key(private_key)?;

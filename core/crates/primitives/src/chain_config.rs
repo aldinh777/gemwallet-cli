@@ -978,7 +978,7 @@ static CHAIN_CONFIGS: LazyLock<Vec<ChainConfig>> = LazyLock::new(|| {
             default_asset_type: None,
             account_activation_fee: None,
             token_activation_fee: None,
-            minimum_account_balance: None,
+            minimum_account_balance: Some(500),
             block_time: 12_000,
             rank: 45,
             is_swap_supported: false,

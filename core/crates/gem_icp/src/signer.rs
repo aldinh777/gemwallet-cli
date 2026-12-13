@@ -201,12 +201,7 @@ fn compute_request_id(fields: &[(&str, HashVal<'_>)]) -> [u8; 32] {
     for pair in pairs {
         map_bytes.extend_from_slice(&pair);
     }
-    let map_hash = sha256(&map_bytes);
-
-    let mut preimage = Vec::with_capacity(IC_REQUEST_DOMAIN.len() + 32);
-    preimage.extend_from_slice(IC_REQUEST_DOMAIN);
-    preimage.extend_from_slice(&map_hash);
-    sha256(&preimage)
+    sha256(&map_bytes)
 }
 
 fn sign_request_id(request_id: &[u8; 32], private_key: &[u8]) -> Result<[u8; 64], SignerError> {
@@ -242,6 +237,19 @@ mod tests {
     use primitives::{Asset, Chain, TransactionInputType, TransactionLoadInput};
 
     const TEST_PRIVKEY: &str = "1e9d38b5274152a78dff1a86fa464ceadc1f4238ca2c17060c3c507349424a34";
+
+    #[test]
+    fn test_compute_request_id_matches_ic_spec() {
+        let fields = [
+            ("request_type", HashVal::Text("call")),
+            ("sender", HashVal::Bytes(&[4])),
+            ("ingress_expiry", HashVal::U64(1_685_570_400_000_000_000)),
+            ("canister_id", HashVal::Bytes(&[0, 0, 0, 0, 0, 0, 4, 0xd2])),
+            ("method_name", HashVal::Text("hello")),
+            ("arg", HashVal::Bytes(b"DIDL\x00\xfd*")),
+        ];
+        assert_eq!(hex::encode(compute_request_id(&fields)), "1d1091364d6bb8a6c16b203ee75467d59ead468f523eb058880ae8ec80e2b101");
+    }
 
     #[test]
     fn test_candid_transfer_args_encoding() {

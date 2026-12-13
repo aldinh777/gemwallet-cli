@@ -2698,6 +2698,7 @@ dependencies = [
  "num-traits",
  "number_formatter",
  "primitives",
+ "schnorrkel",
  "serde",
  "serde_json",
  "serde_serializers",

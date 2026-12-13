@@ -9,13 +9,17 @@ use gem_client::Client;
 use gem_encoding::{decode_hex, encode_hex};
 use gem_hash::blake2::blake2b_128;
 use gem_jsonrpc::{client::JsonRpcClient, types::ToJsonRpcRequest};
-use num_bigint::BigUint;
-use primitives::{Address, AssetBalance, Balance, Chain, NodeSyncStatus};
+use num_bigint::{BigInt, BigUint};
+use primitives::{
+    Address, AssetBalance, Balance, BroadcastOptions, Chain, FeePriority, FeeRate, GasPriceType, NodeSyncStatus, TransactionFee, TransactionInputType, TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata,
+    TransactionPreloadInput, hex::decode_hex_array,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use xxhash_rust::xxh64::xxh64;
 
 use crate::PolkadotAddress;
+use crate::{models::fee::PolkadotEstimateFee, transfer::fee_estimation_transaction};
 
 pub struct BittensorProvider<C: Client + Clone> {
     client: JsonRpcClient<C>,
@@ -97,6 +101,19 @@ struct Header {
     number: String,
 }
 
+impl Header {
+    fn block_number(&self) -> Result<u64, std::num::ParseIntError> {
+        u64::from_str_radix(self.number.strip_prefix("0x").unwrap_or(&self.number), 16)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeVersion {
+    spec_version: u64,
+    transaction_version: u64,
+}
+
 impl<C: Client + Clone> ChainProvider for BittensorProvider<C> {
     fn get_chain(&self) -> Chain {
         Chain::Bittensor
@@ -111,8 +128,7 @@ impl<C: Client + Clone> ChainState for BittensorProvider<C> {
 
     async fn get_block_latest_number(&self) -> Result<u64, Box<dyn Error + Send + Sync>> {
         let header: Header = self.request("chain_getHeader", json!([])).await?;
-        let number = header.number.strip_prefix("0x").unwrap_or(&header.number);
-        Ok(u64::from_str_radix(number, 16)?)
+        Ok(header.block_number()?)
     }
 
     async fn get_node_status(&self) -> Result<NodeSyncStatus, Box<dyn Error + Send + Sync>> {
@@ -134,14 +150,57 @@ impl<C: Client + Clone> ChainBalances for BittensorProvider<C> {
     }
 }
 impl<C: Client + Clone> ChainStaking for BittensorProvider<C> {}
-impl<C: Client + Clone> ChainTransactionBroadcast for BittensorProvider<C> {}
+
+#[async_trait]
+impl<C: Client + Clone> ChainTransactionBroadcast for BittensorProvider<C> {
+    async fn transaction_broadcast(&self, data: String, _options: BroadcastOptions) -> Result<String, Box<dyn Error + Sync + Send>> {
+        let hash: String = self.request("author_submitExtrinsic", json!([data])).await?;
+        decode_hex_array::<32>(&hash)?;
+        Ok(hash)
+    }
+}
+
 impl<C: Client + Clone> ChainTransaction for BittensorProvider<C> {}
 impl<C: Client + Clone> ChainBlockTransactions for BittensorProvider<C> {}
 impl<C: Client + Clone> ChainTransactionState for BittensorProvider<C> {}
 impl<C: Client + Clone> ChainAccount for BittensorProvider<C> {}
 impl<C: Client + Clone> ChainPerpetual for BittensorProvider<C> {}
 impl<C: Client + Clone> ChainToken for BittensorProvider<C> {}
-impl<C: Client + Clone> ChainTransactionLoad for BittensorProvider<C> {}
+
+#[async_trait]
+impl<C: Client + Clone> ChainTransactionLoad for BittensorProvider<C> {
+    async fn get_transaction_fee_rates(&self, _input_type: TransactionInputType) -> Result<Vec<FeeRate>, Box<dyn Error + Send + Sync>> {
+        Ok(vec![FeeRate::new(FeePriority::Normal, GasPriceType::regular(BigInt::from(1)))])
+    }
+
+    async fn get_transaction_preload(&self, input: TransactionPreloadInput) -> Result<TransactionLoadMetadata, Box<dyn Error + Send + Sync>> {
+        let (block_hash, genesis_hash, sequence): (String, String, u64) = futures::try_join!(
+            self.request("chain_getBlockHash", json!([])),
+            self.request("chain_getBlockHash", json!([0])),
+            self.request("system_accountNextIndex", json!([input.sender_address])),
+        )?;
+        let (header, runtime): (Header, RuntimeVersion) = futures::try_join!(self.request("chain_getHeader", json!([block_hash])), self.request("state_getRuntimeVersion", json!([block_hash])),)?;
+        Ok(TransactionLoadMetadata::Polkadot {
+            sequence,
+            genesis_hash,
+            block_hash,
+            block_number: header.block_number()?,
+            spec_version: runtime.spec_version,
+            transaction_version: runtime.transaction_version,
+            period: 64,
+        })
+    }
+
+    async fn get_transaction_load(&self, input: TransactionLoadInput) -> Result<TransactionLoadData, Box<dyn Error + Send + Sync>> {
+        let transaction = fee_estimation_transaction(&input)?;
+        let TransactionLoadMetadata::Polkadot { block_hash, .. } = &input.metadata else {
+            return Err("Missing Bittensor transaction metadata".into());
+        };
+        let estimate: PolkadotEstimateFee = self.request("payment_queryInfo", json!([transaction, block_hash])).await?;
+        let fee = TransactionFee::new_from_fee(estimate.partial_fee.into(), Chain::Bittensor.as_asset_id());
+        Ok(TransactionLoadData { fee, metadata: input.metadata })
+    }
+}
 impl<C: Client + Clone> ChainAddressStatus for BittensorProvider<C> {}
 impl<C: Client + Clone> ChainSimulation for BittensorProvider<C> {}
 impl<C: Client + Clone> ChainTraits for BittensorProvider<C> {}
@@ -149,8 +208,82 @@ impl<C: Client + Clone> ChainTraits for BittensorProvider<C> {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::signer::PolkadotChainSigner;
     use gem_client::testkit::MockClient;
     use num_bigint::BigUint;
+    use primitives::{Asset, ChainSigner, SignerInput, hex};
+    use signer::Sr25519KeyPair;
+
+    #[tokio::test]
+    async fn test_bittensor_prepares_signs_and_broadcasts_transfer() {
+        const TEST_GENESIS_HASH: &str = "0x2f0555cc76fc2840a25a6ea3b9637146806f1f44b090c175ffde2a7e5ab36c03";
+        const TEST_BLOCK_HASH: &str = "0xaa151410b5aa2a3e00316edeaa28d92ff59b7b3bc585040ecd9d8d0bd7785861";
+        let private_key = [1u8; 33];
+        let key_pair = Sr25519KeyPair::from_private_key(&private_key).unwrap();
+        let sender = PolkadotAddress::from_public_key_for_chain(key_pair.public_key_bytes, Chain::Bittensor).encode();
+        let destination = PolkadotAddress::from_public_key_for_chain([2; 32], Chain::Bittensor).encode();
+        let submitted = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let captured = submitted.clone();
+        let rpc_client = MockClient::new().with_post(move |_, body| {
+            let request: Value = serde_json::from_slice(body).unwrap();
+            let params = request["params"].as_array().unwrap();
+            let result = match request["method"].as_str().unwrap() {
+                "chain_getBlockHash" if params.is_empty() => format!("\"{TEST_BLOCK_HASH}\""),
+                "chain_getBlockHash" if params.as_slice() == [Value::from(0)] => format!("\"{TEST_GENESIS_HASH}\""),
+                "chain_getHeader" if params.as_slice() == [TEST_BLOCK_HASH] => r#"{"number":"0x943efa"}"#.to_string(),
+                "state_getRuntimeVersion" if params.as_slice() == [TEST_BLOCK_HASH] => r#"{"specVersion":502,"transactionVersion":3}"#.to_string(),
+                "system_accountNextIndex" => "6".to_string(),
+                "payment_queryInfo" => {
+                    assert_eq!(params[1], TEST_BLOCK_HASH);
+                    let bytes = primitives::hex::decode_hex(params[0].as_str().unwrap()).unwrap();
+                    assert_eq!(&bytes[37..101], &[0; 64]);
+                    assert_eq!(&bytes[106..109], &[5, 3, 0]);
+                    r#"{"partialFee":"101873"}"#.to_string()
+                }
+                "author_submitExtrinsic" => {
+                    let data = params[0].as_str().unwrap();
+                    *captured.lock().unwrap() = Some(data.to_string());
+                    format!("\"0x{}\"", hex::encode(gem_hash::blake2::blake2b_256(&primitives::hex::decode_hex(data).unwrap())))
+                }
+                method => panic!("unexpected RPC method {method}"),
+            };
+            Ok(format!(r#"{{"jsonrpc":"2.0","id":{},"result":{result}}}"#, request["id"]).into_bytes())
+        });
+        let provider = BittensorProvider::new(JsonRpcClient::new(rpc_client));
+        let input_type = TransactionInputType::Transfer { asset: Asset::from_chain(Chain::Bittensor) };
+        let rates = provider.get_transaction_fee_rates(input_type.clone()).await.unwrap();
+        assert_eq!(rates[0].priority, FeePriority::Normal);
+        let metadata = provider
+            .get_transaction_preload(TransactionPreloadInput {
+                input_type: input_type.clone(),
+                sender_address: sender.clone(),
+                destination_address: destination.clone(),
+                references: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(metadata.get_sequence().unwrap(), 6);
+        let mut input = TransactionLoadInput {
+            input_type,
+            sender_address: sender,
+            destination_address: destination,
+            metadata,
+            gas_price: rates[0].gas_price_type.clone(),
+            value: 500_000u64.into(),
+            ..TransactionLoadInput::mock_polkadot()
+        };
+        let loaded = provider.get_transaction_load(input.clone()).await.unwrap();
+        assert_eq!(loaded.fee.fee, BigInt::from(101_873));
+        assert_eq!(loaded.fee.fee_asset, Chain::Bittensor.as_asset_id());
+        input.metadata = loaded.metadata;
+        let signed = PolkadotChainSigner.sign_transfer(&SignerInput::new(input, loaded.fee), &private_key).unwrap();
+        let bytes = primitives::hex::decode_hex(&signed).unwrap();
+        assert_ne!(&bytes[37..101], &[0; 64]);
+        assert_eq!(&bytes[106..109], &[5, 3, 0]);
+        let hash = provider.transaction_broadcast(signed.clone(), BroadcastOptions::default()).await.unwrap();
+        assert_eq!(hash, format!("0x{}", hex::encode(gem_hash::blake2::blake2b_256(&bytes))));
+        assert_eq!(submitted.lock().unwrap().as_deref(), Some(signed.as_str()));
+    }
 
     #[tokio::test]
     async fn test_bittensor_reads_chain_and_height_from_json_rpc() {

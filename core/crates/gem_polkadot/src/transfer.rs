@@ -1,8 +1,6 @@
 use num_traits::ToPrimitive;
-#[cfg(any(test, feature = "rpc"))]
-use primitives::TransactionInputType;
 use primitives::{
-    SignerError, TransactionLoadInput, TransactionLoadMetadata,
+    Chain, SignerError, TransactionInputType, TransactionLoadInput, TransactionLoadMetadata,
     hex::{self, decode_hex_array},
 };
 #[cfg(any(test, feature = "rpc"))]
@@ -22,9 +20,19 @@ const MULTI_ADDRESS_MIN_SPEC_VERSION: u32 = 28;
 const MORTAL_ERA_MIN_PERIOD: u64 = 4;
 const MORTAL_ERA_MAX_PERIOD: u64 = 1 << 16;
 const MAX_UNHASHED_PAYLOAD_SIZE: usize = 256;
+const FINNEY_GENESIS_HASH: &str = "0x2f0555cc76fc2840a25a6ea3b9637146806f1f44b090c175ffde2a7e5ab36c03";
+const FINNEY_SPEC_VERSION: u64 = 502;
+const FINNEY_TRANSACTION_VERSION: u64 = 3;
+const BITTENSOR_BALANCES_MODULE_INDEX: u8 = 5;
+const TRANSFER_KEEP_ALIVE_METHOD_INDEX: u8 = 3;
 
 #[cfg(feature = "rpc")]
 pub(crate) fn fee_estimation_transaction(input: &TransactionLoadInput) -> Result<String, SignerError> {
+    if input.input_type.get_asset().chain() == Chain::Bittensor {
+        let sender = PolkadotAddress::parse_for_chain(&input.sender_address, Chain::Bittensor)?;
+        let transaction = NativeTransferTransaction::from_input(input, *sender.account_id(), true)?;
+        return Ok(transaction.encode_hex(&[0; 64]));
+    }
     let fee_estimation_private_key = gem_crypto::random::bytes::<32>().map_err(SignerError::from_display)?;
     fee_estimation_transaction_with_private_key(input, &fee_estimation_private_key)
 }
@@ -62,12 +70,21 @@ pub(crate) struct NativeTransferTransaction {
 impl NativeTransferTransaction {
     pub(crate) fn from_input(input: &TransactionLoadInput, signer_account_id: [u8; 32], uses_sr25519: bool) -> Result<Self, SignerError> {
         let parameters = NativeTransferParameters::from_input(input)?;
-        let destination = PolkadotAddress::parse_for_chain(&input.destination_address, input.input_type.get_asset().chain())?;
+        let chain = input.input_type.get_asset().chain();
+        let destination = PolkadotAddress::parse_for_chain(&input.destination_address, chain)?;
         let value = input.value.to_u128().ok_or_else(|| SignerError::invalid_input("polkadot amount is too large"))?;
         let uses_multi_address = parameters.uses_multi_address();
+        let call_index = if chain == Chain::Bittensor {
+            if !matches!(&input.input_type, TransactionInputType::Transfer { asset } if asset.id.is_native()) || input.memo.is_some() || u64::try_from(value).is_err() {
+                return SignerError::invalid_input_err("TAO requires a native transfer without a memo and an amount that fits in u64");
+            }
+            [BITTENSOR_BALANCES_MODULE_INDEX, if input.is_max_value { TRANSFER_ALLOW_DEATH_METHOD_INDEX } else { TRANSFER_KEEP_ALIVE_METHOD_INDEX }]
+        } else {
+            [BALANCES_MODULE_INDEX, TRANSFER_ALLOW_DEATH_METHOD_INDEX]
+        };
 
         Ok(Self {
-            call: Self::encode_call(destination.account_id(), value, uses_multi_address),
+            call: Self::encode_call(call_index, destination.account_id(), value, uses_multi_address),
             extra: parameters.encode_extra(),
             signer_account_id,
             uses_multi_address,
@@ -99,10 +116,8 @@ impl NativeTransferTransaction {
         encoded
     }
 
-    fn encode_call(destination: &[u8], value: u128, uses_multi_address: bool) -> Vec<u8> {
-        let mut call = Vec::new();
-        call.push(BALANCES_MODULE_INDEX);
-        call.push(TRANSFER_ALLOW_DEATH_METHOD_INDEX);
+    fn encode_call(call_index: [u8; 2], destination: &[u8], value: u128, uses_multi_address: bool) -> Vec<u8> {
+        let mut call = call_index.to_vec();
         encode_multi_address(destination, uses_multi_address, &mut call);
         encode_compact_integer(value, &mut call);
         call
@@ -112,6 +127,7 @@ impl NativeTransferTransaction {
 struct NativeTransferParameters {
     sequence: u64,
     spec_version: u32,
+    is_bittensor: bool,
     era: MortalEra,
     signing_payload: NativeTransferSigningPayload,
 }
@@ -132,13 +148,24 @@ impl NativeTransferParameters {
             return SignerError::invalid_input_err("missing Polkadot metadata");
         };
 
+        let is_bittensor = input.input_type.get_asset().chain() == Chain::Bittensor;
+        if is_bittensor {
+            if genesis_hash != FINNEY_GENESIS_HASH {
+                return SignerError::invalid_input_err("TAO signing requires the Bittensor Finney network");
+            }
+            if *spec_version != FINNEY_SPEC_VERSION || *transaction_version != FINNEY_TRANSACTION_VERSION {
+                return SignerError::invalid_input_err(format!("Unsupported Bittensor runtime {spec_version} (transaction version {transaction_version})"));
+            }
+            u32::try_from(sequence).map_err(|_| SignerError::invalid_input("Bittensor nonce is too large"))?;
+        }
         let spec_version = u32::try_from(*spec_version).map_err(SignerError::from_display)?;
 
         let parameters = Self {
             sequence,
             spec_version,
+            is_bittensor,
             era: MortalEra::new(*period, *block_number)?,
-            signing_payload: NativeTransferSigningPayload::new(genesis_hash, block_hash, spec_version, *transaction_version)?,
+            signing_payload: NativeTransferSigningPayload::new(genesis_hash, block_hash, spec_version, *transaction_version, is_bittensor || checks_metadata(spec_version))?,
         };
 
         Ok(parameters)
@@ -153,8 +180,10 @@ impl NativeTransferParameters {
         self.era.encode(&mut extra);
         encode_compact_integer(self.sequence.into(), &mut extra);
         encode_compact_integer(0, &mut extra);
-        extra.push(CHARGE_ASSET_TRANSACTION_PAYMENT_NONE);
-        if checks_metadata(self.spec_version) {
+        if !self.is_bittensor {
+            extra.push(CHARGE_ASSET_TRANSACTION_PAYMENT_NONE);
+        }
+        if self.signing_payload.include_metadata_hash {
             extra.push(0);
         }
         extra
@@ -194,20 +223,22 @@ struct NativeTransferSigningPayload {
     transaction_version: u32,
     genesis_hash: [u8; 32],
     block_hash: [u8; 32],
+    include_metadata_hash: bool,
 }
 
 impl NativeTransferSigningPayload {
-    fn new(genesis_hash: &str, block_hash: &str, spec_version: u32, transaction_version: u64) -> Result<Self, SignerError> {
+    fn new(genesis_hash: &str, block_hash: &str, spec_version: u32, transaction_version: u64, include_metadata_hash: bool) -> Result<Self, SignerError> {
         Ok(Self {
             spec_version,
             transaction_version: u32::try_from(transaction_version).map_err(SignerError::from_display)?,
             genesis_hash: decode_hex_array(genesis_hash)?,
             block_hash: decode_hex_array(block_hash)?,
+            include_metadata_hash,
         })
     }
 
     fn encode(&self, transaction: &NativeTransferTransaction) -> SigningPayload {
-        let include_metadata_hash = checks_metadata(self.spec_version);
+        let include_metadata_hash = self.include_metadata_hash;
         let mut payload = Vec::with_capacity(transaction.call.len() + transaction.extra.len() + 72 + usize::from(include_metadata_hash));
         payload.extend_from_slice(&transaction.call);
         payload.extend_from_slice(&transaction.extra);
@@ -273,6 +304,46 @@ fn encode_compact_integer(value: u128, output: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use primitives::{Address, Asset};
+
+    #[test]
+    fn test_bittensor_transfer_matches_finney_extrinsic() {
+        let expected = "0x4902840046823a3aba80d1fb36e2a45d54de58d071f6ae2f25939e3ce4cca0ece0c7903201ba1de3ac9fad3ccf88574f44a4da577f6a7d93711264575a4efddd0152bf1117ba6bbd72ddceeec3471858afc944f1ccb88ae9212e7a698d6660226e1de96b88a4017d0c0000050300a69ffb8d15b780999fc0ae940aabf71073498ab19a1561a4c4b473ebbe8a336a07cc6fe23501";
+        let encoded = hex::decode(expected.strip_prefix("0x").unwrap()).unwrap();
+        let sender: [u8; 32] = encoded[4..36].try_into().unwrap();
+        let recipient: [u8; 32] = encoded[110..142].try_into().unwrap();
+        let signature: [u8; 64] = encoded[37..101].try_into().unwrap();
+        let input = TransactionLoadInput {
+            input_type: TransactionInputType::Transfer { asset: Asset::from_chain(Chain::Bittensor) },
+            sender_address: PolkadotAddress::from_public_key_for_chain(sender, Chain::Bittensor).encode(),
+            destination_address: PolkadotAddress::from_public_key_for_chain(recipient, Chain::Bittensor).encode(),
+            value: 5_198_999_500u64.into(),
+            metadata: TransactionLoadMetadata::Polkadot {
+                sequence: 799,
+                genesis_hash: FINNEY_GENESIS_HASH.into(),
+                block_hash: "0xaa151410b5aa2a3e00316edeaa28d92ff59b7b3bc585040ecd9d8d0bd7785861".into(),
+                block_number: 9715450,
+                spec_version: 502,
+                transaction_version: 3,
+                period: 32,
+            },
+            ..TransactionLoadInput::mock_polkadot()
+        };
+        let transaction = NativeTransferTransaction::from_input(&input, sender, true).unwrap();
+        assert_eq!(transaction.encode_hex(&signature), expected);
+        let public_key = schnorrkel::PublicKey::from_bytes(&sender).unwrap();
+        let signature = schnorrkel::Signature::from_bytes(&signature).unwrap();
+        public_key.verify_simple(b"substrate", transaction.signing_payload().as_ref(), &signature).unwrap();
+
+        let mut incompatible = input;
+        if let TransactionLoadMetadata::Polkadot { spec_version, .. } = &mut incompatible.metadata {
+            *spec_version += 1;
+        }
+        assert_eq!(
+            NativeTransferTransaction::from_input(&incompatible, sender, true).err().unwrap().to_string(),
+            "Invalid input: Unsupported Bittensor runtime 503 (transaction version 3)"
+        );
+    }
 
     #[test]
     fn test_encode_compact_integer() {

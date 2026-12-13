@@ -19,8 +19,6 @@ impl ChainSigner for KaspaChainSigner {
         let utxos = input.input.metadata.get_utxos().map_err(|e| SignerError::invalid_input(e.to_string()))?;
         let amount = input.value.to_u64().ok_or_else(|| SignerError::invalid_input("Kaspa transfer value overflow"))?;
         let feerate = input.fee.gas_price_type.gas_price().to_u64().unwrap_or(1).max(1);
-        let plan = plan_kaspa_transfer(&utxos, amount, feerate, input.input.is_max_value).map_err(|e| SignerError::invalid_input(e.to_string()))?;
-
         let xonly_pk = secp256k1_xonly_public_key(private_key)?;
         let derived_sender = KaspaAddress::from_xonly_public_key(&xonly_pk);
         let sender_address = KaspaAddress::try_parse(&input.input.sender_address).ok_or_else(|| SignerError::invalid_input("invalid Kaspa sender address"))?;
@@ -31,6 +29,7 @@ impl ChainSigner for KaspaChainSigner {
 
         let sender_spk = sender_address.script_public_key();
         let recipient_spk = recipient_address.script_public_key();
+        let plan = plan_kaspa_transfer(&utxos, amount, feerate, input.input.is_max_value, recipient_spk.len()).map_err(|e| SignerError::invalid_input(e.to_string()))?;
 
         let mut tx_inputs = Vec::with_capacity(plan.inputs.len());
         let mut utxo_entries = Vec::with_capacity(plan.inputs.len());

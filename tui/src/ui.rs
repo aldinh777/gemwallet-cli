@@ -243,7 +243,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     frame.render_widget(Paragraph::new(statistics.status()).style(Style::default().fg(WARN)), status);
 
     if let Some(detail) = statistics.detail.as_ref().and_then(|id| statistics.asset(id)) {
-        frame.render_widget(Paragraph::new("[h/Esc] Assets  [r] Refresh  [b] Currency"), actions);
+        frame.render_widget(Paragraph::new("[h/Esc] Assets  [r] Refresh  [c] Currency"), actions);
         let [summary, wallets] = Layout::vertical([Constraint::Length(5), Constraint::Fill(1)]).areas(content);
         let title = Span::styled(format!("{} ({})", detail.symbol, detail.name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
         let summary_block = Block::default().borders(Borders::ALL).title(title);
@@ -264,7 +264,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         return;
     }
 
-    let actions_text = "[b] Currency [Enter] Wallets [r] Refresh [v] Value [p] Price [n] PnL [N] PnL % [s] Order";
+    let actions_text = "[c] Currency [Enter] Wallets [r] Refresh [v] Value [p] Price [n] PnL [N] PnL % [s] Order";
     frame.render_widget(Paragraph::new(actions_text), actions);
     let [summary, tables] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(content);
     let rows = statistics.rows();
@@ -403,13 +403,13 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         let swap = swap_action("[w] Swap", app.portfolio_swap_holding(&groups, monero_index).is_some());
         if app.portfolio_filter.is_empty() {
             Line::from(vec![
-                Span::raw("[b] Currency  [/] Filter  [p] Pin/Unpin  [l/Enter] Open  [r] Refresh  "),
+                Span::raw("[c] Currency  [/] Filter  [p] Pin/Unpin  [l/Enter] Open  [r] Refresh  "),
                 swap,
-                Span::raw("  [c] Add Chain  [t] Add Token  [d] Remove  [h/Esc] Wallets"),
+                Span::raw("  [a] Add Chain  [t] Add Token  [d] Remove  [h/Esc] Wallets"),
             ])
         } else {
             Line::from(vec![
-                Span::raw(format!("Filter: '{}' ([/] edit, [Esc] clear)  [b] Currency  [p] Pin/Unpin  [l/Enter] Open  [r] Refresh  ", app.portfolio_filter)),
+                Span::raw(format!("Filter: '{}' ([/] edit, [Esc] clear)  [c] Currency  [p] Pin/Unpin  [l/Enter] Open  [r] Refresh  ", app.portfolio_filter)),
                 swap,
             ])
         }
@@ -1525,7 +1525,7 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(4), Constraint::Min(6)]).split(area);
     let actions = vec![
         Line::from("[l/Enter] Switch  [x] Actions  [e] Export  [a/A] Create/Derive  [r] Rename"),
-        Line::from(format!("[b] Currency ({})  [K] Move Up  [J] Move Down  [p] Password  [d] Delete", app.display_currency.symbol())),
+        Line::from(format!("[c] Currency ({})  [K] Move Up  [J] Move Down  [p] Password  [d] Delete", app.display_currency.symbol())),
     ];
     frame.render_widget(Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title("Wallet Management")), chunks[0]);
 
@@ -2107,9 +2107,15 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(content.scroll((scroll.min(scroll_end), 0)), details);
             frame.render_widget(hint, footer);
         }
-        Modal::DisplayCurrency { choices, selected, search } => {
-            let [input, list] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(box_area);
-            frame.render_widget(Paragraph::new(search.as_str()).block(Block::bordered().title("Search currencies")), input);
+        Modal::DisplayCurrency { choices, selected, search, searching } => {
+            let list = if *searching || !search.is_empty() {
+                let [input, list] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(box_area);
+                let (text, title) = if *searching { (format!("{search}_"), "Search currencies") } else { (search.clone(), "Filter") };
+                frame.render_widget(Paragraph::new(text).block(Block::bordered().title(title)), input);
+                list
+            } else {
+                box_area
+            };
             let mut items = Vec::new();
             let mut selected_row = 0;
             let mut last_group = None;
@@ -2124,7 +2130,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 }
                 items.push(ListItem::new(format!("  {}", currency.label())));
             }
-            render_picker_options(frame, list, "Global Display Currency", items, selected_row, "[↑/↓] Move  [Enter] Select  [Esc] Cancel", "No matching currencies");
+            let shortcuts = if *searching { "[Enter/Esc] Done" } else { "[j/k ↑/↓] Move  [/] Search  [Enter] Select  [Esc] Cancel" };
+            render_picker_options(frame, list, "Global Display Currency", items, selected_row, shortcuts, "No matching currencies");
         }
         Modal::Help => {
             let lines = vec![
@@ -3277,6 +3284,8 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let all_text: String = (0..buffer.area.height).map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n");
 
+        assert!(all_text.contains("[c] Currency"));
+        assert!(all_text.contains("[a] Add Chain"));
         assert!(all_text.contains("USD Price"));
         assert!(all_text.contains("USD Balance"));
         assert!(all_text.contains("$2,100"));
@@ -3310,7 +3319,7 @@ mod tests {
 
         for tab in [Tab::Portfolio, Tab::Statistics] {
             app.tab = tab;
-            app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+            app.handle_key(KeyEvent::from(KeyCode::Char('c')));
             let Some(Modal::DisplayCurrency { choices, .. }) = &app.modal else { panic!("expected picker") };
             let bitcoin = choices.iter().position(|c| matches!(c, DisplayCurrency::Asset { id, .. } if *id == Chain::Bitcoin.as_asset_id())).unwrap();
             assert_eq!(choices[bitcoin + 1], DisplayCurrency::Sat);
@@ -3320,13 +3329,33 @@ mod tests {
         app.select_display_currency(DisplayCurrency::Sat).unwrap();
         assert_eq!(app.display_rate().balance(1.0), "2,000 sat");
         app.handle_key(KeyEvent::from(KeyCode::Char('1')));
-        app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('c')));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let picker = buffer_text(terminal.backend().buffer());
         assert!(picker.contains("Fiat") && picker.contains("EUR · Euro") && picker.contains("Tokens"));
+        assert!(picker.contains("[/] Search") && !picker.contains("Search currencies"));
+        let Some(Modal::DisplayCurrency { selected, .. }) = &app.modal else { panic!("expected picker") };
+        let initial = *selected;
+        for (key, expected) in [(KeyCode::Char('k'), initial - 1), (KeyCode::Char('j'), initial), (KeyCode::Up, initial - 1), (KeyCode::Down, initial)] {
+            app.handle_key(KeyEvent::from(key));
+            assert!(matches!(&app.modal, Some(Modal::DisplayCurrency { selected, search, searching: false, .. }) if *selected == expected && search.is_empty()));
+        }
+        app.handle_paste("ignored while browsing");
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        for character in ['j', 'k'] {
+            app.handle_key(KeyEvent::from(KeyCode::Char(character)));
+        }
+        assert!(matches!(&app.modal, Some(Modal::DisplayCurrency { search, searching: true, selected: 0, .. }) if search == "jk"));
+        app.handle_key(KeyEvent::from(KeyCode::Backspace));
+        app.handle_key(KeyEvent::from(KeyCode::Backspace));
         for c in "ethereum".chars() {
             app.handle_key(KeyEvent::from(KeyCode::Char(c)));
         }
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let searching = buffer_text(terminal.backend().buffer());
+        assert!(searching.contains("Search currencies") && searching.contains("ethereum_"));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(&app.modal, Some(Modal::DisplayCurrency { search, searching: false, .. }) if search == "ethereum"));
         let eth = DisplayCurrency::Asset {
             id: Chain::Ethereum.as_asset_id(),
             symbol: "ETH".into(),
@@ -3588,6 +3617,17 @@ mod tests {
         assert!(btc_receive_text.contains("Legacy ("), "expected Legacy in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Taproot"), "expected Taproot in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{btc_receive_text}");
+
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Bittensor).unwrap();
+        app.reload_active_wallet_data();
+        let symbol = Asset::from_chain(Chain::Bittensor).symbol;
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol, chain_index: 0 };
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let receive = buffer_text(terminal.backend().buffer());
+        assert!(receive.contains("Receive — TAO") && receive.contains("[l/Enter] Send"), "{receive}");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.is_in_send_view());
+        assert_eq!(app.selected_send_asset().unwrap().id, Chain::Bittensor.as_asset_id());
 
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Ton).unwrap();
         app.reload_active_wallet_data();

@@ -14,6 +14,7 @@ use primitives::{
     TransactionUpdate, UTXO,
 };
 
+use crate::KaspaAddress;
 use crate::client::KaspaClient;
 use crate::mapper::{KASPA_ESTIMATED_DEFAULT_MASS, map_balance, map_fee_rates, map_transaction, map_transactions, map_utxos};
 use crate::model::KaspaSubmitTransactionResponse;
@@ -82,7 +83,8 @@ impl<C: Client> ChainTransactionLoad for KaspaClient<C> {
         let utxos = input.metadata.get_utxos()?;
         let feerate = input.gas_price.gas_price().to_u64().unwrap_or(1).max(1);
         let amount = input.value.to_u64().ok_or("Kaspa transfer value overflow")?;
-        let plan = plan_kaspa_transfer(&utxos, amount, feerate, input.is_max_value)?;
+        let recipient = KaspaAddress::try_parse(&input.destination_address).ok_or("Invalid Kaspa recipient address")?;
+        let plan = plan_kaspa_transfer(&utxos, amount, feerate, input.is_max_value, recipient.script_public_key().len())?;
 
         let fee = TransactionFee {
             fee: BigInt::from(plan.fee),
