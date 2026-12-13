@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use gem_derivation::{
     BitcoinAddressType, account_index_from_derivation_path, bitcoin_address_from_private_key_by_type, derive_account_from_private_key, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index,
     derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_bitcoin_private_key_from_mnemonic_with_passphrase, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase,
-    derive_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account, supports_sibling_account_derivation,
+    derive_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account, supports_sibling_account_derivation, ton_wallet_accounts,
 };
 use gem_keystore::{FileKeystore, Keystore, Mnemonic};
 use gem_near::address::is_implicit_address;
@@ -49,7 +49,6 @@ pub const DEFAULT_MULTICOIN_CHAINS: &[Chain] = &[
     Chain::Base,
     Chain::AvalancheC,
     Chain::Tron,
-    Chain::Ton,
     Chain::Sui,
     Chain::Cosmos,
     Chain::Xrp,
@@ -175,7 +174,7 @@ impl WalletService {
         let password = self.resolve_global_password(&existing_wallets, lock_password)?;
         let name = if name.trim().is_empty() { next_default_wallet_name(&existing_wallets) } else { name.trim().to_string() };
 
-        let (wallet_id, wallet_type, accounts) = match import {
+        let (wallet_id, wallet_type, mut accounts) = match import {
             WalletImportKind::MulticoinPhrase { words, bip39_passphrase } => self.import_mnemonic_wallet(words, DEFAULT_MULTICOIN_CHAINS.to_vec(), WalletType::Multicoin, Chain::Ethereum, &bip39_passphrase, &password)?,
             WalletImportKind::SinglePhrase { words, chain, bip39_passphrase } => self.import_mnemonic_wallet(words, vec![chain], WalletType::Single, chain, &bip39_passphrase, &password)?,
             WalletImportKind::PrivateKey { value, chain } => {
@@ -189,6 +188,7 @@ impl WalletService {
             }
         };
 
+        accounts.retain(|account| account.chain != Chain::Ton);
         let default_assets = accounts.iter().map(|account| Asset::from_chain(account.chain)).collect();
         let index = existing_wallets.len() as i32;
         let wallet = Wallet {
@@ -282,6 +282,9 @@ impl WalletService {
             }
             return self.add_missing_bitcoin_addresses_for_chain(wallet, chain).map(|(updated, _)| updated);
         }
+        if chain == Chain::Ton {
+            return self.add_missing_ton_addresses(wallet).map(|(wallet, _)| wallet);
+        }
         if chain == Chain::Polkadot {
             let existing_count = wallet.accounts.iter().filter(|account| account.chain == chain).count();
             if existing_count >= 2 || wallet.wallet_type == WalletType::PrivateKey && existing_count == 1 {
@@ -356,6 +359,30 @@ impl WalletService {
             self.store.upsert_wallet(updated.clone(), vec![Asset::from_chain(chain)])?;
         }
         Ok((updated, added))
+    }
+
+    pub fn derive_ton_accounts(&self, wallet: &Wallet) -> Result<Vec<Account>, String> {
+        if wallet.id.chain().is_some_and(|chain| chain != Chain::Ton) || wallet.wallet_type == WalletType::View || sibling_wallet_account_index(wallet).is_some() {
+            return Err("This wallet cannot derive TON addresses".to_string());
+        }
+        if let Some(account) = wallet.account(Chain::Ton).filter(|account| account.extended_public_key.is_some()) {
+            return ton_wallet_accounts(account).map(Vec::from).map_err(|error| error.to_string());
+        }
+        let password = self.current_passphrase().ok_or("Unlock the wallet to derive TON addresses")?;
+        let keystore_id = self.keystore.keystore_id(wallet.id.id());
+        if wallet.wallet_type == WalletType::PrivateKey {
+            let key = self.raw_keystore.decrypt_private_key(&keystore_id, &password).map_err(|error| error.to_string())?;
+            let account = derive_account_from_private_key(&key, Chain::Ton).map_err(|error| error.to_string())?;
+            return ton_wallet_accounts(&account).map(Vec::from).map_err(|error| error.to_string());
+        }
+        let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
+        let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_default();
+        derive_accounts_from_mnemonic_with_passphrase(&phrase, bip39.as_str(), vec![Chain::Ton]).map_err(|error| error.to_string())
+    }
+
+    pub fn add_missing_ton_addresses(&self, wallet: &Wallet) -> Result<(Wallet, usize), String> {
+        let accounts = self.derive_ton_accounts(wallet)?;
+        self.add_accounts_counting(wallet, accounts)
     }
 
     pub fn add_missing_polkadot_addresses(&self, wallet: &Wallet) -> Result<(Wallet, usize), String> {
@@ -433,7 +460,8 @@ impl WalletService {
             }
         }
         if changed {
-            self.store.upsert_wallet(updated.clone(), Vec::new())?;
+            let added_chains = updated.accounts.iter().filter(|account| wallet.account(account.chain).is_none()).map(|account| Asset::from_chain(account.chain)).collect();
+            self.store.upsert_wallet(updated.clone(), added_chains)?;
         }
         Ok((updated, added))
     }
@@ -557,7 +585,7 @@ impl WalletService {
             return Ok(Some(wallet));
         }
 
-        let mut unique_accounts: Vec<Account> = Vec::with_capacity(discovered.len());
+        let mut unique_accounts = if wallet.source == WalletSource::Create { wallet.accounts.clone() } else { Vec::with_capacity(discovered.len()) };
         for account in discovered {
             if !unique_accounts.iter().any(|existing| existing.chain == account.chain && existing.address == account.address) {
                 unique_accounts.push(account);
@@ -599,7 +627,7 @@ impl WalletService {
                 })
             }
             WalletType::PrivateKey => {
-                let chain = wallet.accounts.first().map(|account| account.chain).ok_or_else(|| "missing account chain".to_string())?;
+                let chain = wallet.id.chain().ok_or("Missing private-key wallet chain")?;
                 let key = self.keystore.export_private_key(keystore_id, chain, password.to_vec()).map_err(|error| error.to_string())?;
                 Ok(ExportedSecret {
                     secret: Zeroizing::new(key),
@@ -675,6 +703,13 @@ impl WalletService {
         let derived_address = if is_bitcoin_address_chain(chain) {
             let address_type = BitcoinAddressType::from_address(&account.address).ok_or("Could not verify the selected Bitcoin address type")?;
             bitcoin_address_from_private_key_by_type(&key, address_type)
+        } else if chain == Chain::Ton {
+            let derived = derive_account_from_private_key(&key, chain).map_err(|_| "Could not derive the selected TON account key")?;
+            if derived.address == account.address {
+                Ok(derived.address)
+            } else {
+                gem_derivation::ton_w5_address_from_private_key(&key)
+            }
         } else {
             derive_account_from_private_key(&key, chain).map(|derived| derived.address)
         }
@@ -1139,7 +1174,7 @@ mod tests {
         assert_eq!(wallet.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len() + BitcoinAddressType::ALL.len() - 1);
 
         let all_accounts = service.derive_all_chain_accounts(&wallet).unwrap();
-        assert_eq!(all_accounts.len(), Chain::all().len() + 1 + (BitcoinAddressType::ALL.len() - 1) * 2);
+        assert_eq!(all_accounts.len(), Chain::all().len() + 2 + (BitcoinAddressType::ALL.len() - 1) * 2);
 
         for (chain, prefix) in [(Chain::Axelar, "axelar1"), (Chain::Kaspa, "kaspa:"), (Chain::Starknet, "0x"), (Chain::InternetComputer, "")] {
             let derived = all_accounts.iter().find(|acc| acc.chain == chain).unwrap_or_else(|| panic!("missing account for {chain:?}"));

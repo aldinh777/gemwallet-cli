@@ -439,6 +439,7 @@ pub enum MoneroSendState {
 pub enum WalletSecret {
     SeedPhrase,
     PrivateKey(Account),
+    ImportedPrivateKey(Chain),
     MoneroKeys { address: String },
 }
 
@@ -1616,6 +1617,9 @@ impl App {
 
     pub fn manage_chains_list(&self, filter: &str) -> Vec<Chain> {
         let mut chains = filtered_chains(filter);
+        if let Some(chain) = self.active_wallet.as_ref().and_then(|wallet| wallet.id.chain()) {
+            chains.retain(|candidate| *candidate == chain);
+        }
         let enabled = |chain| self.active_wallet.as_ref().is_some_and(|wallet| wallet.account(chain).is_some());
         chains.sort_by(|a, b| enabled(*b).cmp(&enabled(*a)).then_with(|| compare_usd_desc(self.chain_usd_value(*a), self.chain_usd_value(*b))));
         chains
@@ -2419,15 +2423,24 @@ impl App {
                             self.onboarding = None;
                         }
 
+                        if updated_wallet.source == WalletSource::Create {
+                            self.spawn_refresh_balances();
+                        }
                         let active_chains = updated_wallet.accounts.iter().map(|acc| acc.chain).collect::<HashSet<_>>().len();
                         if found_any {
                             if errors.is_empty() {
-                                self.set_status(format!("Imported wallet: found balances on {active_chains} chain(s)"), false);
+                                self.set_status(format!("Wallet initialized with {active_chains} active chain(s)"), false);
                             } else {
-                                self.set_status(format!("Imported wallet: {active_chains} active chain(s), {} chain warning(s)", errors.len()), true);
+                                self.set_status(format!("Wallet initialized with {active_chains} active chain(s), {} chain warning(s)", errors.len()), true);
+                            }
+                        } else if updated_wallet.id.chain() == Some(Chain::Ton) {
+                            if let Some(error) = errors.first() {
+                                self.set_status(format!("TON discovery incomplete: {error}. Press c to add TON manually"), true);
+                            } else {
+                                self.set_status("No TON wallet found. Press c to add V4R2 and W5 addresses", false);
                             }
                         } else if errors.is_empty() {
-                            self.set_status("No non-zero chain balances found; kept default chains", false);
+                            self.set_status("No active accounts found; kept default chains", false);
                         } else {
                             self.set_status(format!("Chain scan had {} warning(s); kept default chains", errors.len()), true);
                         }
@@ -3078,7 +3091,7 @@ impl App {
             }
             KeyCode::Char('c') => {
                 if let Some(wallet) = &self.active_wallet {
-                    if wallet.wallet_type != WalletType::Multicoin {
+                    if wallet.wallet_type != WalletType::Multicoin && !(wallet.id.chain() == Some(Chain::Ton) && wallet.accounts.is_empty() && wallet.wallet_type != WalletType::View) {
                         self.set_status("Only multicoin wallets support toggling chains", true);
                     } else if !self.wallet_service.is_unlocked() {
                         self.modal = Some(Modal::Unlock {
@@ -3529,6 +3542,15 @@ impl App {
                     .unwrap_or(Chain::Bitcoin);
                 let result = self.wallet_service.add_missing_bitcoin_addresses_for_chain(&wallet, target_chain);
                 self.apply_added_addresses_result(result, "All Bitcoin address types are already enabled", "Bitcoin address type(s)");
+            }
+        } else if holdings.iter().any(|h| h.asset.chain() == Chain::Ton) {
+            if !self.wallet_service.is_unlocked() {
+                self.prompt_unlock_modal("Unlock wallet to derive TON wallet addresses");
+                return;
+            }
+            if let Some(wallet) = self.active_wallet.clone() {
+                let result = self.wallet_service.add_missing_ton_addresses(&wallet);
+                self.apply_added_addresses_result(result, "Both TON wallet addresses are already enabled", "TON wallet address(es)");
             }
         } else if holdings.iter().any(|h| h.asset.chain() == Chain::Polkadot) {
             if !self.wallet_service.is_unlocked() {
@@ -4136,6 +4158,13 @@ impl App {
     }
 
     fn open_private_key_export(&mut self, wallet: Wallet) {
+        if let WalletId::PrivateKey(chain, _) = &wallet.id
+            && wallet.accounts.is_empty()
+        {
+            let kind = WalletSecret::ImportedPrivateKey(*chain);
+            self.prompt_secret_export(wallet, kind, None);
+            return;
+        }
         let options: Vec<_> = private_key_options(&wallet, &self.store).collect();
         match options.as_slice() {
             [] => self.set_status("This wallet has no accounts with an exportable private key", true),
@@ -4170,9 +4199,9 @@ impl App {
         let is_import = self.active_wallet.as_ref().is_some_and(|w| w.source == WalletSource::Import);
         let is_multicoin = self.active_wallet.as_ref().is_some_and(|w| w.wallet_type == WalletType::Multicoin);
 
-        if is_import
-            && is_multicoin
-            && let Some(scan_state) = self.spawn_scan_imported_wallet()
+        let is_ton = self.active_wallet.as_ref().is_some_and(|wallet| wallet.id.chain() == Some(Chain::Ton));
+        if (is_multicoin || is_ton)
+            && let Some(scan_state) = self.spawn_initial_wallet_scan(is_import && is_multicoin)
         {
             state.mode = OnboardingMode::ScanningChains;
             state.scan = Some(scan_state);
@@ -5261,7 +5290,7 @@ impl App {
                 KeyCode::Enter => {
                     let attempt = std::mem::replace(passphrase, Zeroizing::new(String::new()));
                     let result = match kind {
-                        WalletSecret::SeedPhrase => self.wallet_service.export_secret(wallet, attempt),
+                        WalletSecret::SeedPhrase | WalletSecret::ImportedPrivateKey(_) => self.wallet_service.export_secret(wallet, attempt),
                         WalletSecret::PrivateKey(account) => self.wallet_service.export_account_key(wallet, account, attempt),
                         WalletSecret::MoneroKeys { address } => self.wallet_service.export_monero_keys(wallet, address, attempt),
                     };
@@ -5270,7 +5299,7 @@ impl App {
                             self.modal = Some(Modal::ExportSecretReveal {
                                 wallet_name: wallet.name.clone(),
                                 shared_networks: match kind {
-                                    WalletSecret::SeedPhrase | WalletSecret::MoneroKeys { .. } => Vec::new(),
+                                    WalletSecret::SeedPhrase | WalletSecret::ImportedPrivateKey(_) | WalletSecret::MoneroKeys { .. } => Vec::new(),
                                     WalletSecret::PrivateKey(account) => wallet
                                         .accounts
                                         .iter()
@@ -5602,13 +5631,22 @@ impl App {
         });
     }
 
-    pub fn spawn_scan_imported_wallet(&mut self) -> Option<ImportScanState> {
+    fn spawn_initial_wallet_scan(&mut self, scan_all_chains: bool) -> Option<ImportScanState> {
         let wallet = self.active_wallet.clone()?;
-        let Ok(candidate_accounts) = self.wallet_service.derive_all_chain_accounts(&wallet) else {
-            self.spawn_refresh_balances();
-            return None;
+        let candidates = if scan_all_chains {
+            self.wallet_service.derive_all_chain_accounts(&wallet)
+        } else {
+            self.wallet_service.derive_ton_accounts(&wallet)
         };
-        let scan_state = ImportScanState::new(&wallet);
+        let candidate_accounts = match candidates {
+            Ok(accounts) => accounts,
+            Err(error) => {
+                self.set_status(format!("Could not derive addresses for discovery: {error}"), true);
+                return None;
+            }
+        };
+        let mut scan_state = ImportScanState::new(&wallet);
+        scan_state.statuses.retain(|(chain, _)| candidate_accounts.iter().any(|account| account.chain == *chain));
         let fallback_assets = self.assets.clone();
         let include_monero = self.monero_enabled();
         let network = self.network.clone();
@@ -5618,7 +5656,7 @@ impl App {
         self.mark_active_balances_pending();
         self.mark_active_prices_pending();
         self.last_price_errors.clear();
-        self.busy_label = Some("Scanning all chains for balances...".to_string());
+        self.busy_label = Some(if scan_all_chains { "Scanning all chains for balances..." } else { "Checking TON wallet addresses..." }.to_string());
 
         tokio::spawn(async move {
             let (progress_tx, mut progress_rx) = mpsc::unbounded_channel();
@@ -7186,6 +7224,8 @@ mod tests {
         app.handle_paste("secret123");
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::ScanningChains);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert!(app.onboarding.is_none());
         assert!(app.wallet_service.is_unlocked());
         assert_eq!(app.wallets.len(), 1);
@@ -7226,6 +7266,8 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::ScanningChains);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert!(app.onboarding.is_none());
         assert_eq!(app.wallets.len(), 2);
         assert!(app.wallet_service.is_unlocked());
@@ -7708,7 +7750,7 @@ mod tests {
         let (mut app, dir) = test_app("import_scan_chains");
         let words = app.wallet_service.generate_mnemonic(12).unwrap();
 
-        // Create wallet via onboarding flow -> keeps default chains and runs normal balance refresh
+        // Create wallet via onboarding flow -> keeps default chains while checking TON
         app.onboarding.as_mut().unwrap().generated_words = Some(words.clone());
         let mut create_state = app.onboarding.take().unwrap();
         let created = app
@@ -7717,7 +7759,8 @@ mod tests {
             .unwrap();
         app.finish_onboarding_success(&mut create_state, format!("Created wallet '{}'", created.name));
         assert_eq!(app.ordered_wallet_chains().len(), crate::wallet_service::DEFAULT_MULTICOIN_CHAINS.len());
-        assert_eq!(app.busy_label.as_deref(), Some("Refreshing balances & prices..."));
+        assert_eq!(app.busy_label.as_deref(), Some("Checking TON wallet addresses..."));
+        assert!(created.account(Chain::Ton).is_none());
 
         // Import multicoin wallet -> triggers full-chain scan, then keeps only non-zero balance chains
         let imported = app
@@ -7783,6 +7826,63 @@ mod tests {
             errors: Vec::new(),
         });
         assert_eq!(app.ordered_wallet_chains().len(), crate::wallet_service::DEFAULT_MULTICOIN_CHAINS.len());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_ton_private_key_onboarding_can_export_and_add_both_addresses_after_empty_scan() {
+        let (mut app, dir) = test_app("ton_private_key_scan");
+        let password = "ton-lock-password";
+        let private_key = Zeroizing::new(primitives::hex::encode([7; 32]));
+        let wallet = app
+            .wallet_service
+            .import_wallet(
+                "TON".to_string(),
+                WalletImportKind::PrivateKey {
+                    value: private_key.clone(),
+                    chain: Chain::Ton,
+                },
+                Some(Zeroizing::new(password.to_string())),
+            )
+            .unwrap();
+        assert!(wallet.accounts.is_empty());
+
+        let mut state = app.onboarding.take().unwrap();
+        assert!(app.finish_onboarding_success(&mut state, "Imported TON".to_string()));
+        assert_eq!(state.scan.as_ref().unwrap().statuses.len(), 1);
+        app.onboarding = Some(state);
+        app.handle_background(BackgroundEvent::ImportedChainsScanned {
+            wallet_id: wallet.id.clone(),
+            accounts: Vec::new(),
+            balances: Vec::new(),
+            prices: HashMap::new(),
+            price_errors: HashMap::new(),
+            errors: Vec::new(),
+        });
+
+        app.open_private_key_export(wallet);
+        app.handle_paste(password);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(&app.modal, Some(Modal::ExportSecretReveal { secret, .. }) if secret.strip_prefix("0x") == Some(private_key.as_str())));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        app.handle_key(KeyEvent::from(KeyCode::Char('c')));
+        assert!(matches!(app.modal, Some(Modal::ManageChains { .. })));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        let wallet = app.active_wallet.as_ref().unwrap();
+        assert_eq!(wallet.accounts.len(), 2);
+        assert_eq!(app.assets.iter().map(|asset| &asset.id).collect::<Vec<_>>(), vec![&Chain::Ton.as_asset_id()]);
+
+        let w5_address = "UQCUm8ivArnrArRJxOEdWU9L79QzyMa2ZZZ7YKn52__z0N1Q";
+        assert!(wallet.accounts.iter().any(|account| account.address == w5_address));
+        let input = primitives::SignerInput::mock_with_input_type(
+            TransactionInputType::Transfer { asset: Asset::from_chain(Chain::Ton) },
+            w5_address,
+            wallet.id.address(),
+            "10000",
+            primitives::TransactionLoadMetadata::mock_ton(0, 1_760_000_000),
+        );
+        assert_eq!(app.wallet_service.sign_transaction(wallet, Chain::Ton, input).unwrap().len(), 1);
 
         let _ = fs::remove_dir_all(dir);
     }

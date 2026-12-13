@@ -607,7 +607,7 @@ impl WalletNetwork {
                 Ok((coin, tokens, _token_err)) => {
                     let mut chain_found_balance: Option<String> = None;
                     for balance in std::iter::once(coin).chain(tokens) {
-                        if has_non_zero_balance(&balance.balance) {
+                        if has_non_zero_balance(&balance.balance) || (chain == Chain::Ton && balance.asset_id.is_native() && balance.is_active) {
                             if chain_found_balance.is_none() {
                                 chain_found_balance = Some(format_scan_balance(chain, &balance.balance));
                             }

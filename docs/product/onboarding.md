@@ -107,6 +107,8 @@ flowchart TD
 | The wallet was imported | it fetches its balances, discovers its tokens, and loads its transactions and NFTs, four separate requests at the same time | |
 | An imported wallet's token discovery has not completed | a "Loading" row stays above the list | |
 
+When creating or importing a TON-capable wallet, the CLI checks the V4R2 and W5 addresses on TON mainnet independently and saves each address that holds TON or has an active wallet contract. If neither address is found, adding TON manually makes both available on the Receive screen. Both are displayed in non-bounceable form so either can receive funds before deployment. The first outgoing transfer from an undeployed address deploys its wallet contract.
+
 ## Rules
 
 - The Secret Phrase never leaves the device and is never written to a log.

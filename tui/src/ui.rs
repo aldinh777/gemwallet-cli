@@ -1,6 +1,6 @@
 use crate::display_currency::{DisplayCurrency, DisplayRate};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use gem_derivation::BitcoinAddressType;
+use gem_derivation::{BitcoinAddressType, TonWalletVersion, ton_wallet_version};
 use gem_keystore::Mnemonic;
 use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
@@ -103,6 +103,13 @@ fn bitcoin_address_type_for_account(wallet: Option<&primitives::Wallet>, chain: 
 fn address_type_label(wallet: Option<&primitives::Wallet>, chain: Chain, address: &str) -> Option<&'static str> {
     if is_bitcoin_address_chain(chain) {
         return bitcoin_address_type_for_account(wallet, chain, address).map(BitcoinAddressType::label);
+    }
+    if chain == Chain::Ton {
+        let account = wallet?.accounts.iter().find(|account| account.chain == chain && account.address == address)?;
+        return ton_wallet_version(account).map(|version| match version {
+            TonWalletVersion::V4R2 => "V4R2",
+            TonWalletVersion::W5 => "W5",
+        });
     }
     if chain == Chain::Polkadot {
         return wallet
@@ -886,7 +893,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     let holdings = app.group_holdings(symbol);
     let selected_idx = chain_index.min(holdings.len().saturating_sub(1));
     let selected_holding = holdings.get(selected_idx);
-    let supports_fetch_addresses = holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain()) || matches!(h.asset.chain(), Chain::Polkadot | Chain::Near));
+    let supports_fetch_addresses = holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain()) || matches!(h.asset.chain(), Chain::Polkadot | Chain::Near | Chain::Ton));
     let show_activate = selected_holding.is_some_and(|h| h.asset.chain() == Chain::Starknet && !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
 
     let can_swap = selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address, None));
@@ -1878,7 +1885,9 @@ fn render_scanning_chains(frame: &mut Frame, area: Rect, state: &OnboardingState
     let box_area = centered_rect(90, 88, area);
     frame.render_widget(Clear, box_area);
 
-    let outer = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title(" Importing Wallet ");
+    let ton_only = state.scan.as_ref().is_some_and(|scan| matches!(scan.statuses.as_slice(), [(Chain::Ton, _)]));
+    let title = if ton_only { " Checking TON Addresses " } else { " Importing Wallet " };
+    let outer = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title(title);
     let inner = outer.inner(box_area);
     frame.render_widget(outer, box_area);
 
@@ -1896,11 +1905,9 @@ fn render_scanning_chains(frame: &mut Frame, area: Rect, state: &OnboardingState
         .constraints([Constraint::Length(3), Constraint::Length(3), Constraint::Min(8), Constraint::Length(3)])
         .split(inner);
 
+    let action = if ton_only { "Checking V4R2 and W5" } else { "Scanning chains for balances" };
     let header_lines = vec![
-        Line::from(Span::styled(
-            format!(" {spinner} Scanning chains for balances — {}", scan.wallet_name),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-        )),
+        Line::from(Span::styled(format!(" {spinner} {action} — {}", scan.wallet_name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
         Line::from(vec![
             Span::raw(format!(" Progress: {done}/{total} chains checked  ·  ")),
             Span::styled(format!("{found} active found"), Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD)),
@@ -2417,7 +2424,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 .filter_map(|option| match option {
                     WalletSecret::PrivateKey(account) => Some(ListItem::new(format!("{}  {}", ChainAsset::from_chain(account.chain).network_name, account.address))),
                     WalletSecret::MoneroKeys { address } => Some(ListItem::new(format!("Monero  {address}"))),
-                    WalletSecret::SeedPhrase => None,
+                    WalletSecret::SeedPhrase | WalletSecret::ImportedPrivateKey(_) => None,
                 })
                 .collect::<Vec<_>>();
             let count = items.len();
@@ -2575,6 +2582,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let (title, target) = match kind {
                 WalletSecret::SeedPhrase => ("Export Seed Phrase", wallet.name.clone()),
                 WalletSecret::PrivateKey(account) => ("Export Private Key", format!("{} · {} · {}", wallet.name, ChainAsset::from_chain(account.chain).network_name, account.address)),
+                WalletSecret::ImportedPrivateKey(chain) => ("Export Private Key", format!("{} · {}", wallet.name, ChainAsset::from_chain(*chain).network_name)),
                 WalletSecret::MoneroKeys { address } => ("Export Monero Keys", format!("{} · Monero · {address}", wallet.name)),
             };
             let back = if chain_selection.is_some() { "Back to chains" } else { "Cancel" };
@@ -2600,6 +2608,13 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         } => {
             let (title, mut lines) = match kind {
                 WalletSecret::SeedPhrase => ("Seed Phrase", vec![Line::from(format!("Seed phrase for {wallet_name} · Keep offline"))]),
+                WalletSecret::ImportedPrivateKey(chain) => (
+                    "Private Key",
+                    vec![
+                        Line::from(format!("{wallet_name} · {}", ChainAsset::from_chain(*chain).network_name)),
+                        Line::from("Anyone with this private key can control this wallet."),
+                    ],
+                ),
                 WalletSecret::MoneroKeys { address } => (
                     "Monero Private Keys",
                     vec![Line::from(format!("{wallet_name} · Monero · {address}")), Line::from("Anyone with the private spend key can control this account.")],
@@ -3573,6 +3588,19 @@ mod tests {
         assert!(btc_receive_text.contains("Legacy ("), "expected Legacy in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Taproot"), "expected Taproot in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{btc_receive_text}");
+
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Ton).unwrap();
+        app.reload_active_wallet_data();
+        let symbol = Asset::from_chain(Chain::Ton).symbol;
+        for index in 0..2 {
+            app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: symbol.clone(), chain_index: index };
+            terminal.draw(|frame| render(frame, &mut app)).unwrap();
+            let receive = buffer_text(terminal.backend().buffer());
+            assert!(receive.contains("V4R2 (") && receive.contains("W5 ("), "{receive}");
+            let holding = &app.group_holdings(&symbol)[index];
+            assert!(receive.contains(&holding.address), "{receive}");
+            assert!(receive.contains("[F] Fetch Addresses") && !receive.contains("[A] Activate"), "{receive}");
+        }
 
         // DOT Receive screen lists Substrate and Default types and [a] Add DOT Types action
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Polkadot).unwrap();
