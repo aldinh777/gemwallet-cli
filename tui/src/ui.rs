@@ -3618,6 +3618,17 @@ mod tests {
         assert!(btc_receive_text.contains("Taproot"), "expected Taproot in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{btc_receive_text}");
 
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Bittensor).unwrap();
+        app.reload_active_wallet_data();
+        let symbol = Asset::from_chain(Chain::Bittensor).symbol;
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol, chain_index: 0 };
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let receive = buffer_text(terminal.backend().buffer());
+        assert!(receive.contains("Receive — TAO") && receive.contains("[l/Enter] Send"), "{receive}");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.is_in_send_view());
+        assert_eq!(app.selected_send_asset().unwrap().id, Chain::Bittensor.as_asset_id());
+
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Ton).unwrap();
         app.reload_active_wallet_data();
         let symbol = Asset::from_chain(Chain::Ton).symbol;

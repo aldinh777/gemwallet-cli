@@ -46,10 +46,60 @@ impl<C: Client> KaspaClient<C> {
 
     pub async fn submit_transaction(&self, raw_json: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
         let request: KaspaSubmitTransactionRequest = serde_json::from_str(raw_json)?;
-        let response: KaspaSubmitTransactionResponse = self.client.post("/transactions", &request).await?;
+        let response: KaspaSubmitTransactionResponse = match self.client.post("/transactions", &request).await {
+            Ok(response) => response,
+            Err(ClientError::Http { status: 400, body }) => {
+                if let Ok(response) = serde_json::from_slice::<KaspaSubmitTransactionResponse>(&body)
+                    && let Some(reason) = response.error
+                {
+                    let reason: String = reason.chars().filter(|character| !character.is_control()).take(240).collect();
+                    let reason = reason.trim();
+                    if !reason.is_empty() {
+                        return Err(format!("Kaspa node rejected transaction (HTTP 400): {reason}").into());
+                    }
+                }
+                return Err(ClientError::Http { status: 400, body }.into());
+            }
+            Err(error) => return Err(error.into()),
+        };
         if let Some(error) = response.error.filter(|e| !e.is_empty()) {
             return Err(error.into());
         }
         response.transaction_id.ok_or_else(|| "Kaspa submit returned empty transactionId".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gem_client::testkit::MockClient;
+
+    use super::*;
+    use crate::model::KaspaSubmitTxModel;
+
+    #[tokio::test]
+    async fn test_submit_transaction_preserves_kaspa_rejection_reason() {
+        let request = serde_json::to_string(&KaspaSubmitTransactionRequest {
+            transaction: KaspaSubmitTxModel {
+                version: 0,
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                lock_time: 0,
+                subnetwork_id: "00".repeat(20),
+                gas: 0,
+                payload: String::new(),
+            },
+            allow_orphan: false,
+        })
+        .unwrap();
+        for (body, expected) in [
+            (br#"{"error":"transaction fee below minimum"}"#.as_slice(), "Kaspa node rejected transaction (HTTP 400): transaction fee below minimum"),
+            (b"Bad Request".as_slice(), "HTTP error: status 400"),
+        ] {
+            let client = KaspaClient::new(MockClient::new().with_post(move |path, _| {
+                assert_eq!(path, "/transactions");
+                Err(ClientError::Http { status: 400, body: body.to_vec() })
+            }));
+            assert_eq!(client.submit_transaction(&request).await.unwrap_err().to_string(), expected);
+        }
     }
 }

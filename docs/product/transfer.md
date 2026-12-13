@@ -86,6 +86,8 @@ Supported codes: a plain address; Bitcoin, Litecoin, Bitcoin Cash, Dogecoin, Das
 
 ## Platform differences
 
+The CLI sends native TAO to Bittensor mainnet addresses without a memo. Regular transfers keep the sender account open. Choosing Max allows the sender account to close if its remaining balance is too low.
+
 In the CLI, `Ctrl+P` in Send lists contacts and addresses in the other wallets on the selected network. For Monero, it lists other wallets with Monero enabled. Selecting a wallet address clears any previous memo. Review shows the selected wallet’s name and full recipient address.
 
 ## Rules
