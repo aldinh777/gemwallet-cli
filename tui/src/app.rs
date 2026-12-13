@@ -504,6 +504,7 @@ pub enum Modal {
     DisplayCurrency {
         choices: Vec<DisplayCurrency>,
         search: String,
+        searching: bool,
         selected: usize,
     },
     Swap(Box<crate::swap::SwapForm>),
@@ -2435,9 +2436,9 @@ impl App {
                             }
                         } else if updated_wallet.id.chain() == Some(Chain::Ton) {
                             if let Some(error) = errors.first() {
-                                self.set_status(format!("TON discovery incomplete: {error}. Press c to add TON manually"), true);
+                                self.set_status(format!("TON discovery incomplete: {error}. Press a to add TON manually"), true);
                             } else {
-                                self.set_status("No TON wallet found. Press c to add V4R2 and W5 addresses", false);
+                                self.set_status("No TON wallet found. Press a to add V4R2 and W5 addresses", false);
                             }
                         } else if errors.is_empty() {
                             self.set_status("No active accounts found; kept default chains", false);
@@ -2761,6 +2762,10 @@ impl App {
                 Modal::AddNode { url, .. } => {
                     url.push_str(sanitized.trim());
                 }
+                Modal::DisplayCurrency { search, searching: true, selected, .. } => {
+                    search.push_str(&sanitized);
+                    *selected = 0;
+                }
                 Modal::ManageChains { filter, filtering, selected } if *filtering => {
                     filter.push_str(&sanitized);
                     *selected = 0;
@@ -2843,7 +2848,7 @@ impl App {
 
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
-            KeyCode::Char('b') if matches!(self.tab, Tab::Wallets | Tab::Statistics) || (self.tab == Tab::Portfolio && self.portfolio_screen == PortfolioScreen::Overview) => self.open_display_currency(),
+            KeyCode::Char('c') if matches!(self.tab, Tab::Wallets | Tab::Statistics) || (self.tab == Tab::Portfolio && self.portfolio_screen == PortfolioScreen::Overview) => self.open_display_currency(),
             KeyCode::Char('?') => self.modal = Some(Modal::Help),
             KeyCode::Char('L') => self.lock_wallet(),
             KeyCode::Char('u') => {
@@ -3089,7 +3094,7 @@ impl App {
                 self.portfolio_filter.clear();
                 self.clamp_selections();
             }
-            KeyCode::Char('c') => {
+            KeyCode::Char('a') => {
                 if let Some(wallet) = &self.active_wallet {
                     if wallet.wallet_type != WalletType::Multicoin && !(wallet.id.chain() == Some(Chain::Ton) && wallet.accounts.is_empty() && wallet.wallet_type != WalletType::View) {
                         self.set_status("Only multicoin wallets support toggling chains", true);
@@ -4641,10 +4646,16 @@ impl App {
         };
         match &mut modal {
             Modal::Swap(_) => unreachable!(),
-            Modal::DisplayCurrency { choices, selected, search } => match key.code {
+            Modal::DisplayCurrency { search, searching, selected, .. } if *searching => {
+                if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) && handle_inline_filter_key(search, searching, key) {
+                    *selected = 0;
+                }
+            }
+            Modal::DisplayCurrency { choices, selected, search, searching } => match key.code {
                 KeyCode::Esc => return,
-                KeyCode::Up => *selected = selected.saturating_sub(1),
-                KeyCode::Down => *selected = (*selected + 1).min(DisplayCurrency::search(choices, search).len().saturating_sub(1)),
+                KeyCode::Char('/') => *searching = true,
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(DisplayCurrency::search(choices, search).len().saturating_sub(1)),
                 KeyCode::Enter => {
                     if let Some(currency) = DisplayCurrency::search(choices, search).get(*selected) {
                         if let Err(error) = self.select_display_currency((*currency).clone()) {
@@ -4652,14 +4663,6 @@ impl App {
                         }
                         return;
                     }
-                }
-                KeyCode::Backspace => {
-                    search.pop();
-                    *selected = 0;
-                }
-                KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
-                    search.push(c);
-                    *selected = 0;
                 }
                 _ => {}
             },
@@ -6762,7 +6765,7 @@ mod tests {
         app.onboarding = None;
         app.reload_active_wallet_data();
         assert!(app.store.monero_wallet(&wallet.id).is_none());
-        app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 48)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
@@ -7866,7 +7869,7 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert!(matches!(&app.modal, Some(Modal::ExportSecretReveal { secret, .. }) if secret.strip_prefix("0x") == Some(private_key.as_str())));
         app.handle_key(KeyEvent::from(KeyCode::Esc));
-        app.handle_key(KeyEvent::from(KeyCode::Char('c')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('a')));
         assert!(matches!(app.modal, Some(Modal::ManageChains { .. })));
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         let wallet = app.active_wallet.as_ref().unwrap();

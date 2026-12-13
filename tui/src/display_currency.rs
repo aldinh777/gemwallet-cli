@@ -135,7 +135,12 @@ impl App {
         let mut choices = vec![DisplayCurrency::Usd, DisplayCurrency::Eur, DisplayCurrency::Idr, DisplayCurrency::Jpy];
         choices.extend(assets);
         let selected = choices.iter().position(|c| c == &self.display_currency).unwrap_or_default();
-        self.modal = Some(Modal::DisplayCurrency { choices, selected, search: String::new() });
+        self.modal = Some(Modal::DisplayCurrency {
+            choices,
+            selected,
+            search: String::new(),
+            searching: false,
+        });
     }
 
     pub fn select_display_currency(&mut self, currency: DisplayCurrency) -> Result<(), String> {
