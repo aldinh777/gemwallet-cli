@@ -700,14 +700,16 @@ impl DisplayRate {
     fn format_converted(&self, amount: f64) -> String {
         match self.currency {
             DisplayCurrency::Usd => format_usd_balance(amount),
+            DisplayCurrency::Idr if amount > 0.0 && amount < 0.001 => "<Rp0.001".into(),
+            DisplayCurrency::Idr if amount > 0.0 && amount < 1.0 => match amount.to_string().parse::<Decimal>() {
+                Ok(decimal) => format!("Rp{}", decimal.with_scale_round(3, Rounding::Down).normalized().to_plain_string()),
+                Err(_) => "-".into(),
+            },
+            DisplayCurrency::Idr => format!("Rp{}", add_thousands_separator(&format!("{:.0}", amount.round()), ',', '.')),
             DisplayCurrency::Sat if amount > 0.0 && amount < 1.0 => "<1 sat".into(),
             DisplayCurrency::Sat => format!("{} sat", add_thousands_separator(&format!("{amount:.0}"), ',', '.')),
-            DisplayCurrency::Eur | DisplayCurrency::Idr | DisplayCurrency::Jpy => {
-                let prefix = match self.currency {
-                    DisplayCurrency::Eur => "€",
-                    DisplayCurrency::Idr => "Rp",
-                    _ => "¥",
-                };
+            DisplayCurrency::Eur | DisplayCurrency::Jpy => {
+                let prefix = if self.currency == DisplayCurrency::Eur { "€" } else { "¥" };
                 if amount > 0.0 && amount < 0.01 {
                     return format!("<{prefix}0.01");
                 }
@@ -3464,6 +3466,13 @@ mod tests {
         app.fiat_rates_pending = true;
         app.select_display_currency(DisplayCurrency::Idr).unwrap();
         assert_eq!(app.display_rate().convert(2.0), Some(32000.0));
+        assert_eq!(app.display_rate().balance(2.0), "Rp32,000");
+        assert_eq!(app.display_rate().balance(0.077225), "Rp1,236");
+        assert_eq!(app.display_rate().balance(0.00001), "Rp0.16");
+        assert_eq!(app.display_rate().balance(0.00000001), "<Rp0.001");
+        assert_eq!(app.display_rate().format_converted(0.1239), "Rp0.123");
+        assert_eq!(app.display_rate().format_converted(0.9999), "Rp0.999");
+        assert_eq!(app.display_rate().balance(0.0), "Rp0");
         app.select_display_currency(DisplayCurrency::Usd).unwrap();
 
         app.portfolio_selected = app.portfolio_groups().iter().position(|group| group.symbol == "TRX").unwrap();
@@ -3910,14 +3919,14 @@ mod tests {
         });
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let review = buffer_text(terminal.backend().buffer());
-        assert!(review.contains("0.002375 USDC (Rp38.00)"));
-        assert!(review.contains("0.0000009375 ETH (Rp30.00)"));
+        assert!(review.contains("0.002375 USDC (Rp38)"));
+        assert!(review.contains("0.0000009375 ETH (Rp30)"));
 
         app.prices.remove(&fee_id.to_string());
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let review = buffer_text(terminal.backend().buffer());
         assert!(review.contains("Fee     : 0.0000009375 ETH (Normal)"));
-        assert!(review.contains("0.002375 USDC (Rp38.00)"));
+        assert!(review.contains("0.002375 USDC (Rp38)"));
 
         app.fiat_rates.clear();
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
