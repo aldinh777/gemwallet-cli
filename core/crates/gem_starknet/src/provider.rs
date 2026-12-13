@@ -14,12 +14,14 @@ use primitives::{
     TransactionPreloadInput, TransactionStateRequest, TransactionUpdate,
 };
 
-use crate::address::{OPENZEPPELIN_ACCOUNT_CLASS_HASH, SN_MAIN_CHAIN_ID, STRK_TOKEN_CONTRACT, StarknetAddress};
+use crate::address::{OKX_IMPLEMENTATION_CLASS_HASH, SN_MAIN_CHAIN_ID, STRK_TOKEN_CONTRACT, StarknetAccountType, StarknetAddress, format_felt_compact, parse_felt};
 use crate::client::StarknetClient;
 use crate::mapper::{
     DEPLOY_L1_DATA_GAS_BOUND, DEPLOY_L2_GAS_BOUND, INVOKE_L1_DATA_GAS_BOUND, INVOKE_L2_GAS_BOUND, compute_tx_fee_fri, estimate_block_fee_rates, map_balance, map_events_to_transactions, map_receipt_fee, map_transaction_state,
 };
 use crate::model::StarknetSignedBundle;
+
+const OKX_GET_IMPLEMENTATION_SELECTOR: &str = "0x21691762da057c1b71f851f9b709e0c143628acf6e0cbc9735411a65663d747";
 
 pub struct BroadcastProvider;
 
@@ -91,8 +93,35 @@ impl<C: Client + Clone> ChainState for StarknetClient<C> {
 #[async_trait]
 impl<C: Client + Clone> ChainTransactionLoad for StarknetClient<C> {
     async fn get_transaction_preload(&self, input: TransactionPreloadInput) -> Result<TransactionLoadMetadata, Box<dyn Error + Sync + Send>> {
-        let sender = StarknetAddress::try_parse(&input.sender_address).ok_or("invalid starknet sender address")?.encode();
-        let (nonce, is_deployed, block) = tokio::try_join!(self.get_nonce(&sender), self.is_account_deployed(&sender), self.get_latest_block_with_tx_hashes(),)?;
+        let address = StarknetAddress::try_parse(&input.sender_address).ok_or("invalid starknet sender address")?;
+        let account_type = input
+            .references
+            .first()
+            .map(|key| {
+                let public_key = parse_felt(key)?;
+                StarknetAccountType::for_address(public_key, &address).ok_or_else(|| "Starknet sender address does not match its public key".to_string())
+            })
+            .transpose()?;
+        let sender = address.encode();
+        let (nonce, deployed_class, block) = tokio::try_join!(self.get_nonce(&sender), self.get_account_class_hash(&sender), self.get_latest_block_with_tx_hashes())?;
+        let is_deployed = deployed_class.is_some();
+        let class_hash = match deployed_class {
+            Some(hash) => {
+                if let Some(kind) = account_type
+                    && parse_felt(&hash)? != kind.deployed_class_hash()
+                {
+                    return Err("Unsupported deployed Starknet account class".into());
+                }
+                if account_type == Some(StarknetAccountType::Okx) {
+                    let implementation = self.call_contract(&sender, OKX_GET_IMPLEMENTATION_SELECTOR, vec![]).await?;
+                    if !matches!(implementation.as_slice(), [hash] if parse_felt(hash)? == parse_felt(OKX_IMPLEMENTATION_CLASS_HASH)?) {
+                        return Err("Unsupported deployed OKX account implementation".into());
+                    }
+                }
+                hash
+            }
+            None => format_felt_compact(&account_type.unwrap_or(StarknetAccountType::OpenZeppelin).class_hash()),
+        };
         let l1_gas_price = block.l1_gas_price.price_in_fri;
         let l2_gas_price = block.l2_gas_price.map(|p| p.price_in_fri).unwrap_or_else(|| "0x2540be400".to_string());
         let l1_data_gas_price = block.l1_data_gas_price.map(|p| p.price_in_fri).unwrap_or_else(|| "0x2540be400".to_string());
@@ -101,7 +130,7 @@ impl<C: Client + Clone> ChainTransactionLoad for StarknetClient<C> {
             nonce,
             chain_id: SN_MAIN_CHAIN_ID.to_string(),
             is_deployed,
-            class_hash: OPENZEPPELIN_ACCOUNT_CLASS_HASH.to_string(),
+            class_hash,
             l1_gas_price,
             l2_gas_price,
             l1_data_gas_price,

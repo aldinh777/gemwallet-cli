@@ -4,6 +4,7 @@ use gem_hash::blake2::blake2b_256;
 use gem_hash::keccak::keccak256;
 use gem_hash::sha2::hash160;
 use gem_hash::sha3::sha3_256;
+use gem_starknet::{StarknetAccountType, StarknetAddress};
 use gem_ton::signer::{TonWallet, TonWalletVersion};
 use primitives::chain_cosmos::CosmosChain;
 use primitives::{Account, Address, BitcoinChain, Chain, ChainType, hex};
@@ -33,7 +34,11 @@ pub(super) fn address_from_public_key(public_key: &[u8], chain: Chain) -> Result
         ChainType::Polkadot => Ok(gem_polkadot::PolkadotAddress::from_public_key_for_chain(ed25519_public_key(public_key)?, chain).encode()),
         ChainType::Kaspa => kaspa_address_from_public_key(public_key),
         ChainType::InternetComputer => gem_icp::account_id_from_uncompressed_secp256k1(public_key).map_err(AccountDerivationError::invalid_input),
-        ChainType::Bitcoin | ChainType::Cardano | ChainType::Starknet => Err(AccountDerivationError::unsupported_chain(chain)),
+        ChainType::Starknet => {
+            let public_key = gem_starknet::address::parse_felt(&format!("0x{}", hex::encode(public_key))).map_err(AccountDerivationError::invalid_input)?;
+            Ok(StarknetAccountType::OpenZeppelin.address(public_key).encode())
+        }
+        ChainType::Bitcoin | ChainType::Cardano => Err(AccountDerivationError::unsupported_chain(chain)),
     }
 }
 
@@ -68,11 +73,38 @@ pub fn ton_w5_address_from_private_key(private_key: &[u8]) -> Result<String, Acc
     Ok(TonWallet::new(public_key, TonWalletVersion::W5)?.address.encode_non_bounceable())
 }
 
+pub fn starknet_account_type(account: &Account) -> Option<StarknetAccountType> {
+    if account.chain != Chain::Starknet {
+        return None;
+    }
+    let public_key = StarknetAddress::try_parse(&format!("0x{}", account.extended_public_key.as_deref()?))?;
+    StarknetAccountType::for_address(public_key.felt(), &StarknetAddress::try_parse(&account.address)?)
+}
+
+pub fn starknet_wallet_accounts(account: &Account) -> Result<[Account; 4], AccountDerivationError> {
+    if account.chain != Chain::Starknet {
+        return Err(AccountDerivationError::unsupported_chain(account.chain));
+    }
+    let public_key = account
+        .extended_public_key
+        .as_ref()
+        .and_then(|key| StarknetAddress::try_parse(&format!("0x{key}")))
+        .ok_or_else(|| AccountDerivationError::invalid_input("missing or invalid Starknet account public key"))?;
+    let address = StarknetAddress::try_parse(&account.address).ok_or_else(|| AccountDerivationError::invalid_input("invalid Starknet account address"))?;
+    let addresses = StarknetAccountType::ALL.map(|kind| kind.address(public_key.felt()));
+    if !addresses.contains(&address) {
+        return Err(AccountDerivationError::invalid_input("Starknet account address does not match its public key"));
+    }
+    Ok(addresses.map(|address| Account {
+        address: address.encode(),
+        ..account.clone()
+    }))
+}
+
 pub(super) fn address_from_private_key(private_key: &[u8], chain: Chain) -> Result<String, AccountDerivationError> {
     match chain.chain_type() {
         ChainType::Bitcoin => bitcoin_address_from_private_key(private_key, chain),
         ChainType::Cardano => crate::cardano::address_from_extended_private_key(private_key),
-        ChainType::Starknet => gem_starknet::openzeppelin_address(private_key).map_err(|e| AccountDerivationError::invalid_input(e.as_str())),
         _ => Err(AccountDerivationError::unsupported_chain(chain)),
     }
 }
@@ -90,8 +122,9 @@ pub(super) fn public_key_from_private_key(private_key: &[u8], chain: Chain) -> R
         ChainType::Solana | ChainType::Aptos | ChainType::Sui | ChainType::Near | ChainType::Stellar | ChainType::Algorand | ChainType::Ton | ChainType::Polkadot => {
             Ed25519KeyPair::from_private_key(private_key).map_err(|_| AccountDerivationError::InvalidPrivateKey)?.public_key_bytes.to_vec()
         }
+        ChainType::Starknet => gem_starknet::address::stark_public_key(private_key).map_err(AccountDerivationError::invalid_input)?.to_bytes_be().to_vec(),
         // Bitcoin (account stores an xpub) and Cardano (extended key with separate payment/stake keys) have no single reusable public key.
-        ChainType::Bitcoin | ChainType::Cardano | ChainType::Starknet => return Ok(None),
+        ChainType::Bitcoin | ChainType::Cardano => return Ok(None),
     };
     Ok(Some(public_key))
 }

@@ -100,7 +100,8 @@ fn bitcoin_address_type_for_account(wallet: Option<&primitives::Wallet>, chain: 
         .or_else(|| BitcoinAddressType::from_address(address))
 }
 
-fn address_type_label(wallet: Option<&primitives::Wallet>, chain: Chain, address: &str) -> Option<&'static str> {
+fn address_type_label(app: &App, chain: Chain, address: &str) -> Option<&'static str> {
+    let wallet = app.active_wallet.as_ref();
     if is_bitcoin_address_chain(chain) {
         return bitcoin_address_type_for_account(wallet, chain, address).map(BitcoinAddressType::label);
     }
@@ -114,10 +115,13 @@ fn address_type_label(wallet: Option<&primitives::Wallet>, chain: Chain, address
     if chain == Chain::Polkadot {
         return wallet
             .and_then(|w| w.accounts.iter().find(|acc| acc.chain == chain && acc.address == address))
-            .map(|acc| if acc.derivation_path == "substrate" { "Substrate" } else { "Default" });
+            .map(|acc| if acc.derivation_path == "substrate" { "Substrate" } else { "Legacy" });
     }
     if chain == Chain::Near {
-        return Some(if is_implicit_address(address) { "Default" } else { "Named" });
+        return Some(if is_implicit_address(address) { "Legacy" } else { "Named" });
+    }
+    if chain == Chain::Starknet {
+        return app.starknet_account_labels.get(address).copied();
     }
     None
 }
@@ -893,8 +897,14 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     let holdings = app.group_holdings(symbol);
     let selected_idx = chain_index.min(holdings.len().saturating_sub(1));
     let selected_holding = holdings.get(selected_idx);
-    let supports_fetch_addresses = holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain()) || matches!(h.asset.chain(), Chain::Polkadot | Chain::Near | Chain::Ton));
-    let show_activate = selected_holding.is_some_and(|h| h.asset.chain() == Chain::Starknet && !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
+    let selected_starknet = selected_holding.filter(|holding| holding.asset.chain() == Chain::Starknet);
+    let can_manage_starknet = selected_starknet.is_some() && app.active_wallet.as_ref().is_some_and(|wallet| wallet.wallet_type != primitives::WalletType::View);
+    let supports_fetch_addresses = if selected_starknet.is_some() {
+        can_manage_starknet
+    } else {
+        holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain()) || matches!(h.asset.chain(), Chain::Polkadot | Chain::Near | Chain::Ton))
+    };
+    let show_activate = can_manage_starknet && selected_starknet.is_some_and(|h| !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
 
     let can_swap = selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address, None));
     let mut hint_parts = vec![Span::raw("[l/Enter] Send  "), swap_action("[w] Swap", can_swap), Span::raw("  [H] Fetch History  [r] Refresh")];
@@ -917,7 +927,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         .map(|(idx, holding)| {
             let chain = holding.asset.chain();
             let network = ChainAsset::from_chain(chain).network_name;
-            let type_label = address_type_label(app.active_wallet.as_ref(), chain, &holding.address);
+            let type_label = address_type_label(app, chain, &holding.address);
             let label = match type_label {
                 Some(kind) => {
                     let display_addr = if chain == Chain::Near && !is_implicit_address(&holding.address) && holding.address.len() <= 20 {
@@ -970,7 +980,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         let balance_status = app.holding_balance_status(asset, &holding.address);
         let price_status = app.asset_price_status(&asset.id);
 
-        let type_label = address_type_label(app.active_wallet.as_ref(), chain, &holding.address);
+        let type_label = address_type_label(app, chain, &holding.address);
         let header = match type_label {
             Some(kind) => format!("Receive {} on {network_name} — {kind}", asset.symbol),
             None => format!("Receive {} on {network_name} ({chain})", asset.symbol),
@@ -999,9 +1009,11 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             lines.push(Line::from(vec![Span::styled("Path    : ", Style::default().fg(MUTED)), Span::raw(account.derivation_path.as_str())]));
         }
         if chain == Chain::Starknet {
+            let kind = type_label.map(|label| format!(" ({label})")).unwrap_or_default();
+            let activate_hint = if show_activate { " — press [A] to activate" } else { "" };
             let status_span = match app.starknet_status.get(&holding.address) {
-                Some(Ok(true)) => Span::styled("Active (OpenZeppelin)", Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD)),
-                Some(Ok(false)) => Span::styled("Not Deployed (OpenZeppelin) — press [A] to activate", Style::default().fg(WARN).add_modifier(Modifier::BOLD)),
+                Some(Ok(true)) => Span::styled(format!("Active{kind}"), Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD)),
+                Some(Ok(false)) => Span::styled(format!("Not Deployed{kind}{activate_hint}"), Style::default().fg(WARN).add_modifier(Modifier::BOLD)),
                 Some(Err(err)) => Span::styled(format!("Unknown ({err})"), Style::default().fg(MUTED)),
                 None => Span::styled("Checking...", Style::default().fg(MUTED)),
             };
@@ -2211,6 +2223,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 .unwrap_or_else(|| Asset::from_chain(prepared.load_data.fee.fee_asset.chain));
             let fee = BigNumberFormatter::plain_value(&prepared.load_data.fee.fee, fee_asset.decimals).unwrap_or_else(|_| prepared.load_data.fee.fee.to_string());
             let (title, mut lines) = if matches!(prepared.load_input.input_type, TransactionInputType::Account { .. }) {
+                let account_type = address_type_label(app, prepared.chain, &prepared.from_address).map(|label| format!("{label} ")).unwrap_or_default();
                 (
                     "Review Activation",
                     vec![
@@ -2218,7 +2231,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                         Line::from(""),
                         Line::from(format!("Chain   : {}", prepared.chain)),
                         Line::from(format!("Account : {}", prepared.from_address)),
-                        Line::from("Action  : Deploy OpenZeppelin Account"),
+                        Line::from(format!("Action  : Deploy {account_type}Account")),
                         Line::from(format!("Fee     : {} {} ({:?})", fee, fee_asset.symbol, prepared.fee_priority)),
                     ],
                 )
@@ -3642,7 +3655,7 @@ mod tests {
             assert!(receive.contains("[F] Fetch Addresses") && !receive.contains("[A] Activate"), "{receive}");
         }
 
-        // DOT Receive screen lists Substrate and Default types and [a] Add DOT Types action
+        // DOT Receive screen lists Substrate and Legacy types and [a] Add DOT Types action
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Polkadot).unwrap();
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Near).unwrap();
         let (wallet, _) = app
@@ -3663,15 +3676,15 @@ mod tests {
         app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "DOT".to_string(), chain_index: 0 };
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let dot_receive_text = buffer_text(terminal.backend().buffer());
-        assert!(dot_receive_text.contains("Default ("), "expected Default in:\n{dot_receive_text}");
+        assert!(dot_receive_text.contains("Legacy ("), "expected Legacy in:\n{dot_receive_text}");
         assert!(dot_receive_text.contains("Substrate"), "expected Substrate in:\n{dot_receive_text}");
         assert!(dot_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{dot_receive_text}");
 
-        // NEAR Receive screen lists Default and Named accounts and [F] Fetch Addresses action
+        // NEAR Receive screen lists Legacy and Named accounts and [F] Fetch Addresses action
         app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "NEAR".to_string(), chain_index: 0 };
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let near_receive_text = buffer_text(terminal.backend().buffer());
-        assert!(near_receive_text.contains("Default ("), "expected Default in:\n{near_receive_text}");
+        assert!(near_receive_text.contains("Legacy ("), "expected Legacy in:\n{near_receive_text}");
         assert!(near_receive_text.contains("Named (aldinh777.near)"), "expected Named (aldinh777.near) in:\n{near_receive_text}");
         assert!(near_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{near_receive_text}");
 
@@ -3767,6 +3780,10 @@ mod tests {
         let undeployed_text = buffer_text(terminal.backend().buffer());
         assert!(undeployed_text.contains("Not Deployed (OpenZeppelin)"), "expected undeployed status in:\n{undeployed_text}");
         assert!(undeployed_text.contains("[A] Activate"), "expected [A] Activate hint in:\n{undeployed_text}");
+        for label in ["OpenZeppelin", "Argent", "Braavos", "OKX"] {
+            assert!(undeployed_text.contains(&format!("{label} (")), "expected {label} in:\n{undeployed_text}");
+        }
+        assert!(undeployed_text.contains("[F] Fetch Addresses"));
 
         app.starknet_status.insert(sn_addr.clone(), Ok(true));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();

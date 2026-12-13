@@ -861,6 +861,7 @@ pub struct App {
     pending_staking_balances: HashSet<(String, String)>,
     pub price_statuses: HashMap<String, FetchStatus>,
     pub starknet_status: HashMap<String, Result<bool, String>>,
+    pub starknet_account_labels: HashMap<String, &'static str>,
     pub hypercore_balances: Option<HypercoreBalances>,
     hypercore_balance_request: u64,
     pub balance_refresh_id: u64,
@@ -1238,6 +1239,20 @@ impl Drop for App {
     }
 }
 
+fn starknet_account_labels(wallet: Option<&Wallet>) -> HashMap<String, &'static str> {
+    wallet
+        .into_iter()
+        .flat_map(|wallet| {
+            wallet.accounts.iter().filter(|account| account.chain == Chain::Starknet).filter_map(|account| {
+                let label = gem_derivation::starknet_account_type(account)
+                    .map(gem_derivation::StarknetAccountType::label)
+                    .or_else(|| (account.extended_public_key.is_none() && wallet.wallet_type != WalletType::View).then_some("OpenZeppelin"))?;
+                Some((account.address.clone(), label))
+            })
+        })
+        .collect()
+}
+
 impl App {
     pub fn new(store: Arc<LocalStore>, wallet_service: Arc<WalletService>, network: Arc<WalletNetwork>, event_tx: mpsc::UnboundedSender<BackgroundEvent>) -> Self {
         let wallets = store.wallets();
@@ -1255,6 +1270,7 @@ impl App {
             });
         }
 
+        let starknet_account_labels = starknet_account_labels(active_wallet.as_ref());
         let mut app = Self {
             display_currency: DisplayCurrency::load(&store),
             fiat_rates: Vec::new(),
@@ -1314,6 +1330,7 @@ impl App {
             pending_staking_balances: HashSet::new(),
             price_statuses: HashMap::new(),
             starknet_status: HashMap::new(),
+            starknet_account_labels,
             hypercore_balances: None,
             hypercore_balance_request: 0,
             balance_refresh_id: 0,
@@ -1332,7 +1349,11 @@ impl App {
         let prev_wallet_id = self.active_wallet.as_ref().map(|w| w.id.clone());
         let previous_hypercore_addresses = self.hypercore_addresses();
         self.wallets = self.store.wallets();
-        self.active_wallet = self.store.current_wallet();
+        let active_wallet = self.store.current_wallet();
+        if self.active_wallet.as_ref().map(|wallet| &wallet.accounts) != active_wallet.as_ref().map(|wallet| &wallet.accounts) || prev_wallet_id.as_ref() != active_wallet.as_ref().map(|wallet| &wallet.id) {
+            self.starknet_account_labels = starknet_account_labels(active_wallet.as_ref());
+        }
+        self.active_wallet = active_wallet;
         if prev_wallet_id.as_ref() != self.active_wallet.as_ref().map(|wallet| &wallet.id) {
             self.stop_monero();
         }
@@ -2539,7 +2560,7 @@ impl App {
                     Err(error) => {
                         if default_added > 0 {
                             self.spawn_refresh_balances();
-                            self.set_status(format!("Restored default NEAR address; named address lookup failed: {error}"), true);
+                            self.set_status(format!("Restored Legacy NEAR address. Named address lookup failed: {error}"), true);
                         } else {
                             self.set_status(error, true);
                         }
@@ -3497,6 +3518,10 @@ impl App {
         let Some(wallet) = self.active_wallet.clone() else {
             return;
         };
+        if wallet.wallet_type == WalletType::View {
+            self.set_status("Watch-only wallets cannot activate Starknet accounts", true);
+            return;
+        }
         if matches!(self.starknet_status.get(&holding.address), Some(Ok(true))) {
             self.set_status("Starknet account is already deployed", false);
             return;
@@ -3533,7 +3558,16 @@ impl App {
     }
 
     fn handle_add_receive_addresses(&mut self, holdings: &[ChainHolding], current_index: usize) {
-        if holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain())) {
+        if holdings.get(current_index).is_some_and(|holding| holding.asset.chain() == Chain::Starknet) {
+            if let Some(wallet) = self.active_wallet.clone().filter(|wallet| wallet.wallet_type != WalletType::View) {
+                if !self.wallet_service.is_unlocked() {
+                    self.prompt_unlock_modal("Unlock wallet to derive Starknet account addresses");
+                    return;
+                }
+                let result = self.wallet_service.add_missing_starknet_addresses(&wallet);
+                self.apply_added_addresses_result(result, "All Starknet account addresses are already enabled", "Starknet account address(es)");
+            }
+        } else if holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain())) {
             if !self.wallet_service.is_unlocked() {
                 self.prompt_unlock_modal("Unlock wallet to derive Bitcoin address types");
                 return;
@@ -3573,7 +3607,7 @@ impl App {
             let (wallet_for_discovery, default_added) = if has_default {
                 (wallet, 0)
             } else if !self.wallet_service.is_unlocked() {
-                self.prompt_unlock_modal("Unlock wallet to derive default NEAR address");
+                self.prompt_unlock_modal("Unlock wallet to derive the Legacy NEAR address");
                 return;
             } else {
                 match self.wallet_service.add_missing_near_default_address(&wallet) {
@@ -8534,11 +8568,18 @@ mod tests {
             .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("passphrase123".to_string())))
             .unwrap();
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Starknet).unwrap();
-        let sn_addr = wallet.account(Chain::Starknet).unwrap().address.clone();
+        let selected = wallet
+            .accounts
+            .iter()
+            .find(|account| gem_derivation::starknet_account_type(account) == Some(gem_derivation::StarknetAccountType::Braavos))
+            .unwrap();
+        let sn_addr = selected.address.clone();
         app.reload_active_wallet_data();
         app.onboarding = None;
         app.modal = None;
-        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "STRK".to_string(), chain_index: 0 };
+        let symbol = "STRK".to_string();
+        let chain_index = app.group_holdings(&symbol).iter().position(|holding| holding.address == sn_addr).unwrap();
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol, chain_index };
 
         app.handle_background(BackgroundEvent::StarknetStatusLoaded { address: sn_addr.clone(), result: Ok(false) });
         assert_eq!(app.starknet_status.get(&sn_addr), Some(&Ok(false)));
@@ -8552,7 +8593,7 @@ mod tests {
             nonce: 0,
             chain_id: "0x534e5f4d41494e".to_string(),
             is_deployed: false,
-            class_hash: "0x05b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564".to_string(),
+            class_hash: gem_derivation::starknet_account_type(selected).unwrap().class_hash().to_string(),
             l1_gas_price: "0x405eb5ab5c0a".to_string(),
             l2_gas_price: "0x7ba80b6b0".to_string(),
             l1_data_gas_price: "0xdd6b8386a".to_string(),
@@ -8585,6 +8626,7 @@ mod tests {
         assert_eq!(payloads.len(), 1);
         let parsed: serde_json::Value = serde_json::from_str(&payloads[0]).unwrap();
         assert_eq!(parsed["deploy_account"]["type"], "DEPLOY_ACCOUNT");
+        assert_eq!(parsed["deploy_account"]["signature"].as_array().unwrap().len(), 15);
         assert!(parsed.get("invoke").is_none());
 
         app.handle_background(BackgroundEvent::TransferPrepared(Ok(prepared.clone())));
@@ -8602,6 +8644,37 @@ mod tests {
         app.modal = None;
         app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
         assert_eq!(app.status_message.as_ref().map(|(m, _)| m.as_str()), Some("Starknet account is already deployed"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_receive_fetch_addresses_upgrades_existing_starknet_wallet() {
+        let (mut app, dir) = test_app("receive_f_starknet");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = app
+            .wallet_service
+            .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
+            .unwrap();
+        let mut wallet = app.wallet_service.enable_chain(&wallet, Chain::Starknet).unwrap();
+        let original = wallet.account(Chain::Starknet).unwrap().address.clone();
+        wallet.accounts.retain(|account| account.chain != Chain::Starknet || account.address == original);
+        wallet.accounts.iter_mut().find(|account| account.chain == Chain::Starknet).unwrap().extended_public_key = None;
+        app.store.upsert_wallet(wallet.clone(), vec![]).unwrap();
+        app.reload_active_wallet_data();
+        app.onboarding = None;
+        app.modal = None;
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "STRK".to_string(), chain_index: 0 };
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        let updated = app.active_wallet.as_ref().unwrap();
+        assert_eq!(updated.id, wallet.id);
+        assert_eq!(updated.account(Chain::Starknet).unwrap().address, original);
+        assert_eq!(app.group_holdings("STRK").len(), 4);
+        assert_eq!(app.status_message.as_ref().map(|(message, _)| message.as_str()), Some("Added 3 Starknet account address(es)"));
+        app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        assert_eq!(app.group_holdings("STRK").len(), 4);
+        assert_eq!(app.status_message.as_ref().map(|(message, _)| message.as_str()), Some("All Starknet account addresses are already enabled"));
 
         let _ = fs::remove_dir_all(dir);
     }

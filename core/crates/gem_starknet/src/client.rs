@@ -73,10 +73,10 @@ impl<C: Client + Clone> StarknetClient<C> {
         }
     }
 
-    pub async fn is_account_deployed(&self, address: &str) -> Result<bool, Box<dyn Error + Send + Sync>> {
+    pub async fn get_account_class_hash(&self, address: &str) -> Result<Option<String>, Box<dyn Error + Send + Sync>> {
         match self.rpc_call::<String>("starknet_getClassHashAt", json!(["latest", address])).await {
-            Ok(_) => Ok(true),
-            Err(error) if is_contract_not_found(&error.to_string()) => Ok(false),
+            Ok(hash) => Ok(Some(hash)),
+            Err(error) if is_contract_not_found(&error.to_string()) => Ok(None),
             Err(error) => Err(error),
         }
     }
