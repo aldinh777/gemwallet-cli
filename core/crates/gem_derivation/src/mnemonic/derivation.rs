@@ -4,7 +4,7 @@ use primitives::{Account, BitcoinChain, Chain};
 use zeroize::Zeroizing;
 
 use crate::AccountDerivationError;
-use crate::private_key::{bitcoin_address_from_private_key_by_type, default_derivation_path, derive_account_from_private_key};
+use crate::private_key::{bitcoin_address_from_private_key_by_type, default_derivation_path, derive_account_from_private_key, ton_wallet_accounts};
 
 use super::{
     bip32, bitcoin, cardano,
@@ -30,7 +30,7 @@ pub fn derive_accounts_from_mnemonic_with_passphrase(phrase: &str, passphrase: &
     let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
     let entropy = Mnemonic::entropy(phrase)?;
     let chains = unique_chains(chains);
-    let mut accounts = Vec::with_capacity(chains.len() + usize::from(chains.contains(&Chain::Polkadot)));
+    let mut accounts = Vec::with_capacity(chains.len());
     for chain in chains {
         if chain == Chain::Polkadot {
             let legacy_private_key = slip10::derive_ed25519_private_key(&seed, default_derivation_path(chain))?;
@@ -38,13 +38,17 @@ pub fn derive_accounts_from_mnemonic_with_passphrase(phrase: &str, passphrase: &
         }
         let derived_private_key = derive_private_key_by_chain_with_account_index(&seed, entropy.as_slice(), passphrase, chain, 0)?;
         let mut account = derive_account_from_private_key(&derived_private_key.private_key, chain)?;
-        if derived_private_key.private_key.first() == Some(&1) {
+        if matches!(derivation_scheme(chain)?, DerivationScheme::Substrate) {
             account.derivation_path = "substrate".to_string();
         }
         if let Some(extended_public_key) = derived_private_key.extended_public_key {
             account.extended_public_key = Some(extended_public_key);
         }
-        accounts.push(account);
+        if chain == Chain::Ton {
+            accounts.extend(ton_wallet_accounts(&account)?);
+        } else {
+            accounts.push(account);
+        }
     }
     Ok(accounts)
 }

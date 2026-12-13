@@ -1,7 +1,7 @@
 use primitives::hex;
 use std::collections::HashMap;
 
-use gem_ton::{Address as TonAddress, signer::WalletV4R2};
+use gem_ton::{Address as TonAddress, signer::TonWallet};
 use primitives::{Account, Chain};
 
 const GET_PUBLIC_KEY_PROPERTY: &str = "ton_getPublicKey";
@@ -17,22 +17,31 @@ pub(super) fn ton_session_properties(properties: &mut HashMap<String, String>, a
 
 fn ton_account_properties(account: &Account) -> Option<(String, String)> {
     let public_key: [u8; 32] = hex::decode(account.extended_public_key.as_deref()?).ok()?.try_into().ok()?;
-    let wallet = WalletV4R2::new(public_key).ok()?;
-    if TonAddress::parse(&account.address).ok()? != wallet.address {
-        return None;
-    }
+    let wallet = TonWallet::for_address(public_key, &TonAddress::parse(&account.address).ok()?).ok()?;
     Some((hex::encode(public_key), wallet.state_init_base64().ok()?))
 }
 
 #[cfg(test)]
 mod tests {
-    use gem_ton::tvm::BagOfCells;
+    use gem_ton::{signer::TonWalletVersion, tvm::BagOfCells};
 
     use super::*;
     use crate::{
         session::config_session_properties,
         testkit::{TEST_TON_ADDRESS, TEST_TON_PUBLIC_KEY, mock_ton_account},
     };
+
+    #[test]
+    fn test_config_session_properties_ton_w5() {
+        let wallet = TonWallet::new(hex::decode(TEST_TON_PUBLIC_KEY).unwrap().try_into().unwrap(), TonWalletVersion::W5).unwrap();
+        let account = Account {
+            address: wallet.address.encode_non_bounceable(),
+            ..mock_ton_account()
+        };
+        let properties = config_session_properties(HashMap::new(), &[Chain::Ton], &[account]);
+        assert_eq!(properties.get(GET_PUBLIC_KEY_PROPERTY).unwrap(), TEST_TON_PUBLIC_KEY);
+        assert_eq!(BagOfCells::parse_base64_root(properties.get(GET_STATE_INIT_PROPERTY).unwrap()).unwrap().hash, *wallet.address.hash_part());
+    }
 
     #[test]
     fn test_config_session_properties_ton() {

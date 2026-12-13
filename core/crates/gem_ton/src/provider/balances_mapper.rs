@@ -1,9 +1,9 @@
-use crate::models::JettonWalletsResponse;
+use crate::models::{AccountStatus, AddressInformation, JettonWalletsResponse};
 use num_bigint::BigUint;
-use primitives::{AssetBalance, AssetId, Chain};
+use primitives::{AssetBalance, AssetId, Balance, Chain};
 
-pub fn map_coin_balance(balance: String) -> AssetBalance {
-    AssetBalance::new(Chain::Ton.as_asset_id(), balance.parse::<BigUint>().unwrap_or_default())
+pub fn map_coin_balance(account: AddressInformation) -> AssetBalance {
+    AssetBalance::new_with_active(Chain::Ton.as_asset_id(), Balance::coin_balance(account.balance), account.status == AccountStatus::Active)
 }
 
 fn jetton_wallets_to_balances(wallets: JettonWalletsResponse) -> impl Iterator<Item = AssetBalance> {
@@ -29,8 +29,18 @@ mod tests {
     use primitives::asset_constants::TON_USDT_TOKEN_ID;
     #[test]
     fn test_map_balance_coin() {
-        let balance = "62709394797".to_string();
-        let result = map_coin_balance(balance);
+        let result = map_coin_balance(AddressInformation {
+            balance: BigUint::from(62709394797_u64),
+            status: AccountStatus::Uninit,
+        });
+        assert!(!result.is_active);
+        assert!(
+            map_coin_balance(AddressInformation {
+                balance: BigUint::ZERO,
+                status: AccountStatus::Active
+            })
+            .is_active
+        );
 
         assert_eq!(result.asset_id, Chain::Ton.as_asset_id());
         assert_eq!(result.balance.available, BigUint::from(62709394797_u64));

@@ -1,16 +1,19 @@
-use primitives::{Address as AddressTrait, SignerError};
+use primitives::SignerError;
 
 use super::message::TonSignMessageData;
 use crate::{
     address::Address,
-    signer::signer::{TonSignResult, TonSigner},
+    signer::{
+        TonWallet,
+        signer::{TonSignResult, TonSigner},
+    },
 };
 
 impl TonSigner {
     pub fn sign_personal(&self, data: &[u8], timestamp: u64) -> Result<TonSignResult, SignerError> {
         let message_data = TonSignMessageData::from_bytes(data)?;
-        Address::ensure_matches(Some(message_data.address.as_str()), &self.address().encode())?;
-        let digest = message_data.hash_with_address(timestamp, self.address())?;
+        let wallet = TonWallet::for_address(self.public_key(), &Address::parse(&message_data.address)?)?;
+        let digest = message_data.hash_with_address(timestamp, &wallet.address)?;
 
         Ok(TonSignResult {
             signature: self.sign(&digest).to_vec(),
@@ -94,6 +97,6 @@ mod tests {
 
         let result = mock_signer().sign_personal(&data, 1234567890);
 
-        assert_eq!(result.err().unwrap().to_string(), "Invalid input: TON from does not match signer address");
+        assert_eq!(result.err().unwrap().to_string(), "Invalid input: TON sender does not match signing key");
     }
 }

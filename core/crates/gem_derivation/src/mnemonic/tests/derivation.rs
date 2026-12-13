@@ -1,10 +1,10 @@
 use primitives::{Chain, WalletType, hex};
 
-use crate::{AccountDerivationError, derive_wallet_id_from_account};
+use crate::{AccountDerivationError, TonWalletVersion, derive_wallet_id_from_account, ton_wallet_accounts, ton_wallet_version};
 
 use super::super::derivation::{
-    account_index_from_derivation_path, derive_accounts_from_mnemonic, derive_accounts_from_mnemonic_with_passphrase_at_index, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_private_key_from_mnemonic,
-    derive_private_key_from_mnemonic_with_passphrase_for_account_path, supports_sibling_account_derivation,
+    account_index_from_derivation_path, derive_accounts_from_mnemonic, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index, derive_bitcoin_accounts_for_chain_with_passphrase_at_index,
+    derive_private_key_from_mnemonic, derive_private_key_from_mnemonic_with_passphrase_for_account_path, supports_sibling_account_derivation,
 };
 use super::{PHRASE, TEST_PHRASE, bitcoin_family_v3_vectors, expected_derivation};
 
@@ -82,12 +82,32 @@ fn test_mnemonic_derivation_coverage_for_every_chain() {
             assert_eq!(accounts[0].derivation_path, "m/44'/354'/0'/0'/0'");
             assert_eq!(accounts[1].address, expected.address);
             assert_eq!(accounts[1].derivation_path, "substrate");
+        } else if chain == Chain::Ton {
+            assert_eq!(accounts.len(), 2);
+            assert_eq!(accounts[0].address, expected.address);
+            assert_eq!(accounts[1].address, "UQBHyu-oZVDHRYQ1-rKlGqpHy5yAqanPBirEQNMNOmfHLtaT");
+            assert_eq!(accounts[0].extended_public_key, accounts[1].extended_public_key);
+            assert!(accounts.iter().all(|account| account.derivation_path == expected.path));
         } else {
             assert_eq!(accounts.len(), 1);
             assert_eq!(accounts[0].address, expected.address);
             assert_eq!(accounts[0].derivation_path, expected.path);
         }
     }
+}
+
+#[test]
+fn test_ton_wallet_accounts_verify_stored_address() {
+    let accounts = derive_accounts_from_mnemonic_with_passphrase(PHRASE, "346", vec![Chain::Ton]).unwrap();
+    assert!(accounts.iter().all(|account| account.derivation_path == "m/44'/607'/0'"));
+    assert_eq!(ton_wallet_version(&accounts[0]), Some(TonWalletVersion::V4R2));
+    assert_eq!(ton_wallet_version(&accounts[1]), Some(TonWalletVersion::W5));
+    assert_eq!(ton_wallet_accounts(&accounts[1]).unwrap().as_slice(), accounts);
+
+    let mut mismatched = accounts[1].clone();
+    mismatched.extended_public_key = Some(hex::encode([0u8; 32]));
+    assert_eq!(ton_wallet_version(&mismatched), None);
+    assert!(ton_wallet_accounts(&mismatched).is_err());
 }
 
 #[test]

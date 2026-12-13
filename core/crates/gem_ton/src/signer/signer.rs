@@ -1,22 +1,28 @@
 use primitives::SignerError;
 use signer::Ed25519KeyPair;
 
-use super::transaction::WalletV4R2;
+use super::transaction::{TonWallet, TonWalletVersion};
 use crate::address::Address;
 
 pub struct TonSigner {
     key_pair: Ed25519KeyPair,
-    wallet: WalletV4R2,
+    wallet: TonWallet,
 }
 
 impl TonSigner {
     pub fn new(private_key: &[u8]) -> Result<Self, SignerError> {
         let key_pair = Ed25519KeyPair::from_private_key(private_key)?;
-        let wallet = WalletV4R2::new(key_pair.public_key_bytes)?;
+        let wallet = TonWallet::new(key_pair.public_key_bytes, TonWalletVersion::V4R2)?;
         Ok(Self { key_pair, wallet })
     }
 
-    pub fn wallet(&self) -> &WalletV4R2 {
+    pub fn for_sender(private_key: &[u8], sender: &str) -> Result<Self, SignerError> {
+        let key_pair = Ed25519KeyPair::from_private_key(private_key)?;
+        let wallet = TonWallet::for_address(key_pair.public_key_bytes, &Address::parse(sender)?)?;
+        Ok(Self { key_pair, wallet })
+    }
+
+    pub fn wallet(&self) -> &TonWallet {
         &self.wallet
     }
 

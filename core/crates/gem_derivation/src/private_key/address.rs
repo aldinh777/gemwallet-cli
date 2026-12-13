@@ -4,8 +4,9 @@ use gem_hash::blake2::blake2b_256;
 use gem_hash::keccak::keccak256;
 use gem_hash::sha2::hash160;
 use gem_hash::sha3::sha3_256;
+use gem_ton::signer::{TonWallet, TonWalletVersion};
 use primitives::chain_cosmos::CosmosChain;
-use primitives::{Address, BitcoinChain, Chain, ChainType, hex};
+use primitives::{Account, Address, BitcoinChain, Chain, ChainType, hex};
 use signer::{Ed25519KeyPair, Sr25519KeyPair, secp256k1_public_key, secp256k1_uncompressed_public_key, secp256k1_xonly_public_key};
 
 use crate::AccountDerivationError;
@@ -27,13 +28,44 @@ pub(super) fn address_from_public_key(public_key: &[u8], chain: Chain) -> Result
         ChainType::Stellar => Ok(gem_stellar::StellarAddress::from_public_key(&ed25519_public_key(public_key)?)?.encode()),
         ChainType::Algorand => Ok(gem_algorand::AlgorandAddress::from_public_key(&ed25519_public_key(public_key)?)?.encode()),
         ChainType::Cosmos => cosmos_address_from_public_key(public_key, chain),
-        ChainType::Ton => Ok(gem_ton::signer::WalletV4R2::new(ed25519_public_key(public_key)?)?.address.encode_non_bounceable()),
+        ChainType::Ton => Ok(TonWallet::new(ed25519_public_key(public_key)?, TonWalletVersion::V4R2)?.address.encode_non_bounceable()),
         ChainType::Xrp => Ok(gem_xrp::XrpAddress::from_public_key_hash(hash160(compressed_public_key(public_key)?)).encode()),
         ChainType::Polkadot => Ok(gem_polkadot::PolkadotAddress::from_public_key_for_chain(ed25519_public_key(public_key)?, chain).encode()),
         ChainType::Kaspa => kaspa_address_from_public_key(public_key),
         ChainType::InternetComputer => gem_icp::account_id_from_uncompressed_secp256k1(public_key).map_err(AccountDerivationError::invalid_input),
         ChainType::Bitcoin | ChainType::Cardano | ChainType::Starknet => Err(AccountDerivationError::unsupported_chain(chain)),
     }
+}
+
+fn ton_account_public_key(account: &Account) -> Option<[u8; 32]> {
+    if account.chain != Chain::Ton {
+        return None;
+    }
+    hex::decode(account.extended_public_key.as_deref()?).ok()?.try_into().ok()
+}
+
+pub fn ton_wallet_version(account: &Account) -> Option<TonWalletVersion> {
+    let address = gem_ton::Address::parse(&account.address).ok()?;
+    Some(TonWallet::for_address(ton_account_public_key(account)?, &address).ok()?.version)
+}
+
+pub fn ton_wallet_accounts(account: &Account) -> Result<[Account; 2], AccountDerivationError> {
+    let public_key = ton_account_public_key(account).ok_or_else(|| AccountDerivationError::invalid_input("missing or invalid TON account public key"))?;
+    let address = gem_ton::Address::parse(&account.address).map_err(|error| AccountDerivationError::invalid_input(error.to_string()))?;
+    let v4 = TonWallet::new(public_key, TonWalletVersion::V4R2)?;
+    let w5 = TonWallet::new(public_key, TonWalletVersion::W5)?;
+    if address != v4.address && address != w5.address {
+        return Err(AccountDerivationError::invalid_input("TON account address does not match its public key"));
+    }
+    Ok([v4, w5].map(|wallet| Account {
+        address: wallet.address.encode_non_bounceable(),
+        ..account.clone()
+    }))
+}
+
+pub fn ton_w5_address_from_private_key(private_key: &[u8]) -> Result<String, AccountDerivationError> {
+    let public_key = Ed25519KeyPair::from_private_key(private_key).map_err(|_| AccountDerivationError::InvalidPrivateKey)?.public_key_bytes;
+    Ok(TonWallet::new(public_key, TonWalletVersion::W5)?.address.encode_non_bounceable())
 }
 
 pub(super) fn address_from_private_key(private_key: &[u8], chain: Chain) -> Result<String, AccountDerivationError> {

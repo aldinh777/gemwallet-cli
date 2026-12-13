@@ -4,4 +4,4 @@ mod sign;
 mod wallet;
 mod wallet_connect;
 
-pub use wallet::WalletV4R2;
+pub use wallet::{TonWallet, TonWalletVersion};

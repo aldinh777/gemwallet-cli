@@ -64,7 +64,12 @@ impl TonSigner {
         let internal_messages: Vec<InternalMessage> = requests.iter().map(build_internal_message).collect::<Result<_, _>>()?;
         let external_body = self.wallet().build_external_body(expire_at, sequence, &internal_messages)?;
         let signature = self.sign(&external_body.hash);
-        let signed_body = CellBuilder::new().store_slice(&signature)?.store_cell(&external_body)?.end_cell()?;
+        let mut builder = CellBuilder::new();
+        let signed_body = match self.wallet().version {
+            super::TonWalletVersion::V4R2 => builder.store_slice(&signature)?.store_cell(&external_body)?,
+            super::TonWalletVersion::W5 => builder.store_cell(&external_body)?.store_slice(&signature)?,
+        }
+        .end_cell()?;
         let signed_transaction = self.wallet().build_transaction(sequence == 0, signed_body)?;
 
         Ok(signed_transaction.to_boc_base64()?)
@@ -110,6 +115,26 @@ mod tests {
     const TEST_TON_PRIVATE_KEY: &str = "c7702dadcd00d470df27dee0ddd97fbcf9deba52b60f7dd2b296ff42bb1fcad6";
     const TRUST_WALLET_PRIVATE_KEY: &str = "63474e5fe9511f1526a50567ce142befc343e71a49b865ac3908f58667319cb8";
     const SENDER_TOKEN_ADDRESS: &str = "EQAlgB03OjJKdXrlwZiGJD5snSzPKF2VL5bErJn_cqJANGH9";
+
+    #[test]
+    fn test_w5_deployment_and_transfer() {
+        use crate::signer::TonChainSigner;
+        use primitives::ChainSigner;
+
+        let address = "UQCUm8ivArnrArRJxOEdWU9L79QzyMa2ZZZ7YKn52__z0N1Q";
+        for (sequence, expected) in [(0, "f78594e11b99e6adff080d6dfac7d4955a669380f1270d2acfa11317f944c091"), (1, "ab89d3b3e9d2bf18db7f0443279b5092069d4ef142a86faef67cc654deae34b1")] {
+            let input = SignerInput::mock_with_input_type(
+                TransactionInputType::Transfer { asset: Asset::from_chain(Chain::Ton) },
+                address,
+                address,
+                "10000",
+                TransactionLoadMetadata::mock_ton(sequence, TEST_BLOCK_TIMESTAMP),
+            );
+            let signed = TonChainSigner.sign_transfer(&input, &[7; 32]).unwrap();
+            assert_eq!(hex::encode(BagOfCells::parse_base64_root(&signed).unwrap().hash), expected);
+            assert!(TonChainSigner.sign_transfer(&input, &[8; 32]).is_err());
+        }
+    }
 
     #[test]
     fn test_sign_transfer() {

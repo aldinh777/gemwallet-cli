@@ -42,8 +42,8 @@ impl<C: Client> TonClient<C> {
         Ok(self.client.get(TonCenterTarget::GetJettonMasters { address: token_id.to_string() }).await?)
     }
 
-    pub async fn get_balance(&self, address: String) -> Result<String, Box<dyn Error + Send + Sync>> {
-        Ok(self.client.get::<AddressInformation>(TonCenterTarget::GetAddressInformation { address }).await?.balance)
+    pub async fn get_address_information(&self, address: String) -> Result<AddressInformation, Box<dyn Error + Send + Sync>> {
+        Ok(self.client.get(TonCenterTarget::GetAddressInformation { address }).await?)
     }
 
     pub async fn get_wallet_information(&self, address: String) -> Result<WalletInfo, Box<dyn Error + Send + Sync>> {
@@ -163,9 +163,9 @@ mod tests {
     #[tokio::test]
     async fn test_get_balance_v3() {
         let client = TonClient::mock_with_get("/api/v3/addressInformation?address=account", br#"{"balance":"79349435046","status":"active"}"#);
-        assert_eq!(client.get_balance("account".into()).await.unwrap(), "79349435046");
+        assert_eq!(client.get_address_information("account".into()).await.unwrap().balance.to_string(), "79349435046");
         let client = TonClient::mock_with_get("/api/v3/addressInformation?address=account", br#"{"balance":"0","status":"uninit"}"#);
-        assert_eq!(client.get_balance("account".into()).await.unwrap(), "0");
+        assert_eq!(client.get_address_information("account".into()).await.unwrap().balance.to_string(), "0");
     }
 
     #[tokio::test]
@@ -207,7 +207,7 @@ mod tests {
         assert!(client.run_get_method("account", "seqno", vec![]).await.is_err());
         assert!(client.transaction_broadcast("invalid".into(), BroadcastOptions::default()).await.is_err());
         let client = TonClient::mock_with_get("/api/v3/addressInformation?address=account", br#"{"error":"invalid address"}"#);
-        assert!(client.get_balance("account".into()).await.is_err());
+        assert!(client.get_address_information("account".into()).await.is_err());
     }
 
     #[tokio::test]
@@ -263,7 +263,7 @@ mod chain_integration_tests {
     #[tokio::test]
     async fn test_v3_wallet_and_contract_calls() -> Result<(), Box<dyn Error + Send + Sync>> {
         let client = create_ton_test_client();
-        client.get_balance(TEST_ADDRESS.into()).await?.parse::<u64>()?;
+        client.get_address_information(TEST_ADDRESS.into()).await?;
         assert!(client.get_wallet_information(TEST_ADDRESS.into()).await?.seqno.is_some());
         let result = client.run_get_method(TEST_ADDRESS, "seqno", vec![]).await?;
         assert_eq!(result.exit_code, 0);

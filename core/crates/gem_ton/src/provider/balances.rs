@@ -11,7 +11,7 @@ use crate::rpc::client::TonClient;
 #[async_trait]
 impl<C: Client> ChainBalances for TonClient<C> {
     async fn get_balance_coin(&self, address: String) -> Result<AssetBalance, Box<dyn Error + Sync + Send>> {
-        let balance = self.get_balance(address).await?;
+        let balance = self.get_address_information(address).await?;
         Ok(map_coin_balance(balance))
     }
 

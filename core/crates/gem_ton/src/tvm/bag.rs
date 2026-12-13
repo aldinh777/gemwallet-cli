@@ -22,7 +22,11 @@ pub struct BagOfCells {
 
 impl BagOfCells {
     pub fn from_root(root: Cell) -> Self {
-        Self { roots: vec![root.into_arc()] }
+        Self::from_shared_root(root.into_arc())
+    }
+
+    pub(crate) fn from_shared_root(root: CellArc) -> Self {
+        Self { roots: vec![root] }
     }
 
     pub fn parse_base64(value: &str) -> Result<Self, TvmError> {

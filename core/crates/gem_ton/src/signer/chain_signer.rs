@@ -12,22 +12,22 @@ impl ChainSigner for TonChainSigner {
     }
 
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
-        TonSigner::new(private_key)?.sign_transfer(input)
+        TonSigner::for_sender(private_key, &input.sender_address)?.sign_transfer(input)
     }
 
     fn sign_token_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
-        TonSigner::new(private_key)?.sign_token_transfer(input)
+        TonSigner::for_sender(private_key, &input.sender_address)?.sign_token_transfer(input)
     }
 
     fn sign_nft_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
-        TonSigner::new(private_key)?.sign_nft_transfer(input)
+        TonSigner::for_sender(private_key, &input.sender_address)?.sign_nft_transfer(input)
     }
 
     fn sign_swap(&self, input: &SignerInput, private_key: &[u8]) -> Result<Vec<String>, SignerError> {
-        TonSigner::new(private_key)?.sign_swap(input)
+        TonSigner::for_sender(private_key, &input.sender_address)?.sign_swap(input)
     }
 
     fn sign_data(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
-        TonSigner::new(private_key)?.sign_wallet_connect(input)
+        TonSigner::for_sender(private_key, &input.sender_address)?.sign_wallet_connect(input)
     }
 }
