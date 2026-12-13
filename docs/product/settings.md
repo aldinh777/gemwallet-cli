@@ -11,6 +11,8 @@ Reach the wallets, protect the app, tune currency, language and appearance, choo
 
 In the CLI, Nodes & Explorers lists active wallet networks first, with the standard networks ordered by portfolio value. The remaining networks are grouped by ecosystem. When Monero is disabled, its Nodes row appears in the privacy group after Zcash.
 
+The CLI rounds IDR estimates of one rupiah or more to whole rupiah and uses a comma as the thousands separator, for example `Rp32,000`. Values below one rupiah show up to three decimal places, for example `Rp0.123`. Positive values below that precision display as `<Rp0.001`.
+
 ```mermaid
 flowchart LR
     A[Gem opens] --> C[Covered until Face ID, Touch ID or passcode]
