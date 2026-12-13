@@ -3,7 +3,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use gem_derivation::{
     BitcoinAddressType, account_index_from_derivation_path, bitcoin_address_from_private_key_by_type, derive_account_from_private_key, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index,
     derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_bitcoin_private_key_from_mnemonic_with_passphrase, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase,
-    derive_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account, supports_sibling_account_derivation, ton_wallet_accounts,
+    derive_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account, starknet_account_type, starknet_wallet_accounts, supports_sibling_account_derivation,
+    ton_wallet_accounts,
 };
 use gem_keystore::{FileKeystore, Keystore, Mnemonic};
 use gem_near::address::is_implicit_address;
@@ -183,7 +184,7 @@ impl WalletService {
                     .create_store(GemImportType::PrivateKey { value: value.as_str().to_string(), chain }, password.to_vec())
                     .map_err(|error| error.to_string())?;
                 let wallet_id = WalletId::from_id(&stored.wallet_id).ok_or_else(|| "invalid derived wallet id".to_string())?;
-                let accounts: Vec<Account> = stored.accounts.into_iter().map(account_from_gem).collect();
+                let accounts = expand_starknet_accounts(stored.accounts.into_iter().map(account_from_gem))?;
                 (wallet_id, stored.wallet_type, accounts)
             }
         };
@@ -285,6 +286,9 @@ impl WalletService {
         if chain == Chain::Ton {
             return self.add_missing_ton_addresses(wallet).map(|(wallet, _)| wallet);
         }
+        if chain == Chain::Starknet && wallet.account(chain).is_some() && wallet.wallet_type != WalletType::View {
+            return self.add_missing_starknet_addresses(wallet).map(|(wallet, _)| wallet);
+        }
         if chain == Chain::Polkadot {
             let existing_count = wallet.accounts.iter().filter(|account| account.chain == chain).count();
             if existing_count >= 2 || wallet.wallet_type == WalletType::PrivateKey && existing_count == 1 {
@@ -324,7 +328,7 @@ impl WalletService {
         };
 
         let mut updated = wallet.clone();
-        for account in derived {
+        for account in expand_starknet_accounts(derived)? {
             if !updated.accounts.iter().any(|existing| existing.chain == account.chain && existing.address == account.address) {
                 updated.accounts.push(account);
             }
@@ -385,6 +389,19 @@ impl WalletService {
         self.add_accounts_counting(wallet, accounts)
     }
 
+    pub fn add_missing_starknet_addresses(&self, wallet: &Wallet) -> Result<(Wallet, usize), String> {
+        let account = wallet.account(Chain::Starknet).ok_or("Wallet has no Starknet account")?;
+        let password = self.current_passphrase().ok_or("Wallet is locked; unlock first")?;
+        let key = self.account_key(wallet, account, &password)?;
+        let derived = derive_account_from_private_key(&key, Chain::Starknet).map_err(|error| error.to_string())?;
+        let source = Account {
+            extended_public_key: derived.extended_public_key,
+            ..account.clone()
+        };
+        let accounts = starknet_wallet_accounts(&source).map_err(|error| error.to_string())?;
+        self.add_accounts_counting(wallet, Vec::from(accounts))
+    }
+
     pub fn add_missing_polkadot_addresses(&self, wallet: &Wallet) -> Result<(Wallet, usize), String> {
         self.add_missing_mnemonic_accounts(wallet, Chain::Polkadot, "private key wallets do not support deriving both Polkadot address types")
     }
@@ -393,7 +410,7 @@ impl WalletService {
         if wallet.accounts.iter().any(|account| account.chain == Chain::Near && is_implicit_address(&account.address)) {
             return Ok((wallet.clone(), 0));
         }
-        self.add_missing_mnemonic_accounts(wallet, Chain::Near, "private key wallets cannot re-derive default NEAR address")
+        self.add_missing_mnemonic_accounts(wallet, Chain::Near, "private key wallets cannot re-derive the Legacy NEAR address")
     }
 
     fn add_missing_mnemonic_accounts(&self, wallet: &Wallet, chain: Chain, private_key_err: &str) -> Result<(Wallet, usize), String> {
@@ -587,8 +604,19 @@ impl WalletService {
 
         let mut unique_accounts = if wallet.source == WalletSource::Create { wallet.accounts.clone() } else { Vec::with_capacity(discovered.len()) };
         for account in discovered {
-            if !unique_accounts.iter().any(|existing| existing.chain == account.chain && existing.address == account.address) {
-                unique_accounts.push(account);
+            let accounts = if account.chain == Chain::Starknet && account.extended_public_key.is_some() {
+                starknet_wallet_accounts(&account).map(Vec::from).map_err(|error| error.to_string())?
+            } else {
+                vec![account]
+            };
+            for account in accounts {
+                if let Some(existing) = unique_accounts.iter_mut().find(|existing| existing.chain == account.chain && existing.address == account.address) {
+                    if account.chain == Chain::Starknet && existing.extended_public_key.is_none() {
+                        existing.extended_public_key = account.extended_public_key;
+                    }
+                } else {
+                    unique_accounts.push(account);
+                }
             }
         }
 
@@ -710,6 +738,13 @@ impl WalletService {
             } else {
                 gem_derivation::ton_w5_address_from_private_key(&key)
             }
+        } else if chain == Chain::Starknet {
+            let mut derived = derive_account_from_private_key(&key, chain).map_err(|_| "Could not derive the selected Starknet account key")?;
+            derived.address.clone_from(&account.address);
+            if starknet_account_type(&derived).is_none() {
+                return Err("The derived key does not match the selected account".into());
+            }
+            return Ok(key);
         } else {
             derive_account_from_private_key(&key, chain).map(|derived| derived.address)
         }
@@ -873,12 +908,24 @@ impl WalletService {
 
 fn derive_accounts_with_bitcoin_variants(phrase: &str, bip39_passphrase: &str, chains: &[Chain]) -> Result<Vec<Account>, String> {
     let derived = derive_accounts_from_mnemonic_with_passphrase(phrase, bip39_passphrase, chains.to_vec()).map_err(|error| error.to_string())?;
-    expand_bitcoin_address_types(phrase, bip39_passphrase, derived, 0)
+    expand_starknet_accounts(expand_bitcoin_address_types(phrase, bip39_passphrase, derived, 0)?)
 }
 
 fn derive_accounts_with_bitcoin_variants_at_index(phrase: &str, bip39_passphrase: &str, chains: &[Chain], account_index: u32) -> Result<Vec<Account>, String> {
     let derived = derive_accounts_from_mnemonic_with_passphrase_at_index(phrase, bip39_passphrase, chains.to_vec(), account_index).map_err(|error| error.to_string())?;
-    expand_bitcoin_address_types(phrase, bip39_passphrase, derived, account_index)
+    expand_starknet_accounts(expand_bitcoin_address_types(phrase, bip39_passphrase, derived, account_index)?)
+}
+
+fn expand_starknet_accounts(accounts: impl IntoIterator<Item = Account>) -> Result<Vec<Account>, String> {
+    let mut expanded = Vec::new();
+    for account in accounts {
+        if account.chain == Chain::Starknet {
+            expanded.extend(starknet_wallet_accounts(&account).map_err(|error| error.to_string())?);
+        } else {
+            expanded.push(account);
+        }
+    }
+    Ok(expanded)
 }
 
 fn expand_bitcoin_address_types(phrase: &str, bip39_passphrase: &str, derived: Vec<Account>, account_index: u32) -> Result<Vec<Account>, String> {
@@ -1174,7 +1221,7 @@ mod tests {
         assert_eq!(wallet.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len() + BitcoinAddressType::ALL.len() - 1);
 
         let all_accounts = service.derive_all_chain_accounts(&wallet).unwrap();
-        assert_eq!(all_accounts.len(), Chain::all().len() + 2 + (BitcoinAddressType::ALL.len() - 1) * 2);
+        assert_eq!(all_accounts.len(), Chain::all().len() + 2 + (BitcoinAddressType::ALL.len() - 1) * 2 + 3);
 
         for (chain, prefix) in [(Chain::Axelar, "axelar1"), (Chain::Kaspa, "kaspa:"), (Chain::Starknet, "0x"), (Chain::InternetComputer, "")] {
             let derived = all_accounts.iter().find(|acc| acc.chain == chain).unwrap_or_else(|| panic!("missing account for {chain:?}"));
@@ -1195,6 +1242,11 @@ mod tests {
         assert_eq!(chains, vec![Chain::Solana, Chain::Monad]);
         let stored_assets: Vec<Chain> = store.wallet_assets(&wallet.id).into_iter().map(|asset| asset.chain()).collect();
         assert_eq!(stored_assets, vec![Chain::Solana, Chain::Monad]);
+
+        let starknet: Vec<_> = all_accounts.into_iter().filter(|account| account.chain == Chain::Starknet).collect();
+        let updated = service.apply_discovered_accounts(&wallet.id, vec![starknet[3].clone()]).unwrap().unwrap();
+        assert_eq!(updated.accounts, starknet);
+        assert_eq!(store.wallet_assets(&wallet.id), vec![Asset::from_chain(Chain::Starknet)]);
 
         let _ = fs::remove_dir_all(dir);
     }

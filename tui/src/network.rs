@@ -326,7 +326,7 @@ impl WalletNetwork {
         let hex_account = accounts
             .iter()
             .find(|account| account.chain == Chain::Near && is_implicit_address(&account.address))
-            .ok_or_else(|| "wallet has no default NEAR address".to_string())?;
+            .ok_or_else(|| "wallet has no Legacy NEAR address".to_string())?;
         let public_key = address_to_public_key(&hex_account.address).map_err(|error| format!("invalid NEAR address: {error}"))?;
 
         let mut discovered = Vec::new();
@@ -867,7 +867,11 @@ impl WalletNetwork {
         let selected_rate = FeeRate::find(&fee_rates, priority).or_else(|| fee_rates.first()).cloned().ok_or_else(|| "no fee rates returned by RPC".to_string())?;
         let selected_gas_price = select_transfer_gas_price(chain, &asset, is_max_value, selected_rate.gas_price_type);
 
-        let references = near_public_key_reference(wallet, account).into_iter().collect();
+        let references = if chain == Chain::Starknet {
+            starknet_public_key_references(account)
+        } else {
+            near_public_key_reference(wallet, account).into_iter().collect()
+        };
         let preload_input = TransactionPreloadInput {
             input_type: input_type.clone(),
             sender_address: account.address.clone(),
@@ -965,7 +969,7 @@ impl WalletNetwork {
             input_type: input_type.clone(),
             sender_address: account.address.clone(),
             destination_address: account.address.clone(),
-            references: Vec::new(),
+            references: starknet_public_key_references(account),
         };
         let (preload_res, balance_res) = tokio::join!(provider.get_transaction_preload(preload_input), provider.get_balance_coin(account.address.clone()));
         let metadata = preload_res.map_err(|error| format!("failed to preload Starknet activation: {error}"))?;
@@ -1103,6 +1107,10 @@ pub fn has_non_zero_balance(balance: &Balance) -> bool {
     ]
     .into_iter()
     .any(|amount| *amount > BigUint::ZERO)
+}
+
+fn starknet_public_key_references(account: &Account) -> Vec<String> {
+    account.extended_public_key.as_ref().map(|key| format!("0x{key}")).into_iter().collect()
 }
 
 pub fn near_public_key_reference(wallet: &Wallet, account: &Account) -> Option<String> {

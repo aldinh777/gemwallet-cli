@@ -86,6 +86,10 @@ Supported codes: a plain address; Bitcoin, Litecoin, Bitcoin Cash, Dogecoin, Das
 
 ## Platform differences
 
+In the CLI, Starknet Receive lists OpenZeppelin, Argent, Braavos and OKX accounts derived from the wallet's Starknet key. For an existing wallet, `F` adds any missing Starknet addresses. Each account has its own balance and activation status. `A` reviews activation for the selected account. The CLI uses a single Stark signer for these accounts.
+
+The CLI labels the implicit NEAR address and the original Polkadot address `Legacy` in Receive.
+
 The CLI sends native TAO to Bittensor mainnet addresses without a memo. Regular transfers keep the sender account open. Choosing Max allows the sender account to close if its remaining balance is too low.
 
 In the CLI, `Ctrl+P` in Send lists contacts and addresses in the other wallets on the selected network. For Monero, it lists other wallets with Monero enabled. Selecting a wallet address clears any previous memo. Review shows the selected wallet’s name and full recipient address.

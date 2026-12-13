@@ -8,6 +8,65 @@ use zeroize::Zeroizing;
 pub const STRK_TOKEN_CONTRACT: &str = "0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d";
 pub const OPENZEPPELIN_ACCOUNT_CLASS_HASH: &str = "0x05b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564";
 pub const SN_MAIN_CHAIN_ID: &str = "0x534e5f4d41494e";
+const ARGENT_ACCOUNT_CLASS_HASH: &str = "0x036078334509b514626504edc9fb252328d1a240e4e948bef8d0c08dff45927f";
+const BRAAVOS_BASE_CLASS_HASH: &str = "0x03d16c7a9a60b0593bd202f660a28c5d76e0403601d9ccc7e4fa253b6a70c201";
+const BRAAVOS_ACCOUNT_CLASS_HASH: &str = "0x03957f9f5a1cbfe918cedc2015c85200ca51a5f7506ecb6de98a5207b759bf8a";
+const OKX_PROXY_CLASS_HASH: &str = "0x3530cc4759d78042f1b543bf797f5f3d647cde0388c33734cf91b7f7b9314a9";
+pub(crate) const OKX_IMPLEMENTATION_CLASS_HASH: &str = "0x309c042d3729173c7f2f91a34f04d8c509c1b292d334679ef1aabf8da0899cc";
+const OKX_INITIALIZE_SELECTOR: &str = "0x79dc0da7c54b95f10aa182ad0a46400db63156920adb65eca2654c0945a463";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StarknetAccountType {
+    OpenZeppelin,
+    Argent,
+    Braavos,
+    Okx,
+}
+
+impl StarknetAccountType {
+    pub const ALL: [Self; 4] = [Self::OpenZeppelin, Self::Argent, Self::Braavos, Self::Okx];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OpenZeppelin => "OpenZeppelin",
+            Self::Argent => "Argent",
+            Self::Braavos => "Braavos",
+            Self::Okx => "OKX",
+        }
+    }
+
+    pub fn class_hash(self) -> Felt {
+        Felt::from_hex_unchecked(match self {
+            Self::OpenZeppelin => OPENZEPPELIN_ACCOUNT_CLASS_HASH,
+            Self::Argent => ARGENT_ACCOUNT_CLASS_HASH,
+            Self::Braavos => BRAAVOS_BASE_CLASS_HASH,
+            Self::Okx => OKX_PROXY_CLASS_HASH,
+        })
+    }
+
+    pub fn deployed_class_hash(self) -> Felt {
+        match self {
+            Self::Braavos => Felt::from_hex_unchecked(BRAAVOS_ACCOUNT_CLASS_HASH),
+            _ => self.class_hash(),
+        }
+    }
+
+    pub fn constructor_calldata(self, public_key: Felt) -> Vec<Felt> {
+        match self {
+            Self::OpenZeppelin | Self::Braavos => openzeppelin_constructor_calldata(public_key),
+            Self::Argent => vec![Felt::ZERO, public_key, Felt::ONE],
+            Self::Okx => vec![Felt::from_hex_unchecked(OKX_IMPLEMENTATION_CLASS_HASH), Felt::from_hex_unchecked(OKX_INITIALIZE_SELECTOR), Felt::TWO, public_key, Felt::ZERO],
+        }
+    }
+
+    pub fn address(self, public_key: Felt) -> StarknetAddress {
+        StarknetAddress(compute_contract_address(public_key, self.class_hash(), &self.constructor_calldata(public_key), Felt::ZERO))
+    }
+
+    pub fn for_address(public_key: Felt, address: &StarknetAddress) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.address(public_key) == *address)
+    }
+}
 
 fn contract_address_prefix() -> Felt {
     Felt::from_bytes_be_slice(b"STARKNET_CONTRACT_ADDRESS")
@@ -86,10 +145,7 @@ pub fn openzeppelin_constructor_calldata(owner_pubkey: Felt) -> Vec<Felt> {
 }
 
 pub fn openzeppelin_address_from_public_key(owner_pubkey: Felt) -> String {
-    let class_hash = Felt::from_hex_unchecked(OPENZEPPELIN_ACCOUNT_CLASS_HASH);
-    let calldata = openzeppelin_constructor_calldata(owner_pubkey);
-    let address = compute_contract_address(owner_pubkey, class_hash, &calldata, Felt::ZERO);
-    format_felt(&address)
+    StarknetAccountType::OpenZeppelin.address(owner_pubkey).encode()
 }
 
 pub fn openzeppelin_address(private_key: &[u8]) -> Result<String, String> {
@@ -178,5 +234,13 @@ mod tests {
         assert!(StarknetAddress::is_valid(STRK_TOKEN_CONTRACT));
         assert!(!StarknetAddress::is_valid("0x0"));
         assert!(!StarknetAddress::is_valid("not-starknet"));
+    }
+
+    #[test]
+    fn okx_account_matches_sdk_address() {
+        let public_key = Felt::from_hex_unchecked("0x1a78bff4c0b69619fe061f540c6fd89f8c33a0364970c77334aa558ed7fce55");
+        let address = StarknetAddress::try_parse("0x027854ed5aa9f534c7aa0165c89b3915bc461f70e64ce9d64f4e2549037ebcf2").unwrap();
+        assert_eq!(StarknetAccountType::Okx.address(public_key), address);
+        assert_eq!(StarknetAccountType::for_address(public_key, &address), Some(StarknetAccountType::Okx));
     }
 }

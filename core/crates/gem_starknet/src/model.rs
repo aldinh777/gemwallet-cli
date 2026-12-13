@@ -2,11 +2,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::address::parse_felt;
 
-// Based on Starknet mainnet INVOKE receipt: ~1.07M l2_gas and 256 l1_data_gas.
-pub const INVOKE_L2_GAS_BOUND: u128 = 2_000_000;
+pub const INVOKE_L2_GAS_BOUND: u128 = 2_600_000;
 pub const INVOKE_L1_DATA_GAS_BOUND: u128 = 512;
-pub const DEPLOY_L2_GAS_BOUND: u128 = 2_500_000;
-pub const DEPLOY_L1_DATA_GAS_BOUND: u128 = 512;
+pub const DEPLOY_L2_GAS_BOUND: u128 = 3_200_000;
+pub const DEPLOY_L1_DATA_GAS_BOUND: u128 = 1024;
 
 pub fn parse_felt_u128(value: &str) -> Option<u128> {
     let felt = parse_felt(value).ok()?;
