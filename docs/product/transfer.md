@@ -86,6 +86,8 @@ Supported codes: a plain address; Bitcoin, Litecoin, Bitcoin Cash, Dogecoin, Das
 
 ## Platform differences
 
+In the CLI, Send shows the entered amount and available balance in both the asset's units and the selected display currency. Review shows the final amount and network fee in both units using the price of each asset. USD estimates use up to six decimal places on both screens. If the price or exchange rate is unavailable, the CLI shows the crypto amount alone.
+
 In the CLI, Starknet Receive lists OpenZeppelin, Argent, Braavos and OKX accounts derived from the wallet's Starknet key. For an existing wallet, `F` adds any missing Starknet addresses. Each account has its own balance and activation status. `A` reviews activation for the selected account. The CLI uses a single Stark signer for these accounts.
 
 The CLI labels the implicit NEAR address and the original Polkadot address `Legacy` in Receive.

@@ -6,7 +6,7 @@ use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
 use number_formatter::currency::add_thousands_separator;
 use number_formatter::{BigNumberFormatter, Decimal, Rounding, ValueFormatter, ValueStyle};
-use primitives::{Asset, AssetBalance, Chain, ChainAsset, Price, TransactionInputType};
+use primitives::{Asset, AssetBalance, AssetId, Chain, ChainAsset, Price, TransactionInputType, known_assets::WALLET_DEFAULT_ASSETS};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -30,6 +30,7 @@ const SUCCESS: Color = Color::Green;
 const WARN: Color = Color::Yellow;
 const DANGER: Color = Color::Red;
 const MUTED: Color = Color::DarkGray;
+const CONVERSION: Color = Color::Rgb(130, 170, 255);
 const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub fn render(frame: &mut Frame, app: &mut App) {
@@ -684,6 +685,18 @@ impl DisplayRate {
         self.convert(usd).map_or_else(|| "-".into(), |amount| self.format_converted(amount))
     }
 
+    fn transaction_estimate(&self, app: &App, amount: impl std::fmt::Display, decimals: u32, asset_id: Option<&AssetId>) -> Span<'static> {
+        let estimate = (|| {
+            let price_key = asset_id.map(ToString::to_string);
+            let price = app.statistics.display_price(asset_id, app.prices.get(price_key.as_deref().unwrap_or(MONERO_PRICE_KEY)))?;
+            let units = BigNumberFormatter::value_as_f64(amount, decimals).ok()?;
+            let amount = self.convert(units * price.price)?;
+            let formatted = if self.currency == DisplayCurrency::Usd { format_usd_amount(amount, 6) } else { self.format_converted(amount) };
+            Some(format!(" ({formatted})"))
+        })();
+        Span::styled(estimate.unwrap_or_default(), Style::default().fg(CONVERSION))
+    }
+
     fn format_converted(&self, amount: f64) -> String {
         match self.currency {
             DisplayCurrency::Usd => format_usd_balance(amount),
@@ -713,19 +726,25 @@ impl DisplayRate {
 }
 
 fn format_usd_balance(usd_value: f64) -> String {
+    format_usd_amount(usd_value, 2)
+}
+
+fn format_usd_amount(usd_value: f64, max_decimals: i64) -> String {
     if !usd_value.is_finite() || usd_value < 0.0 {
         return "-".to_string();
     }
     if usd_value == 0.0 {
         return "$0.00".to_string();
     }
-    if usd_value < 0.01 {
-        return "<$0.01".to_string();
+    let minimum = Decimal::new(1, max_decimals);
+    if usd_value < 10_f64.powi(-(max_decimals as i32)) {
+        return format!("<${}", minimum.to_plain_string());
     }
     let Ok(decimal) = format!("{usd_value:.12}").parse::<Decimal>() else {
         return "-".to_string();
     };
-    let plain = decimal.with_scale_round(2, Rounding::Down).with_scale(2).to_plain_string();
+    let rounded = decimal.with_scale_round(max_decimals, Rounding::Down).normalized();
+    let plain = rounded.with_scale(rounded.scale().max(2)).to_plain_string();
     format!("${}", add_thousands_separator(&plain, ',', '.'))
 }
 
@@ -1042,7 +1061,18 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
 fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     let monero = app.portfolio_screen == PortfolioScreen::MoneroSend;
     let recipient = app.send.recipient.trim();
-    let (symbol, asset_label, recipient_valid) = if monero {
+    let rate = app.display_rate();
+    let format_available = |balance: Option<&num_bigint::BigUint>, decimals, symbol, asset_id| {
+        let (units, estimate) = balance.map_or_else(
+            || ("-".into(), Span::default()),
+            |value| {
+                let units = BigNumberFormatter::plain_value(value, decimals).unwrap_or_else(|_| "0".into());
+                (units, rate.transaction_estimate(app, value, decimals, asset_id))
+            },
+        );
+        Line::from(vec![Span::styled(" Available : ", Style::default().fg(MUTED)), Span::raw(format!(" {units} {symbol}")), estimate])
+    };
+    let (symbol, asset_label, available, recipient_valid, decimals, asset_id) = if monero {
         let balance = app
             .active_monero_wallet()
             .filter(|wallet| app.monero_synchronized(wallet))
@@ -1050,12 +1080,17 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
                 wallet.scan.balance(now).ok()
             })
-            .and_then(|balance| BigNumberFormatter::plain_value(num_bigint::BigUint::from(balance.spendable), 12).ok())
-            .unwrap_or_else(|| "-".into());
-        ("XMR", format!(" XMR (Monero) on monero  |  Available: {balance} XMR"), gem_monero::rpc::transfer::validate_recipient(recipient))
+            .map(|balance| num_bigint::BigUint::from(balance.spendable));
+        (
+            "XMR",
+            " XMR (Monero) on monero".into(),
+            format_available(balance.as_ref(), 12, "XMR", None),
+            gem_monero::rpc::transfer::validate_recipient(recipient),
+            12,
+            None,
+        )
     } else if let Some(asset) = app.selected_send_asset() {
         let chain = asset.chain();
-        let balance = app.format_send_balance(asset);
         let from_label = if app.send.from_address.is_empty() {
             String::new()
         } else if is_bitcoin_address_chain(chain)
@@ -1067,8 +1102,11 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         };
         (
             asset.symbol.as_str(),
-            format!(" {} ({}) on {}  |  Available: {} {}{from_label}", asset.symbol, asset.name, chain, balance, asset.symbol),
+            format!(" {} ({}) on {chain}{from_label}", asset.symbol, asset.name),
+            format_available(app.send_balance(asset), asset.decimals, &asset.symbol, Some(&asset.id)),
             validate_address(recipient, chain),
+            asset.decimals,
+            Some(&asset.id),
         )
     } else {
         frame.render_widget(Paragraph::new("No assets available in this wallet.").block(Block::default().borders(Borders::ALL).title("Send")), area);
@@ -1096,7 +1134,20 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         format!(" {} {symbol}{}", app.send.amount, if app.send.is_max { " [MAX]" } else { "" })
     };
-    let amount = vec![Span::styled(" Amount    : ", row_style(SendField::Amount)), Span::raw(amount_text), Span::styled("   [m] Max", Style::default().fg(MUTED))];
+    let estimate = if !app.send.is_max
+        && let Ok(value) = BigNumberFormatter::value_from_amount_exact(app.send.amount.trim(), decimals)
+        && value != num_bigint::BigUint::ZERO
+    {
+        rate.transaction_estimate(app, &value, decimals, asset_id)
+    } else {
+        Span::default()
+    };
+    let amount = vec![
+        Span::styled(" Amount    : ", row_style(SendField::Amount)),
+        Span::raw(amount_text),
+        estimate,
+        Span::styled("   [m] Max", Style::default().fg(MUTED)),
+    ];
 
     let shortcuts = if monero {
         "Send Transaction  [Tab/↑/↓] Move  [Ctrl+P] Wallets  [Ctrl+U] Clear  [Esc] Back"
@@ -1111,7 +1162,7 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         Line::from(Span::styled(shortcuts, Style::default().fg(MUTED))),
         Line::from(""),
         Line::from(vec![Span::styled(" Asset     : ", Style::default().fg(MUTED)), Span::raw(asset_label)]),
-        Line::from(""),
+        available,
         Line::from(vec![Span::styled(" Recipient : ", row_style(SendField::Recipient)), Span::raw(format!(" {recipient}")), recipient_badge]),
         Line::from(""),
         Line::from(amount),
@@ -2215,13 +2266,22 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(" Unlock Wallet ")), box_area);
         }
         Modal::ConfirmSend { prepared } => {
-            let fee_asset = app
-                .assets
-                .iter()
-                .find(|asset| asset.id == prepared.load_data.fee.fee_asset)
-                .cloned()
-                .unwrap_or_else(|| Asset::from_chain(prepared.load_data.fee.fee_asset.chain));
-            let fee = BigNumberFormatter::plain_value(&prepared.load_data.fee.fee, fee_asset.decimals).unwrap_or_else(|_| prepared.load_data.fee.fee.to_string());
+            let rate = app.display_rate();
+            let fee_id = &prepared.load_data.fee.fee_asset;
+            let native = Asset::from_chain(fee_id.chain);
+            let fee_asset = std::iter::once(&prepared.asset)
+                .chain(&app.assets)
+                .chain(WALLET_DEFAULT_ASSETS.iter().map(|entry| entry.asset))
+                .chain(std::iter::once(&native))
+                .find(|asset| &asset.id == fee_id);
+            let fee_value = &prepared.load_data.fee.fee;
+            let (fee, fee_estimate) = if let Some(asset) = fee_asset {
+                let units = BigNumberFormatter::plain_value(fee_value, asset.decimals).unwrap_or_else(|_| fee_value.to_string());
+                (format!("{units} {}", asset.symbol), rate.transaction_estimate(app, fee_value, asset.decimals, Some(fee_id)))
+            } else {
+                (format!("{fee_value} atomic units ({fee_id})"), Span::default())
+            };
+            let fee_line = Line::from(vec![Span::raw(format!("Fee     : {fee}")), fee_estimate, Span::raw(format!(" ({:?})", prepared.fee_priority))]);
             let (title, mut lines) = if matches!(prepared.load_input.input_type, TransactionInputType::Account { .. }) {
                 let account_type = address_type_label(app, prepared.chain, &prepared.from_address).map(|label| format!("{label} ")).unwrap_or_default();
                 (
@@ -2232,12 +2292,13 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                         Line::from(format!("Chain   : {}", prepared.chain)),
                         Line::from(format!("Account : {}", prepared.from_address)),
                         Line::from(format!("Action  : Deploy {account_type}Account")),
-                        Line::from(format!("Fee     : {} {} ({:?})", fee, fee_asset.symbol, prepared.fee_priority)),
+                        fee_line,
                     ],
                 )
             } else {
                 let amount = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| prepared.value.to_string());
-                let max_note = if prepared.load_input.is_max_value && prepared.asset.id == fee_asset.id {
+                let estimate = rate.transaction_estimate(app, &prepared.value, prepared.asset.decimals, Some(&prepared.asset.id));
+                let max_note = if prepared.load_input.is_max_value && &prepared.asset.id == fee_id {
                     if matches!(prepared.load_data.fee.gas_price_type, primitives::GasPriceType::Regular { .. }) {
                         "  (MAX after fee, Legacy tx)"
                     } else {
@@ -2253,15 +2314,16 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     Line::from(format!("Asset   : {} ({})", prepared.asset.symbol, prepared.asset.name)),
                     Line::from(format!("From    : {}", prepared.from_address)),
                     Line::from(format!("To      : {}", prepared.to_address)),
-                    Line::from(format!("Amount  : {} {}{}", amount, prepared.asset.symbol, max_note)),
-                    Line::from(format!("Fee     : {} {} ({:?})", fee, fee_asset.symbol, prepared.fee_priority)),
+                    Line::from(vec![Span::raw(format!("Amount  : {amount} {}", prepared.asset.symbol)), estimate, Span::raw(max_note)]),
+                    fee_line,
                 ];
-                if prepared.asset.id == fee_asset.id
-                    && let Some(fee_uint) = prepared.load_data.fee.fee.to_biguint()
+                if &prepared.asset.id == fee_id
+                    && let Some(fee_uint) = fee_value.to_biguint()
                 {
                     let total_uint = &prepared.value + fee_uint;
                     let total = BigNumberFormatter::plain_value(&total_uint, prepared.asset.decimals).unwrap_or_else(|_| total_uint.to_string());
-                    transfer_lines.push(Line::from(format!("Total   : {} {}", total, prepared.asset.symbol)));
+                    let estimate = rate.transaction_estimate(app, &total_uint, prepared.asset.decimals, Some(&prepared.asset.id));
+                    transfer_lines.push(Line::from(vec![Span::raw(format!("Total   : {total} {}", prepared.asset.symbol)), estimate]));
                 }
                 transfer_lines.push(Line::from(format!("Memo    : {}", prepared.memo.as_deref().unwrap_or("-"))));
                 if let Some((source, name)) = app.recipient_name(RecipientNetwork::Chain(prepared.chain), &prepared.to_address, prepared.memo.as_deref()) {
@@ -2296,18 +2358,22 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Broadcast Success")), box_area);
         }
         Modal::MoneroSend(state) => {
-            let xmr = |amount: u64| format!("{} XMR", BigNumberFormatter::plain_value(num_bigint::BigUint::from(amount), 12).unwrap_or_else(|_| amount.to_string()));
             let (title, lines) = match state {
                 MoneroSendState::Preparing { .. } => ("Send XMR", vec![Line::from("Preparing Monero transfer…"), Line::from("[Esc] Cancel")]),
                 MoneroSendState::Confirm { prepared, .. } => {
+                    let rate = app.display_rate();
+                    let xmr = |label, amount: u128| {
+                        let units = BigNumberFormatter::plain_value(amount, 12).unwrap_or_else(|_| amount.to_string());
+                        let estimate = rate.transaction_estimate(app, amount, 12, None);
+                        Line::from(vec![Span::raw(format!("{label}: {units} XMR")), estimate])
+                    };
                     let total = u128::from(prepared.amount()) + u128::from(prepared.fee());
-                    let total = BigNumberFormatter::plain_value(num_bigint::BigUint::from(total), 12).unwrap_or_else(|_| total.to_string());
                     let mut lines = vec![
                         Line::from("Network: Monero mainnet"),
                         Line::from(format!("Recipient: {}", prepared.recipient())),
-                        Line::from(format!("Amount: {}", xmr(prepared.amount()))),
-                        Line::from(format!("Network fee: {}", xmr(prepared.fee()))),
-                        Line::from(format!("Total: {total} XMR")),
+                        xmr("Amount", prepared.amount().into()),
+                        xmr("Network fee", prepared.fee().into()),
+                        xmr("Total", total),
                     ];
                     if let Some((source, name)) = app.recipient_name(RecipientNetwork::Monero, prepared.recipient(), None) {
                         lines.push(Line::from(format!("{source}: {}", shorten_mid(&name, 24, 8))));
@@ -3751,6 +3817,113 @@ mod tests {
         assert!(filtered_text.contains("[/] edit, [Esc] clear"), "expected active filter bar in:\n{filtered_text}");
         assert!(filtered_text.contains("Robinhood (robinhood)"), "expected Robinhood in:\n{filtered_text}");
         assert!(!filtered_text.contains("Ethereum (ethereum)"), "expected Ethereum filtered out in:\n{filtered_text}");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_send_and_review_show_estimates_using_the_transfer_and_fee_assets() {
+        let foreground = |buffer: &ratatui::buffer::Buffer, text: &str, value: &str| {
+            let (row, prefix) = text.lines().enumerate().find_map(|(row, line)| line.split_once(value).map(|(prefix, _)| (row, prefix))).unwrap();
+            buffer[(prefix.chars().count() as u16, row as u16)].fg
+        };
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("gemwallet_tui_send_estimates_{nanos}"));
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let wallet_service = Arc::new(WalletService::new(store.clone()).unwrap());
+        let network = Arc::new(WalletNetwork::new(store.clone()));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut app = App::new(store, wallet_service, network, tx);
+        let asset = primitives::known_assets::ETHEREUM_USDC.clone();
+        let fee_id = Chain::Ethereum.as_asset_id();
+        let price = |usd| Price::new(usd, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko);
+        app.assets = vec![asset.clone()];
+        app.prices.insert(asset.id.to_string(), price(1.0));
+        app.prices.insert(fee_id.to_string(), price(2_000.0));
+        app.prices.insert(MONERO_PRICE_KEY.to_string(), price(100.0));
+        app.onboarding = None;
+        app.modal = None;
+        app.send.amount = "2".to_string();
+        let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
+
+        app.portfolio_screen = PortfolioScreen::MoneroSend;
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert!(buffer_text(terminal.backend().buffer()).contains("2 XMR ($200.00)"));
+
+        app.portfolio_screen = PortfolioScreen::Send {
+            symbol: asset.symbol.clone(),
+            return_chain_index: 0,
+        };
+        app.send.amount = "0.001234".to_string();
+        app.send.from_address = "sender".to_string();
+        app.account_balances
+            .entry("sender".to_string())
+            .or_default()
+            .insert(asset.id.to_string(), AssetBalance::new(asset.id.clone(), 42_123_456u32.into()));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let send = buffer_text(terminal.backend().buffer());
+        assert!(send.contains("0.001234 USDC ($0.001234)"));
+        assert!(send.contains("Available :  42.123456 USDC ($42.123456)"));
+        let buffer = terminal.backend().buffer();
+        assert_eq!(foreground(buffer, &send, "$0.001234"), CONVERSION);
+        assert_eq!(foreground(buffer, &send, "$42.123456"), CONVERSION);
+        assert_ne!(foreground(buffer, &send, "42.123456 USDC"), CONVERSION);
+
+        let fee = primitives::TransactionFee::new_from_fee(937_500_000_000u64.into(), fee_id.clone());
+        let load_input = primitives::TransactionLoadInput {
+            input_type: TransactionInputType::Transfer { asset: asset.clone() },
+            sender_address: "sender".into(),
+            destination_address: "recipient".into(),
+            value: 2_375u32.into(),
+            gas_price: fee.gas_price_type.clone(),
+            memo: None,
+            is_max_value: false,
+            metadata: primitives::TransactionLoadMetadata::None,
+        };
+        app.handle_background(crate::app::BackgroundEvent::TransferPrepared(Ok(crate::network::PreparedTransfer {
+            chain: Chain::Ethereum,
+            asset,
+            from_address: load_input.sender_address.clone(),
+            to_address: load_input.destination_address.clone(),
+            value: load_input.value.clone(),
+            memo: None,
+            fee_priority: primitives::FeePriority::Normal,
+            load_input,
+            load_data: primitives::TransactionLoadData {
+                fee,
+                metadata: primitives::TransactionLoadMetadata::None,
+            },
+        })));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let review = buffer_text(terminal.backend().buffer());
+        assert!(review.contains("Amount  : 0.002375 USDC ($0.002375)"));
+        assert!(review.contains("Fee     : 0.0000009375 ETH ($0.001875) (Normal)"));
+        let buffer = terminal.backend().buffer();
+        assert_eq!(foreground(buffer, &review, "$0.002375"), CONVERSION);
+        assert_eq!(foreground(buffer, &review, "$0.001875"), CONVERSION);
+        assert_ne!(foreground(buffer, &review, "0.0000009375 ETH"), CONVERSION);
+
+        app.display_currency = DisplayCurrency::Idr;
+        app.fiat_rates.push(primitives::FiatRate {
+            symbol: primitives::Currency::IDR,
+            rate: 16_000.0,
+        });
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let review = buffer_text(terminal.backend().buffer());
+        assert!(review.contains("0.002375 USDC (Rp38.00)"));
+        assert!(review.contains("0.0000009375 ETH (Rp30.00)"));
+
+        app.prices.remove(&fee_id.to_string());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let review = buffer_text(terminal.backend().buffer());
+        assert!(review.contains("Fee     : 0.0000009375 ETH (Normal)"));
+        assert!(review.contains("0.002375 USDC (Rp38.00)"));
+
+        app.fiat_rates.clear();
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let review = buffer_text(terminal.backend().buffer());
+        assert!(review.contains("Amount  : 0.002375 USDC"));
+        assert!(!review.contains("Rp"));
 
         let _ = fs::remove_dir_all(dir);
     }
