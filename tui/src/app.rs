@@ -1997,14 +1997,18 @@ impl App {
         BigNumberFormatter::plain_value(&balance.balance.available, asset.decimals).unwrap_or_else(|_| "0".to_string())
     }
 
+    pub fn send_balance(&self, asset: &Asset) -> Option<&num_bigint::BigUint> {
+        let address = if self.send.from_address.is_empty() {
+            &self.active_wallet.as_ref()?.account(asset.chain())?.address
+        } else {
+            &self.send.from_address
+        };
+        self.holding_balance(asset, address).map(|balance| &balance.balance.available)
+    }
+
     pub fn format_send_balance(&self, asset: &Asset) -> String {
-        if self.send.from_address.is_empty() {
-            let Some(account) = self.active_wallet.as_ref().and_then(|wallet| wallet.account(asset.chain())) else {
-                return "-".to_string();
-            };
-            return self.format_balance_for(asset, &account.address);
-        }
-        self.format_balance_for(asset, &self.send.from_address)
+        self.send_balance(asset)
+            .map_or_else(|| "-".into(), |balance| BigNumberFormatter::plain_value(balance, asset.decimals).unwrap_or_else(|_| "0".into()))
     }
 
     pub fn receive_qr_lines(&self) -> Vec<String> {
