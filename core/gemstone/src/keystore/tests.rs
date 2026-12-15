@@ -242,3 +242,45 @@ fn test_gem_keystore_near_export_round_trip() {
     let imported = keystore.preview_import(GemImportType::PrivateKey { value: exported, chain: Chain::Near }).unwrap();
     assert_eq!(imported.accounts[0].address, stored.accounts[0].address);
 }
+
+#[test]
+fn test_private_key_restore_and_sign_for_bitcoin_family_and_cardano() {
+    use gem_bitcoin::testkit::signer_mock::mock_funded_transfer_input;
+    use primitives::{BitcoinChain, SignerInput, TransactionFee, TransactionLoadInput, TransactionLoadMetadata};
+
+    let dir = TempDir::new().unwrap();
+    let keystore = GemKeystore::new(dir.path().to_string_lossy().to_string()).unwrap();
+    let password = || b"password".to_vec();
+    let mut chains = vec![Chain::Ethereum, Chain::Cardano];
+    chains.extend(Chain::all().into_iter().filter(|chain| BitcoinChain::from_chain(*chain).is_some()));
+    let source = keystore.create_store(GemImportType::mock_multicoin_phrase(chains), password()).unwrap();
+    for account in source.accounts.iter().filter(|account| account.chain != Chain::Ethereum) {
+        let chain = account.chain;
+        let exported = Zeroizing::new(keystore.export_private_key(source.keystore_id.clone(), chain, password()).unwrap());
+        let request = || GemImportType::PrivateKey { value: exported.to_string(), chain };
+        let preview = keystore.preview_import(request()).unwrap();
+        let imported = keystore.create_store(request(), password()).unwrap();
+        assert_eq!(preview.wallet_id, imported.wallet_id);
+        assert_eq!(preview.accounts[0].address, account.address, "{chain}");
+        assert_eq!(imported.accounts[0].address, account.address, "{chain}");
+        let expected = if matches!(chain, Chain::Bitcoin | Chain::BitcoinBlake2b) { 4 } else { 1 };
+        assert_eq!(imported.accounts.len(), expected);
+        let restored = Zeroizing::new(keystore.export_private_key(imported.keystore_id.clone(), chain, password()).unwrap());
+        assert!(restored == exported);
+        for sender in imported.accounts {
+            assert_eq!(sender.chain, chain);
+            let input = if chain == Chain::Cardano {
+                SignerInput::new(TransactionLoadInput::mock_cardano(&sender.address, "7000000"), TransactionFee::mock())
+            } else {
+                let mut input = mock_funded_transfer_input(BitcoinChain::from_chain(chain).unwrap());
+                input.input.sender_address.clone_from(&sender.address);
+                match &mut input.input.metadata {
+                    TransactionLoadMetadata::Bitcoin { utxos } | TransactionLoadMetadata::Zcash { utxos, .. } => utxos[0].address.clone_from(&sender.address),
+                    _ => unreachable!(),
+                }
+                input
+            };
+            assert_eq!(keystore.sign(imported.keystore_id.clone(), chain, input, password()).unwrap().len(), 1, "{chain}");
+        }
+    }
+}

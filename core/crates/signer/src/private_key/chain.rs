@@ -1,19 +1,20 @@
-use gem_encoding::{Base58Alphabet, encode_base58_check};
 use primitives::{BitcoinChain, Chain, ChainType};
 use zeroize::Zeroizing;
 
 use super::encoding::KeyEncoding;
 use crate::{CARDANO_EXTENDED_PRIVATE_KEY_LENGTH, Ed25519KeyPair, SignatureScheme, SignerError};
 
-#[derive(Debug, Clone, Copy)]
-enum KeyLayout {
-    PrivateKey,
-    Ed25519KeyPair,
-}
-
-fn import_encodings_for_chain(chain: &Chain) -> &'static [KeyEncoding] {
+fn encodings_for_chain(chain: &Chain) -> &'static [KeyEncoding] {
+    if let Some(network) = BitcoinChain::from_chain(*chain) {
+        return match network {
+            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b | BitcoinChain::BitcoinCash | BitcoinChain::Zcash => &[KeyEncoding::Wif(0x80)],
+            BitcoinChain::Litecoin => &[KeyEncoding::Wif(0xb0)],
+            BitcoinChain::Doge => &[KeyEncoding::Wif(0x9e)],
+            BitcoinChain::Dash => &[KeyEncoding::Wif(0xcc)],
+        };
+    }
     match chain.chain_type() {
-        ChainType::Bitcoin | ChainType::Cardano => &[],
+        ChainType::Cardano => &[KeyEncoding::Cardano],
         ChainType::Solana => &[KeyEncoding::Base58, KeyEncoding::Hex],
         ChainType::Stellar => &[KeyEncoding::StellarStrKey, KeyEncoding::Hex],
         ChainType::Near => &[KeyEncoding::NearBase58],
@@ -23,19 +24,8 @@ fn import_encodings_for_chain(chain: &Chain) -> &'static [KeyEncoding] {
     }
 }
 
-fn export_format_for_chain(chain: &Chain) -> (KeyLayout, KeyEncoding) {
-    match chain.chain_type() {
-        ChainType::Solana => (KeyLayout::Ed25519KeyPair, KeyEncoding::Base58),
-        ChainType::Near => (KeyLayout::Ed25519KeyPair, KeyEncoding::NearBase58),
-        ChainType::Aptos => (KeyLayout::PrivateKey, KeyEncoding::AptosHex),
-        ChainType::Stellar => (KeyLayout::PrivateKey, KeyEncoding::StellarStrKey),
-        ChainType::Sui => (KeyLayout::PrivateKey, KeyEncoding::SuiBech32),
-        _ => (KeyLayout::PrivateKey, KeyEncoding::Hex),
-    }
-}
-
 pub fn supports_private_key_import(chain: &Chain) -> bool {
-    !import_encodings_for_chain(chain).is_empty()
+    !encodings_for_chain(chain).is_empty()
 }
 
 fn scheme_for_chain(chain: &Chain) -> SignatureScheme {
@@ -65,7 +55,7 @@ fn validate_key(bytes: &[u8], scheme: SignatureScheme) -> Result<(), SignerError
 
 pub fn decode_private_key(chain: &Chain, value: &str) -> Result<Zeroizing<Vec<u8>>, SignerError> {
     let scheme = scheme_for_chain(chain);
-    import_encodings_for_chain(chain)
+    encodings_for_chain(chain)
         .iter()
         .filter_map(|encoding| encoding.decode(value))
         .find(|private_key| validate_key(private_key, scheme).is_ok())
@@ -73,39 +63,22 @@ pub fn decode_private_key(chain: &Chain, value: &str) -> Result<Zeroizing<Vec<u8
 }
 
 pub fn encode_private_key(chain: &Chain, private_key: &[u8]) -> Result<String, SignerError> {
-    if let Some(chain) = BitcoinChain::from_chain(*chain) {
-        if private_key.len() != 32 {
-            return Err(SignerError::invalid_input("Invalid WIF private key length"));
-        }
-        crate::secp256k1::validate_private_key(private_key)?;
-        let prefix = match chain {
-            BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b | BitcoinChain::BitcoinCash | BitcoinChain::Zcash => 0x80,
-            BitcoinChain::Litecoin => 0xb0,
-            BitcoinChain::Doge => 0x9e,
-            BitcoinChain::Dash => 0xcc,
-        };
-        let mut payload = Zeroizing::new([0u8; 34]);
-        payload[0] = prefix;
-        payload[1..33].copy_from_slice(private_key);
-        payload[33] = 0x01;
-        return Ok(encode_base58_check(payload.as_slice(), Base58Alphabet::Bitcoin));
-    }
-    let (layout, encoding) = export_format_for_chain(chain);
-    match layout {
-        KeyLayout::PrivateKey => encoding.encode(private_key),
-        KeyLayout::Ed25519KeyPair => {
+    let encoding = encodings_for_chain(chain).first().ok_or_else(|| SignerError::invalid_input("Unsupported private key format"))?;
+    match chain.chain_type() {
+        ChainType::Solana | ChainType::Near => {
             let keypair = Ed25519KeyPair::from_private_key(private_key)?;
             let mut bytes = Zeroizing::new(Vec::with_capacity(private_key.len() + keypair.public_key_bytes.len()));
             bytes.extend_from_slice(private_key);
             bytes.extend_from_slice(&keypair.public_key_bytes);
             encoding.encode(&bytes)
         }
+        _ => encoding.encode(private_key),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gem_encoding::{decode_base58, decode_base58_check, encode_base58};
+    use gem_encoding::{Base58Alphabet, decode_base58, decode_base58_check, encode_base58, encode_base58_check};
     use primitives::hex;
 
     use super::*;
@@ -154,7 +127,27 @@ mod tests {
             let payload = Zeroizing::new(decode_base58_check(&exported, Base58Alphabet::Bitcoin).unwrap());
             assert!(payload.len() == 34 && payload[0] == prefix && payload[33] == 1, "{chain}");
             assert!(payload[1..33] == SEED, "{chain}");
+            assert!(decode_private_key(&chain, &exported).unwrap().as_slice() == SEED);
+            for other in [Chain::Bitcoin, Chain::Litecoin, Chain::Doge, Chain::Dash] {
+                if other != chain && !(other == Chain::Bitcoin && prefix == 0x80) {
+                    assert!(decode_private_key(&other, &exported).is_err());
+                }
+            }
             assert!(encode_private_key(&chain, &SEED[1..]).is_err());
+        }
+    }
+
+    #[test]
+    fn test_bitcoin_wif_import() {
+        let value = Zeroizing::new(encode_private_key(&Chain::Bitcoin, &SEED).unwrap());
+        assert!(decode_private_key(&Chain::Bitcoin, &value).unwrap().as_slice() == SEED);
+        let mut corrupted = value.clone();
+        let last = corrupted.pop().unwrap();
+        corrupted.push(if last == '1' { '2' } else { '1' });
+        assert!(decode_private_key(&Chain::Bitcoin, &corrupted).is_err());
+        for (prefix, key, flag) in [(0xef, SEED, 1), (0x80, SEED, 0), (0x80, [0; 32], 1), (0x80, [255; 32], 1)] {
+            let payload = [&[prefix][..], &key, &[flag]].concat();
+            assert!(decode_private_key(&Chain::Bitcoin, &encode_base58_check(&payload, Base58Alphabet::Bitcoin)).is_err());
         }
     }
 
@@ -185,12 +178,6 @@ mod tests {
 
     #[test]
     fn test_supports_private_key_import() {
-        assert!(supports_private_key_import(&Chain::Ethereum));
-        assert!(supports_private_key_import(&Chain::Solana));
-        assert!(supports_private_key_import(&Chain::Stellar));
-        assert!(!supports_private_key_import(&Chain::Cardano));
-        assert!(!supports_private_key_import(&Chain::Bitcoin));
-        assert!(!supports_private_key_import(&Chain::Litecoin));
-        assert!(!supports_private_key_import(&Chain::Doge));
+        assert!(Chain::all().iter().all(supports_private_key_import));
     }
 }

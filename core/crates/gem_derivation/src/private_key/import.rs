@@ -2,7 +2,7 @@ use primitives::{Account, Chain, hex};
 use signer::{decode_private_key, supports_private_key_import};
 use zeroize::Zeroizing;
 
-use crate::AccountDerivationError;
+use crate::{AccountDerivationError, BitcoinAddressType, bitcoin_address_from_private_key_by_type};
 
 use super::{
     address::{address_from_private_key, address_from_public_key, public_key_from_private_key},
@@ -14,10 +14,33 @@ pub struct ImportedPrivateKeyAccount {
     pub private_key: Zeroizing<Vec<u8>>,
 }
 
+impl ImportedPrivateKeyAccount {
+    pub fn from_bytes(private_key: Zeroizing<Vec<u8>>, chain: Chain) -> Result<Self, AccountDerivationError> {
+        let account = derive_account_from_private_key(&private_key, chain)?;
+        Ok(Self { account, private_key })
+    }
+
+    pub fn accounts(&self) -> Result<Vec<Account>, AccountDerivationError> {
+        let mut accounts = vec![self.account.clone()];
+        if matches!(self.account.chain, Chain::Bitcoin | Chain::BitcoinBlake2b) {
+            for kind in BitcoinAddressType::ALL {
+                if kind != BitcoinAddressType::P2wpkh {
+                    accounts.push(Account {
+                        chain: self.account.chain,
+                        address: bitcoin_address_from_private_key_by_type(&self.private_key, kind)?,
+                        derivation_path: kind.derivation_path().to_string(),
+                        extended_public_key: None,
+                    });
+                }
+            }
+        }
+        Ok(accounts)
+    }
+}
+
 pub fn import_account_from_private_key(value: &str, chain: Chain) -> Result<ImportedPrivateKeyAccount, AccountDerivationError> {
     let private_key = decode_supported_private_key(value, chain)?;
-    let account = derive_account_from_private_key(&private_key, chain)?;
-    Ok(ImportedPrivateKeyAccount { account, private_key })
+    ImportedPrivateKeyAccount::from_bytes(private_key, chain)
 }
 
 pub fn derive_account_from_private_key_value(value: &str, chain: Chain) -> Result<Account, AccountDerivationError> {
@@ -86,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn test_import_private_key_rejects_bitcoin_family() {
+    fn test_import_private_key_rejects_bitcoin_hex() {
         assert_eq!(
             import_account_from_private_key("0x30df0ffc2b43717f4653c2a1e827e9dfb3d9364e019cc60092496cd4997d5d6e", Chain::Bitcoin).err().unwrap(),
             AccountDerivationError::InvalidPrivateKey

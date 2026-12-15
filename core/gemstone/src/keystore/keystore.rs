@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gem_derivation::{
-    derive_account_from_private_key, derive_account_from_private_key_value, derive_accounts_from_mnemonic, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic,
-    derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account, import_account_from_private_key, supports_legacy_substrate_derivation,
+    derive_account_from_private_key, derive_accounts_from_mnemonic, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic, derive_private_key_from_mnemonic_with_passphrase_for_account_path,
+    derive_wallet_id_from_account, import_account_from_private_key, supports_legacy_substrate_derivation,
 };
 use gem_keystore::{FileKeystore, Keystore, KeystoreError, KeystoreId, SecretKind};
 use primitives::{Account, Chain, SignerInput, WalletId, WalletType};
@@ -38,8 +38,9 @@ impl GemKeystore {
                 let value = Zeroizing::new(value);
                 let imported = import_account_from_private_key(&value, chain)?;
                 let wallet_id = derive_wallet_id_from_account(&imported.account, WalletType::PrivateKey)?;
+                let accounts = imported.accounts()?;
                 let meta = self.inner.import_private_key(&imported.private_key, &password, Some(keystore_id_for_wallet(wallet_id.to_string())))?;
-                Ok(GemStoredWallet::new(wallet_id, WalletType::PrivateKey, meta.keystore_id, vec![imported.account], meta.created))
+                Ok(GemStoredWallet::new(wallet_id, WalletType::PrivateKey, meta.keystore_id, accounts, meta.created))
             }
             GemImportType::MulticoinPhrase { words, chains } => {
                 let (wallet_id, accounts, phrase) = derive_mnemonic_wallet(words, chains, WalletType::Multicoin, Chain::Ethereum)?;
@@ -112,9 +113,9 @@ impl GemKeystore {
         match import {
             GemImportType::PrivateKey { value, chain } => {
                 let value = Zeroizing::new(value);
-                let account = derive_account_from_private_key_value(&value, chain)?;
-                let wallet_id = derive_wallet_id_from_account(&account, WalletType::PrivateKey)?;
-                Ok(GemWalletImport::new(wallet_id, WalletType::PrivateKey, vec![account]))
+                let imported = import_account_from_private_key(&value, chain)?;
+                let wallet_id = derive_wallet_id_from_account(&imported.account, WalletType::PrivateKey)?;
+                Ok(GemWalletImport::new(wallet_id, WalletType::PrivateKey, imported.accounts()?))
             }
             GemImportType::MulticoinPhrase { words, chains } => {
                 let (wallet_id, accounts, _phrase) = derive_mnemonic_wallet(words, chains, WalletType::Multicoin, Chain::Ethereum)?;
@@ -219,6 +220,7 @@ impl GemKeystore {
             WalletId::Multicoin(_) => (WalletType::Multicoin, Chain::Ethereum),
             WalletId::Single(chain, _) => (WalletType::Single, *chain),
             WalletId::PrivateKey(chain, _) => (WalletType::PrivateKey, *chain),
+            WalletId::MoneroPrivateKey(_) => return Err(GemstoneError::from("Monero key wallets have no v3 keystore")),
             WalletId::View(_, _) => return Err(GemstoneError::from("view wallets have no keystore secret")),
         };
         let kind_matches_type = match kind {

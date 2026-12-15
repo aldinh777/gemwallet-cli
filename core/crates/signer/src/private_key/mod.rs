@@ -1,4 +1,5 @@
 mod aptos;
+mod cardano;
 mod chain;
 mod encoding;
 mod stellar;

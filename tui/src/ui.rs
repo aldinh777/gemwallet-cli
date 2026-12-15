@@ -1720,12 +1720,13 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
                 })
                 .unwrap_or_else(|| match &wallet.id {
                     WalletId::Multicoin(_) | WalletId::Single(_, _) => "Seed Phrase".to_string(),
+                    WalletId::MoneroPrivateKey(_) => "Monero Private Keys".into(),
                     WalletId::PrivateKey(chain, _) => format!("{} Private Key", ChainAsset::from_chain(*chain).network_name),
                     WalletId::View(_, _) => "Address".to_string(),
                 });
             let type_label = match &wallet.id {
                 WalletId::Multicoin(_) => "Multicoin",
-                WalletId::Single(_, _) | WalletId::PrivateKey(_, _) | WalletId::View(_, _) => "Singlecoin",
+                WalletId::MoneroPrivateKey(_) | WalletId::Single(_, _) | WalletId::PrivateKey(_, _) | WalletId::View(_, _) => "Singlecoin",
             };
             Row::new(vec![Cell::from(wallet_label), Cell::from(derived_label), Cell::from(type_label), Cell::from(unique_wallet_chain_count(wallet).to_string())]).style(style)
         })

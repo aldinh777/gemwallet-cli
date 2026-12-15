@@ -234,6 +234,13 @@ pub fn row(wallet: &WalletListItem) -> GemWalletRow {
         delete_prompt: GemLocalizedText::DeleteConfirmation { name: wallet.name.clone() },
     };
     match &wallet.id {
+        WalletId::MoneroPrivateKey(address) => common(
+            GemWalletSubtitle::Address {
+                value: format_address(address, None, AddressFormatStyle::Medium),
+            },
+            GemWalletPlaceholder::Monero,
+            false,
+        ),
         WalletId::Multicoin(_) => common(GemWalletSubtitle::Multicoin, GemWalletPlaceholder::Multicoin, false),
         WalletId::Single(chain, address) | WalletId::PrivateKey(chain, address) | WalletId::View(chain, address) => common(
             GemWalletSubtitle::Address {
@@ -460,7 +467,8 @@ mod tests {
     fn test_import_kinds_offer_a_private_key_only_where_the_chain_supports_it() {
         assert_eq!(import_kinds(None), vec![GemWalletImportKind::Phrase]);
         assert_eq!(import_kinds(Some(Chain::Ethereum)), vec![GemWalletImportKind::Phrase, GemWalletImportKind::PrivateKey, GemWalletImportKind::Address]);
-        assert_eq!(import_kinds(Some(Chain::Bitcoin)), vec![GemWalletImportKind::Phrase, GemWalletImportKind::Address]);
+        assert_eq!(import_kinds(Some(Chain::Cardano)), vec![GemWalletImportKind::Phrase, GemWalletImportKind::PrivateKey, GemWalletImportKind::Address]);
+        assert_eq!(import_kinds(Some(Chain::Bitcoin)), vec![GemWalletImportKind::Phrase, GemWalletImportKind::PrivateKey, GemWalletImportKind::Address]);
         assert!(GemWalletImportKind::Phrase.protects_input() && GemWalletImportKind::PrivateKey.protects_input());
         assert!(!GemWalletImportKind::Address.protects_input());
         assert!(GemWalletImportKind::Phrase.supports_phrase_suggestions() && !GemWalletImportKind::Address.supports_phrase_suggestions());
@@ -596,7 +604,7 @@ mod tests {
         assert_eq!(multicoin.advanced.unwrap().title, GemLocalizedText::ShowSecret { kind: GemWalletSecretKind::PrivateKey });
 
         assert_eq!(details(&single, link).advanced, row(GemSecretExport::PrivateKey { chain: Chain::Solana }), "one account skips the picker");
-        assert_eq!(details(&single_bitcoin, link).advanced, None, "no exportable key, no Advanced section");
+        assert_eq!(details(&single_bitcoin, link).advanced, row(GemSecretExport::PrivateKey { chain: Chain::Bitcoin }));
 
         let private_key = details(&private_key, link);
         assert_eq!(
@@ -617,8 +625,11 @@ mod tests {
         let view = Wallet::mock_with_id(WalletId::View(Chain::Ethereum, "0x3".to_string()), &[Chain::Ethereum]);
 
         let accounts = private_key_accounts(&multicoin);
-        assert_eq!(accounts.iter().map(|account| account.row.chain).collect::<Vec<_>>(), vec![Chain::Ethereum, Chain::Solana, Chain::Base]);
-        assert_eq!(accounts[1].address, format_address(&multicoin.account(Chain::Solana).unwrap().address, Some(Chain::Solana), PRIVATE_KEY_ACCOUNT_ADDRESS_STYLE));
+        assert_eq!(
+            accounts.iter().map(|account| account.row.chain).collect::<Vec<_>>(),
+            vec![Chain::Bitcoin, Chain::Ethereum, Chain::Solana, Chain::Base, Chain::Cardano]
+        );
+        assert_eq!(accounts[2].address, format_address(&multicoin.account(Chain::Solana).unwrap().address, Some(Chain::Solana), PRIVATE_KEY_ACCOUNT_ADDRESS_STYLE));
         assert_eq!(private_key_chains(&private_key), vec![Chain::Ethereum]);
         assert!(private_key_chains(&view).is_empty());
     }

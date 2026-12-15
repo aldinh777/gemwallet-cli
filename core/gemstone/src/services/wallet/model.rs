@@ -164,6 +164,7 @@ pub enum GemWalletSubtitle {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GemWalletPlaceholder {
+    Monero,
     Multicoin,
     Chain { chain: Chain },
 }

@@ -37,6 +37,25 @@ pub struct PrivateKeys {
     pub view: Zeroizing<[u8; 32]>,
 }
 
+impl PrivateKeys {
+    pub fn from_hex(spend: &str, view: &str) -> Option<Self> {
+        fn parse(key: &str) -> Option<Zeroizing<[u8; 32]>> {
+            if key.len() != 64 {
+                return None;
+            }
+            let bytes = Zeroizing::new(gem_encoding::decode_hex(key).ok()?);
+            Some(Zeroizing::new(bytes.as_slice().try_into().ok()?))
+        }
+        let spend = parse(spend)?;
+        let view = parse(view)?;
+        let (canonical, derived) = wallet_scalars(&spend)?;
+        if canonical.as_bytes() != &*spend || derived.as_bytes() != &*view {
+            return None;
+        }
+        Some(Self { spend, view })
+    }
+}
+
 pub fn private_keys_for_address(private_key: &[u8; 32], address: &str) -> Option<PrivateKeys> {
     let (spend, view) = wallet_scalars(private_key)?;
     if mainnet_address(&spend, &view) != address {
@@ -65,4 +84,23 @@ fn mainnet_address(spend_key: &Scalar, view_key: &Scalar) -> String {
         address.push_str(&encoded);
     }
     address
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+    use gem_encoding::encode_hex;
+
+    #[test]
+    fn test_import_checks_both_monero_keys() {
+        let (spend, view) = wallet_scalars(&[7; 32]).unwrap();
+        let spend_hex = Zeroizing::new(encode_hex(spend.as_bytes()));
+        let view_hex = Zeroizing::new(encode_hex(view.as_bytes()));
+        let keys = PrivateKeys::from_hex(&spend_hex, &view_hex).unwrap();
+        assert!(keys.spend.as_slice() == spend.as_bytes() && keys.view.as_slice() == view.as_bytes());
+        assert!(PrivateKeys::from_hex(&view_hex, &spend_hex).is_none());
+        assert!(PrivateKeys::from_hex(&spend_hex, &spend_hex).is_none());
+        assert!(PrivateKeys::from_hex(&"00".repeat(32), &view_hex).is_none());
+        assert!(PrivateKeys::from_hex("bad", &view_hex).is_none());
+    }
 }
