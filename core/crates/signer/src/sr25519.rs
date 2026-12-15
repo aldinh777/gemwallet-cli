@@ -1,5 +1,4 @@
 use schnorrkel::{ExpansionMode, Keypair, MiniSecretKey};
-use zeroize::Zeroizing;
 
 use primitives::SignerError;
 
@@ -9,16 +8,17 @@ pub struct Sr25519KeyPair {
 }
 
 impl Sr25519KeyPair {
+    pub fn is_tagged(private_key: &[u8]) -> bool {
+        private_key.first() == Some(&1) && (private_key.len() == 33 || private_key.len() == 65)
+    }
+
     pub fn from_private_key(private_key: &[u8]) -> Result<Self, SignerError> {
-        let seed: Zeroizing<[u8; 32]> = Zeroizing::new(
-            private_key
-                .strip_prefix(&[1])
-                .ok_or_else(|| SignerError::invalid_input("Invalid Substrate sr25519 private key"))?
-                .try_into()
-                .map_err(|_| SignerError::invalid_input("Invalid Substrate sr25519 private key length"))?,
-        );
-        let mini_secret = MiniSecretKey::from_bytes(seed.as_ref()).map_err(SignerError::from_display)?;
-        let keypair = mini_secret.expand_to_keypair(ExpansionMode::Ed25519);
+        let bytes = private_key.strip_prefix(&[1]).ok_or_else(|| SignerError::invalid_input("Invalid Substrate sr25519 private key"))?;
+        let keypair = match bytes.len() {
+            32 => MiniSecretKey::from_bytes(bytes).map_err(SignerError::from_display)?.expand_to_keypair(ExpansionMode::Ed25519),
+            64 => schnorrkel::SecretKey::from_bytes(bytes).map_err(SignerError::from_display)?.to_keypair(),
+            _ => return Err(SignerError::invalid_input("Invalid Substrate sr25519 private key length")),
+        };
         Ok(Self {
             public_key_bytes: keypair.public.to_bytes(),
             keypair,

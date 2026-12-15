@@ -17,7 +17,7 @@ impl PolkadotChainSigner {
     fn sign_transaction(input: &TransactionLoadInput, private_key: &[u8]) -> Result<String, SignerError> {
         let chain = input.input_type.get_asset().chain();
         let sender = PolkadotAddress::parse_for_chain(&input.sender_address, chain)?;
-        if private_key.len() == 33 && private_key.first() == Some(&1) {
+        if Sr25519KeyPair::is_tagged(private_key) {
             let key_pair = Sr25519KeyPair::from_private_key(private_key)?;
             if sender.account_id() != &key_pair.public_key_bytes {
                 return SignerError::invalid_input_err("Substrate sender address does not match private key");

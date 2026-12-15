@@ -48,11 +48,11 @@ impl BitcoinAddressType {
             return None;
         }
         let account_index = components.next()?.strip_suffix('\'')?.parse::<u32>().ok()?;
-        if components.next() != Some("0") {
+        if !matches!(components.next(), Some("0" | "1")) {
             return None;
         }
         let address_index = components.next()?.parse::<u32>().ok()?;
-        if components.next().is_some() || account_index >= (1 << 31) || address_index >= (1 << 31) || (account_index != 0 && address_index != 0) {
+        if components.next().is_some() || account_index >= (1 << 31) || address_index >= (1 << 31) {
             return None;
         }
         match purpose {

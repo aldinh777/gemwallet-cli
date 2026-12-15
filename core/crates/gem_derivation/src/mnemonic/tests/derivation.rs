@@ -214,3 +214,45 @@ fn test_sibling_account_derivation_and_path_validation() {
     assert_ne!(solana[0].address, derive_accounts_from_mnemonic(PHRASE, vec![Chain::Solana]).unwrap()[0].address);
     assert_eq!(account_index_from_derivation_path(Chain::Ethereum, "m/44'/60'/1'/0/1"), None);
 }
+
+#[test]
+fn test_substrate_junctions_match_sp_core_public_vectors() {
+    // Public development account from sp_core::crypto::DEV_PHRASE.
+    let dev = "bottom drive obey lake curtain smoke basket hold race lonely fit walk";
+    for (path, public) in [
+        ("//Alice", "d43593c715fdd31c61141abd04a99fd6822c8558854ccde39a5684e7a56da27d"),
+        ("/Alice", "d6c71059dbbe9ad2b0ed3f289738b800836eb425544ce694825285b958ca755e"),
+    ] {
+        let account = crate::derive_account_from_mnemonic_path(dev, "", Chain::Polkadot, path).unwrap();
+        assert_eq!(account.extended_public_key.as_deref(), Some(public));
+        assert_eq!(account.derivation_path, path);
+    }
+}
+
+#[test]
+fn test_custom_mnemonic_paths() {
+    for (chain, path) in [(Chain::Solana, "m/44'/501'/1'"), (Chain::Ethereum, "m/44'/60'/2'/0/7"), (Chain::Kusama, "//account/0"), (Chain::Bitcoin, "m/86'/0'/2'/1/7")] {
+        let account = crate::derive_account_from_mnemonic_path(PHRASE, "", chain, path).unwrap();
+        assert_ne!(account.address, crate::derive_account_from_mnemonic_path(PHRASE, "other", chain, path).unwrap().address);
+        assert_ne!(account.address, derive_accounts_from_mnemonic(PHRASE, vec![chain]).unwrap()[0].address);
+        assert_eq!(account.derivation_path, path);
+    }
+    for (chain, path) in [
+        (Chain::Ethereum, "m/2147483648"),
+        (Chain::Bitcoin, "m/1"),
+        (Chain::Solana, "m/44'/501'/2"),
+        (Chain::Polkadot, "//a///b"),
+        (Chain::Bittensor, "//"),
+        (Chain::Cardano, "m/0'"),
+    ] {
+        assert!(crate::validate_mnemonic_path(chain, path).is_err());
+    }
+}
+
+#[test]
+fn test_cardano_custom_payment_path_uses_selected_index() {
+    let first = crate::derive_account_from_mnemonic_path(PHRASE, "", Chain::Cardano, "m/1852'/1815'/2'/0/0").unwrap();
+    let second = crate::derive_account_from_mnemonic_path(PHRASE, "", Chain::Cardano, "m/1852'/1815'/2'/0/1").unwrap();
+    assert_ne!(first.address, second.address);
+    assert_eq!(first, derive_accounts_from_mnemonic_with_passphrase_at_index(PHRASE, "", vec![Chain::Cardano], 2).unwrap()[0]);
+}

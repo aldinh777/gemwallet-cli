@@ -24,15 +24,18 @@ pub(super) fn derive_extended_public_key(seed: &MnemonicSeed, bitcoin_chain: Bit
 }
 
 pub(super) fn derive_bitcoin_extended_public_key(seed: &MnemonicSeed, address_type: BitcoinAddressType) -> Result<String, AccountDerivationError> {
-    let version = match address_type {
+    derive_extended_public_key_for_path(seed, address_type.derivation_path(), address_type_version(address_type))
+}
+
+pub(super) fn address_type_version(address_type: BitcoinAddressType) -> u32 {
+    match address_type {
         BitcoinAddressType::P2wpkh => ZPUB_VERSION,
         BitcoinAddressType::P2shP2wpkh => YPUB_VERSION,
         BitcoinAddressType::P2pkh | BitcoinAddressType::P2tr => XPUB_VERSION,
-    };
-    derive_extended_public_key_for_path(seed, address_type.derivation_path(), version)
+    }
 }
 
-fn derive_extended_public_key_for_path(seed: &MnemonicSeed, full_path: &str, version: u32) -> Result<String, AccountDerivationError> {
+pub(super) fn derive_extended_public_key_for_path(seed: &MnemonicSeed, full_path: &str, version: u32) -> Result<String, AccountDerivationError> {
     let secp = ::bitcoin::secp256k1::Secp256k1::signing_only();
     let master = ZeroizedXpriv(Xpriv::new_master(Network::Bitcoin, seed).map_err(map_bitcoin_error)?);
     let account_path = account_derivation_path(full_path)?;
@@ -57,7 +60,7 @@ fn encode_extended_public_key(xpub: &Xpub, version: u32) -> String {
     encode_base58_check(&payload, Base58Alphabet::Bitcoin)
 }
 
-fn extended_public_key_version(chain: BitcoinChain) -> u32 {
+pub(super) fn extended_public_key_version(chain: BitcoinChain) -> u32 {
     match chain {
         BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b | BitcoinChain::Litecoin => ZPUB_VERSION,
         BitcoinChain::BitcoinCash | BitcoinChain::Dash | BitcoinChain::Zcash => XPUB_VERSION,

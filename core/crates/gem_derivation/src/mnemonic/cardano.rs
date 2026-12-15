@@ -30,13 +30,17 @@ impl Drop for CardanoNode {
 }
 
 pub(super) fn derive_private_key(entropy: &[u8], account_index: u32) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
+    let payment_path = with_account_index(PAYMENT_PATH, account_index).ok_or_else(|| AccountDerivationError::invalid_input("invalid Cardano payment derivation path"))?;
+    derive_payment_key(entropy, account_index, &payment_path)
+}
+
+pub(super) fn derive_payment_key(entropy: &[u8], account_index: u32, payment_path: &str) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
     if !Mnemonic::is_valid_entropy_len(entropy.len()) {
         return Err(AccountDerivationError::invalid_input("invalid Cardano mnemonic entropy length"));
     }
     let root = root_from_entropy(entropy)?;
-    let payment_path = with_account_index(PAYMENT_PATH, account_index).ok_or_else(|| AccountDerivationError::invalid_input("invalid Cardano payment derivation path"))?;
     let stake_path = with_account_index(STAKE_PATH, account_index).ok_or_else(|| AccountDerivationError::invalid_input("invalid Cardano staking derivation path"))?;
-    let payment = derive_path(root.clone(), &payment_path)?;
+    let payment = derive_path(root.clone(), payment_path)?;
     let stake = derive_path(root, &stake_path)?;
 
     let mut private_key = Vec::with_capacity(PRIVATE_KEY_LEN);

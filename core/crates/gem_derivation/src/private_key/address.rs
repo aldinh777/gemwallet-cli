@@ -118,7 +118,7 @@ pub(super) fn public_key_from_private_key(private_key: &[u8], chain: Chain) -> R
             CosmosChain::Injective => uncompressed_secp256k1_public_key(private_key)?,
             CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Celestia | CosmosChain::Thorchain | CosmosChain::Axelar => compressed_secp256k1_public_key(private_key)?,
         },
-        ChainType::Polkadot if private_key.len() == 33 && private_key.first() == Some(&1) => Sr25519KeyPair::from_private_key(private_key)?.public_key_bytes.to_vec(),
+        ChainType::Polkadot if Sr25519KeyPair::is_tagged(private_key) => Sr25519KeyPair::from_private_key(private_key)?.public_key_bytes.to_vec(),
         ChainType::Solana | ChainType::Aptos | ChainType::Sui | ChainType::Near | ChainType::Stellar | ChainType::Algorand | ChainType::Ton | ChainType::Polkadot => {
             Ed25519KeyPair::from_private_key(private_key).map_err(|_| AccountDerivationError::InvalidPrivateKey)?.public_key_bytes.to_vec()
         }

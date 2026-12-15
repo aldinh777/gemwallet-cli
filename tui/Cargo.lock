@@ -1885,6 +1885,7 @@ dependencies = [
  "gem_tron",
  "gem_xrp",
  "primitives",
+ "schnorrkel",
  "signer",
  "substrate-bip39",
  "zeroize",

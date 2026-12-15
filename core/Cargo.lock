@@ -2400,6 +2400,7 @@ dependencies = [
  "gem_tron",
  "gem_xrp",
  "primitives",
+ "schnorrkel",
  "serde",
  "serde_json",
  "signer",

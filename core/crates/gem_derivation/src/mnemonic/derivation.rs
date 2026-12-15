@@ -101,8 +101,65 @@ pub fn derive_private_key_from_mnemonic_with_passphrase_at_index(phrase: &str, p
     derive_private_key_by_chain_with_account_index(&seed, entropy.as_slice(), passphrase, chain, account_index).map(|derived| derived.private_key)
 }
 
+pub fn validate_mnemonic_path(chain: Chain, path: &str) -> Result<(), AccountDerivationError> {
+    let scheme = derivation_scheme(chain)?;
+    if path.len() > 128 || path.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(AccountDerivationError::invalid_input("use at most 128 bytes without whitespace"));
+    }
+    if scheme == DerivationScheme::Substrate && path.starts_with('/') {
+        if path.ends_with('/') || path.contains("///") || !path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.".contains(c)) {
+            return Err(AccountDerivationError::invalid_input("use /soft or //hard junctions without a password"));
+        }
+        return Ok(());
+    }
+    let parts = super::path::parse_derivation_path(path)
+        .filter(|parts| !parts.is_empty() && !path.contains('+'))
+        .ok_or_else(|| AccountDerivationError::invalid_input("expected m/ followed by numeric path components"))?;
+    match scheme {
+        DerivationScheme::Substrate | DerivationScheme::Slip10 if parts.iter().any(|part| !part.hardened) => {
+            return Err(AccountDerivationError::invalid_input("Ed25519 requires hardened components such as 0'"));
+        }
+        DerivationScheme::Cardano => {
+            if parts.len() != 5 || !path.starts_with("m/1852'/1815'/") || !parts[2].hardened || parts[3].hardened || parts[3].index > 1 || parts[4].hardened {
+                return Err(AccountDerivationError::invalid_input("use m/1852'/1815'/ACCOUNT'/0/INDEX for Cardano"));
+            }
+        }
+        DerivationScheme::Bip44 | DerivationScheme::Bip84 | DerivationScheme::Slip10 | DerivationScheme::Substrate => {}
+    }
+    if (chain == Chain::Bitcoin || chain == Chain::BitcoinBlake2b) && BitcoinAddressType::from_derivation_path(path).is_none() {
+        return Err(AccountDerivationError::invalid_input("use a BIP44, 49, 84 or 86 Bitcoin address path"));
+    }
+    Ok(())
+}
+
+pub fn derive_account_from_mnemonic_path(phrase: &str, passphrase: &str, chain: Chain, path: &str) -> Result<Account, AccountDerivationError> {
+    let key = derive_private_key_from_mnemonic_path(phrase, passphrase, chain, path)?;
+    let mut account = derive_account_from_private_key(&key, chain)?;
+    account.derivation_path = path.to_owned();
+    if let Some(network) = BitcoinChain::from_chain(chain) {
+        let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
+        let version = if chain == Chain::Bitcoin || chain == Chain::BitcoinBlake2b {
+            let kind = BitcoinAddressType::from_derivation_path(path).ok_or_else(|| AccountDerivationError::invalid_input("invalid Bitcoin path"))?;
+            account.address = bitcoin_address_from_private_key_by_type(&key, kind)?;
+            bitcoin::address_type_version(kind)
+        } else {
+            bitcoin::extended_public_key_version(network)
+        };
+        account.extended_public_key = Some(bitcoin::derive_extended_public_key_for_path(&seed, path, version)?);
+    }
+    Ok(account)
+}
+
 pub fn derive_private_key_from_mnemonic_with_passphrase_for_account_path(phrase: &str, passphrase: &str, chain: Chain, derivation_path: &str) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
-    let account_index = account_index_from_derivation_path(chain, derivation_path).ok_or_else(|| AccountDerivationError::invalid_input("invalid account derivation path"))?;
+    account_index_from_derivation_path(chain, derivation_path).ok_or_else(|| AccountDerivationError::invalid_input("invalid account derivation path"))?;
+    derive_private_key_from_mnemonic_path(phrase, passphrase, chain, derivation_path)
+}
+
+pub fn derive_private_key_from_mnemonic_path(phrase: &str, passphrase: &str, chain: Chain, derivation_path: &str) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
+    validate_mnemonic_path(chain, derivation_path)?;
+    if chain.chain_type() == primitives::ChainType::Polkadot && derivation_path.starts_with('/') {
+        return super::substrate::derive(Mnemonic::entropy(phrase)?.as_slice(), passphrase, derivation_path);
+    }
     let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
     match derivation_scheme(chain)? {
         DerivationScheme::Bip44 | DerivationScheme::Bip84 => {
@@ -113,12 +170,12 @@ pub fn derive_private_key_from_mnemonic_with_passphrase_for_account_path(phrase:
                 Ok(private_key)
             }
         }
-        DerivationScheme::Slip10 if chain == Chain::Solana => slip10::derive_ed25519_private_key(&seed, derivation_path),
+        DerivationScheme::Slip10 | DerivationScheme::Substrate => slip10::derive_ed25519_private_key(&seed, derivation_path),
         DerivationScheme::Cardano => {
             let entropy = Mnemonic::entropy(phrase)?;
-            cardano::derive_private_key(entropy.as_slice(), account_index)
+            let index = path_account_index(derivation_path).ok_or_else(|| AccountDerivationError::invalid_input("invalid Cardano account"))?;
+            cardano::derive_payment_key(entropy.as_slice(), index, derivation_path)
         }
-        _ => Err(AccountDerivationError::unsupported_chain(chain)),
     }
 }
 
