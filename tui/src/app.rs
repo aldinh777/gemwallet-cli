@@ -109,6 +109,12 @@ pub struct PortfolioGroup {
     pub representative_price: Option<Price>,
 }
 
+impl PortfolioGroup {
+    pub fn is_native(&self) -> bool {
+        self.holdings.iter().any(|holding| holding.asset.id.is_native())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum FetchStatus {
     #[default]
@@ -2028,19 +2034,13 @@ impl App {
             .filter(|group| !group.holdings.is_empty())
             .collect();
 
-        groups.sort_by(|a, b| {
-            let a_is_native = a.holdings.iter().any(|holding| holding.asset.id.is_native());
-            let b_is_native = b.holdings.iter().any(|holding| holding.asset.id.is_native());
-            b_is_native.cmp(&a_is_native).then_with(|| compare_usd_desc(a.total_usd, b.total_usd))
-        });
+        groups.sort_by(|a, b| b.is_native().cmp(&a.is_native()).then_with(|| b.pinned.cmp(&a.pinned)).then_with(|| compare_usd_desc(a.total_usd, b.total_usd)));
         groups
     }
 
     pub fn filtered_portfolio_groups(&self) -> Vec<PortfolioGroup> {
         let query = self.portfolio_filter.trim().to_lowercase();
-        let mut groups = self.portfolio_groups();
-        groups.sort_by_key(|group| !group.pinned);
-        groups
+        self.portfolio_groups()
             .into_iter()
             .filter(|group| {
                 if query.is_empty() {
@@ -3862,11 +3862,11 @@ impl App {
         }
 
         match key.code {
-            KeyCode::Tab | KeyCode::Down => {
+            KeyCode::Down => {
                 self.send.focused = next(self.send.focused);
                 true
             }
-            KeyCode::BackTab | KeyCode::Up => {
+            KeyCode::Up => {
                 self.send.focused = prev(self.send.focused);
                 true
             }
@@ -4504,12 +4504,6 @@ impl App {
                     }
                     state.mode = OnboardingMode::Menu;
                 }
-                KeyCode::Tab => {
-                    state.mnemonic_field = next_mnemonic_field(state.mnemonic_field, state.multicoin);
-                }
-                KeyCode::BackTab => {
-                    state.mnemonic_field = prev_mnemonic_field(state.mnemonic_field, state.multicoin);
-                }
                 KeyCode::Down if state.mnemonic_field != ImportMnemonicField::PhraseGrid => {
                     state.mnemonic_field = next_mnemonic_field(state.mnemonic_field, state.multicoin);
                 }
@@ -4631,8 +4625,8 @@ impl App {
                     state.key_field = ImportKeyField::Name;
                     state.open_key_networks();
                 }
-                KeyCode::Tab | KeyCode::Down => state.move_key_field(true),
-                KeyCode::BackTab | KeyCode::Up => state.move_key_field(false),
+                KeyCode::Down => state.move_key_field(true),
+                KeyCode::Up => state.move_key_field(false),
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.key_field == ImportKeyField::Chain => {
                     let networks: Vec<_> = OnboardingState::key_networks().collect();
                     let index = networks.iter().position(|network| *network == state.key_network).unwrap_or_default();
@@ -4719,7 +4713,7 @@ impl App {
                         Some(PendingOnboardingAction::ImportMnemonic) | None => OnboardingMode::ImportMnemonic,
                     };
                 }
-                KeyCode::Tab | KeyCode::Down | KeyCode::BackTab | KeyCode::Up if pw_req == LockPasswordRequirement::CreateNew => {
+                KeyCode::Down | KeyCode::Up if pw_req == LockPasswordRequirement::CreateNew => {
                     state.lock_field = match state.lock_field {
                         LockPasswordField::Password => LockPasswordField::ConfirmPassword,
                         LockPasswordField::ConfirmPassword => LockPasswordField::Password,
@@ -5186,7 +5180,7 @@ impl App {
                         }
                     }
                     KeyCode::Esc => return,
-                    KeyCode::Tab | KeyCode::Up | KeyCode::Down => *focus_address = !*focus_address,
+                    KeyCode::Up | KeyCode::Down => *focus_address = !*focus_address,
                     KeyCode::Left if !*focus_address => {
                         *chain_index = (*chain_index + token_chains.len() - 1) % token_chains.len();
                     }
@@ -5620,14 +5614,14 @@ impl App {
                     *confirm_password = Zeroizing::new(String::new());
                     return;
                 }
-                KeyCode::Tab | KeyCode::Down => {
+                KeyCode::Down => {
                     *focus = match focus {
                         ChangePasswordField::Current => ChangePasswordField::New,
                         ChangePasswordField::New => ChangePasswordField::Confirm,
                         ChangePasswordField::Confirm => ChangePasswordField::Current,
                     };
                 }
-                KeyCode::BackTab | KeyCode::Up => {
+                KeyCode::Up => {
                     *focus = match focus {
                         ChangePasswordField::Current => ChangePasswordField::Confirm,
                         ChangePasswordField::New => ChangePasswordField::Current,
@@ -6085,10 +6079,12 @@ fn validate_new_passphrase(passphrase: &Zeroizing<String>, confirm: &Zeroizing<S
 
 pub(crate) fn monero_portfolio_index(groups: &[PortfolioGroup], usd: Option<f64>, pinned: bool) -> usize {
     groups.partition_point(|group| {
-        if group.pinned != pinned {
+        if !group.is_native() {
+            false
+        } else if group.pinned != pinned {
             group.pinned
         } else {
-            group.holdings.iter().any(|holding| holding.asset.id.is_native()) && !compare_usd_desc(group.total_usd, usd).is_gt()
+            !compare_usd_desc(group.total_usd, usd).is_gt()
         }
     })
 }
@@ -6294,6 +6290,43 @@ mod tests {
         let saved = LocalStore::open(Some(dir.clone())).unwrap().wallet_assets(&wallet.id);
         assert_eq!(saved, vec![Asset::from_chain(Chain::Solana), tokens[0].clone(), tokens[2].clone()]);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_add_token_discovery_hint_follows_chain() {
+        use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+        let (mut app, dir) = test_app("discovery_hint");
+        app.onboarding = None;
+        app.tab = Tab::Portfolio;
+        let chains = [Chain::XLayer, Chain::Base, Chain::Solana, Chain::Tron];
+        app.active_wallet = Some(Wallet::mock_with_accounts(chains.map(|chain| Account::mock(chain, "address")).to_vec()));
+        let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
+        for (chain, color) in chains.into_iter().zip([Color::Cyan, Color::DarkGray, Color::Cyan, Color::DarkGray]) {
+            app.modal = Some(Modal::AddToken {
+                chain_index: app.token_capable_chains().iter().position(|candidate| *candidate == chain).unwrap(),
+                picker: None,
+                token_address: String::new(),
+                focus_address: false,
+                error: None,
+            });
+            terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let rows: Vec<String> = buffer.content().chunks(120).map(|row| row.iter().map(|cell| cell.symbol()).collect()).collect();
+            let label = if color == Color::DarkGray { Color::DarkGray } else { Color::White };
+            assert!(!rows.iter().any(|row| row.contains("Switch field")));
+            assert!(rows.iter().any(|row| row.contains("[Enter] Lookup & Add  [Esc] Cancel  [Ctrl+F] Find tokens")));
+            for key in [KeyCode::Tab, KeyCode::BackTab, KeyCode::Down, KeyCode::Up] {
+                app.handle_key(KeyEvent::from(key));
+                assert!(matches!(&app.modal, Some(Modal::AddToken { focus_address, .. }) if *focus_address == (key == KeyCode::Down)));
+            }
+            for (key, expected) in [("[Ctrl+F]", color), ("Find tokens", label), ("[Enter]", Color::Cyan), ("Cancel", Color::White)] {
+                let (row, prefix) = rows.iter().enumerate().find_map(|(row, line)| line.split_once(key).map(|(prefix, _)| (row, prefix))).unwrap();
+                assert_eq!(buffer[(prefix.chars().count() as u16, row as u16)].fg, expected, "{chain} {key}");
+            }
+        }
+        drop(app);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
@@ -6648,18 +6681,18 @@ mod tests {
         assert_eq!(app.tab, Tab::Contacts);
         key(&mut app, KeyCode::Char('n'));
         app.handle_paste("Exchange");
-        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Down);
         app.handle_paste("Deposit account");
-        key(&mut app, KeyCode::Tab);
-        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
         app.handle_paste(&format!("ripple:{XRP}?amount=10&dt=12345"));
-        key(&mut app, KeyCode::Tab);
-        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
         key(&mut app, KeyCode::Enter);
         key(&mut app, KeyCode::Char('a'));
-        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Down);
         app.handle_paste(ETH);
-        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Down);
         key(&mut app, KeyCode::Enter);
         let reopened = LocalStore::open(Some(dir.clone())).unwrap();
         let saved = reopened.contacts();
@@ -6842,7 +6875,7 @@ mod tests {
         app.copy_requested_secret(|_| panic!("copy must only run once"));
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         assert!(matches!(&app.modal, Some(Modal::PickPrivateKey { selected, .. }) if *selected == exportable_accounts(&wallet).count()));
-        for code in [KeyCode::Esc, KeyCode::Esc, KeyCode::Char('a'), KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Tab, KeyCode::Char('/')] {
+        for code in [KeyCode::Esc, KeyCode::Esc, KeyCode::Char('a'), KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Char('/')] {
             app.handle_key(KeyEvent::from(code));
         }
         app.handle_paste("xmr");
@@ -6933,7 +6966,7 @@ mod tests {
 
         let original_address = account.address.clone();
         let secret = secret.clone();
-        for code in [KeyCode::Enter, KeyCode::Char('a'), KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Tab, KeyCode::Char('/')] {
+        for code in [KeyCode::Enter, KeyCode::Char('a'), KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Char('/')] {
             app.handle_key(KeyEvent::from(code));
         }
         app.handle_paste("bitcoin");
@@ -6965,9 +6998,9 @@ mod tests {
         state.select_key_network(KeyNetwork::Monero);
         state.key_field = ImportKeyField::PrivateKey;
         app.handle_paste("spend");
-        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_paste("view");
-        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_paste("100");
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         let state = app.onboarding.as_ref().unwrap();
@@ -7026,7 +7059,7 @@ mod tests {
                 ..
             })
         ));
-        for code in [KeyCode::Enter, KeyCode::Char('a'), KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Tab, KeyCode::Char('/')] {
+        for code in [KeyCode::Enter, KeyCode::Char('a'), KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Char('/')] {
             app.handle_key(KeyEvent::from(code));
         }
         app.handle_paste("cardano");
@@ -7714,7 +7747,7 @@ mod tests {
 
         // Short lock password is rejected on the dedicated LockPassword screen
         app.handle_paste("abc");
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         app.handle_paste("abc");
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(app.onboarding.as_ref().unwrap().error.is_some());
@@ -7723,12 +7756,12 @@ mod tests {
         for _ in 0..3 {
             app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         }
-        app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         for _ in 0..3 {
             app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         }
         app.handle_paste("secret123");
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         app.handle_paste("secret123");
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
@@ -7761,13 +7794,13 @@ mod tests {
         assert_eq!(app.send.focused, SendField::Recipient);
         app.handle_paste("0x5615e8ab93b9d695b6d4d6545f7792aa59e1069a");
         assert_eq!(app.send.recipient, "0x5615e8ab93b9d695b6d4d6545f7792aa59e1069a");
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         app.handle_paste("1.25abc");
         assert_eq!(app.send.amount, "1.25");
 
-        // Tab out of text input to Priority, then switch to Wallets tab (1) and create second wallet while unlocked
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        // Move down to Priority, then switch to Wallets tab (1) and create second wallet while unlocked
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
         app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
@@ -7970,10 +8003,12 @@ mod tests {
         app.portfolio_selected = groups.iter().position(|group| group.pin_key == "token:SOL").unwrap();
         let toggle = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE);
         app.handle_portfolio_overview_key(toggle);
-        assert_eq!(app.portfolio_selected, 0);
+        assert_eq!(app.portfolio_selected, 1);
         app.portfolio_filter.clear();
         let groups = app.filtered_portfolio_groups();
-        assert_eq!(groups[0].pin_key, "token:SOL");
+        assert_eq!(groups[first_token_group].pin_key, "token:SOL");
+        assert_eq!(monero_portfolio_index(&groups, None, false), first_token_group);
+        app.portfolio_selected = first_token_group;
         assert_eq!(groups.iter().filter(|group| group.pinned).count(), 1);
         let reopened = LocalStore::open(Some(dir.clone())).unwrap();
         assert!(reopened.portfolio_pins(&wallet.id).contains("token:SOL"));
@@ -7982,6 +8017,8 @@ mod tests {
         app.tab = Tab::Portfolio;
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(rendered.contains("Native Assets"));
+        assert!(rendered.contains("Contract Tokens"));
         assert!(rendered.contains("★ SOL (Wrapped SOL)"));
         let star = terminal.backend().buffer().content.iter().find(|cell| cell.symbol() == "★").unwrap();
         assert_eq!(star.fg, ratatui::style::Color::Yellow);
@@ -7993,6 +8030,16 @@ mod tests {
         let groups = app.filtered_portfolio_groups();
         assert_eq!(groups[app.portfolio_selected].pin_key, "token:SOL");
         assert_eq!(groups[0].pin_key, "native:SOL");
+
+        app.portfolio_selected = 2;
+        app.handle_portfolio_overview_key(toggle);
+        assert_eq!(app.portfolio_selected, 0);
+        app.portfolio_selected = first_token_group + 1;
+        app.handle_portfolio_overview_key(toggle);
+        assert_eq!(app.portfolio_selected, first_token_group);
+        let groups = app.filtered_portfolio_groups();
+        assert_eq!(groups[0].symbol, "BTC");
+        assert_eq!(groups[first_token_group].symbol, "BONK");
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -8140,15 +8187,15 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('B'), KeyModifiers::SHIFT));
         assert_eq!(app.send.recipient, "0xAB");
 
-        // Navigating Left/Right or BackTab does not visit or change Asset
-        app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE));
+        // Moving between fields keeps the selected asset
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         assert_eq!(app.send.focused, SendField::Submit);
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert_eq!(app.send.focused, SendField::Recipient);
         assert_eq!(app.selected_send_asset().unwrap().id, initial_asset);
 
         // Move to Amount and press 'm' to fill Max without moving cursor
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert_eq!(app.send.focused, SendField::Amount);
         app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
         assert_eq!(app.send.focused, SendField::Amount);
@@ -8162,7 +8209,7 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL));
         assert_eq!(app.send.amount, "2.");
         assert!(!app.send.is_max);
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert_eq!(app.send.focused, SendField::Memo);
         app.handle_key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
         app.handle_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
@@ -8439,7 +8486,7 @@ mod tests {
 
         // Enter LockPassword -> enters ScanningChains loading screen before Portfolio
         app.handle_paste("secret123");
-        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         app.handle_paste("secret123");
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 

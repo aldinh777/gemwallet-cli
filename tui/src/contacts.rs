@@ -149,10 +149,10 @@ impl ContactEditor {
 
     pub fn handle_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Tab | KeyCode::Down | KeyCode::Enter | KeyCode::BackTab | KeyCode::Up => {
+            KeyCode::Down | KeyCode::Enter | KeyCode::Up => {
                 let fields: Vec<_> = self.fields().collect();
                 let current = fields.iter().position(|field| *field == self.field).unwrap_or_default();
-                let step = if matches!(key.code, KeyCode::BackTab | KeyCode::Up) { fields.len() - 1 } else { 1 };
+                let step = if key.code == KeyCode::Up { fields.len() - 1 } else { 1 };
                 self.field = fields[(current + step) % fields.len()];
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if self.field == ContactField::Network => {

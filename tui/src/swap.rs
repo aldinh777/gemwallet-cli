@@ -815,8 +815,8 @@ impl App {
                 let field = SwapField::FIELDS[form.field];
                 match key.code {
                     KeyCode::Esc | KeyCode::Char('h') => return,
-                    KeyCode::Tab | KeyCode::Down | KeyCode::Char('j') => form.field = (form.field + 1).min(SwapField::FIELDS.len() - 1),
-                    KeyCode::BackTab | KeyCode::Up | KeyCode::Char('k') => form.field = form.field.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => form.field = (form.field + 1).min(SwapField::FIELDS.len() - 1),
+                    KeyCode::Up | KeyCode::Char('k') => form.field = form.field.saturating_sub(1),
                     KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                         form.field = SwapField::Recipient as usize;
                         form.open_picker(self, SwapField::Recipient);

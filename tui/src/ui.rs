@@ -494,7 +494,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let monero_price = app.prices.get(MONERO_PRICE_KEY);
     let monero_usd = monero_usd_value(monero_balance, monero_price);
     let monero_index = monero.as_ref().map(|_| monero_portfolio_index(&groups, monero_usd, app.portfolio_pins.contains(MONERO_PRICE_KEY)));
-    let native_group_count = groups.iter().take_while(|group| group.holdings.iter().any(|holding| holding.asset.id.is_native())).count() + monero_count;
+    let native_group_count = groups.partition_point(PortfolioGroup::is_native) + monero_count;
     let defi_count = app.filtered_hypercore_tokens().count();
     let show_defi = defi_count > 0;
     let defi_value = show_defi.then(|| app.hypercore_portfolio_value(&groups)).flatten();
@@ -646,11 +646,6 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     } else {
         tables
     };
-    if groups.iter().any(|group| group.pinned) || (monero_count > 0 && app.portfolio_pins.contains(MONERO_PRICE_KEY)) {
-        let selected = (app.portfolio_selected < total_count).then_some(app.portfolio_selected);
-        render_stateful_table(frame, asset_area, portfolio_table(rate, rows, "Assets"), selected, total_count, &mut app.scroll.portfolio_native);
-        return;
-    }
     let selected_native = (app.portfolio_selected < native_group_count).then_some(app.portfolio_selected);
     let selected_token = app.portfolio_selected.checked_sub(native_group_count);
     let token_rows = rows.split_off(native_group_count);
@@ -1276,9 +1271,9 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     ];
 
     let shortcuts = if monero {
-        "Send Transaction  [Tab/↑/↓] Move  [Ctrl+P] Wallets  [Ctrl+U] Clear  [Esc] Back"
+        "Send Transaction  [Ctrl+P] Wallets  [Ctrl+U] Clear  [Esc] Back"
     } else {
-        "[Tab/↑/↓] Move  [Ctrl+P] Pick recipient  [Ctrl+S] Save contact  [Ctrl+U] Clear  [Esc] Back"
+        "[Ctrl+P] Pick recipient  [Ctrl+S] Save contact  [Ctrl+U] Clear  [Esc] Back"
     };
     let recipient = app
         .send_recipient_network()
@@ -1694,9 +1689,9 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
             };
             lines.push(Line::from(hint));
             let actions = match state.key_field {
-                ImportKeyField::Chain => "[Tab] Next  [Enter or /] Search  [←/→] Cycle  [h/Esc] Chains",
-                ImportKeyField::Name => "[Tab] Next field  [Esc] Back",
-                _ => "[Tab] Next field  [Enter] Continue  [Esc] Chains",
+                ImportKeyField::Chain => "[Enter or /] Search  [←/→] Cycle  [h/Esc] Chains",
+                ImportKeyField::Name => "[Esc] Back",
+                _ => "[Enter] Continue  [Esc] Chains",
             };
             lines.push(shortcut_hints(actions).style(Style::default().fg(MUTED)));
         }
@@ -1845,7 +1840,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     let mut footer_lines = vec![
         Line::from(vec![Span::styled(" BIP-39 Passphrase : ", field_style(ImportMnemonicField::Bip39Passphrase)), Span::raw(bip39_display)]),
         Line::from(""),
-        shortcut_hints("[Space / Arrows] Next/Move cell  [Tab] Next section  [Enter] Continue  [Esc] Back").style(Style::default().fg(MUTED)),
+        shortcut_hints("[Space] Next cell  [Arrows] Move between cells  [Enter] Continue  [Esc] Back").style(Style::default().fg(MUTED)),
     ];
     if let Some(error) = &state.error {
         footer_lines.push(Line::from(""));
@@ -1896,7 +1891,7 @@ fn render_lock_password(frame: &mut Frame, area: Rect, state: &OnboardingState, 
                 Span::raw(format!(" {}", "*".repeat(state.confirm_passphrase.len()))),
             ]));
             lines.push(Line::from(""));
-            lines.push(shortcut_hints("[Tab] Switch field  [Enter] Save & Continue  [Esc] Back").style(Style::default().fg(MUTED)));
+            lines.push(shortcut_hints("[Enter] Save & Continue  [Esc] Back").style(Style::default().fg(MUTED)));
         }
         LockPasswordRequirement::VerifyExisting | LockPasswordRequirement::AlreadyUnlocked => {
             lines.push(Line::from("Enter your existing global lock password to unlock and save this wallet:"));
@@ -2484,6 +2479,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             error,
         } => {
             let chains = app.token_capable_chains();
+            let discovery = chains.get(*chain_index).copied().is_some_and(crate::network::supports_token_discovery);
             let chain_label = chains.get(*chain_index).map(|chain| format!("{} ({chain})", ChainAsset::from_chain(*chain).network_name)).unwrap_or_else(|| "None".to_string());
             let mut lines = vec![
                 Line::from("Lookup & Add Token (ERC-20 / SPL / Jetton / etc.)"),
@@ -2498,7 +2494,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     Span::raw(format!(" {token_address}")),
                 ]),
                 Line::from(""),
-                shortcut_hints("[Tab] Switch field  [Ctrl+F] Find tokens  [Enter] Lookup & Add  [Esc] Cancel").style(Style::default().fg(MUTED)),
+                action_shortcuts(&[("[Enter]", " Lookup & Add", true), ("[Esc]", " Cancel", true), ("[Ctrl+F]", " Find tokens", discovery)]).style(Style::default().fg(Color::White)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));
@@ -2864,7 +2860,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     Span::raw(format!(" {}", "*".repeat(confirm_password.len()))),
                 ]),
                 Line::from(""),
-                shortcut_hints("[Tab] Switch field   [Enter] Save   [Esc] Cancel").style(Style::default().fg(MUTED)),
+                shortcut_hints("[Enter] Save   [Esc] Cancel").style(Style::default().fg(MUTED)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));
@@ -3810,7 +3806,7 @@ mod tests {
         let mut app = App::new(store, wallet_service, network, tx);
         let mut terminal = Terminal::new(TestBackend::new(120, 38)).unwrap();
 
-        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Tab, KeyCode::Char('/')] {
+        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Char('/')] {
             app.handle_key(KeyEvent::from(code));
         }
         let original_network = app.onboarding.as_ref().unwrap().key_network;

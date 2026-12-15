@@ -1170,6 +1170,17 @@ fn merge_discovered_accounts(base: &[Account], discovered: &[Account]) -> Vec<Ac
     merged
 }
 
+pub(crate) fn supports_token_discovery(chain: Chain) -> bool {
+    use primitives::ChainType;
+
+    // The TUI uses RPC-only EVM providers, except for the custom lookups in discover_tokens.
+    matches!(chain, Chain::Ethereum | Chain::SmartChain | Chain::Hyperliquid | Chain::XLayer)
+        || matches!(
+            chain.chain_type(),
+            ChainType::Algorand | ChainType::HyperCore | ChainType::Solana | ChainType::Stellar | ChainType::Sui | ChainType::Ton | ChainType::Xrp
+        )
+}
+
 fn token_candidates(chain: Chain, contracts: Vec<String>, enabled: Vec<AssetId>) -> std::collections::BTreeSet<String> {
     let canonical = |token: String| if EVMChain::from_chain(chain).is_some() { gem_evm::ethereum_address_checksum_or_original(&token) } else { token };
     let enabled: std::collections::HashSet<_> = enabled.into_iter().filter(|id| id.chain == chain).filter_map(|id| id.token_id).map(canonical).collect();
