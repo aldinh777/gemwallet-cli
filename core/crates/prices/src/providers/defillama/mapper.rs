@@ -27,6 +27,8 @@ const DEFILLAMA_CHAIN_SLUGS: &[(Chain, &str)] = &[
     (Chain::Manta, "manta"),
     (Chain::Ink, "ink"),
     (Chain::Ton, "ton"),
+    (Chain::XLayer, "xlayer"),
+    (Chain::Hyperliquid, "hyperevm"),
 ];
 
 pub fn defillama_id_for_asset_id(asset_id: &AssetId) -> Option<String> {

@@ -10,4 +10,10 @@ pub struct PricesResponse {
 #[derive(Debug, Deserialize, Clone)]
 pub struct CoinPrice {
     pub price: f64,
+    pub timestamp: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PriceChanges {
+    pub coins: HashMap<String, f64>,
 }
