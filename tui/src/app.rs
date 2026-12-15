@@ -6285,12 +6285,13 @@ mod tests {
             let buffer = terminal.backend().buffer();
             let rows: Vec<String> = buffer.content().chunks(80).map(|row| row.iter().map(|cell| cell.symbol()).collect()).collect();
             let actions = rows.iter().position(|row| row.contains("Portfolio Actions")).unwrap();
-            assert!(rows[actions + 1].contains("[l/Enter] Open") && rows[actions + 1].contains("[r] Refresh"));
+            let primary = &rows[actions + 1];
+            assert!(primary.contains("[l/Enter] Open  [w] Swap  [a] Add Chain"));
             let footer = &rows[actions + 2];
-            let (prefix, _) = footer.split_once("[t] Add Token").unwrap();
+            let (prefix, _) = primary.split_once("[t] Add Token").unwrap();
             let column = prefix.chars().count() as u16;
-            assert_eq!(buffer[(column, (actions + 2) as u16)].fg, expected_color);
-            assert!(footer.contains("[h/Esc] Wallets"));
+            assert_eq!(buffer[(column, (actions + 1) as u16)].fg, expected_color);
+            assert!(footer.contains("[/] Filter  [r] Refresh  [c] Currency  [d] Remove  [h/Esc] Wallets"));
 
             app.handle_key(KeyEvent::from(KeyCode::Char('t')));
             if symbol == "SOL" {

@@ -192,19 +192,23 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
+fn render_action_bar(frame: &mut Frame, area: Rect, bar: Paragraph<'_>) -> Rect {
+    let bar = bar.wrap(Wrap { trim: true });
+    let height = bar.line_count(area.width) as u16;
+    let [header, body] = Layout::vertical([Constraint::Length(height), Constraint::Min(3)]).areas(area);
+    frame.render_widget(bar, header);
+    body
+}
+
 fn render_debug(frame: &mut Frame, area: Rect, debug: &mut DebugLog) {
     let filter_labels = [(None, "[a] All"), (Some(LogLevel::Info), "[i] Info"), (Some(LogLevel::Error), "[e] Errors")];
-    let mut actions = Line::default();
+    let mut actions = shortcut_hints("[↑/↓ or wheel] Scroll  [←/→] Pan");
     for (filter, label) in filter_labels {
         let style = if debug.filter == filter { Style::default().fg(ACCENT).add_modifier(Modifier::BOLD) } else { Style::default() };
-        actions.spans.extend(shortcut_hints(label).spans.into_iter().map(|span| span.patch_style(style)));
         actions.push_span(Span::raw("  "));
+        actions.spans.extend(shortcut_hints(label).spans.into_iter().map(|span| span.patch_style(style)));
     }
-    actions.spans.extend(shortcut_hints("[↑/↓ or wheel] Scroll  [←/→] Pan").spans);
-    let actions = Paragraph::new(actions).block(Block::bordered().title("Debug Actions")).wrap(Wrap { trim: true });
-    let height = actions.line_count(area.width) as u16;
-    let [filters, logs] = Layout::vertical([Constraint::Length(height), Constraint::Min(3)]).areas(area);
-    frame.render_widget(actions, filters);
+    let logs = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title("Debug Actions")));
 
     let visible_rows = usize::from(logs.height.saturating_sub(2));
     debug.offset = debug.offset.min(debug.entries().count().saturating_sub(visible_rows));
@@ -278,7 +282,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
 
     if let Some(detail) = detail {
         let [actions, content] = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]).areas(area);
-        frame.render_widget(Paragraph::new(shortcut_hints("[h/Esc] Assets  [r] Refresh  [c] Currency")).block(actions_block), actions);
+        frame.render_widget(Paragraph::new(shortcut_hints("[r] Refresh  [c] Currency  [h/Esc] Assets")).block(actions_block), actions);
         let mut summary_lines = statistics_asset_summary(rate, &detail);
         summary_lines.push(account_tracking);
         let title = Span::styled(format!("{} ({})", detail.symbol, detail.name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
@@ -371,7 +375,7 @@ fn render_statistics_panels(frame: &mut Frame, area: Rect, actions_block: Block<
     let side_by_side = area.width >= 76;
     let summary_width = if side_by_side { area.width - actions_width } else { area.width };
     let summary_height = summary.line_count(summary_width.saturating_sub(2)) as u16;
-    let actions = Paragraph::new(vec![shortcut_hints("[c] Currency  [Enter] Wallets"), shortcut_hints("[r] Refresh"), shortcut_hints("[<] [>] Sort  [s] Direction")])
+    let actions = Paragraph::new(vec![shortcut_hints("[Enter] Wallets"), shortcut_hints("[<] [>] Sort  [s] Direction"), shortcut_hints("[r] Refresh  [c] Currency")])
         .block(actions_block)
         .wrap(Wrap { trim: true });
     if side_by_side {
@@ -484,7 +488,6 @@ fn action_shortcuts(actions: &[(&'static str, &'static str, bool)]) -> Line<'sta
 fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let display = app.display_rate();
     let rate = &display;
-    let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(4), Constraint::Length(1), Constraint::Min(6)]).split(area);
     let groups = app.filtered_portfolio_groups();
     let monero = app.portfolio_monero_wallet();
     let monero_count = usize::from(monero.is_some());
@@ -512,34 +515,35 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         };
         let can_swap = app.portfolio_swap_holding(&groups, monero_index).is_some();
         let can_add_token = app.portfolio_add_token_chain_index(&groups, monero_index).is_some();
-        let mut asset_actions = vec![
-            ("[l/Enter]", " Open", true),
-            ("[w]", " Swap", can_swap),
-            ("[p]", " Pin/Unpin", true),
-            ("[d]", " Remove", !app.monero_only()),
-            ("[r]", " Refresh", true),
-        ];
+        let mut tools = vec![("[/]", " Filter", true)];
         if filtered {
-            asset_actions.push(("[Esc]", " Clear", true));
+            tools.push(("[Esc]", " Clear", true));
         }
+        tools.extend([
+            ("[r]", " Refresh", true),
+            ("[c]", " Currency", true),
+            ("[d]", " Remove", !app.monero_only()),
+            (if filtered { "[h]" } else { "[h/Esc]" }, " Wallets", true),
+        ]);
         (
             title,
             vec![
-                action_shortcuts(&asset_actions),
                 action_shortcuts(&[
+                    ("[l/Enter]", " Open", true),
+                    ("[w]", " Swap", can_swap),
                     ("[a]", " Add Chain", app.can_manage_chains()),
                     ("[t]", " Add Token", can_add_token),
-                    ("[/]", " Filter", true),
-                    ("[c]", " Currency", true),
-                    (if filtered { "[h]" } else { "[h/Esc]" }, " Wallets", true),
+                    ("[p]", " Pin/Unpin", true),
                 ]),
+                action_shortcuts(&tools),
             ],
         )
     };
     let bar = Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title(title));
-    frame.render_widget(bar, chunks[0]);
+    let content = render_action_bar(frame, area, bar);
+    let [summary, tables] = Layout::vertical([Constraint::Length(1), Constraint::Min(2)]).areas(content);
     let defi_adjustment = defi_value.map(|(_, usd, pnl)| (usd, pnl));
-    frame.render_widget(Paragraph::new(portfolio_title(rate, &groups, &app.prices, monero_count, monero_usd.zip(monero_price), defi_adjustment)), chunks[1]);
+    frame.render_widget(Paragraph::new(portfolio_title(rate, &groups, &app.prices, monero_count, monero_usd.zip(monero_price), defi_adjustment)), summary);
 
     let mut rows: Vec<Row> = groups
         .iter()
@@ -631,7 +635,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         rows.insert(index, row);
     }
     let asset_area = if show_defi {
-        let [assets, defi] = hyperliquid_defi_areas(chunks[2], total_count, defi_count);
+        let [assets, defi] = hyperliquid_defi_areas(tables, total_count, defi_count);
         let table = hyperliquid_defi_table(rate, app.filtered_hypercore_tokens(), app.hypercore_balances.as_ref(), defi.width, |token| {
             app.portfolio_pins.contains(&format!("defi:{}", token.index))
         });
@@ -641,7 +645,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         }
         assets
     } else {
-        chunks[2]
+        tables
     };
     if groups.iter().any(|group| group.pinned) || (monero_count > 0 && app.portfolio_pins.contains(MONERO_PRICE_KEY)) {
         let selected = (app.portfolio_selected < total_count).then_some(app.portfolio_selected);
@@ -970,15 +974,14 @@ fn portfolio_title(rate: &DisplayRate, groups: &[PortfolioGroup], prices: &std::
 }
 
 fn render_receive_layout(frame: &mut Frame, area: Rect, symbol: &str, actions: Line<'_>) -> [Rect; 2] {
-    let [header, content] = Layout::vertical([Constraint::Length(3), Constraint::Min(6)]).areas(area);
-    frame.render_widget(Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title(format!("Receive — {symbol}"))), header);
+    let content = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title(format!("Receive — {symbol}"))));
     Layout::horizontal([Constraint::Length(48), Constraint::Min(30)]).areas(content)
 }
 
 fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
     let display = app.display_rate();
     let rate = &display;
-    let mut actions = shortcut_hints("[l/Enter] Send  [H] History  [r] Refresh  [R] Rescan  [y] Copy Address");
+    let mut actions = shortcut_hints("[l/Enter] Send  [y] Copy Address  [H] History  [r] Refresh  [R] Rescan");
     if !app.monero_only() {
         actions.spans.extend(shortcut_hints("  [d] Remove").spans);
     }
@@ -1013,7 +1016,7 @@ fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
             Span::styled("Address : ", Style::default().fg(MUTED)),
             Span::styled(wallet.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
         ]),
-        shortcut_hints("[y] Copy Address   [l/Enter] Send   [H] History").style(Style::default().fg(SUCCESS)),
+        shortcut_hints("[l/Enter] Send   [y] Copy Address   [H] History").style(Style::default().fg(SUCCESS)),
         Line::from(""),
     ]
     .into_iter()
@@ -1040,14 +1043,14 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     let show_activate = can_manage_starknet && selected_starknet.is_some_and(|h| !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
 
     let can_swap = selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address, None));
-    let mut actions = vec![("[l/Enter]", " Send", true), ("[w]", " Swap", can_swap), ("[H]", " Fetch History", true), ("[r]", " Refresh", true)];
+    let mut actions = vec![("[l/Enter]", " Send", true), ("[w]", " Swap", can_swap), ("[y]", " Copy Address", true), ("[H]", " Fetch History", true)];
     if show_activate {
         actions.push(("[A]", " Activate", true));
     }
     if supports_fetch_addresses {
         actions.push(("[F]", " Fetch Addresses", true));
     }
-    actions.extend([("[y]", " Copy Address", true), ("[d]", " Remove", true), ("[h/Esc]", " Back", true)]);
+    actions.extend([("[r]", " Refresh", true), ("[d]", " Remove", true), ("[h/Esc]", " Back", true)]);
 
     let chunks = render_receive_layout(frame, area, symbol, action_shortcuts(&actions));
 
@@ -1160,9 +1163,9 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
         }
         let detail_actions = if show_activate {
-            "[y] Copy Address   [l/Enter] Send   [H] Fetch History   [A] Activate"
+            "[l/Enter] Send   [y] Copy Address   [H] Fetch History   [A] Activate"
         } else {
-            "[y] Copy Address   [l/Enter] Send   [H] Fetch History"
+            "[l/Enter] Send   [y] Copy Address   [H] Fetch History"
         };
         lines.push(shortcut_hints(detail_actions).style(Style::default().fg(SUCCESS)));
         lines.push(Line::from(""));
@@ -1330,23 +1333,21 @@ fn monero_sync_status(app: &App, wallet: &crate::storage::MoneroWalletState) -> 
 }
 
 fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
-    let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(8)]).split(area);
-
     let (chain_label, rows, detail_lines) = if app.portfolio_screen == PortfolioScreen::MoneroHistory {
         let (rows, details) = monero_history_content(app);
-        (shortcut_hints("Chain: Monero (XMR)   [r] Refresh   [y] Copy Transaction Hash   [h/Esc] Back"), rows, details)
+        (shortcut_hints("Chain: Monero (XMR)   [y] Copy Transaction Hash   [r] Refresh   [h/Esc] Back"), rows, details)
     } else {
         let chain_label = app.history_selected_chain().map_or_else(
             || shortcut_hints("No chain selected   [h/Esc] Back"),
             |chain| {
-                let mut actions = vec![("[r]", " Refresh", true), ("[y]", " Copy link", true), ("[a]", " Save contact", true)];
+                let mut actions = Vec::new();
                 if let Some(tx) = app.visible_transactions().get(app.history_selected)
                     && tx.transaction_type == primitives::TransactionType::Swap
                     && let Some(swap) = tx.swap_metadata()
                 {
                     actions.push(("[w]", " Swap again", app.can_swap_from(&swap.from_asset, &tx.from, Some(&swap.to_asset))));
                 }
-                actions.push(("[h/Esc]", " Back", true));
+                actions.extend([("[y]", " Copy link", true), ("[a]", " Save contact", true), ("[r]", " Refresh", true), ("[h/Esc]", " Back", true)]);
                 let mut line = Line::from(format!("{} ({chain})  ", ChainAsset::from_chain(chain).network_name));
                 line.spans.extend(action_shortcuts(&actions).spans);
                 line
@@ -1355,9 +1356,9 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
         let (rows, details) = asset_history_content(app);
         (chain_label, rows, details)
     };
-    frame.render_widget(Paragraph::new(chain_label).block(Block::default().borders(Borders::ALL).title("Transaction History")), chunks[0]);
+    let content = render_action_bar(frame, area, Paragraph::new(chain_label).block(Block::bordered().title("Transaction History")));
 
-    let body = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(55), Constraint::Percentage(45)]).split(chunks[1]);
+    let body = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(55), Constraint::Percentage(45)]).split(content);
     let tx_len = rows.len();
     let header = Row::new(["Direction", "Amount", "State", "Hash"]).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
     let table = Table::new(rows, [Constraint::Percentage(22), Constraint::Percentage(26), Constraint::Percentage(20), Constraint::Percentage(32)])
@@ -1521,10 +1522,10 @@ fn monero_history_content(app: &App) -> (Vec<Row<'static>>, Vec<Line<'static>>) 
 }
 
 fn render_contacts(frame: &mut Frame, area: Rect, app: &mut App) {
-    let [actions, body] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
-    frame.render_widget(
-        Paragraph::new(shortcut_hints("[n] New  [Enter] Edit  [a] Add address  [d] Remove address  [h/Esc] Wallets")).block(Block::bordered().title("Contacts")),
-        actions,
+    let body = render_action_bar(
+        frame,
+        area,
+        Paragraph::new(shortcut_hints("[Enter] Edit  [n] New  [a] Add address  [d] Remove address  [h/Esc] Wallets")).block(Block::bordered().title("Contacts")),
     );
     let contacts = app.store.contacts();
     let rows: Vec<_> = contact_addresses(&contacts).collect();
@@ -1554,19 +1555,18 @@ fn render_contacts(frame: &mut Frame, area: Rect, app: &mut App) {
 }
 
 fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
-    let outer = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
     let filter_label = if app.node_filtering {
         Line::from(format!("Filter (typing): {}_", app.node_filter))
     } else if app.node_filter.is_empty() {
-        shortcut_hints("[/] Filter  [l/Enter] Open/Select  [h/Esc] Back")
+        shortcut_hints("[l/Enter] Open/Select  [/] Filter  [h/Esc] Back")
     } else {
         let mut label = Line::from(format!("Filter: '{}' ", app.node_filter));
-        label.spans.extend(shortcut_hints("([/] edit, [Esc] clear)  [p] Pin/Unpin  [l/Enter] Open/Select").spans);
+        label.spans.extend(shortcut_hints("[l/Enter] Open/Select  [p] Pin/Unpin  ([/] edit, [Esc] clear)  [h] Back").spans);
         label
     };
-    frame.render_widget(Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Nodes & Explorers")), outer[0]);
+    let content = render_action_bar(frame, area, Paragraph::new(filter_label).block(Block::bordered().title("Nodes & Explorers")));
 
-    let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(42), Constraint::Percentage(58)]).split(outer[1]);
+    let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(42), Constraint::Percentage(58)]).split(content);
     let right_chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Percentage(55), Constraint::Percentage(45)]).split(chunks[1]);
 
     let active_chains = app.active_wallet_chains();
@@ -1709,10 +1709,9 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
 }
 
 fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
-    let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(4), Constraint::Min(6)]).split(area);
-    let management_shortcuts = format!("[c] Currency ({})  [K] Move Up  [J] Move Down  [p] Password  [d] Delete", app.display_currency.symbol());
-    let actions = vec![shortcut_hints("[l/Enter] Switch  [e] Export  [a] Add Wallet  [r] Rename"), shortcut_hints(&management_shortcuts)];
-    frame.render_widget(Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title("Wallet Management")), chunks[0]);
+    let management_shortcuts = format!("[K] Move Up  [J] Move Down  [c] Currency ({})  [d] Delete", app.display_currency.symbol());
+    let actions = vec![shortcut_hints("[l/Enter] Switch  [e] Export  [a] Add Wallet  [r] Rename  [p] Password"), shortcut_hints(&management_shortcuts)];
+    let body = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title("Wallet Management")));
 
     let active_id = app.active_wallet.as_ref().map(|w| &w.id);
     let wallet_len = app.wallets.len();
@@ -1760,7 +1759,7 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
         .header(header)
         .column_spacing(1)
         .block(Block::default().borders(Borders::ALL).title(format!("Wallets ({wallet_len})  |  Data: {}", app.store.data_dir().display())));
-    render_stateful_table(frame, chunks[1], table, Some(app.wallets_selected), wallet_len, &mut app.scroll.wallets);
+    render_stateful_table(frame, body, table, Some(app.wallets_selected), wallet_len, &mut app.scroll.wallets);
 }
 
 fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can_cancel: bool, pw_req: LockPasswordRequirement, spinner_tick: usize, private_key_chains: &mut ListState) {
@@ -2941,8 +2940,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::default()
             };
             if !seed {
+                actions.spans.extend(shortcut_hints("[Enter] Close  ").spans);
                 actions.spans.extend(shortcut_hints(back).spans);
-                actions.spans.extend(shortcut_hints("  [Enter] Close").spans);
             }
             frame.render_widget(Paragraph::new(actions), footer);
             targets.set(hits);
@@ -3180,9 +3179,10 @@ mod tests {
         let overview = buffer_text(buffer);
         let statistics_actions = overview.lines().position(|line| line.starts_with("┌Statistics Actions")).unwrap();
         let action_row = overview.lines().nth(statistics_actions + 1).unwrap();
-        assert!(action_row.starts_with("│[c] Currency") && action_row.ends_with('│'));
+        assert!(action_row.starts_with("│[Enter] Wallets") && action_row.ends_with('│'));
         assert_eq!(buffer[(1, (statistics_actions + 1) as u16)].fg, ACCENT);
-        assert!(overview.lines().nth(statistics_actions + 3).unwrap().contains("[<] [>] Sort  [s] Direction"));
+        assert!(overview.lines().nth(statistics_actions + 2).unwrap().contains("[<] [>] Sort  [s] Direction"));
+        assert!(overview.lines().nth(statistics_actions + 3).unwrap().contains("[r] Refresh  [c] Currency"));
         let summary_column = 32;
         assert!(overview.lines().nth(statistics_actions).unwrap().chars().skip(summary_column).collect::<String>().starts_with("┌Statistics Summary"));
         let tracking = format!("0/{} Accounts Tracked", app.statistics.account_tracking().1);
@@ -3289,7 +3289,7 @@ mod tests {
         assert!(
             detail_lines
                 .windows(2)
-                .any(|rows| rows[0].starts_with("┌Statistics Actions") && rows[1].starts_with("│[h/Esc] Assets") && rows[1].ends_with('│')),
+                .any(|rows| rows[0].starts_with("┌Statistics Actions") && rows[1].starts_with("│[r] Refresh  [c] Currency  [h/Esc] Assets") && rows[1].ends_with('│')),
             "{detail}"
         );
         let expected = ["┌ETH (Ethereum)", "│Total: 3.500000000000000001", "Price: $2,000.00 (+25.00%)", "Value: $7,000.00 (+$1,400.00)", tracking.as_str(), "┌Wallets"];
@@ -3369,7 +3369,7 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let logs = buffer_text(terminal.backend().buffer());
         assert!(logs.lines().any(|line| line.starts_with("┌Debug Actions") && line.ends_with('┐')));
-        assert!(logs.lines().any(|line| line.starts_with("│[a] All  [i] Info  [e] Errors") && line.contains("[←/→] Pan") && line.ends_with('│')));
+        assert!(logs.lines().any(|line| line.starts_with("│[↑/↓ or wheel] Scroll  [←/→] Pan  [a] All  [i] Info  [e] Errors") && line.ends_with('│')));
         assert!(logs.contains("Statistics refresh started"));
         assert!(!logs.contains("HTTP 429"));
 
@@ -4132,6 +4132,12 @@ mod tests {
         assert!(btc_receive_text.contains("Legacy ("), "expected Legacy in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Taproot"), "expected Taproot in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{btc_receive_text}");
+
+        let mut narrow = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        narrow.draw(|frame| render(frame, &mut app)).unwrap();
+        let narrow_receive = buffer_text(narrow.backend().buffer());
+        assert!(narrow_receive.contains("[l/Enter] Send  [w] Swap  [y] Copy Address"));
+        assert!(narrow_receive.contains("[d] Remove  [h/Esc] Back"));
 
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Bittensor).unwrap();
         app.reload_active_wallet_data();
