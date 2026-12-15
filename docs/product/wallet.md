@@ -37,6 +37,8 @@ Press `c` on Wallets, Portfolio overview, or Statistics to choose the global dis
 
 Portfolio shows Hyperliquid DeFi below Native Assets and Contract Tokens when there is a Spot or Earn balance. Each token shows one combined balance, the current Hyperliquid price, and the balance value. When a 24-hour reference price is available, the price shows the percentage change and the balance value shows the change in the selected display currency. The portfolio total counts each spot balance once and includes Earn supply.
 
+On Receive, press `s` to open Send with the selected address and network. Enter and `l` stay on Receive.
+
 In Portfolio, **Add Token** is gray when the selected row has no network that supports custom tokens. When it is available, pressing `t` opens the token form on a supported network from that row. Press `Ctrl+F` in Add Token to find tokens for the displayed wallet address on the selected network. The picker shows names and contract addresses or token IDs. Ethereum uses Blockscout, BNB Smart Chain uses Binplorer, and HyperEVM uses the holdings shown by HyperEVMScan. On X Layer, the selected RPC node supplies transfer events involving the address from its last ten outgoing transactions. This can include tokens already sent away and miss incoming transfers. Other supported networks use their account asset lists. Already enabled tokens are omitted. Use the arrow keys or `j` and `k` to move, Space to check tokens and Enter to add the selection. Esc returns to manual entry. The picker distinguishes unavailable discovery, incomplete results and an empty scan.
 
 In Portfolio, **Add Chain** is available for multicoin wallets. In single-chain wallets, **Add Chain** is gray and `a` has no effect.

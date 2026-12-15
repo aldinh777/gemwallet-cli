@@ -9,7 +9,7 @@ Gem Wallet CLI is an open-source, self-custodial, multi-chain cryptocurrency wal
 - Interactive terminal UI built with `ratatui` + `crossterm`
 - Multi-chain portfolio balances, receive addresses, and terminal QR codes
 - Full send flow: recipient validation, fee estimation, confirmation review, signing, and broadcast
-- Transaction history with block explorer URLs and configurable per-chain RPC nodes
+- Configurable per-chain RPC nodes and block explorers
 
 ## Repository
 
@@ -43,7 +43,7 @@ Seed phrase and private-key copying require a local Wayland session with `wl-cop
 
 ## Contacts
 
-Press `5` for Contacts. Use `Ctrl+P` in Send to choose a contact or another wallet’s address on the selected network. Use `Ctrl+S` in Send or `a` in transaction history to save a contact. Review shows the name alongside the full address and any memo or destination tag.
+Press `5` for Contacts. Use `Ctrl+P` in Send to choose a contact or another wallet’s address on the selected network. Use `Ctrl+S` in Send to save a contact. Review shows the name alongside the full address and any memo or destination tag.
 
 ## Swaps
 
@@ -53,7 +53,7 @@ The `[w] Swap` hint is gray when the selected asset has no eligible destination 
 
 Swap preselects a saved wallet when the receive asset is enabled only in another wallet. Open the Receive wallet picker with `Ctrl+P` or from its row to choose another address on the same network. NEAR Intents, Across, THORChain, Chainflip vault swaps, and Relay direct EVM deposits can quote payouts to another wallet when the route supports it. Review shows the selected wallet and its full receiving address. Origin-chain refunds go to the paying wallet.
 
-Gem Wallet Core asks eligible providers for quotes. Review the estimated and minimum received, select a provider if desired, and open **Review swap**. Check the exact payment, destination, network fee, and any approval before pressing Enter to sign and submit. Expired quotes refresh through the same provider and require another review. Submitted swaps appear in the pay network's transaction history, including cross-chain swaps that are still in transit. Select a past swap and press `w` to reuse its asset pair.
+Gem Wallet Core asks eligible providers for quotes. Review the estimated and minimum received, select a provider if desired, and open **Review swap**. Check the exact payment, destination, network fee, and any approval before pressing Enter to sign and submit. Expired quotes refresh through the same provider and require another review.
 
 ## Monero Preview
 
@@ -61,7 +61,7 @@ To restore a Monero wallet from keys, choose **Import Single-Chain Private Key**
 
 Unlock and select an existing BIP39 multicoin wallet. Open Portfolio, press `a` for Add Chain, and check Monero. After the mainnet node check, enter a restore block height or a UTC date in `YYYY-MM-DD` format. Use a restore point at or before your first XMR payment.
 
-Gem scans locally while the selected wallet is unlocked and saves completed batches to disk. It resumes from the saved checkpoint when you return to the wallet. Portfolio shows the XMR price from CoinGecko and scan progress, then displays the balance once caught up. Open the XMR row to see the receive address and QR code. A checkmark marks XMR when the scan reaches the node’s current block height. Statistics includes the locally scanned XMR balance for each Monero-enabled wallet and values it at the latest available quote. Press `H` for the Transaction History page or `R` on Receive to rebuild the local balance and history from a block height or UTC date. Select Send to enter a Monero mainnet recipient and XMR amount. Review the recipient, amount, and network fee before approving the locally signed transaction. The wallet keeps the signed transaction in its private state for retry and waits for it to settle before preparing another XMR send. Use a Monero daemon you trust for sending, since it supplies funding blocks and decoys for the transaction. To edit or test the daemon RPC or copy the Cake Wallet explorer URL, select Monero in Nodes & Explorers.
+Gem scans locally while the selected wallet is unlocked and saves completed batches to disk. It resumes from the saved checkpoint when you return to the wallet. Portfolio shows the XMR price from CoinGecko and scan progress, then displays the balance once caught up. Open the XMR row to see the receive address and QR code. A checkmark marks XMR when the scan reaches the node’s current block height. Statistics includes the locally scanned XMR balance for each Monero-enabled wallet and values it at the latest available quote. Press `R` on Receive to rebuild the local balance from a block height or UTC date. Select Send to enter a Monero mainnet recipient and XMR amount. Review the recipient, amount, and network fee before approving the locally signed transaction. The wallet keeps the signed transaction in its private state for retry and waits for it to settle before preparing another XMR send. Use a Monero daemon you trust for sending, since it supplies funding blocks and decoys for the transaction. To edit or test the daemon RPC or copy the Cake Wallet explorer URL, select Monero in Nodes & Explorers.
 
 ## Developer Shortcuts
 

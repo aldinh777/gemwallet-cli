@@ -54,7 +54,6 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             PortfolioScreen::MoneroReceive => render_monero_receive(frame, chunks[2], app),
             PortfolioScreen::AssetReceive { symbol, chain_index } => render_receive(frame, chunks[2], app, &symbol, chain_index),
             PortfolioScreen::Send { .. } | PortfolioScreen::MoneroSend => render_send(frame, chunks[2], app),
-            PortfolioScreen::History { .. } | PortfolioScreen::MoneroHistory => render_history(frame, chunks[2], app),
         },
         Tab::Nodes => render_nodes(frame, chunks[2], app),
         Tab::Contacts => render_contacts(frame, chunks[2], app),
@@ -973,7 +972,7 @@ fn portfolio_title(rate: &DisplayRate, groups: &[PortfolioGroup], prices: &std::
     Line::from(spans)
 }
 
-fn render_receive_layout(frame: &mut Frame, area: Rect, symbol: &str, actions: Line<'_>) -> [Rect; 2] {
+fn render_receive_layout<'a>(frame: &mut Frame, area: Rect, symbol: &str, actions: impl Into<Text<'a>>) -> [Rect; 2] {
     let content = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title(format!("Receive — {symbol}"))));
     Layout::horizontal([Constraint::Length(48), Constraint::Min(30)]).areas(content)
 }
@@ -981,7 +980,7 @@ fn render_receive_layout(frame: &mut Frame, area: Rect, symbol: &str, actions: L
 fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
     let display = app.display_rate();
     let rate = &display;
-    let mut actions = shortcut_hints("[l/Enter] Send  [y] Copy Address  [H] History  [r] Refresh  [R] Rescan");
+    let mut actions = shortcut_hints("[s] Send  [y] Copy Address  [r] Refresh  [R] Rescan");
     if !app.monero_only() {
         actions.spans.extend(shortcut_hints("  [d] Remove").spans);
     }
@@ -1016,7 +1015,7 @@ fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
             Span::styled("Address : ", Style::default().fg(MUTED)),
             Span::styled(wallet.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
         ]),
-        shortcut_hints("[l/Enter] Send   [y] Copy Address   [H] History").style(Style::default().fg(SUCCESS)),
+        shortcut_hints("[s] Send   [y] Copy Address").style(Style::default().fg(SUCCESS)),
         Line::from(""),
     ]
     .into_iter()
@@ -1042,17 +1041,25 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     };
     let show_activate = can_manage_starknet && selected_starknet.is_some_and(|h| !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
 
-    let can_swap = selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address, None));
-    let mut actions = vec![("[l/Enter]", " Send", true), ("[w]", " Swap", can_swap), ("[y]", " Copy Address", true), ("[H]", " Fetch History", true)];
+    let can_swap = selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address));
+    let mut actions = vec![("[s]", " Send", true), ("[w]", " Swap", can_swap), ("[y]", " Copy Address", true)];
     if show_activate {
         actions.push(("[A]", " Activate", true));
     }
     if supports_fetch_addresses {
-        actions.push(("[F]", " Fetch Addresses", true));
+        actions.push(("[f]", " Fetch Addresses", true));
     }
-    actions.extend([("[r]", " Refresh", true), ("[d]", " Remove", true), ("[h/Esc]", " Back", true)]);
+    let mut actions = action_shortcuts(&actions);
+    let footer = action_shortcuts(&[("[r]", " Refresh", true), ("[d]", " Remove", true), ("[h/Esc]", " Back", true)]);
+    let action_bar = if actions.width() + footer.width() + 4 > usize::from(area.width) {
+        Text::from(vec![actions, footer])
+    } else {
+        actions.push_span("  ");
+        actions.spans.extend(footer.spans);
+        Text::from(actions)
+    };
 
-    let chunks = render_receive_layout(frame, area, symbol, action_shortcuts(&actions));
+    let chunks = render_receive_layout(frame, area, symbol, action_bar);
 
     let holding_len = holdings.len();
     let multi_same_chain = holdings.iter().any(|h| holdings.iter().filter(|other| other.asset.chain() == h.asset.chain()).count() > 1);
@@ -1162,11 +1169,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         if let Some(url) = app.network.explorer_address_url(chain, &holding.address) {
             lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
         }
-        let detail_actions = if show_activate {
-            "[l/Enter] Send   [y] Copy Address   [H] Fetch History   [A] Activate"
-        } else {
-            "[l/Enter] Send   [y] Copy Address   [H] Fetch History"
-        };
+        let detail_actions = if show_activate { "[s] Send   [y] Copy Address   [A] Activate" } else { "[s] Send   [y] Copy Address" };
         lines.push(shortcut_hints(detail_actions).style(Style::default().fg(SUCCESS)));
         lines.push(Line::from(""));
         for qr_line in app.receive_qr_lines() {
@@ -1330,195 +1333,6 @@ fn monero_sync_status(app: &App, wallet: &crate::storage::MoneroWalletState) -> 
         };
         Line::from(progress)
     }
-}
-
-fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
-    let (chain_label, rows, detail_lines) = if app.portfolio_screen == PortfolioScreen::MoneroHistory {
-        let (rows, details) = monero_history_content(app);
-        (shortcut_hints("Chain: Monero (XMR)   [y] Copy Transaction Hash   [r] Refresh   [h/Esc] Back"), rows, details)
-    } else {
-        let chain_label = app.history_selected_chain().map_or_else(
-            || shortcut_hints("No chain selected   [h/Esc] Back"),
-            |chain| {
-                let mut actions = Vec::new();
-                if let Some(tx) = app.visible_transactions().get(app.history_selected)
-                    && tx.transaction_type == primitives::TransactionType::Swap
-                    && let Some(swap) = tx.swap_metadata()
-                {
-                    actions.push(("[w]", " Swap again", app.can_swap_from(&swap.from_asset, &tx.from, Some(&swap.to_asset))));
-                }
-                actions.extend([("[y]", " Copy link", true), ("[a]", " Save contact", true), ("[r]", " Refresh", true), ("[h/Esc]", " Back", true)]);
-                let mut line = Line::from(format!("{} ({chain})  ", ChainAsset::from_chain(chain).network_name));
-                line.spans.extend(action_shortcuts(&actions).spans);
-                line
-            },
-        );
-        let (rows, details) = asset_history_content(app);
-        (chain_label, rows, details)
-    };
-    let content = render_action_bar(frame, area, Paragraph::new(chain_label).block(Block::bordered().title("Transaction History")));
-
-    let body = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(55), Constraint::Percentage(45)]).split(content);
-    let tx_len = rows.len();
-    let header = Row::new(["Direction", "Amount", "State", "Hash"]).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
-    let table = Table::new(rows, [Constraint::Percentage(22), Constraint::Percentage(26), Constraint::Percentage(20), Constraint::Percentage(32)])
-        .header(header)
-        .block(Block::default().borders(Borders::ALL).title(format!("Transactions ({tx_len})")));
-    render_stateful_table(frame, body[0], table, Some(app.history_selected.min(tx_len.saturating_sub(1))), tx_len, &mut app.scroll.history);
-    frame.render_widget(Paragraph::new(detail_lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Details")), body[1]);
-}
-
-fn history_row(direction: String, amount: String, state: String, hash: &str, selected: bool) -> Row<'static> {
-    let style = if selected {
-        Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD)
-    } else {
-        Style::default()
-    };
-    Row::new([direction, amount, state, shorten_mid(hash, 8, 6)]).style(style)
-}
-
-fn asset_history_content(app: &App) -> (Vec<Row<'static>>, Vec<Line<'static>>) {
-    let txs = app.visible_transactions();
-    let rows = txs
-        .iter()
-        .enumerate()
-        .map(|(index, tx)| {
-            let decimals = app
-                .assets
-                .iter()
-                .find(|asset| asset.id == tx.asset_id)
-                .map(|asset| asset.decimals)
-                .unwrap_or_else(|| Asset::from_chain(tx.asset_id.chain).decimals);
-            let amount = BigNumberFormatter::plain_value(&tx.value, decimals).unwrap_or_else(|_| tx.value.to_string());
-            let activity = if tx.transaction_type == primitives::TransactionType::Swap {
-                "Swap".to_string()
-            } else {
-                format!("{:?}", tx.direction)
-            };
-            history_row(activity, amount, format!("{:?}", tx.state), tx.hash(), index == app.history_selected)
-        })
-        .collect();
-
-    let detail_lines = if let Some(tx) = txs.get(app.history_selected).copied() {
-        let chain = tx.asset_id.chain;
-        let native = Asset::from_chain(chain);
-        let decimals = app.assets.iter().find(|asset| asset.id == tx.asset_id).map(|asset| asset.decimals).unwrap_or(native.decimals);
-        let amount = BigNumberFormatter::plain_value(&tx.value, decimals).unwrap_or_else(|_| tx.value.to_string());
-        let fee_asset = app.assets.iter().find(|asset| asset.id == tx.fee_asset_id);
-        let fee = if let Some(asset) = fee_asset.or_else(|| (tx.fee_asset_id == native.id).then_some(&native)) {
-            format!("{} {}", BigNumberFormatter::plain_value(&tx.fee, asset.decimals).unwrap_or_else(|_| tx.fee.to_string()), asset.symbol)
-        } else {
-            format!("{} atomic units ({})", tx.fee, tx.fee_asset_id)
-        };
-        let explorer = app.network.explorer_tx_url(chain, tx.hash()).unwrap_or_else(|| "-".to_string());
-
-        let from_display = if tx.from.is_empty() {
-            tx.utxo_inputs.as_deref().and_then(|inputs| inputs.first()).map(|input| input.address.as_str()).unwrap_or("-")
-        } else {
-            tx.from.as_str()
-        };
-        let to_display = if tx.to.is_empty() {
-            tx.utxo_outputs.as_deref().and_then(|outputs| outputs.first()).map(|output| output.address.as_str()).unwrap_or("-")
-        } else {
-            tx.to.as_str()
-        };
-
-        let mut details = vec![
-            Line::from(format!("Hash      : {}", tx.hash())),
-            Line::from(format!("Chain     : {chain}")),
-            Line::from(format!("Type      : {:?}", tx.transaction_type)),
-            Line::from(format!("State     : {:?}", tx.state)),
-            Line::from(format!("Direction : {:?}", tx.direction)),
-            Line::from(format!("Amount    : {amount}")),
-            Line::from(format!("Fee       : {fee}")),
-        ];
-        if let Some(swap) = tx.swap_metadata() {
-            let receive = app
-                .assets
-                .iter()
-                .find(|asset| asset.id == swap.to_asset)
-                .cloned()
-                .or_else(|| swap.to_asset.is_native().then(|| Asset::from_chain(swap.to_asset.chain)));
-            let value = receive
-                .as_ref()
-                .map(|asset| {
-                    let value = BigNumberFormatter::plain_value(&swap.to_value, asset.decimals).unwrap_or_else(|_| swap.to_value.to_string());
-                    format!("{value} {}", asset.symbol)
-                })
-                .unwrap_or_else(|| format!("{} atomic units ({})", swap.to_value, swap.to_asset));
-            details.push(Line::from(format!("Receive   : {value} on {}", swap.to_asset.chain)));
-            if let Some(provider) = swap.provider.and_then(|id| id.parse::<primitives::SwapProvider>().ok()) {
-                details.push(Line::from(format!("Provider  : {}", provider.name())));
-            }
-        }
-        details.extend([
-            Line::from(format!("From      : {from_display}")),
-            Line::from(format!("To        : {to_display}")),
-            Line::from(format!("Time      : {}", tx.created_at)),
-            Line::from(""),
-            shortcut_hints("Explorer URL ([y] copy):").style(Style::default().fg(ACCENT)),
-            Line::from(explorer),
-        ]);
-        if tx.transaction_type != primitives::TransactionType::Swap {
-            details.insert(9, Line::from(format!("Memo      : {}", tx.memo.as_deref().unwrap_or("-"))));
-        }
-        details
-    } else {
-        vec![shortcut_hints("No transactions cached yet. Press [r] to fetch from RPC.")]
-    };
-
-    (rows, detail_lines)
-}
-
-fn monero_history_content(app: &App) -> (Vec<Row<'static>>, Vec<Line<'static>>) {
-    let Some(wallet) = app.active_monero_wallet() else {
-        return (Vec::new(), vec![Line::from("No active Monero account.")]);
-    };
-    let history = match wallet.scan.history() {
-        Ok(history) => history,
-        Err(error) => return (Vec::new(), vec![Line::from(format!("Monero history unavailable: {error}"))]),
-    };
-    let selected = app.history_selected.min(history.len().saturating_sub(1));
-    let display = |transfer: &gem_monero::WalletTransfer| {
-        let direction = match transfer.received.cmp(&transfer.spent) {
-            std::cmp::Ordering::Greater => "Incoming",
-            std::cmp::Ordering::Less => "Outgoing",
-            std::cmp::Ordering::Equal => "Self",
-        };
-        let amount = format_unit_amount(Some(&transfer.received.abs_diff(transfer.spent).into()), 12);
-        (direction, format!("{amount} XMR"), gem_encoding::encode_hex(transfer.transaction))
-    };
-    let rows = history
-        .iter()
-        .enumerate()
-        .map(|(index, transfer)| {
-            let (direction, amount, hash) = display(transfer);
-            history_row(direction.into(), amount, "Confirmed".into(), &hash, index == selected)
-        })
-        .collect();
-    let mut details = vec![monero_sync_status(app, &wallet)];
-    if let Some(hash) = app.active_wallet.as_ref().and_then(|wallet| app.store.pending_monero_hash(&wallet.id))
-        && !history.iter().any(|transfer| transfer.transaction == hash)
-    {
-        details.push(Line::from(format!("Pending send: {}", gem_encoding::encode_hex(hash))));
-    }
-    details.push(Line::from(""));
-    if let Some(transfer) = history.get(selected) {
-        let (direction, amount, hash) = display(transfer);
-        details.extend([
-            Line::from(format!("Hash      : {hash}")),
-            Line::from("Chain     : Monero"),
-            Line::from("State     : Confirmed"),
-            Line::from(format!("Direction : {direction}")),
-            Line::from(format!("Amount    : {amount}")),
-            Line::from(format!("Block     : {}", transfer.height)),
-            Line::from(format!("Received  : {} XMR", format_unit_amount(Some(&transfer.received.into()), 12))),
-            Line::from(format!("Spent     : {} XMR", format_unit_amount(Some(&transfer.spent.into()), 12))),
-        ]);
-    } else {
-        details.push(Line::from("No Monero transactions found in scanned blocks."));
-    }
-    (rows, details)
 }
 
 fn render_contacts(frame: &mut Frame, area: Rect, app: &mut App) {
@@ -2410,14 +2224,14 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from("1-5, 0    Switch tabs (5 opens Contacts, 0 opens Debug)"),
                 Line::from("j/k, ↑/↓  Move selection"),
-                Line::from("l / Enter Open / Switch (Wallet -> Portfolio -> Receive -> Send; Nodes)"),
+                Line::from("l / Enter Open / Switch (Wallet -> Portfolio -> Receive; Nodes)"),
+                Line::from("s         Send from the selected Receive address"),
                 Line::from("h / Esc   Go back (Send -> Receive -> Portfolio -> Wallets; Nodes)"),
                 Line::from("Ctrl+U    Clear the focused input or seed word"),
                 Line::from("e         Export keys, sign or verify messages from Wallets"),
                 Line::from("z / i     Deactivate / View inactive wallets (Wallets)"),
                 Line::from("w         Swap (from Portfolio or Receive)"),
-                Line::from("H         Fetch transaction history (from Receive page)"),
-                Line::from("r         Refresh balances or transaction history"),
+                Line::from("r         Refresh balances"),
                 Line::from("/         Filter assets, nodes, or chains"),
                 Line::from("b         Change currency in Wallets, Portfolio or Statistics"),
                 Line::from("c / t / d Manage chains / Add custom token / Remove asset"),
@@ -2634,7 +2448,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                         Line::from("Use a restore point at or before your first XMR payment. Enter 0 to scan from genesis."),
                     ]);
                     if *rescan {
-                        lines.extend([Line::from("Rebuilds the local XMR balance and history from the new restore point."), shortcut_hints("[Enter] Start rescan   [Esc] Cancel")]);
+                        lines.extend([Line::from("Rebuilds the local XMR balance from the new restore point."), shortcut_hints("[Enter] Start rescan   [Esc] Cancel")]);
                     } else {
                         lines.push(shortcut_hints("[Enter] Enable Monero   [n] Node   [Esc] Cancel"));
                     }
@@ -3495,12 +3309,6 @@ mod tests {
                 symbol: "ETH".to_string(),
                 return_chain_index: 0,
             },
-            PortfolioScreen::History {
-                symbol: "ETH".to_string(),
-                return_chain_index: 0,
-                chain: Chain::Ethereum,
-                address: String::new(),
-            },
         ] {
             app.portfolio_screen = screen;
             terminal.draw(|frame| render(frame, &mut app)).unwrap();
@@ -3635,7 +3443,7 @@ mod tests {
         // Left chain list remains trimmed to 4 decimals while right balance pane shows full unit precision
         assert!(receive_text.contains("Arbitrum  0.5 ETH"));
         assert!(receive_text.contains("0.500000123456789012 ETH  |  $1,000.00"));
-        assert!(receive_text.contains("[H] Fetch History"));
+        assert!(!receive_text.contains("[H]"));
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -4187,12 +3995,12 @@ mod tests {
         assert!(btc_receive_text.contains("Legacy-SegWit"), "expected Legacy-SegWit in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Legacy ("), "expected Legacy in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Taproot"), "expected Taproot in:\n{btc_receive_text}");
-        assert!(btc_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{btc_receive_text}");
+        assert!(btc_receive_text.contains("[f] Fetch Addresses"), "expected [f] Fetch Addresses action in:\n{btc_receive_text}");
 
         let mut narrow = Terminal::new(TestBackend::new(80, 24)).unwrap();
         narrow.draw(|frame| render(frame, &mut app)).unwrap();
         let narrow_receive = buffer_text(narrow.backend().buffer());
-        assert!(narrow_receive.contains("[l/Enter] Send  [w] Swap  [y] Copy Address"));
+        assert!(narrow_receive.contains("[s] Send  [w] Swap  [y] Copy Address"));
         assert!(narrow_receive.contains("[d] Remove  [h/Esc] Back"));
 
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Bittensor).unwrap();
@@ -4201,8 +4009,8 @@ mod tests {
         app.portfolio_screen = PortfolioScreen::AssetReceive { symbol, chain_index: 0 };
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let receive = buffer_text(terminal.backend().buffer());
-        assert!(receive.contains("Receive — TAO") && receive.contains("[l/Enter] Send"), "{receive}");
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(receive.contains("Receive — TAO") && receive.contains("[s] Send"), "{receive}");
+        app.handle_key(KeyEvent::from(KeyCode::Char('s')));
         assert!(app.is_in_send_view());
         assert_eq!(app.selected_send_asset().unwrap().id, Chain::Bittensor.as_asset_id());
 
@@ -4216,7 +4024,7 @@ mod tests {
             assert!(receive.contains("V4R2 (") && receive.contains("W5 ("), "{receive}");
             let holding = &app.group_holdings(&symbol)[index];
             assert!(receive.contains(&holding.address), "{receive}");
-            assert!(receive.contains("[F] Fetch Addresses") && !receive.contains("[A] Activate"), "{receive}");
+            assert!(receive.contains("[f] Fetch Addresses") && !receive.contains("[A] Activate"), "{receive}");
         }
 
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Polkadot).unwrap();
@@ -4241,18 +4049,18 @@ mod tests {
             app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: symbol.to_string(), chain_index: 0 };
             terminal.draw(|frame| render(frame, &mut app)).unwrap();
             let receive = buffer_text(terminal.backend().buffer());
-            for label in ["Legacy (", "Substrate", "[F] Fetch Addresses"] {
+            for label in ["Legacy (", "Substrate", "[f] Fetch Addresses"] {
                 assert!(receive.contains(label), "{receive}");
             }
         }
 
-        // NEAR Receive screen lists Legacy and Named accounts and [F] Fetch Addresses action
+        // NEAR Receive screen lists Legacy and Named accounts and [f] Fetch Addresses action
         app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "NEAR".to_string(), chain_index: 0 };
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let near_receive_text = buffer_text(terminal.backend().buffer());
         assert!(near_receive_text.contains("Legacy ("), "expected Legacy in:\n{near_receive_text}");
         assert!(near_receive_text.contains("Named (aldinh777.near)"), "expected Named (aldinh777.near) in:\n{near_receive_text}");
-        assert!(near_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{near_receive_text}");
+        assert!(near_receive_text.contains("[f] Fetch Addresses"), "expected [f] Fetch Addresses action in:\n{near_receive_text}");
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -4456,7 +4264,7 @@ mod tests {
         for label in ["OpenZeppelin", "Argent", "Braavos", "OKX"] {
             assert!(undeployed_text.contains(&format!("{label} (")), "expected {label} in:\n{undeployed_text}");
         }
-        assert!(undeployed_text.contains("[F] Fetch Addresses"));
+        assert!(undeployed_text.contains("[f] Fetch Addresses"));
 
         app.starknet_status.insert(sn_addr.clone(), Ok(true));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();

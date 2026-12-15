@@ -306,7 +306,7 @@ impl WalletNetwork {
             }
             self.store
                 .upsert_transactions(&input.wallet.id, records)
-                .map_err(|error| format!("Submitted {}. Could not save swap history: {error}", hashes.join(", ")))?;
+                .map_err(|error| format!("Submitted {}. Could not save swap details: {error}", hashes.join(", ")))?;
         }
         Ok(hashes)
     }

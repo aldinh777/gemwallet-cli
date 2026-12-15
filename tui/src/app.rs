@@ -13,7 +13,7 @@ use gemstone::services::chain::rules::chain_matches_query;
 use gemstone::services::node::rules::node_url;
 use gemstone::services::preferences::GemPreferencesStore;
 use number_formatter::BigNumberFormatter;
-use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, ChainType, FeePriority, Price, Transaction, TransactionInputType, TransactionType, Wallet, WalletId, WalletSource, WalletType};
+use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, ChainType, FeePriority, Price, Transaction, TransactionInputType, Wallet, WalletId, WalletSource, WalletType};
 use ratatui::widgets::{ListState, TableState};
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
@@ -80,7 +80,6 @@ pub enum PortfolioScreen {
     Overview,
     MoneroReceive,
     MoneroSend,
-    MoneroHistory,
     AssetReceive {
         symbol: String,
         chain_index: usize,
@@ -88,12 +87,6 @@ pub enum PortfolioScreen {
     Send {
         symbol: String,
         return_chain_index: usize,
-    },
-    History {
-        symbol: String,
-        return_chain_index: usize,
-        chain: Chain,
-        address: String,
     },
 }
 
@@ -912,11 +905,6 @@ pub enum BackgroundEvent {
         wallet_id: WalletId,
         result: Result<Asset, String>,
     },
-    TransactionsLoaded {
-        wallet_id: WalletId,
-        chain: Chain,
-        result: Result<Vec<Transaction>, String>,
-    },
     NearAddressesFetched {
         wallet_id: WalletId,
         default_added: usize,
@@ -963,7 +951,6 @@ pub struct UiScrollState {
     pub portfolio_tokens: TableState,
     pub portfolio_defi: TableState,
     pub receive_chains: ListState,
-    pub history: TableState,
     pub node_chains: ListState,
     pub node_urls: ListState,
     pub node_explorers: ListState,
@@ -1000,7 +987,6 @@ pub struct App {
     pub balances: HashMap<String, AssetBalance>,
     pub account_balances: HashMap<String, HashMap<String, AssetBalance>>,
     pub prices: HashMap<String, Price>,
-    pub transactions: Vec<Transaction>,
     pub nodes: Vec<NodeOverview>,
     pub node_checks: HashMap<(Chain, String), Result<NodeCheckSummary, String>>,
 
@@ -1012,8 +998,6 @@ pub struct App {
     pub portfolio_screen: PortfolioScreen,
 
     pub send: SendFormState,
-
-    pub history_selected: usize,
 
     pub node_chain_index: usize,
     pub node_url_index: usize,
@@ -1483,7 +1467,6 @@ impl App {
             balances: HashMap::new(),
             account_balances: HashMap::new(),
             prices: HashMap::new(),
-            transactions: Vec::new(),
             nodes: Vec::new(),
             node_checks: HashMap::new(),
             statistics: Statistics::default(),
@@ -1493,7 +1476,6 @@ impl App {
             portfolio_filtering: false,
             portfolio_screen: PortfolioScreen::Overview,
             send: SendFormState::default(),
-            history_selected: 0,
             node_chain_index: 0,
             node_url_index: 0,
             node_explorer_index: 0,
@@ -1559,7 +1541,6 @@ impl App {
             self.assets = self.store.wallet_assets(&wallet.id);
             self.balances = self.store.wallet_balances(&wallet.id);
             self.account_balances = self.store.wallet_account_balances(&wallet.id);
-            self.transactions = self.store.wallet_transactions(&wallet.id);
             let active_asset_keys: HashSet<String> = self.assets.iter().map(|a| a.id.to_string()).collect();
             let monero_enabled = self.monero_enabled();
             self.price_statuses.retain(|asset_key, _| active_asset_keys.contains(asset_key) || (monero_enabled && asset_key == MONERO_PRICE_KEY));
@@ -1569,7 +1550,6 @@ impl App {
             self.assets.clear();
             self.balances.clear();
             self.account_balances.clear();
-            self.transactions.clear();
             self.balance_statuses.clear();
             self.price_statuses.clear();
             self.starknet_status.clear();
@@ -1962,16 +1942,6 @@ impl App {
             self.send.asset_index = 0;
         }
 
-        let tx_count = match self.portfolio_screen {
-            PortfolioScreen::MoneroHistory => self.monero_history().map_or(0, |history| history.len()),
-            _ => self.visible_transactions().len(),
-        };
-        if tx_count == 0 {
-            self.history_selected = 0;
-        } else if self.history_selected >= tx_count {
-            self.history_selected = tx_count - 1;
-        }
-
         if !self.wallets.is_empty() {
             self.wallets_selected = self.wallets_selected.min(self.wallets.len() - 1);
         } else {
@@ -2132,34 +2102,12 @@ impl App {
         items.into_iter().filter_map(|holding| self.prices.get(&holding.asset.id.to_string())).find(|p| p.price.is_finite() && p.price > 0.0)
     }
 
-    pub fn visible_transactions(&self) -> Vec<&Transaction> {
-        let PortfolioScreen::History { chain, address, .. } = &self.portfolio_screen else {
-            return Vec::new();
-        };
-        let multi_account_chain = self.active_wallet.as_ref().map(|wallet| wallet.accounts.iter().filter(|acc| acc.chain == *chain).count() > 1).unwrap_or(false);
-        self.transactions
-            .iter()
-            .filter(|tx| {
-                tx.asset_id.chain == *chain
-                    && (!multi_account_chain
-                        || tx.from.eq_ignore_ascii_case(address)
-                        || tx.to.eq_ignore_ascii_case(address)
-                        || tx.utxo_inputs.as_deref().unwrap_or_default().iter().any(|input| input.address.eq_ignore_ascii_case(address))
-                        || tx.utxo_outputs.as_deref().unwrap_or_default().iter().any(|output| output.address.eq_ignore_ascii_case(address)))
-            })
-            .collect()
-    }
-
     pub fn receive_selected_holding(&self) -> Option<ChainHolding> {
         match &self.portfolio_screen {
             PortfolioScreen::AssetReceive { symbol, chain_index } => self.group_holdings(symbol).into_iter().nth(*chain_index),
-            PortfolioScreen::History { symbol, return_chain_index, .. } | PortfolioScreen::Send { symbol, return_chain_index } => self.group_holdings(symbol).into_iter().nth(*return_chain_index),
-            PortfolioScreen::Overview | PortfolioScreen::MoneroReceive | PortfolioScreen::MoneroSend | PortfolioScreen::MoneroHistory => None,
+            PortfolioScreen::Send { symbol, return_chain_index } => self.group_holdings(symbol).into_iter().nth(*return_chain_index),
+            PortfolioScreen::Overview | PortfolioScreen::MoneroReceive | PortfolioScreen::MoneroSend => None,
         }
-    }
-
-    pub fn monero_history(&self) -> Result<Vec<gem_monero::WalletTransfer>, gem_monero::ScanStateError> {
-        self.active_monero_wallet().map_or_else(|| Ok(Vec::new()), |wallet| wallet.scan.history())
     }
 
     pub fn monero_synchronized(&self, wallet: &crate::storage::MoneroWalletState) -> bool {
@@ -2172,13 +2120,6 @@ impl App {
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
         wallet.scan.balance(now).ok().map(|balance| balance.total)
-    }
-
-    pub fn history_selected_chain(&self) -> Option<Chain> {
-        match &self.portfolio_screen {
-            PortfolioScreen::History { chain, .. } => Some(*chain),
-            _ => None,
-        }
     }
 
     pub fn is_in_send_view(&self) -> bool {
@@ -2727,18 +2668,6 @@ impl App {
                     }
                 }
             }
-            BackgroundEvent::TransactionsLoaded { wallet_id, chain, result } => {
-                self.busy_label = None;
-                match result {
-                    Ok(txs) => {
-                        let count = txs.len();
-                        let _ = self.store.upsert_transactions(&wallet_id, txs);
-                        self.reload_active_wallet_data();
-                        self.set_status(format!("Loaded {count} transaction(s) for {chain}"), false);
-                    }
-                    Err(error) => self.set_status(format!("{chain} history failed: {error}"), true),
-                }
-            }
             BackgroundEvent::NearAddressesFetched { wallet_id, default_added, result } => {
                 self.busy_label = None;
                 match result {
@@ -3277,14 +3206,12 @@ impl App {
                     self.portfolio_screen = PortfolioScreen::MoneroReceive;
                 }
             }
-            PortfolioScreen::MoneroHistory => self.handle_monero_history_key(key),
             PortfolioScreen::AssetReceive { symbol, chain_index } => self.handle_asset_receive_key(key, &symbol, chain_index),
             PortfolioScreen::Send { symbol, return_chain_index } => {
                 if key.code == KeyCode::Esc || key.code == KeyCode::Char('h') {
                     self.portfolio_screen = PortfolioScreen::AssetReceive { symbol, chain_index: return_chain_index };
                 }
             }
-            PortfolioScreen::History { symbol, return_chain_index, chain, address } => self.handle_history_key(key, symbol, return_chain_index, chain, address),
         }
     }
 
@@ -3343,7 +3270,7 @@ impl App {
             }
             KeyCode::Char('w') => {
                 if let Some(holding) = self.portfolio_swap_holding(&groups, monero_index) {
-                    self.open_swap((holding.asset.id.clone(), holding.address.clone()), None);
+                    self.open_swap((holding.asset.id.clone(), holding.address.clone()));
                 }
             }
             KeyCode::Char('/') => self.portfolio_filtering = true,
@@ -3410,15 +3337,10 @@ impl App {
         };
         match key.code {
             KeyCode::Esc | KeyCode::Char('h') => self.portfolio_screen = PortfolioScreen::Overview,
-            KeyCode::Enter | KeyCode::Char('l') => self.open_monero_send(),
+            KeyCode::Char('s') if key.modifiers.is_empty() => self.open_monero_send(),
             KeyCode::Char('y') => {
                 self.pending_osc52 = Some(osc52_sequence(&saved.address));
                 self.set_status("Copied address via OSC 52", false);
-            }
-            KeyCode::Char('H') => {
-                self.history_selected = 0;
-                self.scroll.history = TableState::default();
-                self.portfolio_screen = PortfolioScreen::MoneroHistory;
             }
             KeyCode::Char('R') => {
                 if let Some(wallet) = &self.active_wallet
@@ -3660,7 +3582,7 @@ impl App {
                 };
                 self.spawn_check_starknet_status(false);
             }
-            KeyCode::Enter | KeyCode::Char('l') => {
+            KeyCode::Char('s') if key.modifiers.is_empty() => {
                 let selected = &holdings[current_index];
                 if let Some(index) = self.assets.iter().position(|item| item.id == selected.asset.id) {
                     self.send.asset_index = index;
@@ -3675,28 +3597,16 @@ impl App {
             }
             KeyCode::Char('w') => {
                 let holding = &holdings[current_index];
-                if self.can_swap_from(&holding.asset.id, &holding.address, None) {
-                    self.open_swap((holding.asset.id.clone(), holding.address.clone()), None);
+                if self.can_swap_from(&holding.asset.id, &holding.address) {
+                    self.open_swap((holding.asset.id.clone(), holding.address.clone()));
                 }
-            }
-            KeyCode::Char('H') => {
-                let chain = holdings[current_index].asset.chain();
-                let address = holdings[current_index].address.clone();
-                self.history_selected = 0;
-                self.portfolio_screen = PortfolioScreen::History {
-                    symbol: symbol.to_string(),
-                    return_chain_index: current_index,
-                    chain,
-                    address: address.clone(),
-                };
-                self.spawn_refresh_history_for(chain, address);
             }
             KeyCode::Char('r') => {
                 self.spawn_refresh_balances();
                 self.spawn_check_starknet_status(true);
             }
             KeyCode::Char('A') => self.handle_activate_starknet(&holdings[current_index]),
-            KeyCode::Char('F') => self.handle_add_receive_addresses(&holdings, current_index),
+            KeyCode::Char('f') if key.modifiers.is_empty() => self.handle_add_receive_addresses(&holdings, current_index),
             KeyCode::Char('y') => {
                 let selected = &holdings[current_index];
                 self.pending_osc52 = Some(osc52_sequence(&selected.address));
@@ -4040,79 +3950,6 @@ impl App {
             let result = network.prepare_transfer(&wallet, asset, from_address.as_deref(), &recipient, value, memo, is_max, priority).await;
             let _ = tx.send(BackgroundEvent::TransferPrepared(result));
         });
-    }
-
-    fn handle_monero_history_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('h') => self.portfolio_screen = PortfolioScreen::MoneroReceive,
-            KeyCode::Down | KeyCode::Char('j') => {
-                if let Ok(history) = self.monero_history() {
-                    self.history_selected = (self.history_selected + 1).min(history.len().saturating_sub(1));
-                }
-            }
-            KeyCode::Up | KeyCode::Char('k') => self.history_selected = self.history_selected.saturating_sub(1),
-            KeyCode::Char('r') => {
-                self.stop_monero();
-                self.start_monero_scan();
-            }
-            KeyCode::Char('y') => {
-                if let Ok(history) = self.monero_history()
-                    && let Some(transfer) = history.get(self.history_selected.min(history.len().saturating_sub(1)))
-                {
-                    self.pending_osc52 = Some(osc52_sequence(&gem_encoding::encode_hex(transfer.transaction)));
-                    self.set_status("Copied Monero transaction hash via OSC 52", false);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn handle_history_key(&mut self, key: KeyEvent, symbol: String, return_chain_index: usize, chain: Chain, address: String) {
-        let tx_len = self.visible_transactions().len();
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('h') => {
-                self.portfolio_screen = PortfolioScreen::AssetReceive { symbol, chain_index: return_chain_index };
-            }
-            KeyCode::Down | KeyCode::Char('j') if tx_len > 0 => {
-                self.history_selected = (self.history_selected + 1).min(tx_len - 1);
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.history_selected = self.history_selected.saturating_sub(1);
-            }
-            KeyCode::Char('r') => self.spawn_refresh_history_for(chain, address),
-            KeyCode::Char('w') => {
-                if let Some(tx) = self.visible_transactions().get(self.history_selected)
-                    && tx.transaction_type == TransactionType::Swap
-                    && let Some(swap) = tx.swap_metadata()
-                    && self.can_swap_from(&swap.from_asset, &tx.from, Some(&swap.to_asset))
-                {
-                    self.open_swap((swap.from_asset, tx.from.clone()), Some(swap.to_asset));
-                }
-            }
-            KeyCode::Char('a') => {
-                let wallet_addresses: Vec<_> = self
-                    .active_wallet
-                    .iter()
-                    .flat_map(|wallet| &wallet.accounts)
-                    .filter(|account| account.chain == chain)
-                    .map(|account| account.address.as_str())
-                    .chain([address.as_str()])
-                    .collect();
-                if let Some(recipient) = self.visible_transactions().get(self.history_selected).and_then(|tx| ContactRecipient::from_transaction(tx, &wallet_addresses)) {
-                    self.open_contact_save(recipient);
-                } else {
-                    self.set_status("No transfer counterparty address to save", true);
-                }
-            }
-            KeyCode::Char('y') => {
-                if let Some(tx) = self.visible_transactions().get(self.history_selected).copied() {
-                    let text = self.network.explorer_tx_url(tx.asset_id.chain, tx.hash()).unwrap_or_else(|| tx.hash().to_string());
-                    self.pending_osc52 = Some(osc52_sequence(&text));
-                    self.set_status("Copied transaction explorer link via OSC 52", false);
-                }
-            }
-            _ => {}
-        }
     }
 
     fn handle_nodes_key(&mut self, key: KeyEvent) {
@@ -6170,20 +6007,6 @@ impl App {
         });
     }
 
-    pub fn spawn_refresh_history_for(&mut self, chain: Chain, address: String) {
-        let Some(wallet) = self.active_wallet.clone() else {
-            return;
-        };
-        let network = self.network.clone();
-        let tx = self.event_tx.clone();
-        self.busy_label = Some(format!("Fetching {chain} transactions..."));
-
-        tokio::spawn(async move {
-            let result = network.fetch_transactions(chain, address).await;
-            let _ = tx.send(BackgroundEvent::TransactionsLoaded { wallet_id: wallet.id, chain, result });
-        });
-    }
-
     pub fn spawn_refresh_nodes(&self) {
         let chains = self.ordered_node_chains();
         let network = self.network.clone();
@@ -6649,25 +6472,6 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.modal.is_none());
 
-        app.assets.insert(1, Asset::from_chain(Chain::Bitcoin));
-        let source = wallet.account(pay.chain()).unwrap().address.clone();
-        let swap = primitives::TransactionSwapMetadata::new(pay.id.clone(), 100_000_000_000_000_000u64.into(), receive.id, 2_000_000_000u64.into(), provider);
-        app.transactions = vec![Transaction {
-            asset_id: pay.id.clone(),
-            from: source.clone(),
-            transaction_type: primitives::TransactionType::Swap,
-            metadata: Some(serde_json::to_value(swap).unwrap()),
-            ..Transaction::mock()
-        }];
-        app.portfolio_screen = PortfolioScreen::History {
-            symbol: pay.symbol,
-            return_chain_index: 0,
-            chain: pay.id.chain,
-            address: source,
-        };
-        app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
-        let again = render(&mut terminal, &mut app);
-        assert!(again.contains("Pay asset       ETH · Ethereum") && again.contains("Receive asset   SOL · Solana"), "{again}");
         drop(app);
         let _ = fs::remove_dir_all(dir);
     }
@@ -6922,51 +6726,6 @@ mod tests {
         key(&mut app, KeyCode::Enter);
         assert_eq!(app.store.contacts()[0].addresses.len(), 1);
         assert_eq!(app.store.contacts()[0].addresses[0].address, XRP);
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[tokio::test]
-    async fn test_contacts_from_history_keep_only_outgoing_memos() {
-        const OWN: &str = "rnBFvgZphmN39GWzUJeUitaP22Fr9be75H";
-        const OTHER: &str = "rEb8TK3gBgk5auZkwc6sHnwrGVJH8DuaLh";
-        let (mut app, dir) = test_app("contact_history");
-        app.onboarding = None;
-        app.tab = Tab::Portfolio;
-        app.portfolio_screen = PortfolioScreen::History {
-            symbol: "XRP".into(),
-            return_chain_index: 0,
-            chain: Chain::Xrp,
-            address: OWN.into(),
-        };
-        app.transactions = vec![Transaction {
-            asset_id: Chain::Xrp.as_asset_id(),
-            from: OTHER.into(),
-            to: OWN.into(),
-            memo: Some("12345".into()),
-            ..Transaction::mock()
-        }];
-
-        app.handle_key(KeyEvent::from(KeyCode::Char('a')));
-        let Some(Modal::ContactEditor(editor)) = &app.modal else { panic!("expected contact editor") };
-        assert_eq!(editor.recipient.address, OTHER);
-        assert!(editor.recipient.memo.is_empty());
-        app.handle_key(KeyEvent::from(KeyCode::Esc));
-        app.transactions[0].from = OWN.into();
-        app.transactions[0].to = OTHER.into();
-        app.handle_key(KeyEvent::from(KeyCode::Char('a')));
-        let Some(Modal::ContactEditor(editor)) = &app.modal else { panic!("expected contact editor") };
-        assert_eq!(editor.recipient.address, OTHER);
-        assert_eq!(editor.recipient.memo, "12345");
-        app.handle_paste("Exchange");
-        app.handle_key(KeyEvent::from(KeyCode::Up));
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
-        app.transactions[0].from = OTHER.into();
-        app.transactions[0].to = OWN.into();
-        app.handle_key(KeyEvent::from(KeyCode::Char('a')));
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
-        assert!(matches!(&app.modal, Some(Modal::ContactEditor(editor)) if editor.error.is_some()));
-        assert_eq!(app.store.contacts()[0].addresses[0].memo.as_deref(), Some("12345"));
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -7657,6 +7416,8 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
         assert_eq!(app.pending_osc52.take(), Some(osc52_sequence(&address)));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.portfolio_screen, PortfolioScreen::MoneroReceive));
+        app.handle_key(KeyEvent::from(KeyCode::Char('s')));
         assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroSend);
         assert!(app.modal.is_none());
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
@@ -7679,20 +7440,10 @@ mod tests {
         assert!(app.modal.is_none());
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroReceive);
-        app.handle_key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
-        assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroHistory);
-        assert!(app.modal.is_none());
-        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
-        let history = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
-        assert!(history.contains("Transaction History"));
-        assert!(history.contains("Transactions (1)"));
-        assert!(history.contains("Incoming"));
-        assert!(history.contains("1 XMR"));
-        assert!(history.contains("✓ Synced"));
-        app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
-        assert_eq!(app.pending_osc52.take(), Some(osc52_sequence(&gem_encoding::encode_hex([3u8; 32]))));
-        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroReceive);
+        for key in ['H', 'l'] {
+            app.handle_key(KeyEvent::from(KeyCode::Char(key)));
+            assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroReceive);
+        }
 
         app.handle_key(KeyEvent::new(KeyCode::Char('R'), KeyModifiers::SHIFT));
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
@@ -7716,7 +7467,7 @@ mod tests {
             request: canceled_request,
             result: Ok(replacement.clone()),
         });
-        assert_eq!(app.monero_history().unwrap().len(), 1);
+        assert_eq!(app.active_monero_wallet().unwrap().scan.history().unwrap().len(), 1);
         assert_eq!(app.store.monero_wallet(&wallet.id).unwrap().scan.next_height().unwrap(), 101);
 
         app.handle_key(KeyEvent::new(KeyCode::Char('R'), KeyModifiers::SHIFT));
@@ -7730,7 +7481,7 @@ mod tests {
         });
         assert_eq!(app.portfolio_screen, PortfolioScreen::MoneroReceive);
         assert!(app.modal.is_none());
-        assert!(app.monero_history().unwrap().is_empty());
+        assert!(app.active_monero_wallet().unwrap().scan.history().unwrap().is_empty());
         assert!(app.monero_tip.is_none());
         let reset = LocalStore::open(Some(dir.clone())).unwrap().monero_wallet(&wallet.id).unwrap();
         assert_eq!(reset.scan.next_height().unwrap(), 50);
@@ -8001,10 +7752,11 @@ mod tests {
         assert!(app.wallet_service.is_unlocked());
         assert!(app.modal.is_none());
 
-        // Enter selected Portfolio asset -> Receive page -> Enter chain -> Send page (focus starts on Recipient)
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(matches!(app.portfolio_screen, PortfolioScreen::AssetReceive { .. }));
-        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(app.portfolio_screen, PortfolioScreen::AssetReceive { .. }));
+        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
         assert!(app.is_in_send_view());
         assert_eq!(app.send.focused, SendField::Recipient);
         app.handle_paste("0x5615e8ab93b9d695b6d4d6545f7792aa59e1069a");
@@ -8300,7 +8052,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_combined_eth_receive_send_and_history_flow() {
+    async fn test_combined_eth_receive_and_send_flow() {
         let (mut app, dir) = test_app("eth_flow");
         let words = app.wallet_service.generate_mnemonic(12).unwrap();
         let wallet = app
@@ -8335,27 +8087,14 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         assert_eq!(app.receive_selected_holding().unwrap().asset.chain(), Chain::Ethereum);
 
-        // Lowercase 'h' returns from Receive to Portfolio overview; reopen Receive, then Shift+H ('H') opens History; 'h' returns to Receive
-        let eth_addr = app.receive_selected_holding().unwrap().address;
         app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
         assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
         app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
-        assert_eq!(
-            app.portfolio_screen,
-            PortfolioScreen::History {
-                symbol: "ETH".to_string(),
-                return_chain_index: 1,
-                chain: Chain::Ethereum,
-                address: eth_addr,
-            }
-        );
-        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
         assert_eq!(app.portfolio_screen, PortfolioScreen::AssetReceive { symbol: "ETH".to_string(), chain_index: 1 });
 
-        // Press Enter on Ethereum -> opens Send pre-selected to Ethereum ETH; Esc returns to Receive
-        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
         assert!(app.is_in_send_view());
         assert_eq!(app.selected_send_asset().unwrap().id, Chain::Ethereum.as_asset_id());
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -8385,10 +8124,9 @@ mod tests {
         app.store.save_prices(prices).unwrap();
         app.reload_active_wallet_data();
 
-        // Enter ETH -> Enter Ethereum -> Send
         app.portfolio_selected = 0;
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
         assert!(app.is_in_send_view());
         assert_eq!(app.send.focused, SendField::Recipient);
 
@@ -8436,7 +8174,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_near_multi_address_combines_balances_and_routes_send_and_history() {
+    async fn test_near_multi_address_combines_balances_and_routes_send() {
         let (mut app, dir) = test_app("near_multi");
         let words = app.wallet_service.generate_mnemonic(12).unwrap();
         let wallet = app
@@ -8479,23 +8217,9 @@ mod tests {
         let top_holding = app.receive_selected_holding().unwrap();
         assert_eq!(top_holding.address, "aldinh777.near");
 
-        // Pressing 'H' on aldinh777.near targets aldinh777.near history
-        app.handle_key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
-        assert_eq!(
-            app.portfolio_screen,
-            PortfolioScreen::History {
-                symbol: "NEAR".to_string(),
-                return_chain_index: 0,
-                chain: Chain::Near,
-                address: "aldinh777.near".to_string(),
-            }
-        );
-        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-
-        // Moving down selects hex account and Enter opens Send from hex account with its 1 NEAR balance
         app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         assert_eq!(app.receive_selected_holding().unwrap().address, hex_addr);
-        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
         assert_eq!(app.send.from_address, hex_addr);
         assert_eq!(app.format_send_balance(&Asset::from_chain(Chain::Near)), "1");
 
@@ -9292,17 +9016,17 @@ mod tests {
                 chain_index: 0,
             };
 
-            app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+            app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
             assert_eq!(app.active_wallet.as_ref().unwrap().accounts.iter().filter(|account| account.chain == chain).count(), 2);
             let added = format!("Added 1 {} address type(s)", asset.name);
             assert_eq!(app.status_message.as_ref().map(|(message, _)| message.as_str()), Some(added.as_str()));
 
-            app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+            app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
             let enabled = format!("All {} address types are already enabled", asset.name);
             assert_eq!(app.status_message.as_ref().map(|(message, _)| message.as_str()), Some(enabled.as_str()));
         }
 
-        // NEAR: remove default hex address while keeping a named address, press 'F' to restore default and handle fetched named addresses
+        // NEAR: remove default hex address while keeping a named address, press 'f' to restore default and handle fetched named addresses
         let wallet = app.wallet_service.enable_chain(app.active_wallet.as_ref().unwrap(), Chain::Near).unwrap();
         let default_near = wallet.account(Chain::Near).unwrap().address.clone();
         let (wallet, _) = app
@@ -9321,7 +9045,7 @@ mod tests {
         app.reload_active_wallet_data();
         app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "NEAR".to_string(), chain_index: 0 };
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
         assert!(app.active_wallet.as_ref().unwrap().accounts.iter().any(|a| a.chain == Chain::Near && a.address == default_near));
         assert_eq!(app.busy_label.as_deref(), Some("Fetching NEAR addresses..."));
 
@@ -9567,7 +9291,12 @@ mod tests {
         });
         assert_eq!(app.starknet_status.get(&sn_addr), Some(&Ok(true)));
         assert!(matches!(app.modal, Some(Modal::SendResult { chain: Chain::Starknet, .. })));
-        assert!(app.transactions.iter().any(|t| t.transaction_type == primitives::TransactionType::AssetActivation));
+        assert!(
+            app.store
+                .wallet_transactions(&app.active_wallet.as_ref().unwrap().id)
+                .iter()
+                .any(|t| t.transaction_type == primitives::TransactionType::AssetActivation)
+        );
 
         app.modal = None;
         app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
@@ -9594,13 +9323,13 @@ mod tests {
         app.modal = None;
         app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "STRK".to_string(), chain_index: 0 };
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
         let updated = app.active_wallet.as_ref().unwrap();
         assert_eq!(updated.id, wallet.id);
         assert_eq!(updated.account(Chain::Starknet).unwrap().address, original);
         assert_eq!(app.group_holdings("STRK").len(), 4);
         assert_eq!(app.status_message.as_ref().map(|(message, _)| message.as_str()), Some("Added 3 Starknet account address(es)"));
-        app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
         assert_eq!(app.group_holdings("STRK").len(), 4);
         assert_eq!(app.status_message.as_ref().map(|(message, _)| message.as_str()), Some("All Starknet account addresses are already enabled"));
 
@@ -9658,8 +9387,9 @@ mod tests {
             panic!("expected AssetReceive");
         };
 
-        // In Receive, 'l' opens Send page
-        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        assert_eq!(app.portfolio_screen, PortfolioScreen::AssetReceive { symbol: symbol.clone(), chain_index: 0 });
+        app.handle_key(KeyEvent::from(KeyCode::Char('s')));
         assert!(app.is_in_send_view());
 
         // In Send text fields, 'h' and 'q' type characters and Ctrl+U clears the field
@@ -9681,7 +9411,7 @@ mod tests {
         assert_eq!(app.portfolio_screen, PortfolioScreen::AssetReceive { symbol: symbol.clone(), chain_index: 0 });
 
         // Esc on Send (non-text field) also returns to Receive
-        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
         assert!(app.is_in_send_view());
         app.send.focused = SendField::Submit;
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -9816,7 +9546,7 @@ mod tests {
 
         // Send fields (Amount & Memo)
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::from(KeyCode::Char('s')));
         app.send.focused = SendField::Amount;
         app.handle_paste("12.34");
         app.send.is_max = true;

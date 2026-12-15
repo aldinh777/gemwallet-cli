@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use block_explorers::{get_block_explorer, get_block_explorers};
-use chain_traits::{ChainTraits, TransactionsRequest, TransactionsResult};
+use chain_traits::ChainTraits;
 use coingecko::{CoinGeckoClient, get_coingecko_market_id_for_chain};
 use futures::future::try_join_all;
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -928,15 +928,6 @@ impl WalletNetwork {
             return Err(format!("invalid token contract/address for {chain}"));
         }
         provider.get_token_data(token_id).await.map_err(|error| error.to_string())
-    }
-
-    pub async fn fetch_transactions(&self, chain: Chain, address: String) -> Result<Vec<Transaction>, String> {
-        let provider = self.provider(chain)?;
-        match provider.get_transactions_by_address(TransactionsRequest::new(address, 25)).await {
-            Ok(TransactionsResult::Transactions(txs)) => Ok(txs),
-            Ok(TransactionsResult::TransactionRequests(_)) => Ok(Vec::new()),
-            Err(error) => Err(error.to_string()),
-        }
     }
 
     pub async fn prepare_transfer(&self, wallet: &Wallet, asset: Asset, from_address: Option<&str>, recipient: &str, value: BigUint, memo: Option<String>, is_max_value: bool, priority: FeePriority) -> Result<PreparedTransfer, String> {

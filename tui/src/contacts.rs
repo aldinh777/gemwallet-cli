@@ -1,46 +1,13 @@
-use std::collections::HashSet;
-
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gemstone::{address::parse_address, config::chain::is_memo_supported, services::contact::rules};
 use payment::PaymentURLDecoder;
-use primitives::{Chain, ContactAddress, ContactData, DateTime, Payment, Transaction, TransactionType, WalletId};
+use primitives::{Chain, ContactAddress, ContactData, DateTime, Payment, WalletId};
 
 #[derive(Clone)]
 pub struct ContactRecipient {
     pub chain: Chain,
     pub address: String,
     pub memo: String,
-}
-
-impl ContactRecipient {
-    pub fn from_transaction(transaction: &Transaction, wallet_addresses: &[&str]) -> Option<Self> {
-        if transaction.transaction_type != TransactionType::Transfer {
-            return None;
-        }
-        let chain = transaction.asset_id.chain;
-        let wallet: HashSet<_> = wallet_addresses.iter().filter_map(|address| parse_address(address, chain)).collect();
-        let parties = |address: &str, utxos: Option<&[primitives::TransactionUtxoInput]>| -> Option<HashSet<String>> {
-            if let Some(utxos) = utxos.filter(|utxos| chain.is_utxo() && !utxos.is_empty()) {
-                utxos.iter().map(|utxo| parse_address(&utxo.address, chain)).collect()
-            } else {
-                Some(HashSet::from([parse_address(address, chain)?]))
-            }
-        };
-        let senders = parties(&transaction.from, transaction.utxo_inputs.as_deref())?;
-        let recipients = parties(&transaction.to, transaction.utxo_outputs.as_deref())?;
-        let (address, memo) = if senders.is_subset(&wallet) && recipients.difference(&wallet).count() == 1 {
-            (recipients.difference(&wallet).next()?.clone(), transaction.memo.as_deref())
-        } else if senders.is_disjoint(&wallet) && !recipients.is_disjoint(&wallet) && senders.len() == 1 {
-            (senders.into_iter().next()?, None)
-        } else {
-            return None;
-        };
-        Some(Self {
-            chain,
-            address,
-            memo: memo.filter(|_| is_memo_supported(chain)).unwrap_or_default().to_string(),
-        })
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

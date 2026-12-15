@@ -652,10 +652,10 @@ impl App {
             return None;
         }
         let index = self.portfolio_selected - usize::from(monero_index.is_some_and(|index| index < self.portfolio_selected));
-        groups.get(index)?.holdings.iter().find(|holding| self.can_swap_from(&holding.asset.id, &holding.address, None))
+        groups.get(index)?.holdings.iter().find(|holding| self.can_swap_from(&holding.asset.id, &holding.address))
     }
 
-    pub(crate) fn can_swap_from(&self, pay: &AssetId, address: &str, receive: Option<&AssetId>) -> bool {
+    pub(crate) fn can_swap_from(&self, pay: &AssetId, address: &str) -> bool {
         let Some(wallet) = self.active_wallet.as_ref().filter(|wallet| wallet.wallet_type != WalletType::View) else {
             return false;
         };
@@ -667,7 +667,7 @@ impl App {
         {
             return false;
         }
-        let eligible = |asset: &Asset| asset.chain().is_swap_supported() && receive.is_none_or(|receive| receive == &asset.id);
+        let eligible = |asset: &Asset| asset.chain().is_swap_supported();
         self.assets
             .iter()
             .filter(|asset| eligible(asset))
@@ -680,7 +680,7 @@ impl App {
             })
     }
 
-    pub(crate) fn open_swap(&mut self, pay: (AssetId, String), receive_hint: Option<AssetId>) {
+    pub(crate) fn open_swap(&mut self, pay: (AssetId, String)) {
         if self.swap_submitting {
             self.set_status("A swap is already being submitted", true);
             return;
@@ -742,22 +742,19 @@ impl App {
         }
         let destination = receive_wallet_assets.iter().flat_map(|wallet| &wallet.assets).find(|(index, recipient)| {
             let asset = &assets[*index].id;
-            receive_hint.as_ref().is_none_or(|hint| hint == asset) && self.network.swap.supports_pair(&pay_asset, asset, recipient.is_some())
+            self.network.swap.supports_pair(&pay_asset, asset, recipient.is_some())
         });
         let Some((receive, recipient)) = destination.cloned() else { return };
         self.swap_request += 1;
         let slippage = self.swap_slippage();
-        if receive_hint.is_none() {
-            let service = self.network.swap.clone();
-            let events = self.event_tx.clone();
-            let request = self.swap_request;
-            let suggestion_wallet = wallet.clone();
-            let pay_asset = assets[pay_index].id.clone();
-            tokio::spawn(async move {
-                let result = service.suggest_pair(suggestion_wallet, Some(pay_asset)).await;
-                let _ = events.send(BackgroundEvent::Swap(request, SwapEvent::Suggested(result)));
-            });
-        }
+        let service = self.network.swap.clone();
+        let events = self.event_tx.clone();
+        let request = self.swap_request;
+        let suggestion_wallet = wallet.clone();
+        tokio::spawn(async move {
+            let result = service.suggest_pair(suggestion_wallet, Some(pay_asset)).await;
+            let _ = events.send(BackgroundEvent::Swap(request, SwapEvent::Suggested(result)));
+        });
         self.modal = Some(Modal::Swap(Box::new(SwapForm {
             wallet,
             assets,
