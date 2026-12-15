@@ -3100,7 +3100,7 @@ impl App {
                 if self.tab != Tab::Statistics {
                     self.tab = Tab::Statistics;
                     self.statistics.detail = None;
-                    if !self.statistics.has_started_refresh() {
+                    if self.statistics.needs_refresh(&self.wallets, &self.store) {
                         self.refresh_statistics();
                     } else {
                         self.statistics.load_monero_wallets(&self.wallets, &self.store);

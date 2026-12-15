@@ -142,17 +142,10 @@ pub struct PriceFetchOutcome {
 }
 
 #[derive(Debug)]
-pub struct StatisticsTokenBalances {
-    pub balances: Vec<AssetBalance>,
-    pub discovered: bool,
-    pub discovery_error: Option<String>,
-}
-
-#[derive(Debug)]
 pub struct StatisticsAccountBalances {
     pub coin: Result<AssetBalance, String>,
     pub staking: Result<Option<AssetBalance>, String>,
-    pub tokens: Result<StatisticsTokenBalances, String>,
+    pub tokens: Result<Vec<AssetBalance>, String>,
 }
 
 struct AccountBalanceFetchResult {
@@ -461,33 +454,11 @@ impl WalletNetwork {
             }
         };
         let tokens = async {
-            let discovery_error = match provider.get_balance_assets(address.clone()).await {
-                Ok(Some(balances)) => {
-                    return Ok(StatisticsTokenBalances {
-                        balances,
-                        discovered: true,
-                        discovery_error: None,
-                    });
-                }
-                Ok(None) => None,
-                Err(error) => Some(provider_error_reason(error.as_ref())),
-            };
-            let balances = if token_ids.is_empty() {
-                Vec::new()
+            if token_ids.is_empty() {
+                Ok(Vec::new())
             } else {
-                provider.get_balance_tokens(address.clone(), token_ids.clone()).await.map_err(|error| {
-                    let reason = provider_error_reason(error.as_ref());
-                    match &discovery_error {
-                        Some(discovery) => format!("{reason} · Discovery also failed: {discovery}"),
-                        None => reason,
-                    }
-                })?
-            };
-            Ok(StatisticsTokenBalances {
-                balances,
-                discovered: false,
-                discovery_error,
-            })
+                provider.get_balance_tokens(address.clone(), token_ids).await.map_err(|error| provider_error_reason(error.as_ref()))
+            }
         };
         let (coin, staking, tokens) = tokio::join!(coin, staking, tokens);
         StatisticsAccountBalances { coin, staking, tokens }

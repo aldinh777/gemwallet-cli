@@ -3331,7 +3331,6 @@ mod tests {
             refresh_id: 1,
             update: crate::statistics::StatisticsUpdate::Account {
                 key: (Chain::Ethereum, first.account(Chain::Ethereum).unwrap().address.to_ascii_lowercase()),
-                token_ids: Vec::new(),
                 balances: Box::new(crate::network::StatisticsAccountBalances {
                     coin: Err(crate::debug_log::client_error_reason(&gem_client::ClientError::Response {
                         status: 429,
@@ -3339,11 +3338,7 @@ mod tests {
                         body: Vec::new(),
                     })),
                     staking: Ok(None),
-                    tokens: Ok(crate::network::StatisticsTokenBalances {
-                        balances: Vec::new(),
-                        discovered: false,
-                        discovery_error: None,
-                    }),
+                    tokens: Ok(Vec::new()),
                 }),
             },
         });

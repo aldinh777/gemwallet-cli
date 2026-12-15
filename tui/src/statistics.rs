@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::app::{BackgroundEvent, FetchStatus, asset_24h_pnl_usd, asset_usd_value, compare_usd_desc, merge_staking_balance, total_asset_quantity};
-use crate::debug_log::{DebugLog, LogLevel, error_reason};
+use crate::debug_log::{DebugLog, LogLevel};
 use crate::network::{HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, PriceFetchOutcome, StatisticsAccountBalances, WalletNetwork};
 use crate::storage::{LocalStore, MoneroScanBalance};
 
@@ -20,16 +20,37 @@ type AccountKey = (Chain, String);
 
 #[derive(Debug)]
 pub enum StatisticsUpdate {
-    Account { key: AccountKey, token_ids: Vec<String>, balances: Box<StatisticsAccountBalances> },
+    Account { key: AccountKey, balances: Box<StatisticsAccountBalances> },
     Hypercore(HypercoreBalances),
-    Market { assets: Vec<Asset>, prices: PriceFetchOutcome, metadata_errors: Vec<(Chain, String)> },
+    Market(PriceFetchOutcome),
     Finished,
 }
 
 #[derive(Default)]
 struct AccountStatistics {
     balances: HashMap<AssetId, AssetBalance>,
-    discovered: bool,
+    tokens: HashSet<AssetId>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct WalletSelection {
+    addresses: HashSet<AccountKey>,
+    assets: HashSet<AssetId>,
+}
+
+impl WalletSelection {
+    fn new(wallet: &Wallet, assets: &[Asset]) -> Self {
+        let enabled: HashSet<_> = assets.iter().filter(|asset| asset.id.is_native()).map(Asset::chain).collect();
+        let addresses: HashSet<_> = wallet.accounts.iter().filter(|account| enabled.contains(&account.chain)).map(account_key).collect();
+        let chains: HashSet<_> = addresses.iter().map(|(chain, _)| *chain).collect();
+        let assets = assets
+            .iter()
+            .filter(|asset| chains.contains(&asset.chain()))
+            .map(|asset| normalized_id(&asset.id))
+            .filter(|id| !id.is_native_mirror())
+            .collect();
+        Self { addresses, assets }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,7 +104,7 @@ pub struct Statistics {
     monero_balances: HashMap<WalletId, MoneroScanBalance>,
     monero_price: Option<Price>,
     tracked_accounts: usize,
-    without_discovery: usize,
+    selections: HashMap<WalletId, WalletSelection>,
     warnings: usize,
     pub hypercore_balances: Option<HypercoreBalances>,
     refresh_id: u64,
@@ -182,50 +203,65 @@ impl Statistics {
         }
     }
 
-    pub fn refresh(&mut self, wallets: &[Wallet], store: &LocalStore, network: Arc<WalletNetwork>, tx: mpsc::UnboundedSender<BackgroundEvent>) {
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
-        self.refresh_id = self.refresh_id.wrapping_add(1);
-        let refresh_id = self.refresh_id;
+    pub fn needs_refresh(&self, wallets: &[Wallet], store: &LocalStore) -> bool {
+        !self.has_started_refresh() || self.selections.len() != wallets.len() || wallets.iter().any(|wallet| self.selections.get(&wallet.id) != Some(&WalletSelection::new(wallet, &store.wallet_assets(&wallet.id))))
+    }
+
+    fn prepare_accounts(&mut self, wallets: &[Wallet], store: &LocalStore) -> HashMap<AccountKey, Account> {
+        self.assets.clear();
+        self.selections.clear();
         let mut accounts = HashMap::new();
-        let mut tracked_assets = HashMap::new();
+        let mut requests = HashMap::new();
         for wallet in wallets {
-            for asset in store.wallet_assets(&wallet.id) {
-                if !asset.id.is_native_mirror() && wallet.accounts.iter().any(|account| account.chain == asset.chain()) {
-                    tracked_assets.entry(normalized_id(&asset.id)).or_insert(asset);
+            let assets = store.wallet_assets(&wallet.id);
+            let selection = WalletSelection::new(wallet, &assets);
+            for asset in assets {
+                let id = normalized_id(&asset.id);
+                if selection.assets.contains(&id) {
+                    self.assets.entry(id).or_insert(asset);
                 }
             }
             let cached = store.wallet_account_balances(&wallet.id);
             let legacy = store.wallet_balances(&wallet.id);
             for account in &wallet.accounts {
                 let key = account_key(account);
+                if !selection.addresses.contains(&key) {
+                    continue;
+                }
+                requests.entry(key.clone()).or_insert_with(|| account.clone());
                 let snapshot: &mut AccountStatistics = accounts.entry(key).or_default();
                 let only_account = wallet.accounts.iter().filter(|other| other.chain == account.chain).count() == 1;
+                for id in selection.assets.iter().filter(|id| id.chain == account.chain && id.is_token()) {
+                    snapshot.tokens.insert(id.clone());
+                }
+                let active = |balance: &&AssetBalance| balance.asset_id.chain == account.chain && selection.assets.contains(&normalized_id(&balance.asset_id));
                 if only_account {
-                    seed_balances(snapshot, legacy.values().filter(|balance| balance.asset_id.chain == account.chain));
+                    seed_balances(snapshot, legacy.values().filter(active));
                 }
                 if let Some(balances) = cached.get(&account.address) {
-                    for balance in balances.values().filter(|balance| balance.asset_id.chain == account.chain) {
+                    for balance in balances.values().filter(active) {
                         snapshot.balances.insert(normalized_id(&balance.asset_id), balance.clone());
                     }
                 }
-                let native = Asset::from_chain(account.chain);
-                tracked_assets.entry(native.id.clone()).or_insert(native);
             }
+            self.selections.insert(wallet.id.clone(), selection);
         }
         for (key, snapshot) in &mut accounts {
             if let Some(previous) = self.accounts.remove(key) {
-                if previous.discovered {
-                    snapshot.balances.retain(|id, _| id.is_native());
-                }
-                snapshot.balances.extend(previous.balances);
-                snapshot.discovered = previous.discovered;
+                snapshot.balances.extend(previous.balances.into_iter().filter(|(id, _)| id.is_native() || snapshot.tokens.contains(id)));
             }
         }
         self.accounts = accounts;
-        self.assets.extend(tracked_assets.clone());
-        self.assets.retain(|id, _| tracked_assets.contains_key(id) || self.accounts.values().any(|account| account.balances.contains_key(id)));
+        requests
+    }
+
+    pub fn refresh(&mut self, wallets: &[Wallet], store: &LocalStore, network: Arc<WalletNetwork>, tx: mpsc::UnboundedSender<BackgroundEvent>) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        self.refresh_id = self.refresh_id.wrapping_add(1);
+        let refresh_id = self.refresh_id;
+        let requests = self.prepare_accounts(wallets, store);
         let mut cached_prices = store.prices();
         self.update_monero_price(cached_prices.remove(MONERO_PRICE_KEY));
         for (key, price) in normalized_price_entries(cached_prices) {
@@ -237,18 +273,17 @@ impl Statistics {
         self.hypercore_balances = None;
         self.tracked_accounts = 0;
         self.warnings = 0;
-        self.without_discovery = 0;
         if self.accounts.is_empty() && !include_monero {
             return;
         }
-        let accounts: Vec<_> = wallets
-            .iter()
-            .flat_map(|wallet| &wallet.accounts)
-            .map(|account| (account_key(account), account.clone()))
-            .collect::<HashMap<_, _>>()
-            .into_values()
-            .collect();
-        let mut assets = self.assets.clone();
+        let accounts = requests
+            .into_iter()
+            .map(|(key, account)| {
+                let tokens = self.accounts[&key].tokens.iter().filter_map(|id| id.token_id.clone()).collect::<Vec<_>>();
+                (key, account, tokens)
+            })
+            .collect::<Vec<_>>();
+        let assets = self.assets.values().cloned().collect::<Vec<_>>();
         self.task = Some(tokio::spawn(async move {
             let hypercore = async {
                 if !hypercore_addresses.is_empty() {
@@ -259,60 +294,24 @@ impl Statistics {
                     });
                 }
             };
-            let assets_and_prices = async {
-                let mut discovered = HashSet::new();
+            let balances = async {
                 let mut requests = stream::iter(accounts)
-                    .map(|account| {
+                    .map(|(key, account, tokens)| {
                         let network = &network;
-                        let token_ids = tracked_assets.values().filter(|asset| asset.chain() == account.chain).filter_map(|asset| asset.id.token_id.clone()).collect::<Vec<_>>();
                         async move {
-                            let balances = network.fetch_statistics_account(&account, token_ids.clone()).await;
-                            (account_key(&account), token_ids, balances)
+                            let balances = network.fetch_statistics_account(&account, tokens).await;
+                            (key, balances)
                         }
                     })
                     .buffer_unordered(12);
-                while let Some((key, token_ids, balances)) = requests.next().await {
-                    if let Ok(tokens) = &balances.tokens {
-                        discovered.extend(tokens.balances.iter().filter(|item| is_statistics_token(&item.asset_id, key.0)).map(|item| normalized_id(&item.asset_id)));
-                    }
-                    let update = StatisticsUpdate::Account {
-                        key,
-                        token_ids,
-                        balances: Box::new(balances),
-                    };
+                while let Some((key, balances)) = requests.next().await {
+                    let update = StatisticsUpdate::Account { key, balances: Box::new(balances) };
                     if tx.send(BackgroundEvent::StatisticsLoaded { refresh_id, update }).is_err() {
                         return;
                     }
                 }
-
-                let known_ids: HashSet<_> = assets.keys().cloned().collect();
-                let unknown = discovered.difference(&known_ids).cloned().collect::<Vec<_>>();
-                let mut metadata = stream::iter(unknown)
-                    .map(|id| {
-                        let network = &network;
-                        async move {
-                            let token = id.token_id.clone().expect("discovered token ID");
-                            let result = network.fetch_token_data(id.chain, token).await;
-                            match result {
-                                Ok(asset) if normalized_id(&asset.id) == id => Ok(asset),
-                                Ok(_) => Err((id.chain, "Metadata returned a different asset".into())),
-                                Err(error) => Err((id.chain, error_reason(&error))),
-                            }
-                        }
-                    })
-                    .buffer_unordered(8);
-                let mut metadata_errors = Vec::new();
-                let mut new_assets = Vec::new();
-                while let Some(result) = metadata.next().await {
-                    match result {
-                        Ok(asset) => {
-                            assets.insert(normalized_id(&asset.id), asset.clone());
-                            new_assets.push(asset);
-                        }
-                        Err(error) => metadata_errors.push(error),
-                    }
-                }
-                let assets = assets.into_values().collect::<Vec<_>>();
+            };
+            let market = async {
                 let first_batch_len = assets.len().min(100);
                 let mut prices = network.fetch_prices(&assets[..first_batch_len], include_monero).await;
                 for batch in assets[first_batch_len..].chunks(100) {
@@ -320,10 +319,10 @@ impl Statistics {
                     prices.prices.extend(outcome.prices);
                     prices.errors.extend(outcome.errors);
                 }
-                let update = StatisticsUpdate::Market { assets: new_assets, prices, metadata_errors };
+                let update = StatisticsUpdate::Market(prices);
                 let _ = tx.send(BackgroundEvent::StatisticsLoaded { refresh_id, update });
             };
-            tokio::join!(assets_and_prices, hypercore);
+            tokio::join!(balances, market, hypercore);
             let _ = tx.send(BackgroundEvent::StatisticsLoaded {
                 refresh_id,
                 update: StatisticsUpdate::Finished,
@@ -336,27 +335,15 @@ impl Statistics {
             return;
         }
         match update {
-            StatisticsUpdate::Account { key, token_ids, balances } => {
+            StatisticsUpdate::Account { key, balances } => {
                 let snapshot = self.accounts.get_mut(&key).expect("account in current refresh");
                 let StatisticsAccountBalances { coin, staking, tokens } = *balances;
                 self.tracked_accounts += usize::from(coin.is_ok());
                 let chain = key.0;
-                let discovery_error = tokens.as_ref().ok().and_then(|tokens| tokens.discovery_error.as_ref());
-                for (operation, error) in [
-                    ("native balance", coin.as_ref().err()),
-                    ("staking balance", staking.as_ref().err()),
-                    ("tracked token balances", tokens.as_ref().err()),
-                    ("token discovery", discovery_error),
-                ] {
+                for (operation, error) in [("native balance", coin.as_ref().err()), ("staking balance", staking.as_ref().err()), ("tracked token balances", tokens.as_ref().err())] {
                     if let Some(error) = error {
                         debug.record(LogLevel::Error, format!("Statistics · {chain} {operation} · {error}"));
                     }
-                }
-                if let Ok(tokens) = &tokens
-                    && !tokens.discovered
-                {
-                    let tracked = token_ids.len();
-                    debug.record(LogLevel::Info, format!("Statistics · {chain} · Discovery unavailable · {tracked} tracked contracts"));
                 }
                 let native_id = chain.as_asset_id();
                 match (coin, staking) {
@@ -387,24 +374,18 @@ impl Statistics {
                 }
                 match tokens {
                     Ok(tokens) => {
-                        self.warnings += usize::from(tokens.discovery_error.is_some());
-                        self.without_discovery += usize::from(!tokens.discovered);
-                        snapshot.discovered = tokens.discovered;
-                        if tokens.discovered {
-                            snapshot.balances.retain(|id, _| id.is_native());
-                        }
-                        if !tokens.discovered {
-                            for token in token_ids {
-                                let id = AssetId::from_token(key.0, &token);
-                                snapshot.balances.insert(normalized_id(&id), AssetBalance::new_zero_balance(id));
-                            }
-                        }
                         let mut current = HashMap::new();
-                        for balance in tokens.balances.into_iter().filter(|balance| is_statistics_token(&balance.asset_id, key.0)) {
+                        for balance in tokens {
                             let id = normalized_id(&balance.asset_id);
+                            if !snapshot.tokens.contains(&id) {
+                                continue;
+                            }
                             current.entry(id).and_modify(|total: &mut AssetBalance| add_balance(&mut total.balance, &balance.balance)).or_insert(balance);
                         }
-                        snapshot.balances.extend(current);
+                        for id in &snapshot.tokens {
+                            let balance = current.remove(id).unwrap_or_else(|| AssetBalance::new_zero_balance(id.clone()));
+                            snapshot.balances.insert(id.clone(), balance);
+                        }
                     }
                     Err(_) => self.warnings += 1,
                 }
@@ -419,18 +400,16 @@ impl Statistics {
                 self.warnings += balances.tokens_with_balance().filter(|token| token.usd_price().is_none()).count();
                 self.hypercore_balances = Some(balances);
             }
-            StatisticsUpdate::Market { assets, mut prices, metadata_errors } => {
-                self.warnings += metadata_errors.len() + prices.errors.len();
-                for (chain, reason) in metadata_errors {
-                    debug.record(LogLevel::Error, format!("Statistics · {chain} token metadata · {reason}"));
-                }
+            StatisticsUpdate::Market(mut prices) => {
+                self.warnings += prices.errors.len();
                 debug.record_prices("Statistics", &prices.errors);
-                debug.record(LogLevel::Info, format!("Statistics market data refreshed · {} unavailable · {} without discovery", self.warnings, self.without_discovery));
                 self.update_monero_price(prices.prices.remove(MONERO_PRICE_KEY));
                 self.prices.extend(normalized_price_entries(prices.prices));
-                self.assets.extend(assets.into_iter().map(|asset| (normalized_id(&asset.id), asset)));
             }
-            StatisticsUpdate::Finished => self.task = None,
+            StatisticsUpdate::Finished => {
+                self.task = None;
+                debug.record(LogLevel::Info, format!("Statistics refreshed · {} unavailable", self.warnings));
+            }
         }
     }
 
@@ -527,11 +506,12 @@ impl Statistics {
                 wallets
                     .iter()
                     .filter_map(|wallet| {
-                        let keys: HashSet<_> = wallet.accounts.iter().filter(|account| asset_includes_chain(asset, account.chain)).map(account_key).collect();
-                        (!keys.is_empty()).then(|| {
-                            let accounts = keys.iter().filter_map(|key| self.accounts.get_key_value(key));
-                            (wallet.name.as_str(), self.asset_for_accounts(asset, accounts))
-                        })
+                        let selection = self.selections.get(&wallet.id)?;
+                        if !selection.assets.iter().any(|active| statistics_asset_id(active) == statistics_asset_id(&asset.id)) {
+                            return None;
+                        }
+                        let accounts = selection.addresses.iter().filter_map(|key| self.accounts.get_key_value(key));
+                        Some((wallet.name.as_str(), self.asset_for_accounts(asset, accounts)))
                     })
                     .collect()
             }
@@ -594,8 +574,6 @@ impl Statistics {
                 total.balance.staked += &value.balance.staked * &scale;
                 total.balance.frozen += &value.balance.frozen * &scale;
                 total.balance.locked += &value.balance.locked * scale;
-            } else if id.is_token() && account.discovered {
-                balance.get_or_insert_with(|| AssetBalance::new_zero_balance(asset.id.clone()));
             }
         }
         let price = self.market_price(asset);
@@ -695,10 +673,6 @@ fn normalized_id(id: &AssetId) -> AssetId {
     id.clone()
 }
 
-fn is_statistics_token(id: &AssetId, chain: Chain) -> bool {
-    id.chain == chain && id.is_token() && !normalized_id(id).is_native_mirror()
-}
-
 fn seed_balances<'a>(snapshot: &mut AccountStatistics, balances: impl IntoIterator<Item = &'a AssetBalance>) {
     for balance in balances {
         snapshot.balances.entry(normalized_id(&balance.asset_id)).or_insert_with(|| balance.clone());
@@ -715,7 +689,6 @@ fn add_balance(total: &mut Balance, balance: &Balance) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::network::StatisticsTokenBalances;
     use primitives::AssetType;
 
     #[test]
@@ -748,7 +721,7 @@ mod tests {
                 (id.chain, "owner".into()),
                 AccountStatistics {
                     balances: [(key.clone(), AssetBalance::new(key, 2u32.into()))].into(),
-                    discovered: false,
+                    ..Default::default()
                 },
             )]
             .into(),
@@ -757,15 +730,7 @@ mod tests {
         let mut update = PriceFetchOutcome::default();
         update.prices.insert(id.to_string(), Price::new(3.0, 20.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
 
-        statistics.update(
-            0,
-            StatisticsUpdate::Market {
-                assets: Vec::new(),
-                prices: update,
-                metadata_errors: Vec::new(),
-            },
-            &mut DebugLog::default(),
-        );
+        statistics.update(0, StatisticsUpdate::Market(update), &mut DebugLog::default());
 
         let row = statistics.asset(&StatisticsAssetId::Chain(id.clone())).unwrap();
         assert_eq!(row.usd, Some(6.0));
@@ -795,21 +760,21 @@ mod tests {
                     (core.chain, "hype".into()),
                     AccountStatistics {
                         balances: [(core.clone(), core_balance)].into(),
-                        discovered: false,
+                        ..Default::default()
                     },
                 ),
                 (
                     (evm.chain, "hype".into()),
                     AccountStatistics {
                         balances: [make_balance(&evm, 1_000_000_000_000_000_000)].into(),
-                        discovered: false,
+                        ..Default::default()
                     },
                 ),
                 (
                     (eth.chain, "eth".into()),
                     AccountStatistics {
                         balances: [make_balance(&eth, 500_000_000_000_000_000), make_balance(&token, 2)].into(),
-                        discovered: false,
+                        ..Default::default()
                     },
                 ),
             ]
@@ -873,7 +838,56 @@ mod tests {
     }
 
     #[test]
-    fn test_statistics_discovery_sums_token_accounts_and_drops_disappeared_balances() {
+    fn test_statistics_tracks_each_wallet_selection_and_prunes_removed_holdings() {
+        let dir = std::env::temp_dir().join(format!("gw-statistics-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let store = LocalStore::open(Some(dir.clone())).unwrap();
+        let chain = Chain::Solana;
+        let wallet = |name: &str, address: &str| Wallet {
+            id: WalletId::Multicoin(name.into()),
+            name: name.into(),
+            ..Wallet::mock_with_accounts(vec![Account::mock(chain, address), Account::mock(Chain::Bitcoin, "inactive")])
+        };
+        let wallets = [wallet("first", "shared"), wallet("second", "shared"), wallet("third", "other")];
+        let token = |name: &str| Asset::new(AssetId::from_token(chain, name), name.into(), name.into(), 0, AssetType::SPL);
+        let a = token("A");
+        let b = token("B");
+        for (wallet, asset) in wallets.iter().zip([&a, &b, &b]) {
+            store.upsert_wallet(wallet.clone(), vec![Asset::from_chain(chain), asset.clone()]).unwrap();
+        }
+        for (wallet, amount) in wallets.iter().zip([5u32, 99, 100]) {
+            store
+                .save_account_balances(&wallet.id, vec![(wallet.account(chain).unwrap().address.clone(), AssetBalance::new(a.id.clone(), amount.into()))])
+                .unwrap();
+        }
+        let mut stats = Statistics { refresh_id: 1, ..Default::default() };
+        let requests = stats.prepare_accounts(&wallets, &store);
+        assert!(!stats.needs_refresh(&wallets, &store));
+        assert_eq!(requests.len(), 2);
+        assert!(!stats.assets.contains_key(&Chain::Bitcoin.as_asset_id()));
+        let shared = (chain, "shared".to_string());
+        let other = (chain, "other".to_string());
+        assert_eq!(stats.accounts[&shared].tokens, [a.id.clone(), b.id.clone()].into());
+        assert_eq!(stats.accounts[&other].tokens, [b.id.clone()].into());
+        let id = StatisticsAssetId::Chain(a.id.clone());
+        assert_eq!(stats.asset(&id).unwrap().quantity, Some(5u32.into()));
+        let rows = stats.wallet_rows(&id, &wallets);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "first");
+
+        store.remove_asset(&wallets[0].id, &a.id).unwrap();
+        assert!(stats.needs_refresh(&wallets, &store));
+        stats.prepare_accounts(&wallets, &store);
+        assert!(stats.asset(&id).is_none());
+        assert!(!stats.accounts[&shared].balances.contains_key(&a.id));
+        assert_eq!(stats.accounts[&shared].tokens, [b.id.clone()].into());
+        assert!(stats.needs_refresh(&wallets[..2], &store));
+        stats.prepare_accounts(&wallets[..2], &store);
+        assert!(!stats.accounts.contains_key(&other));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn test_statistics_sums_only_requested_tokens_and_zeros_missing_balances() {
         let chain = Chain::Solana;
         let token = AssetId::from_token(chain, "FirstToken");
         let other = AssetId::from_token(chain, "OtherToken");
@@ -887,10 +901,16 @@ mod tests {
                     first.clone(),
                     AccountStatistics {
                         balances: [(other.clone(), AssetBalance::new(other.clone(), 99u32.into()))].into(),
-                        discovered: true,
+                        tokens: [token.clone(), other.clone()].into(),
                     },
                 ),
-                (second.clone(), AccountStatistics::default()),
+                (
+                    second.clone(),
+                    AccountStatistics {
+                        tokens: [token.clone()].into(),
+                        ..Default::default()
+                    },
+                ),
             ]
             .into(),
             refresh_id: 1,
@@ -898,22 +918,17 @@ mod tests {
         };
         let account_update = |key, balances| StatisticsUpdate::Account {
             key,
-            token_ids: Vec::new(),
             balances: Box::new(StatisticsAccountBalances {
                 coin: Ok(AssetBalance::new_zero_balance(chain.as_asset_id())),
                 staking: Ok(None),
-                tokens: Ok(StatisticsTokenBalances {
-                    balances,
-                    discovered: true,
-                    discovery_error: None,
-                }),
+                tokens: Ok(balances),
             }),
         };
         let mut debug = DebugLog::default();
         assert_eq!(statistics.account_tracking(), (0, 2));
         statistics.update(1, account_update(first, vec![AssetBalance::new(token.clone(), 2u32.into()), AssetBalance::new(token.clone(), 3u32.into())]), &mut debug);
         assert_eq!(statistics.account_tracking(), (1, 2));
-        statistics.update(1, account_update(second, vec![AssetBalance::new(token.clone(), 7u32.into())]), &mut debug);
+        statistics.update(1, account_update(second, vec![AssetBalance::new(token.clone(), 7u32.into()), AssetBalance::new(other.clone(), 50u32.into())]), &mut debug);
         assert_eq!(statistics.account_tracking(), (2, 2));
 
         assert_eq!(statistics.asset(&StatisticsAssetId::Chain(token.clone())).unwrap().quantity.unwrap(), 12u32.into());
