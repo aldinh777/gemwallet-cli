@@ -2371,7 +2371,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from("j/k, ↑/↓  Move selection"),
                 Line::from("l / Enter Open / Switch (Wallet -> Portfolio -> Receive -> Send; Nodes)"),
                 Line::from("h / Esc   Go back (Send -> Receive -> Portfolio -> Wallets; Nodes)"),
-                Line::from("C-u       Clear input in Send and Message forms"),
+                Line::from("Ctrl+U    Clear the focused input or seed word"),
                 Line::from("e         Export keys, sign or verify messages from Wallets"),
                 Line::from("z / i     Deactivate / View inactive wallets (Wallets)"),
                 Line::from("w         Swap (from Portfolio or Receive)"),

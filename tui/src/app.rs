@@ -3081,7 +3081,7 @@ impl App {
             KeyCode::Char('c') if matches!(self.tab, Tab::Wallets | Tab::Statistics) || (self.tab == Tab::Portfolio && self.portfolio_screen == PortfolioScreen::Overview) => self.open_display_currency(),
             KeyCode::Char('?') => self.modal = Some(Modal::Help),
             KeyCode::Char('L') => self.lock_wallet(),
-            KeyCode::Char('u') => {
+            KeyCode::Char('u') if key.modifiers.is_empty() => {
                 if !self.wallet_service.is_unlocked() {
                     self.modal = Some(Modal::Unlock {
                         passphrase: Zeroizing::new(String::new()),
@@ -3872,8 +3872,7 @@ impl App {
         let prev = |field: SendField| if monero && field == SendField::Submit { SendField::Amount } else { field.prev() };
         let is_text_field = matches!(self.send.focused, SendField::Recipient | SendField::Amount | SendField::Memo);
         let plain_key = key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT;
-        let clear_field = key.code == KeyCode::Char('u') && key.modifiers == KeyModifiers::CONTROL;
-        if clear_field && is_text_field {
+        if is_ctrl_u(key) && is_text_field {
             match self.send.focused {
                 SendField::Recipient => self.send.edit_recipient().clear(),
                 SendField::Amount => {
@@ -4611,7 +4610,7 @@ impl App {
                     state.mode = OnboardingMode::CreateShowPhrase;
                     state.error = None;
                 }
-                KeyCode::Backspace => backspace_secret(&mut state.bip39_passphrase, key),
+                _ if is_erase_key(key) => backspace_secret(&mut state.bip39_passphrase, key),
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
                     state.bip39_passphrase.push(ch);
                 }
@@ -4698,10 +4697,10 @@ impl App {
                         state.mnemonic_field = ImportMnemonicField::WordCount;
                     }
                 }
-                KeyCode::Backspace => match state.mnemonic_field {
+                _ if is_erase_key(key) => match state.mnemonic_field {
                     ImportMnemonicField::Name => backspace_string(&mut state.name, key),
                     ImportMnemonicField::PhraseGrid => {
-                        if key.modifiers.contains(KeyModifiers::SHIFT) {
+                        if clears_whole_input(key) {
                             state.phrase_words[state.phrase_cell] = Zeroizing::new(String::new());
                         } else if state.phrase_words[state.phrase_cell].is_empty() {
                             if state.phrase_cell > 0 {
@@ -4779,7 +4778,7 @@ impl App {
                     state.open_key_networks();
                     self.scroll.private_key_chains = ListState::default();
                 }
-                KeyCode::Backspace => match state.key_field {
+                _ if is_erase_key(key) => match state.key_field {
                     ImportKeyField::Name => backspace_string(&mut state.name, key),
                     ImportKeyField::PrivateKey => backspace_secret(&mut state.key_input, key),
                     ImportKeyField::SecondKey => backspace_secret(&mut state.second_key, key),
@@ -4825,7 +4824,7 @@ impl App {
                 }
                 KeyCode::Up => state.chain_search_index = state.chain_search_index.saturating_sub(1),
                 KeyCode::Down => state.chain_search_index = (state.chain_search_index + 1).min(state.matching_private_key_chains().count().saturating_sub(1)),
-                KeyCode::Backspace => {
+                _ if is_erase_key(key) => {
                     backspace_string(&mut state.chain_search, key);
                     state.chain_search_index = 0;
                 }
@@ -4861,7 +4860,7 @@ impl App {
                         LockPasswordField::ConfirmPassword => LockPasswordField::Password,
                     };
                 }
-                KeyCode::Backspace => match state.lock_field {
+                _ if is_erase_key(key) => match state.lock_field {
                     LockPasswordField::Password => backspace_secret(&mut state.passphrase, key),
                     LockPasswordField::ConfirmPassword if pw_req == LockPasswordRequirement::CreateNew => {
                         backspace_secret(&mut state.confirm_passphrase, key);
@@ -4959,7 +4958,7 @@ impl App {
         match &mut modal {
             Modal::Swap(_) => unreachable!(),
             Modal::DisplayCurrency { search, searching, selected, .. } if *searching => {
-                if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) && handle_inline_filter_key(search, searching, key) {
+                if handle_inline_filter_key(search, searching, key) {
                     *selected = 0;
                 }
             }
@@ -5073,7 +5072,7 @@ impl App {
                             });
                             return;
                         }
-                        KeyCode::Backspace if *rescan || node_height.is_some() => backspace_string(restore, key),
+                        _ if (*rescan || node_height.is_some()) && is_erase_key(key) => backspace_string(restore, key),
                         KeyCode::Char(ch) if (*rescan || node_height.is_some()) && (ch.is_ascii_digit() || ch == '-') => restore.push(ch),
                         KeyCode::Enter if *rescan || node_height.is_some() => match monero_restore_point(restore) {
                             Some(point) => {
@@ -5120,7 +5119,7 @@ impl App {
                     }
                     return;
                 }
-                KeyCode::Backspace => {
+                _ if is_erase_key(key) => {
                     backspace_string(url, key);
                     *error = None;
                 }
@@ -5153,7 +5152,7 @@ impl App {
                     self.modal = Some(Modal::ConfirmResetApp { confirmation: String::new(), error: None });
                     return;
                 }
-                KeyCode::Backspace => backspace_secret(passphrase, key),
+                _ if is_erase_key(key) => backspace_secret(passphrase, key),
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
                     passphrase.push(ch);
                 }
@@ -5219,17 +5218,8 @@ impl App {
                 let count = chains.len() + usize::from(monero_index.is_some());
                 *selected = (*selected).min(count.saturating_sub(1));
                 if *filtering {
-                    match key.code {
-                        KeyCode::Esc | KeyCode::Enter => *filtering = false,
-                        KeyCode::Backspace => {
-                            backspace_string(filter, key);
-                            *selected = 0;
-                        }
-                        KeyCode::Char(ch) => {
-                            filter.push(ch);
-                            *selected = 0;
-                        }
-                        _ => {}
+                    if handle_inline_filter_key(filter, filtering, key) {
+                        *selected = 0;
                     }
                 } else {
                     match key.code {
@@ -5295,7 +5285,7 @@ impl App {
                     KeyCode::Right | KeyCode::Char(' ') if !*focus_address => {
                         *chain_index = (*chain_index + 1) % token_chains.len();
                     }
-                    KeyCode::Backspace if *focus_address => backspace_string(token_address, key),
+                    _ if *focus_address && is_erase_key(key) => backspace_string(token_address, key),
                     KeyCode::Char(ch) if *focus_address && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) => {
                         token_address.push(ch);
                     }
@@ -5324,7 +5314,7 @@ impl App {
             }
             Modal::AddNode { chain, url, error } => match key.code {
                 KeyCode::Esc => return,
-                KeyCode::Backspace => backspace_string(url, key),
+                _ if is_erase_key(key) => backspace_string(url, key),
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
                     url.push(ch);
                 }
@@ -5470,7 +5460,7 @@ impl App {
                 KeyCode::Backspace if *field == MessageField::Message => {
                     message.pop();
                 }
-                KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL && *field == MessageField::Message => message.clear(),
+                _ if is_ctrl_u(key) && *field == MessageField::Message => message.clear(),
                 KeyCode::Char(ch) if *field == MessageField::Message && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) => message.push(ch),
                 _ => {}
             },
@@ -5560,7 +5550,7 @@ impl App {
                         form.result = None;
                     }
                 }
-                KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
+                _ if is_ctrl_u(key) => {
                     if let Some(input) = form.input() {
                         input.clear();
                         form.result = None;
@@ -5588,7 +5578,7 @@ impl App {
                     }
                     return;
                 }
-                KeyCode::Backspace => backspace_secret(passphrase, key),
+                _ if is_erase_key(key) => backspace_secret(passphrase, key),
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
                     passphrase.push(ch);
                 }
@@ -5661,7 +5651,7 @@ impl App {
             }
             Modal::RenameWallet { wallet, name, error } => match key.code {
                 KeyCode::Esc => return,
-                KeyCode::Backspace => {
+                _ if is_erase_key(key) => {
                     backspace_string(name, key);
                     *error = None;
                 }
@@ -5736,7 +5726,7 @@ impl App {
                         ChangePasswordField::Confirm => ChangePasswordField::New,
                     };
                 }
-                KeyCode::Backspace => match focus {
+                _ if is_erase_key(key) => match focus {
                     ChangePasswordField::Current => backspace_secret(current, key),
                     ChangePasswordField::New => backspace_secret(new_password, key),
                     ChangePasswordField::Confirm => backspace_secret(confirm_password, key),
@@ -5771,7 +5761,7 @@ impl App {
             },
             Modal::ConfirmResetApp { confirmation, error } => match key.code {
                 KeyCode::Esc => return,
-                KeyCode::Backspace => backspace_string(confirmation, key),
+                _ if is_erase_key(key) => backspace_string(confirmation, key),
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
                     confirmation.push(ch);
                 }
@@ -6273,8 +6263,20 @@ fn filtered_chains(filter: &str) -> Vec<Chain> {
     Chain::all().into_iter().filter(|chain| chain_matches_query(*chain, filter)).collect()
 }
 
+fn is_ctrl_u(key: KeyEvent) -> bool {
+    key.code == KeyCode::Char('u') && key.modifiers == KeyModifiers::CONTROL
+}
+
+fn is_erase_key(key: KeyEvent) -> bool {
+    key.code == KeyCode::Backspace || is_ctrl_u(key)
+}
+
+fn clears_whole_input(key: KeyEvent) -> bool {
+    is_ctrl_u(key) || (key.code == KeyCode::Backspace && key.modifiers.contains(KeyModifiers::SHIFT))
+}
+
 fn backspace_string(value: &mut String, key: KeyEvent) {
-    if key.modifiers.contains(KeyModifiers::SHIFT) {
+    if clears_whole_input(key) {
         value.clear();
     } else {
         value.pop();
@@ -6282,7 +6284,7 @@ fn backspace_string(value: &mut String, key: KeyEvent) {
 }
 
 fn backspace_secret(value: &mut Zeroizing<String>, key: KeyEvent) {
-    if key.modifiers.contains(KeyModifiers::SHIFT) {
+    if clears_whole_input(key) {
         *value = Zeroizing::new(String::new());
     } else {
         value.pop();
@@ -6295,11 +6297,11 @@ fn handle_inline_filter_key(filter: &mut String, filtering: &mut bool, key: KeyE
             *filtering = false;
             false
         }
-        KeyCode::Backspace => {
+        _ if is_erase_key(key) => {
             backspace_string(filter, key);
             true
         }
-        KeyCode::Char(ch) => {
+        KeyCode::Char(ch) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
             filter.push(ch);
             true
         }
@@ -9552,6 +9554,91 @@ mod tests {
         assert!(app.should_quit);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_ctrl_u_clears_only_the_focused_import_field() {
+        let (mut app, dir) = test_app("ctrl_u_import");
+        let clear = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        let state = app.onboarding.as_mut().unwrap();
+        state.mode = OnboardingMode::ImportPrivateKey;
+        state.key_network = KeyNetwork::Monero;
+        state.key_field = ImportKeyField::SecondKey;
+        state.key_input.push_str("first");
+        state.second_key.push_str("second");
+        state.restore_height.push_str("123");
+        app.handle_key(clear);
+        let state = app.onboarding.as_mut().unwrap();
+        assert!(state.second_key.is_empty() && !state.key_input.is_empty() && !state.restore_height.is_empty());
+        assert_eq!(state.key_field, ImportKeyField::SecondKey);
+        state.key_field = ImportKeyField::Height;
+        app.handle_key(clear);
+        let state = app.onboarding.as_mut().unwrap();
+        assert!(state.restore_height.is_empty() && !state.key_input.is_empty());
+
+        state.mode = OnboardingMode::ImportMnemonic;
+        state.mnemonic_field = ImportMnemonicField::PhraseGrid;
+        state.phrase_words[0].push_str("first");
+        state.phrase_words[1].push_str("second");
+        state.phrase_cell = 1;
+        app.handle_key(clear);
+        app.handle_key(clear);
+        let state = app.onboarding.as_mut().unwrap();
+        assert!(state.phrase_words[1].is_empty() && !state.phrase_words[0].is_empty());
+        assert_eq!(state.phrase_cell, 1);
+
+        state.mode = OnboardingMode::LockPassword;
+        state.passphrase.push_str("first");
+        state.confirm_passphrase.push_str("second");
+        state.lock_field = LockPasswordField::ConfirmPassword;
+        app.handle_key(clear);
+        let state = app.onboarding.as_ref().unwrap();
+        assert!(state.confirm_passphrase.is_empty() && !state.passphrase.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_ctrl_u_keeps_filters_and_prompts_open() {
+        let (mut app, dir) = test_app("ctrl_u_filters");
+        let clear = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        app.onboarding = None;
+        app.handle_key(clear);
+        assert!(app.modal.is_none());
+        app.node_filtering = true;
+        app.node_filter = "eth".into();
+        app.handle_key(clear);
+        assert!(app.node_filter.is_empty() && app.node_filtering);
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        app.modal = Some(Modal::DisplayCurrency {
+            choices: Vec::new(),
+            search: "usd".into(),
+            searching: true,
+            selected: 2,
+        });
+        app.handle_key(clear);
+        assert!(matches!(&app.modal, Some(Modal::DisplayCurrency { search, searching: true, selected: 0, .. }) if search.is_empty()));
+        app.modal = Some(Modal::ManageChains {
+            filter: "sol".into(),
+            filtering: true,
+            selected: 2,
+        });
+        app.handle_key(clear);
+        assert!(matches!(&app.modal, Some(Modal::ManageChains { filter, filtering: true, selected: 0 }) if filter.is_empty()));
+        app.modal = Some(Modal::Unlock {
+            passphrase: Zeroizing::new("test".into()),
+            error: None,
+            pending_action: None,
+        });
+        app.handle_key(clear);
+        assert!(matches!(&app.modal, Some(Modal::Unlock { passphrase, .. }) if passphrase.is_empty()));
+        app.modal = Some(Modal::AddNode {
+            chain: Chain::Ethereum,
+            url: "https://example.invalid".into(),
+            error: None,
+        });
+        app.handle_key(clear);
+        assert!(matches!(&app.modal, Some(Modal::AddNode { url, .. }) if url.is_empty()));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
