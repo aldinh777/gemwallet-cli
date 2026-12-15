@@ -11,7 +11,7 @@ use ratatui::widgets::TableState;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::app::{BackgroundEvent, asset_24h_pnl_usd, asset_usd_value, compare_usd_desc, merge_staking_balance, total_asset_quantity};
+use crate::app::{BackgroundEvent, FetchStatus, asset_24h_pnl_usd, asset_usd_value, compare_usd_desc, merge_staking_balance, total_asset_quantity};
 use crate::debug_log::{DebugLog, LogLevel, error_reason};
 use crate::network::{HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, PriceFetchOutcome, StatisticsAccountBalances, WalletNetwork};
 use crate::storage::LocalStore;
@@ -23,6 +23,7 @@ pub enum StatisticsUpdate {
     Account { key: AccountKey, token_ids: Vec<String>, balances: Box<StatisticsAccountBalances> },
     Hypercore(HypercoreBalances),
     Market { assets: Vec<Asset>, prices: PriceFetchOutcome, metadata_errors: Vec<(Chain, String)> },
+    Finished,
 }
 
 #[derive(Default)]
@@ -31,13 +32,32 @@ struct AccountStatistics {
     discovered: bool,
 }
 
-#[derive(Clone, Copy, Default)]
-enum SortMetric {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SortMetric {
     #[default]
     Value,
     Price,
     PnlUsd,
     PnlPercentage,
+}
+
+impl SortMetric {
+    pub(crate) const ALL: [Self; 4] = [Self::Value, Self::Price, Self::PnlPercentage, Self::PnlUsd];
+
+    pub(crate) fn label(self, currency: &str) -> String {
+        match self {
+            Self::Value => format!("{currency} Value"),
+            Self::Price => "Price".into(),
+            Self::PnlPercentage => "Percentage".into(),
+            Self::PnlUsd => "PnL".into(),
+        }
+    }
+
+    fn cycle(self, forward: bool) -> Self {
+        let index = Self::ALL.iter().position(|metric| *metric == self).expect("sort metric in cycle");
+        let step = if forward { 1 } else { Self::ALL.len() - 1 };
+        Self::ALL[(index + step) % Self::ALL.len()]
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,11 +82,9 @@ pub struct Statistics {
     prices: HashMap<AssetId, Price>,
     monero_balances: HashMap<WalletId, Option<u64>>,
     monero_price: Option<Price>,
-    pending_accounts: usize,
+    tracked_accounts: usize,
     without_discovery: usize,
     warnings: usize,
-    market_pending: bool,
-    hypercore_pending: bool,
     pub hypercore_balances: Option<HypercoreBalances>,
     refresh_id: u64,
     task: Option<JoinHandle<()>>,
@@ -117,38 +135,24 @@ impl Statistics {
         quote.into_iter().chain(wallet_price).filter(|p| p.price.is_finite() && p.price > 0.0).max_by_key(|p| p.updated_at).copied()
     }
 
-    pub fn sort_label(&self, currency: &str) -> String {
-        let metric = match self.sort_metric {
-            SortMetric::Value => format!("{currency} Value"),
-            SortMetric::Price => "Price".into(),
-            SortMetric::PnlUsd => format!("24h PnL {currency}"),
-            SortMetric::PnlPercentage => "24h PnL %".into(),
-        };
-        let direction = if self.ascending { "↑" } else { "↓" };
-        format!("{metric} {direction}")
+    pub(crate) fn sorting(&self) -> (SortMetric, bool) {
+        (self.sort_metric, self.ascending)
     }
 
-    pub fn status(&self) -> String {
-        if self.pending_accounts > 0 {
-            return format!("Refreshing balances · {} accounts pending", self.pending_accounts);
+    pub fn account_tracking(&self) -> (usize, usize) {
+        (self.tracked_accounts, self.accounts.len())
+    }
+
+    pub(crate) fn refresh_status(&self) -> FetchStatus {
+        if self.task.is_some() {
+            FetchStatus::Pending
+        } else if !self.has_started_refresh() {
+            FetchStatus::Idle
+        } else if self.warnings > 0 {
+            FetchStatus::Failed(format!("{} updates unavailable", self.warnings))
+        } else {
+            FetchStatus::Success
         }
-        if self.market_pending {
-            return "Refreshing token metadata and prices".to_string();
-        }
-        if self.hypercore_pending {
-            return "Refreshing Hyperliquid DeFi".to_string();
-        }
-        let mut parts = Vec::new();
-        if self.warnings > 0 {
-            parts.push(format!("{} updates unavailable · showing available data", self.warnings));
-        }
-        if self.without_discovery > 0 {
-            parts.push(format!("{} accounts checked for tracked tokens only", self.without_discovery));
-        }
-        if !self.monero_balances.is_empty() {
-            parts.push("XMR reflects locally scanned blocks".to_string());
-        }
-        parts.join("  |  ")
     }
 
     pub fn has_started_refresh(&self) -> bool {
@@ -230,13 +234,11 @@ impl Statistics {
         self.load_monero_wallets(wallets, store);
         let include_monero = !self.monero_balances.is_empty();
         let hypercore_addresses: Vec<_> = self.accounts.keys().filter(|(chain, _)| *chain == Chain::HyperCore).map(|(_, address)| address.clone()).collect();
-        self.hypercore_pending = !hypercore_addresses.is_empty();
         self.hypercore_balances = None;
-        self.pending_accounts = self.accounts.len();
-        self.market_pending = !self.accounts.is_empty() || include_monero;
+        self.tracked_accounts = 0;
         self.warnings = 0;
         self.without_discovery = 0;
-        if !self.market_pending {
+        if self.accounts.is_empty() && !include_monero {
             return;
         }
         let accounts: Vec<_> = wallets
@@ -322,6 +324,7 @@ impl Statistics {
                 let _ = tx.send(BackgroundEvent::StatisticsLoaded { refresh_id, update });
             };
             tokio::join!(assets_and_prices, hypercore);
+            let _ = tx.send(BackgroundEvent::StatisticsLoaded { refresh_id, update: StatisticsUpdate::Finished });
         }));
     }
 
@@ -331,9 +334,9 @@ impl Statistics {
         }
         match update {
             StatisticsUpdate::Account { key, token_ids, balances } => {
-                self.pending_accounts -= 1;
                 let snapshot = self.accounts.get_mut(&key).expect("account in current refresh");
                 let StatisticsAccountBalances { coin, staking, tokens } = *balances;
+                self.tracked_accounts += usize::from(coin.is_ok());
                 let chain = key.0;
                 let discovery_error = tokens.as_ref().ok().and_then(|tokens| tokens.discovery_error.as_ref());
                 for (operation, error) in [
@@ -404,7 +407,6 @@ impl Statistics {
                 }
             }
             StatisticsUpdate::Hypercore(balances) => {
-                self.hypercore_pending = false;
                 for (operation, error) in [("Spot", &balances.spot_error), ("Earn", &balances.earn_error), ("prices", &balances.price_error)] {
                     if let Some(error) = error {
                         self.warnings += 1;
@@ -415,7 +417,6 @@ impl Statistics {
                 self.hypercore_balances = Some(balances);
             }
             StatisticsUpdate::Market { assets, mut prices, metadata_errors } => {
-                self.market_pending = false;
                 self.warnings += metadata_errors.len() + prices.errors.len();
                 for (chain, reason) in metadata_errors {
                     debug.record(LogLevel::Error, format!("Statistics · {chain} token metadata · {reason}"));
@@ -426,6 +427,7 @@ impl Statistics {
                 self.prices.extend(normalized_price_entries(prices.prices));
                 self.assets.extend(assets.into_iter().map(|asset| (normalized_id(&asset.id), asset)));
             }
+            StatisticsUpdate::Finished => self.task = None,
         }
     }
 
@@ -618,19 +620,11 @@ impl Statistics {
                 _ => {}
             }
         } else {
-            let metric = match key.code {
-                KeyCode::Char('v') => Some(SortMetric::Value),
-                KeyCode::Char('p') => Some(SortMetric::Price),
-                KeyCode::Char('n') => Some(SortMetric::PnlUsd),
-                KeyCode::Char('N') => Some(SortMetric::PnlPercentage),
-                _ => None,
-            };
-            if let Some(metric) = metric {
-                self.sort_metric = metric;
-            } else if key.code == KeyCode::Char('s') {
-                self.ascending = !self.ascending;
-            }
-            if metric.is_some() || key.code == KeyCode::Char('s') {
+            if matches!(key.code, KeyCode::Char('<' | '>' | 's')) {
+                match key.code {
+                    KeyCode::Char('s') => self.ascending = !self.ascending,
+                    _ => self.sort_metric = self.sort_metric.cycle(key.code == KeyCode::Char('>')),
+                }
                 self.selected = 0;
                 self.native_scroll = TableState::default();
                 self.token_scroll = TableState::default();
@@ -831,16 +825,19 @@ mod tests {
 
         assert_eq!(symbols(&statistics), ["HYPE", "ETH", "TEST"]);
 
-        for (key, expected) in [
-            ('s', ["ETH", "HYPE", "TEST"]),
-            ('p', ["HYPE", "ETH", "TEST"]),
-            ('s', ["ETH", "HYPE", "TEST"]),
-            ('n', ["HYPE", "ETH", "TEST"]),
-            ('N', ["ETH", "HYPE", "TEST"]),
-            ('s', ["HYPE", "ETH", "TEST"]),
-            ('n', ["ETH", "HYPE", "TEST"]),
+        for (key, metric, expected) in [
+            ('<', SortMetric::PnlUsd, ["HYPE", "ETH", "TEST"]),
+            ('>', SortMetric::Value, ["HYPE", "ETH", "TEST"]),
+            ('s', SortMetric::Value, ["ETH", "HYPE", "TEST"]),
+            ('>', SortMetric::Price, ["HYPE", "ETH", "TEST"]),
+            ('s', SortMetric::Price, ["ETH", "HYPE", "TEST"]),
+            ('>', SortMetric::PnlPercentage, ["ETH", "HYPE", "TEST"]),
+            ('>', SortMetric::PnlUsd, ["HYPE", "ETH", "TEST"]),
+            ('s', SortMetric::PnlUsd, ["ETH", "HYPE", "TEST"]),
+            ('<', SortMetric::PnlPercentage, ["HYPE", "ETH", "TEST"]),
         ] {
             statistics.handle_key(KeyEvent::from(KeyCode::Char(key)), &[]);
+            assert_eq!(statistics.sorting().0, metric);
             assert_eq!(symbols(&statistics), expected);
         }
     }
@@ -866,7 +863,6 @@ mod tests {
                 (second.clone(), AccountStatistics::default()),
             ]
             .into(),
-            pending_accounts: 2,
             refresh_id: 1,
             ..Statistics::default()
         };
@@ -884,8 +880,11 @@ mod tests {
             }),
         };
         let mut debug = DebugLog::default();
+        assert_eq!(statistics.account_tracking(), (0, 2));
         statistics.update(1, account_update(first, vec![AssetBalance::new(token.clone(), 2u32.into()), AssetBalance::new(token.clone(), 3u32.into())]), &mut debug);
+        assert_eq!(statistics.account_tracking(), (1, 2));
         statistics.update(1, account_update(second, vec![AssetBalance::new(token.clone(), 7u32.into())]), &mut debug);
+        assert_eq!(statistics.account_tracking(), (2, 2));
 
         assert_eq!(statistics.asset(&StatisticsAssetId::Chain(token.clone())).unwrap().quantity.unwrap(), 12u32.into());
         assert_eq!(statistics.asset(&StatisticsAssetId::Chain(other.clone())).unwrap().quantity.unwrap(), 0u32.into());

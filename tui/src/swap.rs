@@ -610,12 +610,12 @@ impl SwapForm {
 
     pub(crate) fn footer(&self) -> &'static str {
         match self.stage {
-            SwapStage::Input => "↑/↓ or j/k Move  ·  Enter/l Open  ·  Esc/h Back\nCtrl+P Wallet  ·  F2 25%  ·  F3 50%  ·  m/F4 Max  ·  Ctrl+R Refresh",
-            SwapStage::HighImpact { .. } => "Enter continue · Esc back",
-            SwapStage::Preparing { .. } => "Esc back",
-            SwapStage::Confirm { .. } if self.scroll < self.scroll_end.get() => "↑/↓ scroll · Enter read remaining details · Esc back",
-            SwapStage::Confirm { .. } if self.error.is_some() => "↑/↓ scroll · Enter retry review · Esc back",
-            SwapStage::Confirm { .. } => "↑/↓ scroll · Enter sign and submit · Esc back",
+            SwapStage::Input => "[↑/↓ or j/k] Move  [Enter/l] Open  [Esc/h] Back\n[Ctrl+P] Wallet  [F2] 25%  [F3] 50%  [m/F4] Max  [Ctrl+R] Refresh",
+            SwapStage::HighImpact { .. } => "[Enter] Continue  [Esc] Back",
+            SwapStage::Preparing { .. } => "[Esc] Back",
+            SwapStage::Confirm { .. } if self.scroll < self.scroll_end.get() => "[↑/↓] Scroll  [Enter] Read remaining details  [Esc] Back",
+            SwapStage::Confirm { .. } if self.error.is_some() => "[↑/↓] Scroll  [Enter] Retry review  [Esc] Back",
+            SwapStage::Confirm { .. } => "[↑/↓] Scroll  [Enter] Sign and submit  [Esc] Back",
             SwapStage::Submitting => "Waiting for the network…",
         }
     }

@@ -22,7 +22,7 @@ use crate::contacts::{ContactEditor, ContactField, RecipientNetwork, contact_add
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::message::MessageFormat;
 use crate::network::{ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY};
-use crate::statistics::{StatisticsAsset, StatisticsAssetId};
+use crate::statistics::{SortMetric, StatisticsAsset, StatisticsAssetId};
 use crate::wallet_service::is_bitcoin_address_chain;
 
 const ACCENT: Color = Color::Cyan;
@@ -137,15 +137,19 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
             .unwrap_or_else(|| "No wallet selected".to_string())
     };
 
-    let (lock_text, lock_color) = if app.wallet_service.is_unlocked() { (" UNLOCKED ", SUCCESS) } else { (" LOCKED [u] ", WARN) };
+    let unlocked = app.wallet_service.is_unlocked();
+    let (lock_text, lock_color) = if unlocked { (" UNLOCKED ", SUCCESS) } else { (" LOCKED ", WARN) };
 
-    let line = Line::from(vec![
+    let mut line = Line::from(vec![
         Span::styled(" GEM WALLET ", Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)),
         Span::raw("  "),
         Span::styled(wallet_text, Style::default().add_modifier(Modifier::BOLD)),
         Span::raw("  "),
         Span::styled(lock_text, Style::default().fg(Color::Black).bg(lock_color).add_modifier(Modifier::BOLD)),
     ]);
+    if !unlocked {
+        line.spans.extend(shortcut_hints("  [u]").spans);
+    }
 
     let block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(MUTED));
     frame.render_widget(Paragraph::new(line).block(block), area);
@@ -170,6 +174,7 @@ fn render_tabs(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
+    let [status, shortcuts] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
     let mut spans = Vec::new();
     if let Some(busy) = &app.busy_label {
         spans.push(Span::styled(format!(" [BUSY] {busy}  "), Style::default().fg(WARN).add_modifier(Modifier::BOLD)));
@@ -177,11 +182,14 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     if let Some((msg, is_error)) = &app.status_message {
         let color = if *is_error { DANGER } else { SUCCESS };
         spans.push(Span::styled(msg.as_str(), Style::default().fg(color)));
-        spans.push(Span::raw("  |  "));
     }
-    spans.push(Span::styled("[1-5] Tabs  [0] Debug  [?] Help  [L] Lock  [q] Quit", Style::default().fg(MUTED)));
-
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    frame.render_widget(Paragraph::new(Line::from(spans)), status);
+    frame.render_widget(
+        Paragraph::new(shortcut_hints("[1-5] Tabs  [0] Debug  [?] Help  [L] Lock  [q] Quit"))
+            .alignment(Alignment::Right)
+            .style(Style::default().fg(Color::Gray)),
+        shortcuts,
+    );
 }
 
 fn render_debug(frame: &mut Frame, area: Rect, debug: &mut DebugLog) {
@@ -190,10 +198,10 @@ fn render_debug(frame: &mut Frame, area: Rect, debug: &mut DebugLog) {
     let mut actions = Line::default();
     for (filter, label) in filter_labels {
         let style = if debug.filter == filter { Style::default().fg(ACCENT).add_modifier(Modifier::BOLD) } else { Style::default() };
-        actions.push_span(Span::styled(label, style));
+        actions.spans.extend(shortcut_hints(label).spans.into_iter().map(|span| span.patch_style(style)));
         actions.push_span(Span::raw("  "));
     }
-    actions.push_span(Span::raw("[↑/↓ or wheel] Scroll  [←/→] Pan"));
+    actions.spans.extend(shortcut_hints("[↑/↓ or wheel] Scroll  [←/→] Pan").spans);
     frame.render_widget(Paragraph::new(actions), filters);
 
     let visible_rows = usize::from(logs.height.saturating_sub(2));
@@ -242,17 +250,27 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) {
 fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     let display = app.display_rate();
     let rate = &display;
-    let [actions, status, content] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(3)]).areas(area);
     let statistics = &mut app.statistics;
     statistics.asset_click_targets.clear();
-    frame.render_widget(Paragraph::new(statistics.status()).style(Style::default().fg(WARN)), status);
+    let detail = statistics.detail.as_ref().and_then(|id| statistics.asset(id));
+    let actions_block = Block::bordered().title("Statistics Actions");
+    let (tracked_accounts, total_accounts) = statistics.account_tracking();
+    let mut account_tracking = Line::raw(format!("{tracked_accounts}/{total_accounts} Accounts Tracked"));
+    if let Some(indicator) = fetch_status_span(&statistics.refresh_status(), app.spinner_tick) {
+        account_tracking.push_span(Span::raw(" "));
+        account_tracking.push_span(indicator);
+    }
 
-    if let Some(detail) = statistics.detail.as_ref().and_then(|id| statistics.asset(id)) {
-        frame.render_widget(Paragraph::new("[h/Esc] Assets  [r] Refresh  [c] Currency"), actions);
-        let [summary, wallets] = Layout::vertical([Constraint::Length(5), Constraint::Fill(1)]).areas(content);
+    if let Some(detail) = detail {
+        let [actions, content] = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]).areas(area);
+        frame.render_widget(Paragraph::new(shortcut_hints("[h/Esc] Assets  [r] Refresh  [c] Currency")).block(actions_block), actions);
+        let mut summary_lines = statistics_asset_summary(rate, &detail);
+        summary_lines.push(account_tracking);
         let title = Span::styled(format!("{} ({})", detail.symbol, detail.name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
-        let summary_block = Block::default().borders(Borders::ALL).title(title);
-        frame.render_widget(Paragraph::new(statistics_asset_summary(rate, &detail)).block(summary_block), summary);
+        let summary_panel = Paragraph::new(summary_lines).block(Block::bordered().title(title)).wrap(Wrap { trim: true });
+        let summary_height = summary_panel.line_count(area.width.saturating_sub(2)) as u16;
+        let [summary, wallets] = Layout::vertical([Constraint::Length(summary_height), Constraint::Fill(1)]).areas(content);
+        frame.render_widget(summary_panel, summary);
 
         let rows = statistics
             .wallet_rows(&detail.id, &app.wallets)
@@ -269,14 +287,14 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         return;
     }
 
-    let actions_text = "[c] Currency [Enter] Wallets [r] Refresh [v] Value [p] Price [n] PnL [N] PnL % [s] Order";
-    frame.render_widget(Paragraph::new(actions_text), actions);
-    let [summary, tables] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(content);
     let rows = statistics.rows();
-    frame.render_widget(
-        Paragraph::new(statistics_summary(rate, &rows, &statistics.sort_label(rate.currency.symbol()), statistics.hypercore_totals_adjustment())),
-        summary,
-    );
+    let (sort_metric, ascending) = statistics.sorting();
+    let summary_lines = vec![
+        statistics_summary(rate, &rows, statistics.hypercore_totals_adjustment()),
+        statistics_sort_line(rate.currency.symbol(), sort_metric, ascending),
+        account_tracking,
+    ];
+    let tables = render_statistics_panels(frame, area, actions_block, summary_lines);
     let defi_tokens = statistics.sorted_hypercore_tokens();
     let defi_count = defi_tokens.len();
     let asset_count = rows.len();
@@ -301,8 +319,10 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         (false, false) => {
             let native_percent = (native.len() * 100 / rows.len()).clamp(25, 75) as u16;
             let minimum = 4.min(tables.height / 2);
+            let native_minimum = if selected < native_count { 4.min(tables.height - minimum) } else { minimum };
+            let token_minimum = if (native_count..asset_count).contains(&selected) { 4.min(tables.height - minimum) } else { minimum };
             let native_height = (u32::from(tables.height) * u32::from(native_percent) / 100) as u16;
-            let native_height = native_height.clamp(minimum, tables.height - minimum);
+            let native_height = native_height.clamp(native_minimum, tables.height - token_minimum);
             let [native_area, token_area] = Layout::vertical([Constraint::Length(native_height), Constraint::Fill(1)]).areas(tables);
             sections.extend([(native, native_area, 0, "Native Assets"), (tokens, token_area, native_count, "Contract Tokens")]);
         }
@@ -330,6 +350,45 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     }
 }
 
+fn render_statistics_panels(frame: &mut Frame, area: Rect, actions_block: Block<'_>, summary: Vec<Line<'_>>) -> Rect {
+    let summary = Paragraph::new(summary).block(Block::bordered().title("Statistics Summary")).wrap(Wrap { trim: true });
+    let actions_width = 32;
+    let side_by_side = area.width >= 76;
+    let summary_width = if side_by_side { area.width - actions_width } else { area.width };
+    let summary_height = summary.line_count(summary_width.saturating_sub(2)) as u16;
+    let actions = Paragraph::new(vec![shortcut_hints("[c] Currency  [Enter] Wallets"), shortcut_hints("[r] Refresh  [<] [>] Sort")])
+        .block(actions_block)
+        .wrap(Wrap { trim: true });
+    if side_by_side {
+        let [panels, tables] = Layout::vertical([Constraint::Length(summary_height.max(4)), Constraint::Min(4)]).areas(area);
+        let [actions_area, summary_area] = Layout::horizontal([Constraint::Length(actions_width), Constraint::Fill(1)]).areas(panels);
+        frame.render_widget(actions, actions_area);
+        frame.render_widget(summary, summary_area);
+        tables
+    } else {
+        let actions_height = actions.line_count(area.width.saturating_sub(2)) as u16;
+        let [actions_area, summary_area, tables] = Layout::vertical([Constraint::Length(actions_height), Constraint::Length(summary_height), Constraint::Min(4)]).areas(area);
+        frame.render_widget(actions, actions_area);
+        frame.render_widget(summary, summary_area);
+        tables
+    }
+}
+
+fn statistics_sort_line(currency: &str, selected: SortMetric, ascending: bool) -> Line<'static> {
+    let mut line = Line::raw("Sort:");
+    for metric in SortMetric::ALL {
+        line.push_span(Span::raw(" "));
+        let label = format!("[{}]", metric.label(currency));
+        if metric == selected {
+            line.push_span(Span::styled(label, Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
+        } else {
+            line.push_span(Span::raw(label));
+        }
+    }
+    line.push_span(Span::raw(if ascending { " ↑" } else { " ↓" }));
+    line
+}
+
 fn statistics_asset_summary(rate: &DisplayRate, row: &StatisticsAsset<'_>) -> Vec<Line<'static>> {
     let total = Line::raw(format!("Total: {}", statistics_exact_balance(row)));
     let price = Line::from([Span::raw("Price: ")].into_iter().chain(format_price_spans(rate, row.price)).collect::<Vec<_>>());
@@ -346,7 +405,7 @@ fn statistics_exact_balance(row: &StatisticsAsset<'_>) -> String {
     row.quantity.as_ref().map_or_else(|| "-".to_string(), |quantity| Decimal::new(quantity.clone(), i64::from(row.decimals)).to_plain_string())
 }
 
-fn statistics_summary(rate: &DisplayRate, rows: &[StatisticsAsset<'_>], sort_label: &str, defi: Option<(f64, f64)>) -> Line<'static> {
+fn statistics_summary(rate: &DisplayRate, rows: &[StatisticsAsset<'_>], defi: Option<(f64, f64)>) -> Line<'static> {
     let usd = rows.iter().filter_map(|row| row.usd).chain(defi.map(|(usd, _)| usd)).reduce(|total, usd| total + usd);
     let pnl = rows.iter().filter_map(|row| row.pnl().zip(row.usd).map(|((pnl, _), usd)| (usd, pnl))).chain(defi).fold(None, |total, (usd, pnl)| {
         let (total_pnl, previous_value) = total.unwrap_or((0.0, 0.0));
@@ -358,11 +417,7 @@ fn statistics_summary(rate: &DisplayRate, rows: &[StatisticsAsset<'_>], sort_lab
         (format!("{amount} {percentage:+.2}%"), color)
     });
     let usd_text = usd.map_or_else(|| "-".into(), |v| rate.balance(v));
-    Line::from(vec![
-        Span::raw(format!("Total {usd_text}  |  24h PnL ")),
-        Span::styled(pnl_text, Style::default().fg(pnl_color)),
-        Span::raw(format!("  |  {sort_label}")),
-    ])
+    Line::from(vec![Span::raw(format!("Total {usd_text}  24h PnL ")), Span::styled(pnl_text, Style::default().fg(pnl_color))])
 }
 
 fn statistics_table(rate: &DisplayRate, rows: Vec<Row<'static>>, title: String) -> Table<'static> {
@@ -381,11 +436,22 @@ fn statistics_row(rate: &DisplayRate, row: &StatisticsAsset<'_>) -> Row<'static>
     ])
 }
 
-fn swap_action(label: &'static str, enabled: bool) -> Span<'static> {
-    if enabled { Span::raw(label) } else { Span::styled(label, Style::default().fg(MUTED)) }
+fn shortcut_hints(mut text: &str) -> Line<'_> {
+    let mut line = Line::default();
+    while let Some(start) = text.find('[')
+        && let Some(end) = text[start..].find(']')
+    {
+        let (prefix, rest) = text.split_at(start);
+        let (key, suffix) = rest.split_at(end + 1);
+        line.push_span(Span::raw(prefix));
+        line.push_span(Span::styled(key, Style::default().fg(ACCENT)));
+        text = suffix;
+    }
+    line.push_span(Span::raw(text));
+    line
 }
 
-fn portfolio_shortcuts(actions: &[(&'static str, &'static str, bool)]) -> Line<'static> {
+fn action_shortcuts(actions: &[(&'static str, &'static str, bool)]) -> Line<'static> {
     let mut spans = Vec::new();
     for &(key, label, enabled) in actions {
         if !spans.is_empty() {
@@ -421,7 +487,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let (title, actions) = if app.portfolio_filtering {
         (
             "Portfolio Actions".to_string(),
-            vec![Line::from(format!("Filter: {}_", app.portfolio_filter)), portfolio_shortcuts(&[("[Enter/Esc]", " Done", true)])],
+            vec![Line::from(format!("Filter: {}_", app.portfolio_filter)), action_shortcuts(&[("[Enter/Esc]", " Done", true)])],
         )
     } else {
         let title = if filtered {
@@ -438,8 +504,8 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         (
             title,
             vec![
-                portfolio_shortcuts(&asset_actions),
-                portfolio_shortcuts(&[
+                action_shortcuts(&asset_actions),
+                action_shortcuts(&[
                     ("[a]", " Add Chain", app.can_manage_chains()),
                     ("[t]", " Add Token", can_add_token),
                     ("[/]", " Filter", true),
@@ -891,13 +957,14 @@ fn render_receive_layout(frame: &mut Frame, area: Rect, symbol: &str, actions: L
 fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
     let display = app.display_rate();
     let rate = &display;
-    let [chains, details] = render_receive_layout(frame, area, "XMR", Line::from("[l/Enter] Send  [H] History  [r] Refresh  [R] Rescan  [y] Copy Address  [d] Remove  [h/Esc] Back"));
+    let [chains, details] = render_receive_layout(frame, area, "XMR", shortcut_hints("[l/Enter] Send  [H] History  [r] Refresh  [R] Rescan  [y] Copy Address  [d] Remove  [h/Esc] Back"));
     let Some(wallet) = app.active_monero_wallet() else { return };
     let price = app.prices.get(MONERO_PRICE_KEY);
     let balance = app.synchronized_monero_balance(&wallet);
     let units = balance.map_or_else(|| "-".into(), |balance| format_unit_amount(Some(&balance.into()), 12));
     let usd = monero_usd_value(balance, price).map_or_else(|| "-".into(), |v| rate.balance(v));
-    let list = List::new([ListItem::new(format!("   Monero  {units} XMR ({usd})")).style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))]).block(Block::default().borders(Borders::ALL).title("Chains (1) [j/k]"));
+    let list = List::new([ListItem::new(format!("   Monero  {units} XMR ({usd})")).style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))])
+        .block(Block::default().borders(Borders::ALL).title(shortcut_hints("Chains (1) [j/k]")));
     render_stateful_list(frame, chains, list, 0, 1, &mut app.scroll.receive_chains);
 
     let mut price_spans = vec![Span::styled("Price   : ", Style::default().fg(MUTED))];
@@ -920,7 +987,7 @@ fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
             Span::styled("Address : ", Style::default().fg(MUTED)),
             Span::styled(wallet.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
         ]),
-        Line::from(Span::styled("[y] Copy Address   [l/Enter] Send   [H] History", Style::default().fg(SUCCESS))),
+        shortcut_hints("[y] Copy Address   [l/Enter] Send   [H] History").style(Style::default().fg(SUCCESS)),
         Line::from(""),
     ]
     .into_iter()
@@ -947,16 +1014,16 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     let show_activate = can_manage_starknet && selected_starknet.is_some_and(|h| !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
 
     let can_swap = selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address, None));
-    let mut hint_parts = vec![Span::raw("[l/Enter] Send  "), swap_action("[w] Swap", can_swap), Span::raw("  [H] Fetch History  [r] Refresh")];
+    let mut actions = vec![("[l/Enter]", " Send", true), ("[w]", " Swap", can_swap), ("[H]", " Fetch History", true), ("[r]", " Refresh", true)];
     if show_activate {
-        hint_parts.push(Span::raw("  [A] Activate"));
+        actions.push(("[A]", " Activate", true));
     }
     if supports_fetch_addresses {
-        hint_parts.push(Span::raw("  [F] Fetch Addresses"));
+        actions.push(("[F]", " Fetch Addresses", true));
     }
-    hint_parts.push(Span::raw("  [y] Copy Address  [d] Remove  [h/Esc] Back"));
+    actions.extend([("[y]", " Copy Address", true), ("[d]", " Remove", true), ("[h/Esc]", " Back", true)]);
 
-    let chunks = render_receive_layout(frame, area, symbol, Line::from(hint_parts));
+    let chunks = render_receive_layout(frame, area, symbol, action_shortcuts(&actions));
 
     let holding_len = holdings.len();
     let multi_same_chain = holdings.iter().any(|h| holdings.iter().filter(|other| other.asset.chain() == h.asset.chain()).count() > 1);
@@ -1001,7 +1068,11 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     render_stateful_list(
         frame,
         chunks[0],
-        List::new(items).block(Block::default().borders(Borders::ALL).title(format!("Chains ({holding_len}) [j/k]"))),
+        List::new(items).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(Line::from(vec![Span::raw(format!("Chains ({holding_len}) ")), Span::styled("[j/k]", Style::default().fg(ACCENT))])),
+        ),
         selected_idx,
         holding_len,
         &mut app.scroll.receive_chains,
@@ -1067,7 +1138,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         } else {
             "[y] Copy Address   [l/Enter] Send   [H] Fetch History"
         };
-        lines.push(Line::from(Span::styled(detail_actions, Style::default().fg(SUCCESS))));
+        lines.push(shortcut_hints(detail_actions).style(Style::default().fg(SUCCESS)));
         lines.push(Line::from(""));
         for qr_line in app.receive_qr_lines() {
             lines.push(Line::from(qr_line));
@@ -1167,7 +1238,9 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         Span::styled(" Amount    : ", row_style(SendField::Amount)),
         Span::raw(amount_text),
         estimate,
-        Span::styled("   [m] Max", Style::default().fg(MUTED)),
+        Span::raw("   "),
+        Span::styled("[m]", Style::default().fg(ACCENT)),
+        Span::styled(" Max", Style::default().fg(MUTED)),
     ];
 
     let shortcuts = if monero {
@@ -1180,7 +1253,7 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         .and_then(|network| app.recipient_name(network, &app.send.recipient, Some(&app.send.memo)))
         .map_or_else(|| app.send.recipient.clone(), |(_, name)| format!("{name} · {}", app.send.recipient));
     let mut lines = vec![
-        Line::from(Span::styled(shortcuts, Style::default().fg(MUTED))),
+        shortcut_hints(shortcuts).style(Style::default().fg(MUTED)),
         Line::from(""),
         Line::from(vec![Span::styled(" Asset     : ", Style::default().fg(MUTED)), Span::raw(asset_label)]),
         available,
@@ -1220,7 +1293,7 @@ fn monero_sync_status(app: &App, wallet: &crate::storage::MoneroWalletState) -> 
     if app.monero_synchronized(wallet) {
         Line::from(Span::styled("✓ Synced", Style::default().fg(SUCCESS)))
     } else if app.monero_error.is_some() {
-        Line::from(Span::styled("Sync paused [r]", Style::default().fg(DANGER)))
+        shortcut_hints("Sync paused [r]").style(Style::default().fg(DANGER))
     } else {
         let progress = match (wallet.scan.next_height(), app.monero_tip) {
             (Ok(next), Some(tip)) => format!("Syncing · {} blocks remaining", tip.saturating_sub(next)),
@@ -1235,20 +1308,22 @@ fn render_history(frame: &mut Frame, area: Rect, app: &mut App) {
 
     let (chain_label, rows, detail_lines) = if app.portfolio_screen == PortfolioScreen::MoneroHistory {
         let (rows, details) = monero_history_content(app);
-        (Line::from("Chain: Monero (XMR)   [r] Refresh   [y] Copy Transaction Hash   [h/Esc] Back"), rows, details)
+        (shortcut_hints("Chain: Monero (XMR)   [r] Refresh   [y] Copy Transaction Hash   [h/Esc] Back"), rows, details)
     } else {
         let chain_label = app.history_selected_chain().map_or_else(
-            || Line::from("No chain selected   [h/Esc] Back"),
+            || shortcut_hints("No chain selected   [h/Esc] Back"),
             |chain| {
-                let mut actions = vec![Span::raw(format!("{} ({chain})  [r] Refresh  [y] Copy link  [a] Save contact", ChainAsset::from_chain(chain).network_name))];
+                let mut actions = vec![("[r]", " Refresh", true), ("[y]", " Copy link", true), ("[a]", " Save contact", true)];
                 if let Some(tx) = app.visible_transactions().get(app.history_selected)
                     && tx.transaction_type == primitives::TransactionType::Swap
                     && let Some(swap) = tx.swap_metadata()
                 {
-                    actions.push(swap_action("  [w] Swap again", app.can_swap_from(&swap.from_asset, &tx.from, Some(&swap.to_asset))));
+                    actions.push(("[w]", " Swap again", app.can_swap_from(&swap.from_asset, &tx.from, Some(&swap.to_asset))));
                 }
-                actions.push(Span::raw("  [h/Esc] Back"));
-                Line::from(actions)
+                actions.push(("[h/Esc]", " Back", true));
+                let mut line = Line::from(format!("{} ({chain})  ", ChainAsset::from_chain(chain).network_name));
+                line.spans.extend(action_shortcuts(&actions).spans);
+                line
             },
         );
         let (rows, details) = asset_history_content(app);
@@ -1354,7 +1429,7 @@ fn asset_history_content(app: &App) -> (Vec<Row<'static>>, Vec<Line<'static>>) {
             Line::from(format!("To        : {to_display}")),
             Line::from(format!("Time      : {}", tx.created_at)),
             Line::from(""),
-            Line::from(Span::styled("Explorer URL ([y] copy):", Style::default().fg(ACCENT))),
+            shortcut_hints("Explorer URL ([y] copy):").style(Style::default().fg(ACCENT)),
             Line::from(explorer),
         ]);
         if tx.transaction_type != primitives::TransactionType::Swap {
@@ -1362,7 +1437,7 @@ fn asset_history_content(app: &App) -> (Vec<Row<'static>>, Vec<Line<'static>>) {
         }
         details
     } else {
-        vec![Line::from("No transactions cached yet. Press [r] to fetch from RPC.")]
+        vec![shortcut_hints("No transactions cached yet. Press [r] to fetch from RPC.")]
     };
 
     (rows, detail_lines)
@@ -1422,13 +1497,13 @@ fn monero_history_content(app: &App) -> (Vec<Row<'static>>, Vec<Line<'static>>) 
 fn render_contacts(frame: &mut Frame, area: Rect, app: &mut App) {
     let [actions, body] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
     frame.render_widget(
-        Paragraph::new("[n] New  [Enter] Edit  [a] Add address  [d] Remove address  [h/Esc] Wallets").block(Block::bordered().title("Contacts")),
+        Paragraph::new(shortcut_hints("[n] New  [Enter] Edit  [a] Add address  [d] Remove address  [h/Esc] Wallets")).block(Block::bordered().title("Contacts")),
         actions,
     );
     let contacts = app.store.contacts();
     let rows: Vec<_> = contact_addresses(&contacts).collect();
     if rows.is_empty() {
-        frame.render_widget(Paragraph::new("No contacts yet. Press [n] to add one."), body);
+        frame.render_widget(Paragraph::new(shortcut_hints("No contacts yet. Press [n] to add one.")), body);
         return;
     }
 
@@ -1455,11 +1530,13 @@ fn render_contacts(frame: &mut Frame, area: Rect, app: &mut App) {
 fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     let outer = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6)]).split(area);
     let filter_label = if app.node_filtering {
-        format!("Filter (typing): {}_", app.node_filter)
+        Line::from(format!("Filter (typing): {}_", app.node_filter))
     } else if app.node_filter.is_empty() {
-        "[/] Filter  [l/Enter] Open/Select  [h/Esc] Back".to_string()
+        shortcut_hints("[/] Filter  [l/Enter] Open/Select  [h/Esc] Back")
     } else {
-        format!("Filter: '{}' ([/] edit, [Esc] clear)  [p] Pin/Unpin  [l/Enter] Open/Select", app.node_filter)
+        let mut label = Line::from(format!("Filter: '{}' ", app.node_filter));
+        label.spans.extend(shortcut_hints("([/] edit, [Esc] clear)  [p] Pin/Unpin  [l/Enter] Open/Select").spans);
+        label
     };
     frame.render_widget(Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Nodes & Explorers")), outer[0]);
 
@@ -1557,7 +1634,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(border_style(app.node_focus == NodeFocus::Chains))
-                .title(format!("Chains ({chain_len}) [l/Enter]")),
+                .title(Line::from(vec![Span::raw(format!("Chains ({chain_len}) ")), Span::styled("[l/Enter]", Style::default().fg(ACCENT))])),
         ),
         app.node_chain_index,
         chain_len,
@@ -1577,7 +1654,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(border_style(matches!(app.node_focus, NodeFocus::Group(NodeGroup::Rpc) | NodeFocus::RpcList)))
-                .title(rpc_title),
+                .title(shortcut_hints(rpc_title)),
         ),
         app.node_url_index,
         url_len,
@@ -1597,7 +1674,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(border_style(matches!(app.node_focus, NodeFocus::Group(NodeGroup::Explorer) | NodeFocus::ExplorerList)))
-                .title(explorer_title),
+                .title(shortcut_hints(explorer_title)),
         ),
         app.node_explorer_index,
         explorer_len,
@@ -1607,10 +1684,8 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
 
 fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(4), Constraint::Min(6)]).split(area);
-    let actions = vec![
-        Line::from("[l/Enter] Switch  [x] Actions  [e] Export  [a] Add Wallet  [r] Rename"),
-        Line::from(format!("[c] Currency ({})  [K] Move Up  [J] Move Down  [p] Password  [d] Delete", app.display_currency.symbol())),
-    ];
+    let management_shortcuts = format!("[c] Currency ({})  [K] Move Up  [J] Move Down  [p] Password  [d] Delete", app.display_currency.symbol());
+    let actions = vec![shortcut_hints("[l/Enter] Switch  [x] Actions  [e] Export  [a] Add Wallet  [r] Rename"), shortcut_hints(&management_shortcuts)];
     frame.render_widget(Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title("Wallet Management")), chunks[0]);
 
     let active_id = app.active_wallet.as_ref().map(|w| &w.id);
@@ -1705,7 +1780,7 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
                 lines.push(Line::from(Span::styled(format!("  {item}  "), style)));
                 lines.push(Line::from(""));
             }
-            lines.push(Line::from(Span::styled(if can_cancel { "[Enter] Continue  [Esc] Cancel" } else { "[Enter] Continue  [q] Quit" }, Style::default().fg(MUTED))));
+            lines.push(shortcut_hints(if can_cancel { "[Enter] Continue  [Esc] Cancel" } else { "[Enter] Continue  [q] Quit" }).style(Style::default().fg(MUTED)));
         }
         OnboardingMode::CreateShowPhrase => {
             lines.push(Line::from(Span::styled(
@@ -1720,7 +1795,7 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
                 }
             }
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("[Enter / Space] I have backed up this phrase -> Continue   [Esc] Back", Style::default().fg(SUCCESS))));
+            lines.push(shortcut_hints("[Enter / Space] I have backed up this phrase -> Continue   [Esc] Back").style(Style::default().fg(SUCCESS)));
         }
         OnboardingMode::CreateConfirmPassphrase => {
             let bip39_display = if state.bip39_passphrase.is_empty() {
@@ -1760,7 +1835,7 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
                 (_, LockPasswordRequirement::AlreadyUnlocked) => "[Tab] Next field  [Enter] Import  [Esc] Back",
                 (_, LockPasswordRequirement::CreateNew | LockPasswordRequirement::VerifyExisting) => "[Tab] Next field  [Enter] Next: Lock Password  [Esc] Back",
             };
-            lines.push(Line::from(Span::styled(actions, Style::default().fg(MUTED))));
+            lines.push(shortcut_hints(actions).style(Style::default().fg(MUTED)));
         }
         OnboardingMode::ImportMnemonic | OnboardingMode::PickPrivateKeyChain | OnboardingMode::LockPassword | OnboardingMode::ScanningChains => {}
     }
@@ -1797,7 +1872,7 @@ fn render_private_key_chain_picker(frame: &mut Frame, area: Rect, state: &Onboar
         let list = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD));
         render_stateful_list(frame, list_area, list, state.chain_search_index, count, scroll);
     }
-    frame.render_widget(Paragraph::new("[↑/↓] Move  [Enter] Select  [Esc] Cancel").style(Style::default().fg(MUTED)), footer_area);
+    frame.render_widget(Paragraph::new(shortcut_hints("[↑/↓] Move  [Enter] Select  [Esc] Cancel")).style(Style::default().fg(MUTED)), footer_area);
 }
 
 fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState) {
@@ -1910,7 +1985,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     let mut footer_lines = vec![
         Line::from(vec![Span::styled(" BIP-39 Passphrase : ", field_style(ImportMnemonicField::Bip39Passphrase)), Span::raw(bip39_display)]),
         Line::from(""),
-        Line::from(Span::styled("[Space / Arrows] Next/Move cell  [Tab] Next section  [Enter] Continue  [Esc] Back", Style::default().fg(MUTED))),
+        shortcut_hints("[Space / Arrows] Next/Move cell  [Tab] Next section  [Enter] Continue  [Esc] Back").style(Style::default().fg(MUTED)),
     ];
     if let Some(error) = &state.error {
         footer_lines.push(Line::from(""));
@@ -1964,7 +2039,7 @@ fn render_lock_password(frame: &mut Frame, area: Rect, state: &OnboardingState, 
                 Span::raw(format!(" {}", "*".repeat(state.confirm_passphrase.len()))),
             ]));
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("[Tab] Switch field  [Enter] Save & Continue  [Esc] Back", Style::default().fg(MUTED))));
+            lines.push(shortcut_hints("[Tab] Switch field  [Enter] Save & Continue  [Esc] Back").style(Style::default().fg(MUTED)));
         }
         LockPasswordRequirement::VerifyExisting | LockPasswordRequirement::AlreadyUnlocked => {
             lines.push(Line::from("Enter your existing global lock password to unlock and save this wallet:"));
@@ -1974,7 +2049,7 @@ fn render_lock_password(frame: &mut Frame, area: Rect, state: &OnboardingState, 
                 Span::raw(format!(" {}", "*".repeat(state.passphrase.len()))),
             ]));
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("[Enter] Unlock & Save  [Esc] Back", Style::default().fg(MUTED))));
+            lines.push(shortcut_hints("[Enter] Unlock & Save  [Esc] Back").style(Style::default().fg(MUTED)));
         }
     }
 
@@ -2076,7 +2151,7 @@ fn render_scanning_chains(frame: &mut Frame, area: Rect, state: &OnboardingState
     };
     let footer = Paragraph::new(vec![
         Line::from(Span::styled(active_line, Style::default().fg(if active_names.is_empty() { MUTED } else { SUCCESS }))),
-        Line::from(Span::styled(" [Enter / Esc] Open Portfolio now (continue scan in background)", Style::default().fg(MUTED))),
+        shortcut_hints(" [Enter / Esc] Open Portfolio now (continue scan in background)").style(Style::default().fg(MUTED)),
     ]);
     frame.render_widget(footer, chunks[3]);
 }
@@ -2085,7 +2160,7 @@ fn message_field(label: &'static str, value: impl Into<String>, focused: bool) -
     let style = if focused { Style::default().fg(ACCENT).add_modifier(Modifier::BOLD) } else { Style::default().fg(MUTED) };
     let value = value.into();
     if value.is_empty() {
-        Line::from(Span::styled(label, style))
+        shortcut_hints(label).style(style)
     } else {
         Line::from(vec![Span::styled(format!("{label}: "), style), Span::raw(value)])
     }
@@ -2104,7 +2179,7 @@ fn render_wallet_menu(frame: &mut Frame, area: Rect, title: &str, wallet: &str, 
     frame.render_widget(Paragraph::new(wallet), name);
     let list = List::new(options).highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD));
     render_stateful_list(frame, choices, list, selected, options.len(), &mut ListState::default());
-    frame.render_widget(Paragraph::new(help_text).style(Style::default().fg(MUTED)), help);
+    frame.render_widget(Paragraph::new(shortcut_hints(help_text)).style(Style::default().fg(MUTED)), help);
 }
 
 fn render_contact_editor(frame: &mut Frame, area: Rect, editor: &ContactEditor) {
@@ -2124,7 +2199,7 @@ fn render_contact_editor(frame: &mut Frame, area: Rect, editor: &ContactEditor) 
     if let Some(error) = &editor.error {
         lines.push(Line::from(Span::styled(error.as_str(), Style::default().fg(DANGER))));
     }
-    lines.push(Line::from(Span::styled("[↑/↓] Move  [←/→] Network  [Ctrl+U] Clear  [Enter] Select  [Esc] Cancel", Style::default().fg(MUTED))));
+    lines.push(shortcut_hints("[↑/↓] Move  [←/→] Network  [Ctrl+U] Clear  [Enter] Select  [Esc] Cancel").style(Style::default().fg(MUTED)));
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::bordered().title("Edit Contact")), area);
 }
 
@@ -2139,7 +2214,7 @@ fn render_picker_options(frame: &mut Frame, area: Rect, title: &str, items: Vec<
         let list = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(ACCENT));
         render_stateful_list(frame, list_area, list, selected, len, &mut ListState::default());
     }
-    frame.render_widget(Paragraph::new(shortcuts).style(Style::default().fg(MUTED)), help);
+    frame.render_widget(Paragraph::new(shortcut_hints(shortcuts)).style(Style::default().fg(MUTED)), help);
 }
 
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
@@ -2192,7 +2267,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             }
             let block = Block::default().borders(Borders::ALL).title(" Swap ");
             let inner = block.inner(box_area);
-            let hint = Paragraph::new(form.footer()).wrap(Wrap { trim: false }).style(Style::default().fg(MUTED));
+            let hints: Vec<_> = form.footer().lines().map(shortcut_hints).collect();
+            let hint = Paragraph::new(hints).wrap(Wrap { trim: false }).style(Style::default().fg(MUTED));
             let hint_height = u16::try_from(hint.line_count(inner.width)).unwrap_or(u16::MAX).min(inner.height / 2);
             let [details, footer] = Layout::vertical([Constraint::Fill(1), Constraint::Length(hint_height)]).areas(inner);
             let mut focused_row = None;
@@ -2268,7 +2344,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from("u         Unlock wallet"),
                 Line::from("q / C-c   Quit"),
                 Line::from(""),
-                Line::from(Span::styled("[Esc / Enter] Close", Style::default().fg(MUTED))),
+                shortcut_hints("[Esc / Enter] Close").style(Style::default().fg(MUTED)),
             ];
             frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Help")), box_area);
         }
@@ -2298,7 +2374,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         }
         Modal::RemoveContactAddress { name, .. } => {
             frame.render_widget(
-                Paragraph::new(format!("Remove the selected address from {name}?\n\n[Enter] Remove  [Esc] Cancel"))
+                Paragraph::new(vec![Line::from(format!("Remove the selected address from {name}?")), Line::from(""), shortcut_hints("[Enter] Remove  [Esc] Cancel")])
                     .wrap(Wrap { trim: false })
                     .block(Block::bordered().title("Remove Contact Address")),
                 box_area,
@@ -2308,8 +2384,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let mut lines = vec![
                 Line::from(vec![Span::raw("Lock Password: "), Span::styled("*".repeat(passphrase.len()), Style::default().add_modifier(Modifier::BOLD))]),
                 Line::from(""),
-                Line::from(Span::styled("[Enter] Unlock   [Esc] Browse Locked", Style::default().fg(MUTED))),
-                Line::from(Span::styled("[Ctrl+R] Reset Data", Style::default().fg(WARN))),
+                shortcut_hints("[Enter] Unlock   [Esc] Browse Locked").style(Style::default().fg(MUTED)),
+                shortcut_hints("[Ctrl+R] Reset Data").style(Style::default().fg(WARN)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(Span::styled(err.as_str(), Style::default().fg(DANGER))));
@@ -2383,7 +2459,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 ("Review Transfer", transfer_lines)
             };
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("[Enter / y] Sign & Broadcast   [Esc / n] Cancel", Style::default().fg(SUCCESS))));
+            lines.push(shortcut_hints("[Enter / y] Sign & Broadcast   [Esc / n] Cancel").style(Style::default().fg(SUCCESS)));
             frame.render_widget(
                 Paragraph::new(lines)
                     .wrap(Wrap { trim: false })
@@ -2405,12 +2481,12 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 lines.push(Line::from(format!("Explorer: {url}")));
             }
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("[y] Copy Link (OSC 52)   [Enter / Esc] Close", Style::default().fg(MUTED))));
+            lines.push(shortcut_hints("[y] Copy Link (OSC 52)   [Enter / Esc] Close").style(Style::default().fg(MUTED)));
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Broadcast Success")), box_area);
         }
         Modal::MoneroSend(state) => {
             let (title, lines) = match state {
-                MoneroSendState::Preparing { .. } => ("Send XMR", vec![Line::from("Preparing Monero transfer…"), Line::from("[Esc] Cancel")]),
+                MoneroSendState::Preparing { .. } => ("Send XMR", vec![Line::from("Preparing Monero transfer…"), shortcut_hints("[Esc] Cancel")]),
                 MoneroSendState::Confirm { prepared, .. } => {
                     let rate = app.display_rate();
                     let xmr = |label, amount: u128| {
@@ -2429,10 +2505,10 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     if let Some((source, name)) = app.recipient_name(RecipientNetwork::Monero, prepared.recipient(), None) {
                         lines.push(Line::from(format!("{source}: {}", shorten_mid(&name, 24, 8))));
                     }
-                    lines.extend([Line::from(""), Line::from("[Enter] Sign and send   [Esc] Back")]);
+                    lines.extend([Line::from(""), shortcut_hints("[Enter] Sign and send   [Esc] Back")]);
                     ("Confirm Monero Send", lines)
                 }
-                MoneroSendState::Signing { .. } => ("Send XMR", vec![Line::from("Signing Monero transaction locally…"), Line::from("[Esc] Cancel")]),
+                MoneroSendState::Signing { .. } => ("Send XMR", vec![Line::from("Signing Monero transaction locally…"), shortcut_hints("[Esc] Cancel")]),
                 MoneroSendState::Pending { hash, sending, status } => {
                     let mut lines = vec![Line::from(format!("Transaction: {}", gem_encoding::encode_hex(hash)))];
                     if *sending {
@@ -2443,7 +2519,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                             Some(Err(error)) => Line::from(Span::styled(format!("Broadcast could not be confirmed: {error}"), Style::default().fg(DANGER))),
                             None => Line::from("Waiting for the scan to confirm this transaction."),
                         });
-                        lines.push(Line::from("[r] Resend signed transaction   [y] Copy hash   [Esc] Close"));
+                        lines.push(shortcut_hints("[r] Resend signed transaction   [y] Copy hash   [Esc] Close"));
                     }
                     ("Monero Transaction", lines)
                 }
@@ -2463,7 +2539,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 lines.push(Line::from(Span::styled(error.as_str(), Style::default().fg(DANGER))));
             }
             if *checking {
-                lines.extend([Line::from("Checking Monero mainnet…"), Line::from("[Esc] Cancel")]);
+                lines.extend([Line::from("Checking Monero mainnet…"), shortcut_hints("[Esc] Cancel")]);
             } else {
                 if let Some(height) = node_height {
                     lines.push(Line::from(format!("Mainnet height: {height}")));
@@ -2476,12 +2552,12 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                         Line::from("Use a restore point at or before your first XMR payment. Enter 0 to scan from genesis."),
                     ]);
                     if *rescan {
-                        lines.extend([Line::from("Rebuilds the local XMR balance and history from the new restore point."), Line::from("[Enter] Start rescan   [Esc] Cancel")]);
+                        lines.extend([Line::from("Rebuilds the local XMR balance and history from the new restore point."), shortcut_hints("[Enter] Start rescan   [Esc] Cancel")]);
                     } else {
-                        lines.push(Line::from("[Enter] Enable Monero   [n] Node   [Esc] Cancel"));
+                        lines.push(shortcut_hints("[Enter] Enable Monero   [n] Node   [Esc] Cancel"));
                     }
                 } else {
-                    lines.push(Line::from("[n] Change node   [Esc] Close and reopen Monero to retry"));
+                    lines.push(shortcut_hints("[n] Change node   [Esc] Close and reopen Monero to retry"));
                 }
             }
             let title = if *rescan { "Rescan Monero" } else { "Monero" };
@@ -2494,7 +2570,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from(format!("URL: {url}")),
                 Line::from(""),
-                Line::from(Span::styled("[Enter] Save (empty = default)   [Esc] Cancel", Style::default().fg(MUTED))),
+                shortcut_hints("[Enter] Save (empty = default)   [Esc] Cancel").style(Style::default().fg(MUTED)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));
@@ -2516,14 +2592,15 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from(vec![
                     Span::styled(" Chain   : ", if !*focus_address { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() }),
-                    Span::raw(format!(" {chain_label}  [Left/Right]")),
+                    Span::raw(format!(" {chain_label}  ")),
+                    Span::styled("[Left/Right]", Style::default().fg(ACCENT)),
                 ]),
                 Line::from(vec![
                     Span::styled(" Address : ", if *focus_address { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() }),
                     Span::raw(format!(" {token_address}")),
                 ]),
                 Line::from(""),
-                Line::from(Span::styled("[Tab] Switch field   [Enter] Lookup & Add   [Esc] Cancel", Style::default().fg(MUTED))),
+                shortcut_hints("[Tab] Switch field   [Enter] Lookup & Add   [Esc] Cancel").style(Style::default().fg(MUTED)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));
@@ -2537,7 +2614,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from(format!("URL: {url}")),
                 Line::from(""),
-                Line::from(Span::styled("[Enter] Save & Select   [Esc] Cancel", Style::default().fg(MUTED))),
+                shortcut_hints("[Enter] Save & Select   [Esc] Cancel").style(Style::default().fg(MUTED)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));
@@ -2567,8 +2644,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let count = items.len();
             let mut state = ListState::default();
             let back = if wallet.wallet_type == primitives::WalletType::PrivateKey { "Close" } else { "Back" };
+            let title = format!("Export Private Key  [↑/↓] Select  [l/Enter] Open  [h/Esc] {back}");
             let list = List::new(items)
-                .block(Block::default().borders(Borders::ALL).title(format!("Export Private Key  [↑/↓] Select  [l/Enter] Open  [h/Esc] {back}")))
+                .block(Block::default().borders(Borders::ALL).title(shortcut_hints(&title)))
                 .highlight_style(Style::default().bg(ACCENT).fg(Color::Black));
             render_stateful_list(frame, box_area, list, *selected, count, &mut state);
         }
@@ -2595,7 +2673,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let count = items.len();
             let list = List::new(items).highlight_style(Style::default().bg(ACCENT).fg(Color::Black));
             render_stateful_list(frame, choices, list, *selected, count, &mut ListState::default());
-            frame.render_widget(Paragraph::new("[↑/↓] Select  [l/Enter] Open  [h/Esc] Back").style(Style::default().fg(MUTED)), footer);
+            frame.render_widget(Paragraph::new(shortcut_hints("[↑/↓] Select  [l/Enter] Open  [h/Esc] Back")).style(Style::default().fg(MUTED)), footer);
         }
         Modal::SignMessage { wallet, account, message, field } => {
             let mut lines = vec![
@@ -2613,12 +2691,12 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 message_field("Message", message_text(message, 200), *field == MessageField::Message),
                 message_field("[l/Enter] Review", "", *field == MessageField::Submit),
                 Line::from(""),
-                Line::from(if *field == MessageField::Submit {
+                shortcut_hints(if *field == MessageField::Submit {
                     "[↑/↓] Move  [h/Esc] Back to chains"
                 } else {
                     "[↑/↓] Move  [Esc] Back to chains"
                 }),
-                Line::from("In Message: [Enter] New line  [Ctrl+U] Clear"),
+                shortcut_hints("In Message: [Enter] New line  [Ctrl+U] Clear"),
             ]);
             frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Sign Message")), box_area);
         }
@@ -2658,7 +2736,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             } else {
                 "[↑/↓] Scroll  [l/Enter] Sign  [h/Esc] Edit"
             };
-            let mut footer_lines = vec![Line::from(actions)];
+            let mut footer_lines = vec![shortcut_hints(actions)];
             if let Some(error) = error {
                 footer_lines.push(Line::from(Span::styled(error.as_str(), Style::default().fg(DANGER))));
             } else {
@@ -2673,7 +2751,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             {
                 lines.push(message_field("NEAR public key", key, false));
             }
-            lines.extend([message_field("Signature", signature.as_str(), false), Line::from(""), Line::from("[y] Copy signature  [h/Esc] Close")]);
+            lines.extend([message_field("Signature", signature.as_str(), false), Line::from(""), shortcut_hints("[y] Copy signature  [h/Esc] Close")]);
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Message Signature")), box_area);
         }
         Modal::VerifyMessage { form, .. } => {
@@ -2689,12 +2767,12 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 message_field("Signature", message_text(&form.signature, 160), form.field == MessageField::Signature),
                 message_field("[l/Enter] Verify", "", form.field == MessageField::Submit),
                 Line::from(""),
-                Line::from(if form.field == MessageField::Submit {
+                shortcut_hints(if form.field == MessageField::Submit {
                     "[↑/↓] Move  [h/Esc] Back to chains"
                 } else {
                     "[↑/↓] Move  [Esc] Back to chains"
                 }),
-                Line::from("In Message: [Enter] New line  [Ctrl+U] Clear field"),
+                shortcut_hints("In Message: [Enter] New line  [Ctrl+U] Clear field"),
             ];
             if let Some(hint) = form.format.input_hint() {
                 lines.insert(2, Line::from(hint));
@@ -2723,12 +2801,13 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 WalletSecret::MoneroKeys { address } => ("Export Monero Keys", format!("{} · Monero · {address}", wallet.name)),
             };
             let back = if chain_selection.is_some() { "Back to chains" } else { "Cancel" };
+            let shortcuts = format!("[Enter] Reveal   [Esc] {back}");
             let mut lines = vec![
                 Line::from(Span::styled(target, Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
                 Line::from("Re-enter the lock password to reveal this secret."),
                 Line::from(format!("Lock Password: {}", "*".repeat(passphrase.len()))),
                 Line::from(""),
-                Line::from(Span::styled(format!("[Enter] Reveal   [Esc] {back}"), Style::default().fg(MUTED))),
+                shortcut_hints(&shortcuts).style(Style::default().fg(MUTED)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));
@@ -2776,7 +2855,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 lines.push(Line::from(bip39.as_str()));
             }
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("[h/Esc] or [l/Enter] Clear & close", Style::default().fg(MUTED))));
+            lines.push(shortcut_hints("[h/Esc] or [l/Enter] Clear & close").style(Style::default().fg(MUTED)));
             frame.render_widget(
                 Paragraph::new(lines)
                     .wrap(Wrap { trim: false })
@@ -2791,7 +2870,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from(vec![Span::styled(" New Name : ", Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)), Span::raw(format!(" {name}_"))]),
                 Line::from(""),
-                Line::from(Span::styled("[Enter] Save   [Esc] Cancel", Style::default().fg(MUTED))),
+                shortcut_hints("[Enter] Save   [Esc] Cancel").style(Style::default().fg(MUTED)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));
@@ -2805,7 +2884,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from("This removes the local keystore file and cached wallet state."),
                 Line::from(""),
-                Line::from(Span::styled("[y / Enter] Delete   [n / Esc] Cancel", Style::default().fg(MUTED))),
+                shortcut_hints("[y / Enter] Delete   [n / Esc] Cancel").style(Style::default().fg(MUTED)),
             ];
             frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Confirm Delete")), box_area);
         }
@@ -2829,7 +2908,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     Span::raw(format!(" {}", "*".repeat(confirm_password.len()))),
                 ]),
                 Line::from(""),
-                Line::from(Span::styled("[Tab] Switch field   [Enter] Save   [Esc] Cancel", Style::default().fg(MUTED))),
+                shortcut_hints("[Tab] Switch field   [Enter] Save   [Esc] Cancel").style(Style::default().fg(MUTED)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));
@@ -2846,7 +2925,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from(vec![Span::raw("Type RESET to confirm: "), Span::styled(confirmation.as_str(), Style::default().add_modifier(Modifier::BOLD))]),
                 Line::from(""),
-                Line::from(Span::styled("[Enter] Erase & Reset   [Esc] Cancel", Style::default().fg(MUTED))),
+                shortcut_hints("[Enter] Erase & Reset   [Esc] Cancel").style(Style::default().fg(MUTED)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));
@@ -2871,9 +2950,11 @@ fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filte
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(5)]).split(box_area);
 
     let top = if filtering {
-        format!("Filter (typing): {filter}_")
+        Line::from(format!("Filter (typing): {filter}_"))
     } else {
-        format!("Filter: '{filter}'  ([/] filter, [Space/Enter] toggle, [Esc] close)")
+        let mut line = Line::from(format!("Filter: '{filter}'  "));
+        line.spans.extend(shortcut_hints("([/] filter, [Space/Enter] toggle, [Esc] close)").spans);
+        line
     };
     frame.render_widget(Paragraph::new(top).block(Block::default().borders(Borders::ALL).title("Add Chain")), chunks[0]);
 
@@ -3010,16 +3091,50 @@ mod tests {
 
         app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Statistics);
+        app.set_status("Statistics status", false);
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
-        let overview = buffer_text(terminal.backend().buffer());
+        let buffer = terminal.backend().buffer();
+        let overview = buffer_text(buffer);
+        let statistics_actions = overview.lines().position(|line| line.starts_with("┌Statistics Actions")).unwrap();
+        let action_row = overview.lines().nth(statistics_actions + 1).unwrap();
+        assert!(action_row.starts_with("│[c] Currency") && action_row.ends_with('│'));
+        assert_eq!(buffer[(1, (statistics_actions + 1) as u16)].fg, ACCENT);
+        assert!(overview.lines().nth(statistics_actions + 2).unwrap().contains("[<] [>] Sort"));
+        let summary_column = 32;
+        assert!(overview.lines().nth(statistics_actions).unwrap().chars().skip(summary_column).collect::<String>().starts_with("┌Statistics Summary"));
+        let tracking = format!("0/{} Accounts Tracked", app.statistics.account_tracking().1);
+        for (offset, expected) in [(1, "Total $7,900.00  24h PnL +$1,580.00 +25.00%"), (2, "Sort: [USD Value] [Price] [Percentage] [PnL] ↓"), (3, tracking.as_str())] {
+            let line = overview.lines().nth(statistics_actions + offset).unwrap().chars().skip(summary_column).collect::<String>();
+            assert!(line.starts_with(&format!("│{expected}")) && line.ends_with('│'), "{line}");
+        }
+        assert_eq!(buffer[((summary_column + 1 + "Sort: ".len()) as u16, (statistics_actions + 2) as u16)].fg, Color::Yellow);
+        let footer = overview.lines().last().unwrap();
+        assert!(footer.ends_with("[q] Quit"));
+        assert_eq!(buffer[(buffer.area.right() - 4, buffer.area.bottom() - 1)].fg, Color::Gray);
+        assert!(overview.lines().rev().nth(1).unwrap().starts_with("Statistics status"));
         let eth_rows: Vec<_> = overview.lines().filter(|line| line.starts_with("│ETH ")).collect();
         assert_eq!(eth_rows.len(), 1);
         let eth_row = eth_rows[0];
         assert_eq!(eth_row.trim_matches('│').split_whitespace().collect::<Vec<_>>(), ["ETH", "3.5", "$2,000.00", "(+25.00%)", "$7,000.00", "(+$1,400.00)"]);
         assert!(!eth_row.contains("Ethereum") && !eth_row.contains("Base"));
 
-        assert!(overview.contains("Total $7,900.00  |  24h PnL +$1,580.00 +25.00%"));
         assert!(!overview.contains("Hyperliquid DeFi"));
+        let mut narrow = Terminal::new(TestBackend::new(65, 32)).unwrap();
+        narrow.draw(|frame| render(frame, &mut app)).unwrap();
+        let stacked = buffer_text(narrow.backend().buffer());
+        assert!(stacked.lines().any(|line| line.starts_with("┌Statistics Summary")));
+        assert!(stacked.lines().any(|line| line.starts_with(&format!("│{tracking}"))));
+        app.handle_key(KeyEvent::new(KeyCode::Char('<'), KeyModifiers::SHIFT));
+        app.handle_key(KeyEvent::from(KeyCode::Char('s')));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let sorted = buffer_text(buffer);
+        let (row, line) = sorted.lines().enumerate().find(|(_, line)| line.contains("Sort:")).unwrap();
+        assert!(line.contains("[PnL] ↑"));
+        let (prefix, _) = line.split_once("[PnL]").unwrap();
+        assert_eq!(buffer[(prefix.chars().count() as u16, row as u16)].fg, Color::Yellow);
+        app.handle_key(KeyEvent::from(KeyCode::Char('s')));
+        app.handle_key(KeyEvent::new(KeyCode::Char('>'), KeyModifiers::SHIFT));
         app.handle_background(crate::app::BackgroundEvent::StatisticsLoaded {
             refresh_id: 1,
             update: crate::statistics::StatisticsUpdate::Hypercore(crate::network::HypercoreBalances {
@@ -3054,7 +3169,7 @@ mod tests {
         });
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let with_defi = buffer_text(terminal.backend().buffer());
-        assert!(with_defi.contains("Total $7,925.00  |  24h PnL +$1,586.25 +25.02%"));
+        assert!(with_defi.contains("Total $7,925.00  24h PnL +$1,586.25 +25.02%"));
         let token_group = with_defi.lines().position(|line| line.contains("Contract Tokens")).unwrap();
         let defi_group = with_defi.lines().position(|line| line.contains("Hyperliquid DeFi") && line.contains("$25.00")).unwrap();
         assert!(token_group < defi_group);
@@ -3075,7 +3190,8 @@ mod tests {
         let token_row = overview.lines().position(|line| line.starts_with("│TEST ")).unwrap();
         assert!(native_header < token_header && token_header < token_row);
         assert!(!overview.contains("Staked"));
-        let ethereum_row = overview.lines().position(|line| line.starts_with("│ETH ")).unwrap();
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let ethereum_row = buffer_text(terminal.backend().buffer()).lines().position(|line| line.starts_with("│ETH ")).unwrap();
         let click = MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: 2,
@@ -3086,7 +3202,13 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let detail = buffer_text(terminal.backend().buffer());
         let detail_lines: Vec<_> = detail.lines().collect();
-        let expected = ["┌ETH (Ethereum)", "│Total: 3.500000000000000001", "Price: $2,000.00 (+25.00%)", "Value: $7,000.00 (+$1,400.00)", "┌Wallets"];
+        assert!(
+            detail_lines
+                .windows(2)
+                .any(|rows| rows[0].starts_with("┌Statistics Actions") && rows[1].starts_with("│[h/Esc] Assets") && rows[1].ends_with('│')),
+            "{detail}"
+        );
+        let expected = ["┌ETH (Ethereum)", "│Total: 3.500000000000000001", "Price: $2,000.00 (+25.00%)", "Value: $7,000.00 (+$1,400.00)", tracking.as_str(), "┌Wallets"];
         let positions: Vec<_> = expected
             .iter()
             .map(|text| detail_lines.iter().position(|line| line.contains(text)).unwrap_or_else(|| panic!("missing {text} in {detail}")))
@@ -3100,8 +3222,9 @@ mod tests {
         assert_eq!(app.active_wallet.as_ref().unwrap().id, active_wallet_id);
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.statistics.detail.is_none());
+        app.handle_key(KeyEvent::from(KeyCode::Down));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
-        let xmr_row = overview.lines().position(|line| line.starts_with("│XMR ")).unwrap();
+        let xmr_row = buffer_text(terminal.backend().buffer()).lines().position(|line| line.starts_with("│XMR ")).unwrap();
         handle_mouse(&mut app, MouseEvent { row: xmr_row as u16, ..click });
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let monero = buffer_text(terminal.backend().buffer());
@@ -3111,6 +3234,7 @@ mod tests {
         let second_xmr_row = monero.lines().position(|line| line.contains(&second.name) && line.contains("XMR 2.000000000000") && line.contains("$600.00")).unwrap();
         assert!(second_xmr_row < first_xmr_row);
         app.handle_key(KeyEvent::from(KeyCode::Esc));
+        app.handle_key(KeyEvent::from(KeyCode::Up));
         let mut disabled = app.store.monero_wallet(&second.id).unwrap();
         disabled.disabled = true;
         app.store.save_monero_wallet(&second.id, disabled).unwrap();
@@ -3139,6 +3263,10 @@ mod tests {
                 }),
             },
         });
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let after_error = buffer_text(terminal.backend().buffer());
+        assert!(after_error.contains(&tracking));
+        assert!(!after_error.contains("XMR reflects locally scanned blocks"));
         app.handle_key(KeyEvent::from(KeyCode::Char('0')));
         assert_eq!(app.tab, Tab::Debug);
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
@@ -3256,6 +3384,8 @@ mod tests {
         );
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let wallets_text = buffer_text(terminal.backend().buffer());
+        let wallets_actions = wallets_text.lines().position(|line| line.starts_with("│[l/Enter] Switch")).unwrap();
+        assert_eq!(terminal.backend().buffer()[(1, wallets_actions as u16)].fg, ACCENT);
         let active_name = app.active_wallet.as_ref().unwrap().name.clone();
         assert!(wallets_text.contains(&format!("{active_name} *")));
         assert!(wallets_text.contains("Test-1"));
