@@ -71,6 +71,21 @@ pub struct MoneroWalletState {
     pub disabled: bool,
 }
 
+pub struct MoneroScanBalance {
+    pub address: String,
+    pub height: Option<usize>,
+    pub total: Option<u64>,
+}
+
+impl LocalState {
+    fn pending_monero_for_address(&self, address: &str) -> Option<[u8; 32]> {
+        self.pending_monero.iter().find_map(|(key, transfer)| {
+            let wallet = self.monero.get(key)?;
+            (wallet.address == address && !wallet.scan.transaction_is_settled(transfer.hash)).then_some(transfer.hash)
+        })
+    }
+}
+
 impl std::fmt::Debug for MoneroWalletState {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.debug_struct("MoneroWalletState").finish_non_exhaustive()
@@ -244,9 +259,7 @@ impl LocalStore {
 
     pub fn pending_monero_hash(&self, wallet_id: &WalletId) -> Option<[u8; 32]> {
         let state = self.lock_state();
-        let key = wallet_id.id();
-        let hash = state.pending_monero.get(&key)?.hash;
-        (!state.monero.get(&key)?.scan.transaction_is_settled(hash)).then_some(hash)
+        state.pending_monero_for_address(&state.monero.get(&wallet_id.id())?.address)
     }
 
     pub fn pending_monero_transfer(&self, wallet_id: &WalletId) -> Option<gem_monero::rpc::transfer::SignedTransfer> {
@@ -263,7 +276,7 @@ impl LocalStore {
         let mut state = self.lock_state();
         let key = wallet_id.id();
         let wallet = state.monero.get(&key).filter(|wallet| !wallet.disabled).ok_or("No enabled Monero wallet")?;
-        if state.pending_monero.get(&key).is_some_and(|pending| !wallet.scan.transaction_is_settled(pending.hash)) {
+        if state.pending_monero_for_address(&wallet.address).is_some() {
             return Err("A previous Monero transaction is still pending".into());
         }
         let previous = state.pending_monero.insert(key.clone(), signed);
@@ -278,11 +291,15 @@ impl LocalStore {
         Ok(())
     }
 
-    pub fn monero_scanned_balance(&self, wallet_id: &WalletId) -> Option<Result<u64, gem_monero::ScanStateError>> {
+    pub fn monero_scanned_balance(&self, wallet_id: &WalletId) -> Option<MoneroScanBalance> {
         let state = self.lock_state();
         let wallet = state.monero.get(&wallet_id.id()).filter(|wallet| !wallet.disabled)?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-        Some(wallet.scan.balance(now).map(|balance| balance.total))
+        Some(MoneroScanBalance {
+            address: wallet.address.clone(),
+            height: wallet.scan.checkpoints().next_back().map(|block| block.height),
+            total: wallet.scan.balance(now).ok().map(|balance| balance.total),
+        })
     }
 
     pub fn cache_monero_wallet(&self, wallet_id: &WalletId, monero: MoneroWalletState) -> Result<(), String> {
@@ -366,6 +383,29 @@ impl LocalStore {
         let mut state = self.lock_state();
         upsert_wallet_locked(&mut state, &wallet, default_assets);
         self.persist_locked(&state)
+    }
+
+    pub fn insert_monero_wallet(&self, wallet: &Wallet, height: usize) -> Result<(), String> {
+        let WalletId::MoneroPrivateKey(address) = &wallet.id else {
+            return Err("Expected a Monero key wallet".into());
+        };
+        let mut state = self.lock_state();
+        if state.wallets.iter().any(|item| item.id == wallet.id) {
+            return Err("This Monero key wallet already exists".into());
+        }
+        let mut updated = state.clone();
+        upsert_wallet_locked(&mut updated, wallet, Vec::new());
+        updated.monero.insert(
+            wallet.id.id(),
+            MoneroWalletState {
+                address: address.clone(),
+                scan: gem_monero::ScanState::new(height),
+                disabled: false,
+            },
+        );
+        self.persist_locked(&updated)?;
+        *state = updated;
+        Ok(())
     }
 
     pub fn upsert_derived_wallet(&self, wallet: Wallet, default_assets: Vec<Asset>, origin: DerivedWalletOrigin) -> Result<(), String> {

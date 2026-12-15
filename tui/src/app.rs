@@ -193,6 +193,32 @@ pub enum ImportKeyField {
     Name,
     Chain,
     PrivateKey,
+    SecondKey,
+    Height,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyNetwork {
+    Chain(Chain),
+    Monero,
+}
+
+impl KeyNetwork {
+    pub fn label(self) -> String {
+        match self {
+            Self::Chain(chain) => format!("{} ({chain})", ChainAsset::from_chain(chain).network_name),
+            Self::Monero => "Monero (XMR)".into(),
+        }
+    }
+
+    fn fields(self) -> &'static [ImportKeyField] {
+        use ImportKeyField::*;
+        match self {
+            Self::Monero => &[Name, Chain, PrivateKey, SecondKey, Height],
+            Self::Chain(primitives::Chain::Cardano) => &[Name, Chain, PrivateKey, SecondKey],
+            _ => &[Name, Chain, PrivateKey],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,6 +288,9 @@ pub struct OnboardingState {
     pub phrase_words: Vec<Zeroizing<String>>,
     pub phrase_cell: usize,
     pub key_input: Zeroizing<String>,
+    pub second_key: Zeroizing<String>,
+    pub restore_height: String,
+    pub key_network: KeyNetwork,
     pub bip39_passphrase: Zeroizing<String>,
     pub passphrase: Zeroizing<String>,
     pub confirm_passphrase: Zeroizing<String>,
@@ -288,7 +317,10 @@ impl Default for OnboardingState {
             chain_search_index: 0,
             phrase_words: (0..24).map(|_| Zeroizing::new(String::new())).collect(),
             phrase_cell: 0,
-            key_input: Zeroizing::new(String::new()),
+            key_input: Zeroizing::default(),
+            second_key: Zeroizing::default(),
+            restore_height: String::new(),
+            key_network: KeyNetwork::Chain(Chain::Bitcoin),
             bip39_passphrase: Zeroizing::new(String::new()),
             passphrase: Zeroizing::new(String::new()),
             confirm_passphrase: Zeroizing::new(String::new()),
@@ -310,8 +342,58 @@ impl OnboardingState {
         }
     }
 
-    pub fn matching_private_key_chains(&self) -> impl Iterator<Item = (usize, Chain)> + '_ {
-        Chain::all().into_iter().enumerate().filter(|(_, chain)| chain_matches_query(*chain, &self.chain_search))
+    pub fn matching_private_key_chains(&self) -> impl Iterator<Item = KeyNetwork> + '_ {
+        Self::key_networks().filter(|network| match network {
+            KeyNetwork::Chain(chain) => chain_matches_query(*chain, &self.chain_search),
+            KeyNetwork::Monero => monero_matches(&self.chain_search),
+        })
+    }
+
+    fn key_networks() -> impl Iterator<Item = KeyNetwork> {
+        Chain::all().into_iter().map(KeyNetwork::Chain).chain([KeyNetwork::Monero])
+    }
+
+    fn open_key_networks(&mut self) {
+        self.mode = OnboardingMode::PickPrivateKeyChain;
+        self.chain_search.clear();
+        self.chain_search_index = Self::key_networks().position(|network| network == self.key_network).unwrap_or_default();
+    }
+
+    fn select_key_network(&mut self, network: KeyNetwork) {
+        if self.key_network != network {
+            self.clear_secrets();
+            self.key_network = network;
+        }
+    }
+
+    fn move_key_field(&mut self, forward: bool) {
+        let fields = self.key_network.fields();
+        let index = fields.iter().position(|field| *field == self.key_field).unwrap_or_default();
+        self.key_field = fields[(index + if forward { 1 } else { fields.len() - 1 }) % fields.len()];
+    }
+
+    fn key_import(&self) -> Result<WalletImportKind, &'static str> {
+        match self.key_network {
+            KeyNetwork::Monero => {
+                let height = self.restore_height.parse::<u32>().map_err(|_| "Enter a valid Monero restore block height")?;
+                Ok(WalletImportKind::Monero {
+                    spend: self.key_input.clone(),
+                    view: self.second_key.clone(),
+                    height: height as usize,
+                })
+            }
+            KeyNetwork::Chain(chain) => {
+                let value = if chain == Chain::Cardano {
+                    if self.key_input.contains(':') || self.second_key.contains(':') {
+                        return Err("Enter the payment and stake keys separately");
+                    }
+                    Zeroizing::new(format!("{}:{}", self.key_input.as_str(), self.second_key.as_str()))
+                } else {
+                    self.key_input.clone()
+                };
+                Ok(WalletImportKind::PrivateKey { value, chain })
+            }
+        }
     }
 
     pub fn active_word_count(&self) -> usize {
@@ -371,7 +453,9 @@ impl OnboardingState {
             *word = Zeroizing::new(String::new());
         }
         self.phrase_cell = 0;
-        self.key_input = Zeroizing::new(String::new());
+        self.key_input = Zeroizing::default();
+        self.second_key = Zeroizing::default();
+        self.restore_height.clear();
         self.bip39_passphrase = Zeroizing::new(String::new());
         self.passphrase = Zeroizing::new(String::new());
         self.confirm_passphrase = Zeroizing::new(String::new());
@@ -464,6 +548,21 @@ pub enum WalletSecret {
     MoneroKeys { address: String },
 }
 
+impl WalletSecret {
+    pub fn keys<'a>(&self, secret: &'a str) -> Vec<(&'static str, &'a str)> {
+        let labels = match self {
+            Self::SeedPhrase => return Vec::new(),
+            Self::MoneroKeys { .. } => ("Private spend key", "Private view key"),
+            Self::PrivateKey(Account { chain: Chain::Cardano, .. }) | Self::ImportedPrivateKey(Chain::Cardano) => ("Payment private key", "Stake private key"),
+            _ => return vec![("Private key", secret)],
+        };
+        match secret.split_once(':') {
+            Some((first, second)) => vec![(labels.0, first), (labels.1, second)],
+            None => Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum MessageAction {
     Sign,
@@ -490,6 +589,7 @@ impl WalletAction {
     pub fn options(wallet: &Wallet) -> &'static [Self] {
         match wallet.wallet_type {
             WalletType::View => &[Self::Verify],
+            WalletType::PrivateKey if matches!(wallet.id, WalletId::MoneroPrivateKey(_)) => &[Self::PrivateKey, Self::Verify],
             WalletType::PrivateKey => &[Self::PrivateKey, Self::Sign, Self::Verify],
             WalletType::Single | WalletType::Multicoin => &[Self::Seed, Self::PrivateKey, Self::Sign, Self::Verify],
         }
@@ -510,7 +610,7 @@ pub fn exportable_accounts(wallet: &Wallet) -> impl Iterator<Item = &Account> {
 }
 
 pub fn private_key_options<'a>(wallet: &'a Wallet, store: &LocalStore) -> impl Iterator<Item = WalletSecret> + use<'a> {
-    let monero = if wallet.wallet_type == WalletType::Multicoin {
+    let monero = if matches!(wallet.id, WalletId::Multicoin(_) | WalletId::MoneroPrivateKey(_)) {
         store.enabled_monero_address(&wallet.id).map(|address| WalletSecret::MoneroKeys { address })
     } else {
         None
@@ -542,6 +642,18 @@ impl VerifyMessageForm {
 pub enum UnlockAction {
     Send(Box<PreparedTransfer>),
     SignMessage { wallet: Box<Wallet>, account: Account },
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct SecretTargets {
+    pub keys: [ratatui::layout::Rect; 2],
+    pub copy: ratatui::layout::Rect,
+}
+
+pub enum SecretCopy {
+    Idle,
+    Requested,
+    Status(&'static str),
 }
 
 pub enum Modal {
@@ -654,7 +766,11 @@ pub enum Modal {
         error: Option<String>,
     },
     ExportSecretReveal {
-        wallet_name: String,
+        wallet: Wallet,
+        chain_selection: Option<usize>,
+        selected: usize,
+        copy_status: SecretCopy,
+        targets: std::cell::Cell<SecretTargets>,
         kind: WalletSecret,
         shared_networks: Vec<Chain>,
         secret: Zeroizing<String>,
@@ -1031,6 +1147,14 @@ async fn run_monero_sync_loop(client: gem_reqwest::ReqwestClient, scanner: gem_m
                 return;
             }
         };
+        if saved.scan.checkpoints().next().is_none() && saved.scan.next_height().is_ok_and(|height| height > tip) {
+            let _ = tx.send(BackgroundEvent::MoneroScanned {
+                wallet_id,
+                request,
+                result: Err("Restore height exceeds the Monero node height. Use Rescan to choose an earlier block.".into()),
+            });
+            return;
+        }
         let mut last_tip_refresh = tokio::time::Instant::now();
 
         if saved.scan.checkpoints().next_back().is_some_and(|checkpoint| checkpoint.height >= tip) {
@@ -1712,6 +1836,10 @@ impl App {
         self.store.monero_wallet(&wallet.id).filter(|state| !state.disabled)
     }
 
+    pub fn monero_only(&self) -> bool {
+        self.active_wallet.as_ref().is_some_and(|wallet| matches!(wallet.id, WalletId::MoneroPrivateKey(_)))
+    }
+
     pub fn monero_enabled(&self) -> bool {
         self.active_wallet.as_ref().is_some_and(|wallet| self.store.monero_enabled(&wallet.id))
     }
@@ -1724,6 +1852,10 @@ impl App {
     }
 
     fn toggle_monero(&mut self, wallet: Wallet) -> bool {
+        if matches!(wallet.id, WalletId::MoneroPrivateKey(_)) {
+            self.set_status("Monero is the only network in this wallet", true);
+            return false;
+        }
         let Some(mut saved) = self.store.monero_wallet(&wallet.id) else {
             self.open_monero(wallet);
             return true;
@@ -2755,7 +2887,7 @@ impl App {
             }
             _ => {}
         }
-        let sanitized: String = text.chars().filter(|ch| *ch != '\r' && *ch != '\n').collect();
+        let sanitized = Zeroizing::new(text.chars().filter(|ch| *ch != '\r' && *ch != '\n').collect::<String>());
         if sanitized.is_empty() {
             return;
         }
@@ -2775,6 +2907,16 @@ impl App {
                 OnboardingMode::ImportPrivateKey => match state.key_field {
                     ImportKeyField::Name => state.name.push_str(&sanitized),
                     ImportKeyField::PrivateKey => state.key_input.push_str(sanitized.trim()),
+                    ImportKeyField::SecondKey => state.second_key.push_str(sanitized.trim()),
+                    ImportKeyField::Height => {
+                        let input = sanitized.trim();
+                        if input.bytes().all(|byte| byte.is_ascii_digit()) && state.restore_height.len() + input.len() <= 10 {
+                            state.restore_height.push_str(input);
+                            state.error = None;
+                        } else {
+                            state.error = Some("Enter a numeric restore block height".into());
+                        }
+                    }
                     ImportKeyField::Chain => {}
                 },
                 OnboardingMode::PickPrivateKeyChain => {
@@ -2861,6 +3003,21 @@ impl App {
                 SendField::Memo => self.send.memo.push_str(&sanitized),
                 _ => {}
             }
+        }
+    }
+
+    pub fn copy_requested_secret(&mut self, copy: impl FnOnce(&str) -> &'static str) {
+        if let Some(Modal::ExportSecretReveal { kind, selected, secret, copy_status, .. }) = &mut self.modal
+            && matches!(copy_status, SecretCopy::Requested)
+        {
+            let value = match kind {
+                WalletSecret::SeedPhrase => Some(secret.as_str()),
+                _ => kind.keys(secret).get(*selected).map(|(_, value)| *value),
+            };
+            *copy_status = match value {
+                Some(value) => SecretCopy::Status(copy(value)),
+                None => SecretCopy::Idle,
+            };
         }
     }
 
@@ -3283,8 +3440,8 @@ impl App {
 
     fn prepare_monero_send(&mut self) -> Result<MoneroSendState, String> {
         let wallet = self.active_wallet.as_ref().ok_or("No active wallet")?;
-        if self.store.pending_monero_transfer(&wallet.id).is_some() {
-            return Err("A previous Monero transaction is still pending".into());
+        if self.store.pending_monero_hash(&wallet.id).is_some() {
+            return Err("A previous Monero transaction is still pending for this address".into());
         }
         let recipient = self.send.recipient.trim().to_owned();
         if !monero_transfer::validate_recipient(&recipient) {
@@ -4202,7 +4359,7 @@ impl App {
         let options: Vec<_> = private_key_options(&wallet, &self.store).collect();
         match options.as_slice() {
             [] => self.set_status("This wallet has no accounts with an exportable private key", true),
-            [option] => self.prompt_secret_export(wallet, option.clone(), None),
+            [option] => self.prompt_secret_export(wallet, option.clone(), Some(0)),
             _ => self.modal = Some(Modal::PickPrivateKey { wallet, selected: 0 }),
         }
     }
@@ -4281,11 +4438,16 @@ impl App {
                 }
             }
             PendingOnboardingAction::ImportPrivateKey => {
-                let chain = Chain::all()[state.chain_index];
-                let key_value = state.key_input.clone();
-                let import = WalletImportKind::PrivateKey { value: key_value, chain };
+                let import = match state.key_import() {
+                    Ok(import) => import,
+                    Err(error) => {
+                        state.mode = OnboardingMode::ImportPrivateKey;
+                        state.error = Some(error.into());
+                        return false;
+                    }
+                };
                 match self.wallet_service.import_wallet(state.name.clone(), import, lock_pw) {
-                    Ok(wallet) => self.finish_onboarding_success(state, format!("Imported '{}' ({})", wallet.name, chain)),
+                    Ok(wallet) => self.finish_onboarding_success(state, format!("Imported '{}' · {}", wallet.name, state.key_network.label())),
                     Err(error) => {
                         if !error.contains("lock password") {
                             state.mode = OnboardingMode::ImportPrivateKey;
@@ -4556,48 +4718,51 @@ impl App {
                 _ => {}
             },
             OnboardingMode::ImportPrivateKey => match key.code {
-                KeyCode::Esc => {
+                KeyCode::Esc if state.key_field == ImportKeyField::Name => {
                     state.clear_secrets();
-                    if can_cancel {
-                        return;
-                    }
                     state.mode = OnboardingMode::Menu;
                 }
-                KeyCode::Tab | KeyCode::Down => {
-                    state.key_field = next_key_field(state.key_field);
+                KeyCode::Esc => {
+                    state.clear_secrets();
+                    state.key_field = ImportKeyField::Name;
+                    state.open_key_networks();
                 }
-                KeyCode::BackTab | KeyCode::Up => {
-                    state.key_field = prev_key_field(state.key_field);
+                KeyCode::Tab | KeyCode::Down => state.move_key_field(true),
+                KeyCode::BackTab | KeyCode::Up => state.move_key_field(false),
+                KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.key_field == ImportKeyField::Chain => {
+                    let networks: Vec<_> = OnboardingState::key_networks().collect();
+                    let index = networks.iter().position(|network| *network == state.key_network).unwrap_or_default();
+                    let step = if key.code == KeyCode::Left { networks.len() - 1 } else { 1 };
+                    state.select_key_network(networks[(index + step) % networks.len()]);
                 }
-                KeyCode::Left if state.key_field == ImportKeyField::Chain => {
-                    let all = Chain::all();
-                    state.chain_index = (state.chain_index + all.len() - 1) % all.len();
-                }
-                KeyCode::Right | KeyCode::Char(' ') if state.key_field == ImportKeyField::Chain => {
-                    let all = Chain::all();
-                    state.chain_index = (state.chain_index + 1) % all.len();
-                }
-                KeyCode::Enter | KeyCode::Char('/') if state.key_field == ImportKeyField::Chain => {
-                    state.mode = OnboardingMode::PickPrivateKeyChain;
-                    state.chain_search.clear();
-                    state.chain_search_index = state.chain_index;
+                KeyCode::Enter | KeyCode::Char('/' | 'h') if state.key_field == ImportKeyField::Chain => {
+                    state.open_key_networks();
                     self.scroll.private_key_chains = ListState::default();
                 }
                 KeyCode::Backspace => match state.key_field {
                     ImportKeyField::Name => backspace_string(&mut state.name, key),
                     ImportKeyField::PrivateKey => backspace_secret(&mut state.key_input, key),
+                    ImportKeyField::SecondKey => backspace_secret(&mut state.second_key, key),
+                    ImportKeyField::Height => backspace_string(&mut state.restore_height, key),
                     ImportKeyField::Chain => {}
                 },
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => match state.key_field {
                     ImportKeyField::Name => state.name.push(ch),
                     ImportKeyField::PrivateKey => state.key_input.push(ch),
-                    ImportKeyField::Chain => {}
+                    ImportKeyField::SecondKey => state.second_key.push(ch),
+                    ImportKeyField::Height if ch.is_ascii_digit() && state.restore_height.len() < 10 => state.restore_height.push(ch),
+                    ImportKeyField::Height | ImportKeyField::Chain => {}
                 },
                 KeyCode::Enter => {
-                    if state.key_field != ImportKeyField::PrivateKey && state.key_input.trim().is_empty() {
+                    if state.key_input.trim().is_empty() {
                         state.key_field = ImportKeyField::PrivateKey;
-                    } else if state.key_input.trim().is_empty() {
-                        state.error = Some("Private key cannot be empty".to_string());
+                        state.error = Some("Private key cannot be empty".into());
+                    } else if state.key_network.fields().contains(&ImportKeyField::SecondKey) && state.second_key.trim().is_empty() {
+                        state.key_field = ImportKeyField::SecondKey;
+                        state.error = None;
+                    } else if state.key_network == KeyNetwork::Monero && state.restore_height.parse::<u32>().is_err() {
+                        state.key_field = ImportKeyField::Height;
+                        state.error = Some("Enter a valid Monero restore block height".into());
                     } else if pw_req == LockPasswordRequirement::AlreadyUnlocked {
                         let stay = self.submit_onboarding(&mut state, PendingOnboardingAction::ImportPrivateKey, None);
                         if !stay && state.error.is_none() {
@@ -4630,8 +4795,8 @@ impl App {
                 }
                 KeyCode::Enter => {
                     let selected = state.matching_private_key_chains().nth(state.chain_search_index);
-                    if let Some((index, _)) = selected {
-                        state.chain_index = index;
+                    if let Some(network) = selected {
+                        state.select_key_network(network);
                         state.key_field = ImportKeyField::PrivateKey;
                         state.mode = OnboardingMode::ImportPrivateKey;
                         state.error = None;
@@ -5396,7 +5561,11 @@ impl App {
                     match result {
                         Ok(exported) => {
                             self.modal = Some(Modal::ExportSecretReveal {
-                                wallet_name: wallet.name.clone(),
+                                wallet: wallet.clone(),
+                                chain_selection: *chain_selection,
+                                selected: 0,
+                                copy_status: SecretCopy::Idle,
+                                targets: Default::default(),
                                 shared_networks: match kind {
                                     WalletSecret::SeedPhrase | WalletSecret::ImportedPrivateKey(_) | WalletSecret::MoneroKeys { .. } => Vec::new(),
                                     WalletSecret::PrivateKey(account) => wallet
@@ -5417,14 +5586,38 @@ impl App {
                 }
                 _ => {}
             },
-            Modal::ExportSecretReveal { secret, bip39_passphrase, .. } => match key.code {
-                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => {
-                    *secret = Zeroizing::new(String::new());
-                    *bip39_passphrase = None;
-                    return;
+            Modal::ExportSecretReveal {
+                wallet,
+                chain_selection,
+                kind,
+                secret,
+                selected,
+                copy_status,
+                ..
+            } => {
+                let keys = kind.keys(secret);
+                match key.code {
+                    KeyCode::Esc => {
+                        if let Some(index) = *chain_selection {
+                            self.modal = Some(Modal::PickPrivateKey { wallet: wallet.clone(), selected: index });
+                        } else if !keys.is_empty() {
+                            self.modal = Some(WalletAction::PrivateKey.menu(wallet));
+                        }
+                        return;
+                    }
+                    KeyCode::Enter | KeyCode::Char('q') => return,
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        *selected = (*selected + 1).min(keys.len().saturating_sub(1));
+                        *copy_status = SecretCopy::Idle;
+                    }
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        *selected = selected.saturating_sub(1);
+                        *copy_status = SecretCopy::Idle;
+                    }
+                    KeyCode::Char('y') if key.modifiers.is_empty() && (matches!(kind, WalletSecret::SeedPhrase) || !keys.is_empty()) => *copy_status = SecretCopy::Requested,
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             Modal::RenameWallet { wallet, name, error } => match key.code {
                 KeyCode::Esc => return,
                 KeyCode::Backspace => {
@@ -5903,22 +6096,6 @@ fn prev_mnemonic_field(field: ImportMnemonicField, multicoin: bool) -> ImportMne
         }
         ImportMnemonicField::PhraseGrid => ImportMnemonicField::WordCount,
         ImportMnemonicField::Bip39Passphrase => ImportMnemonicField::PhraseGrid,
-    }
-}
-
-fn next_key_field(field: ImportKeyField) -> ImportKeyField {
-    match field {
-        ImportKeyField::Name => ImportKeyField::Chain,
-        ImportKeyField::Chain => ImportKeyField::PrivateKey,
-        ImportKeyField::PrivateKey => ImportKeyField::Name,
-    }
-}
-
-fn prev_key_field(field: ImportKeyField) -> ImportKeyField {
-    match field {
-        ImportKeyField::Name => ImportKeyField::PrivateKey,
-        ImportKeyField::Chain => ImportKeyField::Name,
-        ImportKeyField::PrivateKey => ImportKeyField::Chain,
     }
 }
 
@@ -6662,23 +6839,87 @@ mod tests {
         };
         assert_eq!(selected, &address);
         let keys = gem_derivation::derive_monero_private_keys(phrase, bip39, 0, &address).unwrap();
-        let lines: Vec<_> = secret.lines().collect();
-        assert!(lines[0] == "Private spend key" && lines[3] == "Private view key");
+        let (first, second) = secret.split_once(':').unwrap();
         let spend = Zeroizing::new(primitives::hex::encode(keys.spend.as_slice()));
         let view = Zeroizing::new(primitives::hex::encode(keys.view.as_slice()));
-        assert!(lines[1] == spend.as_str() && lines[4] == view.as_str());
+        assert!(first == spend.as_str() && second == view.as_str());
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let rendered = Zeroizing::new(terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>());
         assert!(rendered.contains("Private spend key") && rendered.contains(spend.as_str()));
         assert!(rendered.contains("Private view key") && rendered.contains(view.as_str()));
+        assert!(rendered.contains("[y] Copy selected key"));
+        let Some(Modal::ExportSecretReveal { targets, .. }) = &app.modal else { unreachable!() };
+        let targets = targets.get();
+        for area in [targets.keys[1], targets.copy] {
+            assert!(!area.is_empty());
+            crate::ui::handle_mouse(
+                &mut app,
+                crossterm::event::MouseEvent {
+                    kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                    column: area.x,
+                    row: area.y,
+                    modifiers: KeyModifiers::NONE,
+                },
+            );
+        }
+        let mut copied = false;
+        app.copy_requested_secret(|key| {
+            assert!(key == view.as_str());
+            copied = true;
+            "copied"
+        });
+        assert!(copied && app.pending_osc52.is_none());
+        app.copy_requested_secret(|_| panic!("copy must only run once"));
         app.handle_key(KeyEvent::from(KeyCode::Esc));
-        assert!(app.modal.is_none());
+        assert!(matches!(&app.modal, Some(Modal::PickPrivateKey { selected, .. }) if *selected == exportable_accounts(&wallet).count()));
+        for code in [KeyCode::Esc, KeyCode::Esc, KeyCode::Char('a'), KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Tab, KeyCode::Char('/')] {
+            app.handle_key(KeyEvent::from(code));
+        }
+        app.handle_paste("xmr");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.onboarding.as_ref().unwrap().key_network, KeyNetwork::Monero);
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let form = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(form.contains("Private spend key") && form.contains("Private view key") && form.contains("Restore block height"));
+        app.handle_paste(&spend);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_paste(&view);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.onboarding.as_ref().unwrap().key_field, ImportKeyField::Height);
+        app.handle_paste("invalid");
+        assert!(app.onboarding.as_ref().unwrap().restore_height.is_empty());
+        app.handle_paste("321");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.onboarding.is_none());
+        let imported = app.active_wallet.as_ref().unwrap();
+        assert_eq!(imported.id, WalletId::MoneroPrivateKey(address.clone()));
+        assert_eq!(app.active_monero_wallet().unwrap().scan.next_height().unwrap(), 321);
+        assert_eq!(app.wallet_service.monero_account(imported).unwrap().0, address);
+        let reopened = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let service = WalletService::new(reopened.clone()).unwrap();
+        let restored = reopened.current_wallet().unwrap();
+        assert_eq!(restored.id, imported.id);
+        assert!(service.monero_account(&restored).is_err());
+        service.unlock(Zeroizing::new(password.into())).unwrap();
+        assert_eq!(service.monero_account(&restored).unwrap().0, address);
+        assert!(service.export_monero_keys(&restored, &address, Zeroizing::new("incorrect".into())).is_err());
+        let exported = service.export_monero_keys(&restored, &address, Zeroizing::new(password.into())).unwrap();
+        assert!(exported.secret.split_once(':') == Some((spend.as_str(), view.as_str())));
+        assert!(service.import_wallet("duplicate".into(), WalletImportKind::Monero { spend, view, height: 0 }, None).is_err());
+        assert_eq!(reopened.monero_wallet(&restored.id).unwrap().scan.next_height().unwrap(), 321);
+        let pending = SignedMoneroTransfer {
+            hash: [17; 32],
+            hex: "signed-transaction-fixture".into(),
+        };
+        reopened.save_pending_monero_transfer(&wallet.id, pending.clone()).unwrap();
+        assert_eq!(reopened.pending_monero_hash(&restored.id), Some(pending.hash));
+        assert!(reopened.save_pending_monero_transfer(&restored.id, pending).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
-    async fn wallet_export_selects_bitcoin_taproot_key() {
+    async fn wallet_export_and_import_bitcoin_taproot_key() {
         let (mut app, dir) = test_app("wallet_bitcoin_export");
         let password = "wallet-test-phrase";
         let wallet = app
@@ -6720,6 +6961,120 @@ mod tests {
         let payload = Zeroizing::new(gem_encoding::decode_base58_check(secret, gem_encoding::Base58Alphabet::Bitcoin).unwrap());
         assert!(payload.len() == 34 && payload[0] == 0x80 && payload[33] == 1);
         assert_eq!(gem_derivation::bitcoin_address_from_private_key_by_type(&payload[1..33], address_type).unwrap(), account.address);
+
+        let original_address = account.address.clone();
+        let secret = secret.clone();
+        for code in [KeyCode::Enter, KeyCode::Char('a'), KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Tab, KeyCode::Char('/')] {
+            app.handle_key(KeyEvent::from(code));
+        }
+        app.handle_paste("bitcoin");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_paste(&secret);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.onboarding.is_none());
+        let imported = app.active_wallet.as_ref().unwrap();
+        assert_eq!(imported.id.chain(), Some(Chain::Bitcoin));
+        assert_eq!(imported.wallet_type, WalletType::PrivateKey);
+        assert_eq!(imported.accounts.len(), gem_derivation::BitcoinAddressType::ALL.len());
+        for kind in gem_derivation::BitcoinAddressType::ALL {
+            let restored = imported.accounts.iter().find(|item| item.derivation_path == kind.derivation_path()).unwrap();
+            assert_eq!(restored.address, gem_derivation::bitcoin_address_from_private_key_by_type(&payload[1..33], kind).unwrap());
+            if kind == address_type {
+                assert_eq!(restored.address, original_address);
+                let exported = app.wallet_service.export_account_key(imported, restored, Zeroizing::new(password.into())).unwrap();
+                assert!(exported.secret.as_str() == secret.as_str());
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_back_from_key_import_clears_both_fields_and_height() {
+        let (mut app, dir) = test_app("key_import_back");
+        let state = app.onboarding.as_mut().unwrap();
+        state.mode = OnboardingMode::ImportPrivateKey;
+        state.select_key_network(KeyNetwork::Monero);
+        state.key_field = ImportKeyField::PrivateKey;
+        app.handle_paste("spend");
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        app.handle_paste("view");
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        app.handle_paste("100");
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        let state = app.onboarding.as_ref().unwrap();
+        assert_eq!(state.mode, OnboardingMode::PickPrivateKeyChain);
+        assert!(state.key_input.is_empty() && state.second_key.is_empty() && state.restore_height.is_empty());
+        app.handle_paste("cardano");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        let state = app.onboarding.as_ref().unwrap();
+        assert_eq!(state.key_network, KeyNetwork::Chain(Chain::Cardano));
+        assert_eq!(state.key_field, ImportKeyField::PrivateKey);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_cardano_export_and_paste_both_extended_keys() {
+        let (mut app, dir) = test_app("cardano_key_import");
+        let password = "wallet-test-phrase";
+        let source = app
+            .wallet_service
+            .import_wallet(
+                "Cardano".into(),
+                WalletImportKind::SinglePhrase {
+                    words: app.wallet_service.generate_mnemonic(12).unwrap(),
+                    chain: Chain::Cardano,
+                    bip39_passphrase: Zeroizing::default(),
+                },
+                Some(Zeroizing::new(password.into())),
+            )
+            .unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        app.tab = Tab::Wallets;
+        for code in [KeyCode::Char('e'), KeyCode::Down, KeyCode::Enter] {
+            app.handle_key(KeyEvent::from(code));
+        }
+        app.handle_paste(password);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        let Some(Modal::ExportSecretReveal { secret, .. }) = &app.modal else {
+            panic!("expected Cardano extended keys");
+        };
+        assert!(secret.starts_with("addr_xsk1") && secret.contains(":stake_xsk1"));
+        let secret = secret.clone();
+        let (payment, stake) = secret.split_once(':').unwrap();
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        assert!(matches!(&app.modal, Some(Modal::ExportSecretReveal { kind, selected: 1, .. }) if kind.keys(&secret)[1].1 == stake));
+        app.handle_key(KeyEvent::from(KeyCode::Char('k')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('y')));
+        app.copy_requested_secret(|key| {
+            assert!(key == payment);
+            "copied"
+        });
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::ExportSecretReveal {
+                copy_status: SecretCopy::Status("copied"),
+                ..
+            })
+        ));
+        for code in [KeyCode::Enter, KeyCode::Char('a'), KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Tab, KeyCode::Char('/')] {
+            app.handle_key(KeyEvent::from(code));
+        }
+        app.handle_paste("cardano");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_paste(payment);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.onboarding.as_ref().unwrap().key_field, ImportKeyField::SecondKey);
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let form = Zeroizing::new(terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>());
+        assert!(form.contains("Payment private key") && form.contains("Stake private key") && !form.contains(&payment[..20]));
+        app.handle_paste(stake);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.onboarding.is_none());
+        let imported = app.active_wallet.as_ref().unwrap();
+        assert_eq!(imported.wallet_type, WalletType::PrivateKey);
+        assert_eq!(imported.accounts, source.accounts);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -6727,14 +7082,10 @@ mod tests {
     async fn wallet_actions_sign_verify_and_export_selected_account() {
         let (mut app, dir) = test_app("wallet_message_actions");
         let password = "wallet-test-phrase";
+        let mnemonic = app.wallet_service.generate_mnemonic(12).unwrap();
         let wallet = app
             .wallet_service
-            .create_wallet(
-                "Message test".into(),
-                app.wallet_service.generate_mnemonic(12).unwrap(),
-                Zeroizing::new("test-bip39-passphrase".into()),
-                Some(Zeroizing::new(password.into())),
-            )
+            .create_wallet("Message test".into(), mnemonic.clone(), Zeroizing::new("test-bip39-passphrase".into()), Some(Zeroizing::new(password.into())))
             .unwrap();
         app.onboarding = None;
         app.reload_active_wallet_data();
@@ -6747,6 +7098,22 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('e')));
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         assert!(matches!(app.modal, Some(Modal::ExportSecretPrompt { kind: WalletSecret::SeedPhrase, .. })));
+        app.handle_paste(password);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.copy_requested_secret(|_| panic!("reveal must not copy"));
+        app.handle_key(KeyEvent::from(KeyCode::Char('y')));
+        app.copy_requested_secret(|value| {
+            assert!(value.split(' ').eq(mnemonic.iter().map(String::as_str)));
+            "copied"
+        });
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::ExportSecretReveal {
+                copy_status: SecretCopy::Status("copied"),
+                ..
+            })
+        ));
+        app.copy_requested_secret(|_| panic!("copy must only run once"));
         app.handle_key(KeyEvent::from(KeyCode::Esc));
 
         app.handle_key(KeyEvent::from(KeyCode::Char('e')));
@@ -6788,9 +7155,24 @@ mod tests {
         assert_eq!(account.chain, Chain::Solana);
         let derived = gem_derivation::derive_account_from_private_key_value(secret, account.chain).unwrap();
         assert_eq!(derived.address, account.address);
+        let key = secret.clone();
+        app.handle_key(KeyEvent::from(KeyCode::Char('y')));
+        app.copy_requested_secret(|value| {
+            assert!(value == key.as_str());
+            "copied"
+        });
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::ExportSecretReveal {
+                copy_status: SecretCopy::Status("copied"),
+                ..
+            })
+        ));
         assert!(app.pending_osc52.is_none());
         app.handle_key(KeyEvent::from(KeyCode::Char('h')));
-        assert!(app.modal.is_none());
+        assert!(matches!(&app.modal, Some(Modal::PickPrivateKey { selected: index, .. }) if *index == selected));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
 
         let message = "hl  two lines\r\nwith trailing spaces  \n";
         app.handle_key(KeyEvent::from(KeyCode::Char('e')));
@@ -8035,6 +8417,9 @@ mod tests {
         app.handle_paste(password);
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert!(matches!(&app.modal, Some(Modal::ExportSecretReveal { secret, .. }) if secret.strip_prefix("0x") == Some(private_key.as_str())));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(matches!(app.modal, Some(Modal::PickPrivateKey { selected: 0, .. })));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         app.handle_key(KeyEvent::from(KeyCode::Char('a')));
         assert!(app.modal.is_none());

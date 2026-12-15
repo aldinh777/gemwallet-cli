@@ -110,7 +110,7 @@ flowchart LR
 | The user edits the name | it is saved as typed; a blank name keeps the last one | |
 | The wallet has a single network | its screen shows the address with an explorer link | |
 | The wallet is watch-only | no "Show Secret Phrase" or "Show Private Key" row | |
-| A Secret Phrase wallet lists accounts for a private key | the CLI includes Bitcoin-family accounts and exports each selected address's key in compressed WIF; Cardano is excluded, and EVM networks appear one per row | the exported key is for the selected address, while the Secret Phrase backs up the full wallet; Cardano has no supported export format for its extended keys |
+| A Secret Phrase wallet lists accounts for a private key | the CLI includes Bitcoin-family accounts and exports each selected address's key in compressed WIF. EVM networks appear one per row | the exported key is for the selected address, while the Secret Phrase backs up the full wallet |
 | A NEAR private key is exported | `ed25519:` followed by base58 of the 64-byte keypair (seed followed by public key) | uses the NEAR key format |
 | A Solana private key is exported | base58 of the 64-byte keypair (seed followed by public key), for both Secret Phrase and imported-key wallets | other wallets can import the same account |
 | A Sui, Aptos or Stellar private key is exported | Sui as `suiprivkey1…` (SIP-15), Aptos as `ed25519-priv-0x…` (AIP-80), Stellar as the `S…` secret seed | the network's own key format imports into its other wallets and cannot be mistaken for an address |
@@ -124,11 +124,23 @@ flowchart LR
 
 Showing and copying a Secret Phrase or private key follow the shared [Secrets](../PRODUCT.md#secrets) section.
 
+### CLI private-key import
+
+For Bitcoin and Bitcoin Blake2b, import a compressed mainnet WIF to restore the Legacy, Nested SegWit, Native SegWit and Taproot addresses for that one key. WIF does not record which address type was used. Other keys from the original wallet still require their own backups or the original Secret Phrase.
+
+Bitcoin Cash, Litecoin, Dogecoin, Dash and transparent Zcash accounts also use compressed mainnet WIF. Select the original network and compare the restored address. Bitcoin, Bitcoin Blake2b, Bitcoin Cash and Zcash share a WIF prefix.
+
+Cardano base addresses require both [CIP-0005](https://cips.cardano.org/cip/CIP-0005) extended keys. Enter the payment key (`addr_xsk1…`) and stake key (`stake_xsk1…`) in separate fields.
+
+Select Monero (XMR) to import a standard deterministic mainnet wallet using its private spend key, private view key and restore block height. Both keys must be 64 hexadecimal characters. The CLI checks that the view key matches the spend key before saving the spend key in the encrypted keystore. Choose a block at or before the first payment. A later block can miss earlier payments. The restore height is checked against the node at scan time. Press `R` on Receive to rescan. Statistics counts each Monero address once using the latest scan, and a pending transfer blocks new sends from the same address across wallets.
+
 ### CLI wallet actions
 
 In the Wallets table, **Type** shows **Multicoin** or **Singlecoin**. **Derived From** shows **Seed Phrase**, **Address**, or the network followed by **Private Key**, such as **Bitcoin Private Key** or **TON Private Key**. A sibling wallet shows the source wallet name and account number there.
 
 The Wallets tab opens with the active wallet highlighted in its current position. The Wallets tab puts seed phrase and account private-key export under Export. The user re-enters the wallet password before either secret is revealed. Account export uses the selected account's derivation path and shows the network, address, and any other wallet networks that share the key.
+
+On the private-key screen, click a key or use Up/Down or `j`/`k` to select it. Click the copy button or press `y` to copy just the selected value. On the seed phrase screen, click Copy seed phrase or press `y` to copy all the words in order without the separate BIP-39 passphrase. The CLI requests one paste on the local Wayland clipboard using `wl-copy --sensitive --paste-once` with a 60-second timeout. Clipboard managers can ignore the sensitive flag. The CLI disables secret copying outside supported local sessions. Press `h` or Escape to clear the keys and return to the selected account in the chain list. A fresh password check is required to reveal a key again. Enter clears the keys and closes the screen.
 
 An enabled Monero account appears under Export Private Key. After password verification, the wallet verifies the keys against the selected Monero address and shows the private spend key and private view key separately in hexadecimal.
 

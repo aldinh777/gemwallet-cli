@@ -14,7 +14,7 @@ use tokio::task::JoinHandle;
 use crate::app::{BackgroundEvent, FetchStatus, asset_24h_pnl_usd, asset_usd_value, compare_usd_desc, merge_staking_balance, total_asset_quantity};
 use crate::debug_log::{DebugLog, LogLevel, error_reason};
 use crate::network::{HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, PriceFetchOutcome, StatisticsAccountBalances, WalletNetwork};
-use crate::storage::LocalStore;
+use crate::storage::{LocalStore, MoneroScanBalance};
 
 type AccountKey = (Chain, String);
 
@@ -80,7 +80,7 @@ pub struct Statistics {
     assets: HashMap<AssetId, Asset>,
     accounts: HashMap<AccountKey, AccountStatistics>,
     prices: HashMap<AssetId, Price>,
-    monero_balances: HashMap<WalletId, Option<u64>>,
+    monero_balances: HashMap<WalletId, MoneroScanBalance>,
     monero_price: Option<Price>,
     tracked_accounts: usize,
     without_discovery: usize,
@@ -168,7 +168,7 @@ impl Statistics {
 
     pub fn update_monero_balance(&mut self, wallet_id: &WalletId, store: &LocalStore) {
         if let Some(balance) = store.monero_scanned_balance(wallet_id) {
-            self.monero_balances.insert(wallet_id.clone(), balance.ok());
+            self.monero_balances.insert(wallet_id.clone(), balance);
         } else {
             self.monero_balances.remove(wallet_id);
         }
@@ -324,7 +324,10 @@ impl Statistics {
                 let _ = tx.send(BackgroundEvent::StatisticsLoaded { refresh_id, update });
             };
             tokio::join!(assets_and_prices, hypercore);
-            let _ = tx.send(BackgroundEvent::StatisticsLoaded { refresh_id, update: StatisticsUpdate::Finished });
+            let _ = tx.send(BackgroundEvent::StatisticsLoaded {
+                refresh_id,
+                update: StatisticsUpdate::Finished,
+            });
         }));
     }
 
@@ -478,7 +481,14 @@ impl Statistics {
         match id {
             StatisticsAssetId::Chain(id) => Some(self.asset_for_accounts(self.representative_asset(id)?, self.accounts.iter())),
             StatisticsAssetId::Monero if !self.monero_balances.is_empty() => {
-                let quantity = self.monero_balances.values().copied().flatten().map(BigUint::from).reduce(|total, balance| total + balance);
+                let mut latest = HashMap::new();
+                for balance in self.monero_balances.values() {
+                    let current = latest.entry(&balance.address).or_insert(balance);
+                    if (balance.height, balance.total) > (current.height, current.total) {
+                        *current = balance;
+                    }
+                }
+                let quantity = latest.values().filter_map(|balance| balance.total).map(BigUint::from).reduce(|total, balance| total + balance);
                 Some(self.monero_row(quantity))
             }
             StatisticsAssetId::Monero => None,
@@ -508,7 +518,7 @@ impl Statistics {
             StatisticsAssetId::Monero => wallets
                 .iter()
                 .filter_map(|wallet| {
-                    let quantity = self.monero_balances.get(&wallet.id)?.map(BigUint::from);
+                    let quantity = self.monero_balances.get(&wallet.id)?.total.map(BigUint::from);
                     Some((wallet.name.as_str(), self.monero_row(quantity)))
                 })
                 .collect(),
@@ -707,6 +717,26 @@ mod tests {
     use super::*;
     use crate::network::StatisticsTokenBalances;
     use primitives::AssetType;
+
+    #[test]
+    fn test_monero_key_import_counts_latest_scan_once_per_address() {
+        let mut stats = Statistics::default();
+        for (id, address, height, total) in [
+            (WalletId::Multicoin("first".into()), "xmr", 40, 80),
+            (WalletId::MoneroPrivateKey("xmr".into()), "xmr", 50, 25),
+            (WalletId::MoneroPrivateKey("other".into()), "other", 40, 10),
+        ] {
+            stats.monero_balances.insert(
+                id,
+                MoneroScanBalance {
+                    address: address.into(),
+                    height: Some(height),
+                    total: Some(total),
+                },
+            );
+        }
+        assert_eq!(stats.asset(&StatisticsAssetId::Monero).unwrap().quantity, Some(35u32.into()));
+    }
 
     #[test]
     fn test_statistics_matches_evm_prices_with_checksum_addresses() {

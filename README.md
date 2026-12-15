@@ -35,7 +35,9 @@ cargo run --manifest-path tui/Cargo.toml
 
 On the Wallets tab, select a wallet and press `e` (Export) for Sign Message or Verify Message. Choose the action and chain before filling in the form. Use ↑ and ↓ to move between fields and Enter to insert a newline in the message or activate Review or Verify. These actions support EVM personal messages (EIP-191), Solana Ed25519, Stellar SEP-53, NEAR NEP-413, and the Gem XRP message format. Verify Message works while locked and preserves the original message bytes, including spaces and line breaks. For NEAR, paste a JSON payload with `message`, `recipient`, a 32-byte base64 `nonce`, and an optional `callbackUrl`. Verify using the implicit address or the displayed Ed25519 public key. Gem XRP message signatures are hex-encoded compact secp256k1 signatures with the recovery byte appended. The signed digest is SHA-256 over the UTF-8 prefix `Gem Wallet XRPL Signed Message v1:\n` (ending in a line feed) followed by the message bytes.
 
-Press `e` to export the seed phrase or choose an account for private-key export. Re-enter the wallet password to reveal the secret. Private-key export is offered for the networks with an importable key format.
+Press `e` to export the seed phrase or choose an account for private-key export. Re-enter the wallet password to reveal the secret. Use ↑/↓ or `j`/`k` to select a key and `y` to copy it. Press `h` or Escape to return to the chain list. Cardano uses separate payment and stake keys for both export and import.
+
+Seed phrase and private-key copying require a local Wayland session with `wl-copy` and GNU `timeout`. The clipboard owner serves one paste for up to 60 seconds. Disable clipboard history and sync before copying. Clipboard managers can retain sensitive content.
 
 ## Contacts
 
@@ -52,6 +54,8 @@ Swap preselects a saved wallet when the receive asset is enabled only in another
 Gem Wallet Core asks eligible providers for quotes. Review the estimated and minimum received, select a provider if desired, and open **Review swap**. Check the exact payment, destination, network fee, and any approval before pressing Enter to sign and submit. Expired quotes refresh through the same provider and require another review. Submitted swaps appear in the pay network's transaction history, including cross-chain swaps that are still in transit. Select a past swap and press `w` to reuse its asset pair.
 
 ## Monero Preview
+
+To restore a Monero wallet from keys, choose **Import Single-Chain Private Key**, select **Monero (XMR)**, then enter the private spend key, private view key and restore block height. Use a height at or before the first payment. The importer accepts deterministic mainnet pairs with two 64-character hexadecimal keys.
 
 Unlock and select an existing BIP39 multicoin wallet. Open Portfolio, press `a` for Add Chain, and check Monero. After the mainnet node check, enter a restore block height or a UTC date in `YYYY-MM-DD` format. Use a restore point at or before your first XMR payment.
 

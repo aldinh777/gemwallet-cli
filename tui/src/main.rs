@@ -1,4 +1,5 @@
 mod app;
+mod clipboard;
 mod contacts;
 mod debug_log;
 mod display_currency;
@@ -134,13 +135,14 @@ async fn main() {
 
     let mut mouse_capture = false;
     loop {
-        let wants_mouse = matches!(app.tab, Tab::Statistics | Tab::Debug);
+        let wants_mouse = matches!(app.tab, Tab::Statistics | Tab::Debug) || matches!(&app.modal, Some(app::Modal::ExportSecretReveal { .. }));
         if wants_mouse != mouse_capture {
             let result = if wants_mouse { execute!(io::stdout(), EnableMouseCapture) } else { execute!(io::stdout(), DisableMouseCapture) };
             if result.is_ok() {
                 mouse_capture = wants_mouse;
             }
         }
+        app.copy_requested_secret(clipboard::copy_secret);
         if let Some(osc52) = app.pending_osc52.take() {
             let _ = write!(io::stdout(), "{osc52}");
             let _ = io::stdout().flush();
@@ -160,7 +162,7 @@ async fn main() {
                 match maybe_event {
                     Some(Ok(Event::Key(key))) => app.handle_key(key),
                     Some(Ok(Event::Mouse(mouse))) if mouse_capture => ui::handle_mouse(&mut app, mouse),
-                    Some(Ok(Event::Paste(text))) => app.handle_paste(&text),
+                    Some(Ok(Event::Paste(text))) => app.handle_paste(&zeroize::Zeroizing::new(text)),
                     Some(Ok(Event::Resize(_, _))) => {}
                     Some(Err(_)) | None => break,
                     _ => {}
