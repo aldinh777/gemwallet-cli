@@ -411,7 +411,7 @@ impl Statistics {
                         debug.record(LogLevel::Error, format!("Statistics · Hyperliquid {operation} · {error}"));
                     }
                 }
-                self.warnings += balances.tokens.iter().filter(|token| token.price.is_none()).count();
+                self.warnings += balances.tokens_with_balance().filter(|token| token.usd_price().is_none()).count();
                 self.hypercore_balances = Some(balances);
             }
             StatisticsUpdate::Market { assets, mut prices, metadata_errors } => {
@@ -429,17 +429,13 @@ impl Statistics {
         }
     }
 
-    pub fn has_hypercore_defi(&self) -> bool {
-        self.hypercore_pending || self.hypercore_balances.is_some()
-    }
-
     pub fn sorted_hypercore_tokens(&self) -> Vec<&HypercoreTokenBalance> {
-        let mut tokens: Vec<_> = self.hypercore_balances.iter().flat_map(|balances| &balances.tokens).collect();
+        let mut tokens: Vec<_> = self.hypercore_balances.iter().flat_map(HypercoreBalances::tokens_with_balance).collect();
         let value = |token: &HypercoreTokenBalance| match self.sort_metric {
             SortMetric::Value => token.usd_value(),
-            SortMetric::Price => token.price.map(|(current, _)| current),
-            SortMetric::PnlUsd => token.price.and_then(|(_, previous)| previous.map(|_| token.market_pnl())),
-            SortMetric::PnlPercentage => token.price.and_then(|(current, previous)| previous.map(|previous| (current / previous - 1.0) * 100.0)),
+            SortMetric::Price => token.usd_price(),
+            SortMetric::PnlUsd => token.market_pnl(),
+            SortMetric::PnlPercentage => token.price_change_24h(),
         };
         tokens.sort_by(|a, b| {
             let order = match (value(a), value(b)) {
@@ -452,9 +448,9 @@ impl Statistics {
     }
 
     pub fn hypercore_totals_adjustment(&self) -> Option<(f64, f64)> {
-        let tokens = &self.hypercore_balances.as_ref()?.tokens;
-        let usd = tokens.iter().filter_map(HypercoreTokenBalance::usd_value).reduce(|total, value| total + value)?;
-        let pnl: f64 = tokens.iter().map(HypercoreTokenBalance::market_pnl).sum();
+        let balances = self.hypercore_balances.as_ref()?;
+        let usd = balances.tokens_with_balance().filter_map(HypercoreTokenBalance::usd_value).reduce(|total, value| total + value)?;
+        let pnl: f64 = balances.tokens_with_balance().filter_map(HypercoreTokenBalance::market_pnl).sum();
         let mut counted_usd = 0.0;
         let mut counted_pnl = 0.0;
         for ((chain, _), account) in &self.accounts {
@@ -462,7 +458,7 @@ impl Statistics {
                 continue;
             }
             for (id, balance) in &account.balances {
-                if tokens.iter().any(|token| token.includes_priced_spot(id))
+                if balances.tokens_with_balance().any(|token| token.includes_priced_spot(id))
                     && let Some(asset) = self.representative_asset(id)
                     && let Some(price) = self.market_price(asset)
                 {
@@ -642,7 +638,7 @@ impl Statistics {
                 return;
             }
             let rows = self.rows();
-            let count = rows.len() + self.hypercore_balances.as_ref().map_or(0, |balances| balances.tokens.len());
+            let count = rows.len() + self.hypercore_balances.iter().flat_map(HypercoreBalances::tokens_with_balance).count();
             match key.code {
                 KeyCode::Char('j') | KeyCode::Down => self.selected = (self.selected + 1).min(count.saturating_sub(1)),
                 KeyCode::Char('k') | KeyCode::Up => self.selected = self.selected.min(count).saturating_sub(1),

@@ -87,24 +87,23 @@ fn test_gem_keystore_sign_auth_matches_raw_key() {
 }
 
 #[test]
-fn test_gem_keystore_selects_legacy_or_substrate_polkadot_key_by_sender() {
+fn test_gem_keystore_selects_legacy_or_substrate_key_by_sender() {
     let dir = TempDir::new().unwrap();
     let keystore = GemKeystore::new(dir.path().to_string_lossy().to_string()).unwrap();
-    let stored = keystore.create_store(GemImportType::mock_multicoin_phrase(vec![Chain::Polkadot]), b"password".to_vec()).unwrap();
-    let phrase = mock_phrase_words().join(" ");
-    let substrate_key = derive_private_key_from_mnemonic(&phrase, Chain::Polkadot).unwrap();
-    let substrate_address = derive_account_from_private_key(&substrate_key, Chain::Polkadot).unwrap().address;
-    let legacy_key = derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(&phrase, "", Chain::Polkadot).unwrap();
-    let legacy_address = derive_account_from_private_key(&legacy_key, Chain::Polkadot).unwrap().address;
+    for chain in [Chain::Polkadot, Chain::Kusama] {
+        let stored = keystore.create_store(GemImportType::mock_multicoin_phrase(vec![chain]), b"password".to_vec()).unwrap();
+        let phrase = mock_phrase_words().join(" ");
+        let substrate_key = derive_private_key_from_mnemonic(&phrase, chain).unwrap();
+        let substrate_address = derive_account_from_private_key(&substrate_key, chain).unwrap().address;
+        let legacy_key = derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(&phrase, "", chain).unwrap();
+        let legacy_address = derive_account_from_private_key(&legacy_key, chain).unwrap().address;
 
-    assert_eq!(
-        keystore.signing_key_for_sender(&stored.keystore_id, Chain::Polkadot, &substrate_address, b"password".to_vec()).unwrap().as_slice(),
-        substrate_key.as_slice()
-    );
-    assert_eq!(
-        keystore.signing_key_for_sender(&stored.keystore_id, Chain::Polkadot, &legacy_address, b"password".to_vec()).unwrap().as_slice(),
-        legacy_key.as_slice()
-    );
+        assert_eq!(
+            keystore.signing_key_for_sender(&stored.keystore_id, chain, &substrate_address, b"password".to_vec()).unwrap().as_slice(),
+            substrate_key.as_slice()
+        );
+        assert_eq!(keystore.signing_key_for_sender(&stored.keystore_id, chain, &legacy_address, b"password".to_vec()).unwrap().as_slice(), legacy_key.as_slice());
+    }
 }
 
 #[test]

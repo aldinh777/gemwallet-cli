@@ -32,10 +32,7 @@ pub fn derive_accounts_from_mnemonic_with_passphrase(phrase: &str, passphrase: &
     let chains = unique_chains(chains);
     let mut accounts = Vec::with_capacity(chains.len());
     for chain in chains {
-        if chain == Chain::Polkadot {
-            let legacy_private_key = slip10::derive_ed25519_private_key(&seed, default_derivation_path(chain))?;
-            accounts.push(derive_account_from_private_key(&legacy_private_key, chain)?);
-        }
+        let primary_index = accounts.len();
         let derived_private_key = derive_private_key_by_chain_with_account_index(&seed, entropy.as_slice(), passphrase, chain, 0)?;
         let mut account = derive_account_from_private_key(&derived_private_key.private_key, chain)?;
         if matches!(derivation_scheme(chain)?, DerivationScheme::Substrate) {
@@ -48,6 +45,15 @@ pub fn derive_accounts_from_mnemonic_with_passphrase(phrase: &str, passphrase: &
             accounts.extend(ton_wallet_accounts(&account)?);
         } else {
             accounts.push(account);
+        }
+        if supports_legacy_substrate_derivation(chain) {
+            let legacy_private_key = slip10::derive_ed25519_private_key(&seed, default_derivation_path(chain))?;
+            let legacy_account = derive_account_from_private_key(&legacy_private_key, chain)?;
+            if chain == Chain::Polkadot {
+                accounts.insert(primary_index, legacy_account);
+            } else {
+                accounts.push(legacy_account);
+            }
         }
     }
     Ok(accounts)
@@ -116,8 +122,12 @@ pub fn derive_private_key_from_mnemonic_with_passphrase_for_account_path(phrase:
     }
 }
 
+pub fn supports_legacy_substrate_derivation(chain: Chain) -> bool {
+    [Chain::Polkadot, Chain::Kusama].contains(&chain)
+}
+
 pub fn derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(phrase: &str, passphrase: &str, chain: Chain) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
-    if chain != Chain::Polkadot {
+    if !supports_legacy_substrate_derivation(chain) {
         return Err(AccountDerivationError::unsupported_chain(chain));
     }
     let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;

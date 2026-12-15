@@ -35,13 +35,17 @@ flowchart LR
 
 Press `c` on Wallets, Portfolio overview, or Statistics to choose the global display currency. Use `j`/`k` or the arrow keys to move through the Fiat and Tokens groups. Press `/` to search, then Enter or Esc to return to the filtered list. Press Enter in the list to select a currency. Tokens include active assets across local wallets. Native ETH has one display-currency entry across Ethereum and its supported networks. When native Bitcoin is active, `sat` appears directly below BTC and uses the same USD quote at 100,000,000 sat per BTC. Hyperliquid DeFi positions are excluded from the picker. USD is the default. EUR, IDR, and JPY use units per USD, and active cryptocurrencies use their individual USD prices. The choice persists across restarts. A missing exchange rate leaves converted values unavailable. Prices, balances, and 24-hour market gains or losses use the selected unit. The percentage change measures the underlying USD market move, and the gain or loss is converted at the current rate. Gains are green, losses are red, and a flat change is muted. Grouped assets combine the dollar change of their priced holdings.
 
-For wallets with a HyperCore account, Portfolio shows a Hyperliquid DeFi group below Native Assets and Contract Tokens. It shows spot amount, Earn supply amount and USD balance per token, using Hyperliquid market prices and including spot assets that are not tracked in Portfolio. The portfolio total counts each spot balance once and includes Earn supply.
+Portfolio shows Hyperliquid DeFi below Native Assets and Contract Tokens when there is a Spot or Earn balance. Each token shows one combined balance, the current Hyperliquid price, and the balance value. When a 24-hour reference price is available, the price shows the percentage change and the balance value shows the change in the selected display currency. The portfolio total counts each spot balance once and includes Earn supply.
+
+In Portfolio, **Add Token** is gray when the selected row has no network that supports custom tokens. When it is available, pressing `t` opens the token form on a supported network from that row.
+
+In Portfolio, **Add Chain** is available for multicoin wallets. In single-chain wallets, **Add Chain** is gray and `a` has no effect.
 
 Asset logos and charts follow the shared [Asset logos](../PRODUCT.md#asset-logos) and [Charts](../PRODUCT.md#charts) sections.
 
 ## CLI statistics
 
-Press `4` to open Statistics. Balances and prices refresh automatically on the first visit of the session. Press `r` to refresh manually on later visits. The summary shows the total USD value of priced balances and their 24-hour market PnL when market changes are available. It includes Hyperliquid Spot and Earn across local wallets, using Hyperliquid market prices and counting each spot balance once. The Hyperliquid DeFi group below Contract Tokens shows Spot, Earn and USD balance per token. The Native Assets and Contract Tokens tables show each asset’s combined balance, current price with its 24-hour percentage change, and USD value with its 24-hour dollar change. Combined balances include available, staked, frozen and locked amounts. Native ETH across networks shares one row and prefers the Ethereum price. Native HYPE across HyperCore and HyperEVM shares one row and prefers the HyperEVM price. The same address on the same network counts once in the combined balance.
+Press `4` to open Statistics. Balances and prices refresh automatically on the first visit of the session. Press `r` to refresh manually on later visits. The summary shows the total USD value of priced balances and their 24-hour market PnL when market changes are available. It includes Hyperliquid Spot and Earn across local wallets, using Hyperliquid market prices and counting each spot balance once. The Hyperliquid DeFi group appears below Contract Tokens when there is a Spot or Earn balance and uses the same combined balance, price, and 24-hour change as Portfolio. The Native Assets and Contract Tokens tables show each asset’s combined balance, current price with its 24-hour percentage change, and USD value with its 24-hour dollar change. Combined balances include available, staked, frozen and locked amounts. Native ETH across networks shares one row and prefers the Ethereum price. Native HYPE across HyperCore and HyperEVM shares one row and prefers the HyperEVM price. The same address on the same network counts once in the combined balance.
 
 Press `v` to sort by USD value, `p` to sort by price, or `n` to sort by 24-hour PnL in USD. Press `s` to toggle ascending or descending order within each table. Assets with a missing sort value appear last.
 
@@ -121,6 +125,8 @@ flowchart LR
 Showing and copying a Secret Phrase or private key follow the shared [Secrets](../PRODUCT.md#secrets) section.
 
 ### CLI wallet actions
+
+In the Wallets table, **Type** shows **Multicoin** or **Singlecoin**. **Derived From** shows **Seed Phrase**, **Address**, or the network followed by **Private Key**, such as **Bitcoin Private Key** or **TON Private Key**. A sibling wallet shows the source wallet name and account number there.
 
 The Wallets tab opens with the active wallet highlighted in its current position. The Wallets tab puts seed phrase and account private-key export under Export. The user re-enters the wallet password before either secret is revealed. Account export uses the selected account's derivation path and shows the network, address, and any other wallet networks that share the key.
 
