@@ -2250,8 +2250,49 @@ fn render_picker_options(frame: &mut Frame, area: Rect, title: &str, items: Vec<
     frame.render_widget(Paragraph::new(shortcut_hints(shortcuts)).style(Style::default().fg(MUTED)), help);
 }
 
+fn render_token_picker(frame: &mut Frame, area: Rect, picker: &crate::app::TokenPicker) {
+    use crate::app::TokenScan;
+    let title = format!(" Find tokens · {} · {} selected ", ChainAsset::from_chain(picker.chain).network_name, picker.checked.len());
+    let block = Block::bordered().title(title);
+    let [address, list, notice, help] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(block.inner(area));
+    frame.render_widget(block, area);
+    let source = if picker.chain == Chain::XLayer {
+        format!("Last {} outgoing transactions · {}", gem_evm::rpc::discovery::HISTORY_LIMIT, picker.address)
+    } else {
+        picker.address.clone()
+    };
+    frame.render_widget(Paragraph::new(source).style(Style::default().fg(ACCENT)), address);
+    let mut shortcuts = "[Esc] Back";
+    match &picker.scan {
+        TokenScan::Loading(_) => frame.render_widget(Paragraph::new("Finding tokens…"), list),
+        TokenScan::Finished(Err(error)) => frame.render_widget(Paragraph::new(error.as_str()).wrap(Wrap { trim: false }).style(Style::default().fg(DANGER)), list),
+        TokenScan::Finished(Ok(results)) => {
+            if results.tokens.is_empty() {
+                let message = if results.failed == 0 { "No new tokens found" } else { "Could not load token details" };
+                frame.render_widget(Paragraph::new(message), list);
+            } else {
+                shortcuts = "[↑/↓] Move  [Space] Toggle  [Enter] Add selected  [Esc] Back";
+                let items = results.tokens.iter().enumerate().map(|(index, asset)| {
+                    let mark = if picker.checked.contains(&index) { "[x]" } else { "[ ]" };
+                    ListItem::new(vec![Line::from(format!("{mark} {}", asset.name)), Line::from(format!("    {}", asset.id.token_id.as_deref().unwrap_or_default()))])
+                });
+                let rows = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(ACCENT));
+                render_stateful_list(frame, list, rows, picker.selected, results.tokens.len(), &mut ListState::default());
+            }
+            let mut message = "Unverified tokens · Check addresses before adding".to_string();
+            if results.failed > 0 {
+                message = format!("{} unavailable · {message}", results.failed);
+            }
+            frame.render_widget(Paragraph::new(picker.error.as_deref().unwrap_or(&message)).style(Style::default().fg(WARN)), notice);
+        }
+    }
+    frame.render_widget(Paragraph::new(shortcut_hints(shortcuts)), help);
+}
+
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
-    let box_area = if let Modal::Unlock { error, .. } = modal {
+    let box_area = if matches!(modal, Modal::AddToken { picker: Some(_), .. }) {
+        centered_rect(94, 84, area)
+    } else if let Modal::Unlock { error, .. } = modal {
         let width = area.width.min(40);
         let height = area.height.min(6 + u16::from(error.is_some()));
         Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height)
@@ -2620,7 +2661,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Monero Node")), box_area);
         }
         Modal::ManageChains { .. } => {}
+        Modal::AddToken { picker: Some(picker), .. } => render_token_picker(frame, box_area, picker),
         Modal::AddToken {
+            picker: None,
             chain_index,
             token_address,
             focus_address,
@@ -2641,7 +2684,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     Span::raw(format!(" {token_address}")),
                 ]),
                 Line::from(""),
-                shortcut_hints("[Tab] Switch field   [Enter] Lookup & Add   [Esc] Cancel").style(Style::default().fg(MUTED)),
+                shortcut_hints("[Tab] Switch field  [Ctrl+F] Find tokens  [Enter] Lookup & Add  [Esc] Cancel").style(Style::default().fg(MUTED)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));

@@ -183,6 +183,8 @@ Blockscout's address poisoning check reads the recipient's scam badge (`is_scam`
 
 The table lists backend address-history providers by chain. Chains marked unsupported have no address-history coverage.
 
+In the CLI, Portfolio’s Find tokens action uses Blockscout for Ethereum, Binplorer for BNB Smart Chain and HyperEVMScan’s holdings page for HyperEVM. X Layer uses recent outgoing transaction receipts from the selected RPC node.
+
 | Gem chain | Providers |
 | --- | --- |
 | Bitcoin | [Node](../core/crates/gem_bitcoin/src/rpc/client.rs) |

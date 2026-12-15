@@ -656,6 +656,21 @@ pub enum SecretCopy {
     Status(&'static str),
 }
 
+pub struct TokenPicker {
+    pub wallet_id: WalletId,
+    pub chain: Chain,
+    pub address: String,
+    pub scan: TokenScan,
+    pub selected: usize,
+    pub checked: BTreeSet<usize>,
+    pub error: Option<String>,
+}
+
+pub enum TokenScan {
+    Loading(tokio::task::JoinHandle<()>),
+    Finished(Result<crate::network::TokenDiscovery, String>),
+}
+
 pub enum Modal {
     DisplayCurrency {
         choices: Vec<DisplayCurrency>,
@@ -713,6 +728,7 @@ pub enum Modal {
         selected: usize,
     },
     AddToken {
+        picker: Option<Box<TokenPicker>>,
         chain_index: usize,
         token_address: String,
         focus_address: bool,
@@ -891,6 +907,7 @@ pub enum BackgroundEvent {
         refresh_id: u64,
         outcome: PriceFetchOutcome,
     },
+    TokensFound(tokio::task::Id, Result<crate::network::TokenDiscovery, String>),
     TokenAdded {
         wallet_id: WalletId,
         result: Result<Asset, String>,
@@ -2679,6 +2696,14 @@ impl App {
                     }
                 }
             }
+            BackgroundEvent::TokensFound(request, result) => {
+                if let Some(Modal::AddToken { picker: Some(picker), .. }) = &mut self.modal
+                    && let TokenScan::Loading(task) = &picker.scan
+                    && task.id() == request
+                {
+                    picker.scan = TokenScan::Finished(result);
+                }
+            }
             BackgroundEvent::TokenAdded { wallet_id, result } => {
                 self.busy_label = None;
                 match result {
@@ -2971,7 +2996,9 @@ impl App {
                 Modal::ConfirmResetApp { confirmation, .. } => {
                     confirmation.push_str(sanitized.trim());
                 }
-                Modal::AddToken { token_address, focus_address, .. } if *focus_address => {
+                Modal::AddToken {
+                    token_address, focus_address, picker: None, ..
+                } if *focus_address => {
                     token_address.push_str(sanitized.trim());
                 }
                 Modal::AddNode { url, .. } => {
@@ -3342,6 +3369,7 @@ impl App {
             KeyCode::Char('t') => {
                 if let Some(chain_index) = self.portfolio_add_token_chain_index(&groups, monero_index) {
                     self.modal = Some(Modal::AddToken {
+                        picker: None,
                         chain_index,
                         token_address: String::new(),
                         focus_address: true,
@@ -5264,7 +5292,21 @@ impl App {
                     }
                 }
             }
+            Modal::AddToken { picker: slot @ Some(_), .. } => {
+                if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) {
+                    if let Some(picker) = slot.take()
+                        && let TokenScan::Loading(task) = picker.scan
+                    {
+                        task.abort();
+                    }
+                } else if let Some(picker) = slot
+                    && self.handle_token_picker(key, picker)
+                {
+                    return;
+                }
+            }
             Modal::AddToken {
+                picker,
                 chain_index,
                 token_address,
                 focus_address,
@@ -5277,6 +5319,35 @@ impl App {
                 }
                 *chain_index = (*chain_index).min(token_chains.len() - 1);
                 match key.code {
+                    KeyCode::Char('f') if key.modifiers == KeyModifiers::CONTROL => {
+                        let chain = token_chains[*chain_index];
+                        if self.busy_label.is_some() {
+                            *error = Some("Wait for the current operation to finish".into());
+                        } else if let Some(wallet) = &self.active_wallet
+                            && let Some(account) = wallet.account(chain)
+                        {
+                            let address = account.address.clone();
+                            let network = self.network.clone();
+                            let tx = self.event_tx.clone();
+                            let enabled = self.assets.iter().filter(|asset| asset.chain() == chain).map(|asset| asset.id.clone()).collect();
+                            let task = tokio::spawn(async move {
+                                let result = network.discover_tokens(chain, address, enabled).await;
+                                let _ = tx.send(BackgroundEvent::TokensFound(tokio::task::id(), result));
+                            });
+                            *error = None;
+                            *picker = Some(Box::new(TokenPicker {
+                                wallet_id: wallet.id.clone(),
+                                chain,
+                                address: account.address.clone(),
+                                scan: TokenScan::Loading(task),
+                                selected: 0,
+                                checked: BTreeSet::new(),
+                                error: None,
+                            }));
+                        } else {
+                            *error = Some(format!("No wallet address for {chain}"));
+                        }
+                    }
                     KeyCode::Esc => return,
                     KeyCode::Tab | KeyCode::Up | KeyCode::Down => *focus_address = !*focus_address,
                     KeyCode::Left if !*focus_address => {
@@ -5788,6 +5859,43 @@ impl App {
         }
 
         self.modal = Some(modal);
+    }
+
+    fn handle_token_picker(&mut self, key: KeyEvent, picker: &mut TokenPicker) -> bool {
+        let TokenScan::Finished(Ok(results)) = &picker.scan else { return false };
+        if results.tokens.is_empty() {
+            return false;
+        }
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => picker.selected = picker.selected.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => picker.selected = (picker.selected + 1).min(results.tokens.len() - 1),
+            KeyCode::Char(' ') => {
+                if !picker.checked.insert(picker.selected) {
+                    picker.checked.remove(&picker.selected);
+                }
+            }
+            KeyCode::Enter if !picker.checked.is_empty() => {
+                if !self
+                    .active_wallet
+                    .as_ref()
+                    .is_some_and(|wallet| wallet.id == picker.wallet_id && wallet.account(picker.chain).is_some_and(|account| account.address == picker.address))
+                {
+                    picker.error = Some("Wallet address changed. Run the scan again.".into());
+                    return false;
+                }
+                let assets = picker.checked.iter().map(|&index| results.tokens[index].clone());
+                if let Err(error) = self.store.add_assets(&picker.wallet_id, assets) {
+                    picker.error = Some(error);
+                    return false;
+                }
+                self.reload_active_wallet_data();
+                self.spawn_refresh_balances();
+                self.set_status(format!("Added {} token(s)", picker.checked.len()), false);
+                return true;
+            }
+            _ => {}
+        }
+        false
     }
 
     pub fn token_capable_chains(&self) -> Vec<Chain> {
@@ -6318,6 +6426,52 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn test_portfolio_token_picker() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = test_app("token_picker");
+        let wallet = Wallet::mock_with_accounts(vec![Account::mock(Chain::Solana, "11111111111111111111111111111111")]);
+        app.store.upsert_wallet(wallet.clone(), vec![Asset::from_chain(Chain::Solana)]).unwrap();
+        app.reload_active_wallet_data();
+        app.onboarding = None;
+        app.tab = Tab::Portfolio;
+        let find = KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL);
+        let request = |app: &App| {
+            let Some(Modal::AddToken { picker: Some(picker), .. }) = &app.modal else { panic!("expected picker") };
+            let TokenScan::Loading(task) = &picker.scan else { panic!("expected scan") };
+            task.id()
+        };
+        app.handle_key(KeyCode::Char('t').into());
+        app.handle_key(KeyCode::Char('a').into());
+        app.handle_key(find);
+        let canceled = request(&app);
+        app.handle_key(KeyCode::Esc.into());
+        assert!(matches!(&app.modal, Some(Modal::AddToken { token_address, picker: None, .. }) if token_address == "a"));
+        app.handle_key(find);
+        let current = request(&app);
+        app.handle_background(BackgroundEvent::TokensFound(canceled, Err("stale".into())));
+        assert_eq!(request(&app), current);
+        let tokens = ["AAA", "BBB", "CCC"].map(|symbol| Asset::new(AssetId::token(Chain::Solana, symbol), format!("Name {symbol}"), symbol.into(), 2, primitives::AssetType::SPL));
+        app.handle_background(BackgroundEvent::TokensFound(current, Ok(crate::network::TokenDiscovery { tokens: tokens.to_vec(), failed: 1 })));
+        app.handle_key(KeyCode::Enter.into());
+        assert_eq!(app.store.wallet_assets(&wallet.id).len(), 1);
+        for key in [' ', 'j', 'j', ' '] {
+            app.handle_key(KeyCode::Char(key).into());
+        }
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let screen: String = terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect();
+        assert!(
+            screen.contains("[x] Name AAA") && screen.contains("[ ] Name BBB") && screen.contains("[x] Name CCC") && screen.contains("1 unavailable"),
+            "{screen}"
+        );
+        app.handle_key(KeyCode::Enter.into());
+        assert!(app.modal.is_none());
+        let saved = LocalStore::open(Some(dir.clone())).unwrap().wallet_assets(&wallet.id);
+        assert_eq!(saved, vec![Asset::from_chain(Chain::Solana), tokens[0].clone(), tokens[2].clone()]);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[tokio::test]
     async fn test_portfolio_add_token_follows_selected_network() {

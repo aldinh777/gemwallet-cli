@@ -571,12 +571,22 @@ impl LocalStore {
     }
 
     pub fn add_asset(&self, wallet_id: &WalletId, asset: Asset) -> Result<(), String> {
+        self.add_assets(wallet_id, [asset])
+    }
+
+    pub fn add_assets(&self, wallet_id: &WalletId, additions: impl IntoIterator<Item = Asset>) -> Result<(), String> {
         let mut state = self.lock_state();
-        let assets = state.assets.entry(wallet_id.id()).or_default();
-        if !assets.iter().any(|existing| existing.id == asset.id) {
-            assets.push(asset);
+        let mut updated = state.clone();
+        let wallet = updated.wallets.iter().find(|wallet| &wallet.id == wallet_id).ok_or("Wallet unavailable")?;
+        let assets = updated.assets.entry(wallet_id.id()).or_insert_with(|| wallet.chains().into_iter().map(Asset::from_chain).collect());
+        for asset in additions {
+            if !assets.iter().any(|existing| existing.id == asset.id) {
+                assets.push(asset);
+            }
         }
-        self.persist_locked(&state)
+        self.persist_locked(&updated)?;
+        *state = updated;
+        Ok(())
     }
 
     pub fn remove_asset(&self, wallet_id: &WalletId, asset_id: &AssetId) -> Result<(), String> {

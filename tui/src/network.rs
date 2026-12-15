@@ -10,6 +10,10 @@ use futures::future::try_join_all;
 use futures::stream::{FuturesUnordered, StreamExt};
 use gem_api::GemApiClient;
 use gem_client::{Client, ClientError, ClientExt, RemoteProviderConfig};
+use gem_evm::{
+    ethereum_address_checksum,
+    rpc::{EthereumClient, discovery},
+};
 use gem_hypercore::rpc::client::HyperCoreClient;
 use gem_jsonrpc::client::JsonRpcClient;
 use gem_jsonrpc::rpc::RpcProvider as GenericRpcProvider;
@@ -246,6 +250,12 @@ fn sum_hypercore_balances(balances: impl IntoIterator<Item = (i64, String)>) -> 
 mod swap;
 
 pub(crate) use swap::{PreparedSwap, SwapRecipient};
+
+#[derive(Debug, Default)]
+pub struct TokenDiscovery {
+    pub tokens: Vec<Asset>,
+    pub failed: usize,
+}
 
 pub struct WalletNetwork {
     pub(crate) swap: Arc<GemSwapService>,
@@ -828,6 +838,72 @@ impl WalletNetwork {
         outcome
     }
 
+    pub async fn discover_tokens(&self, chain: Chain, address: String, enabled: Vec<AssetId>) -> Result<TokenDiscovery, String> {
+        let provider = self.provider(chain)?;
+        let client = reqwest_client();
+        let contracts = match chain {
+            Chain::Ethereum => discovery::blockscout_contracts(&ReqwestClient::new("https://eth.blockscout.com".into(), client), &address).await,
+            Chain::SmartChain => discovery::binplorer_contracts(&ReqwestClient::new("https://api.binplorer.com".into(), client), &address).await,
+            Chain::Hyperliquid => {
+                let address = ethereum_address_checksum(&address).map_err(|_| "Invalid wallet address")?;
+                let page = client
+                    .get(format!("https://hyperevmscan.io/address/{address}"))
+                    .send()
+                    .await
+                    .map_err(|_| "HyperEVMScan unavailable")?
+                    .error_for_status()
+                    .map_err(|_| "HyperEVMScan unavailable")?
+                    .text()
+                    .await
+                    .map_err(|_| "Could not read HyperEVMScan holdings")?;
+                discovery::hyperevmscan_contracts(&page, &address)
+            }
+            Chain::XLayer => {
+                let rpc = JsonRpcClient::new(ReqwestClient::new(self.active_url(chain), client));
+                EthereumClient::new(rpc, EVMChain::XLayer).recent_transfer_contracts(&address).await
+            }
+            Chain::Tron => return Err("Token discovery unavailable on Tron".into()),
+            _ => {
+                let balances = provider
+                    .get_balance_assets(address)
+                    .await
+                    .map_err(|error| provider_error_reason(error.as_ref()))?
+                    .ok_or_else(|| format!("Token discovery unavailable on {chain}"))?;
+                Ok(balances
+                    .into_iter()
+                    .filter(|row| row.asset_id.chain == chain && has_non_zero_balance(&row.balance))
+                    .filter_map(|row| row.asset_id.token_id)
+                    .collect())
+            }
+        }
+        .map_err(|error| format!("Token scan failed · {}", provider_error_reason(error.as_ref())))?;
+        let candidates = token_candidates(chain, contracts, enabled);
+        let mut lookups = futures::stream::iter(candidates)
+            .map(|token| {
+                let provider = &provider;
+                async move {
+                    if token.chars().any(char::is_control) || !provider.get_is_token_address(&token) {
+                        return None;
+                    }
+                    let asset = provider.get_token_data(token.clone()).await.ok()?;
+                    if asset.id != AssetId::token(chain, token) || asset.symbol.trim().is_empty() || asset.symbol.chars().chain(asset.name.chars()).any(char::is_control) || asset.decimals > 255 {
+                        return None;
+                    }
+                    Some(asset)
+                }
+            })
+            .buffer_unordered(6);
+        let mut result = TokenDiscovery::default();
+        while let Some(token) = lookups.next().await {
+            match token {
+                Some(row) => result.tokens.push(row),
+                None => result.failed += 1,
+            }
+        }
+        result.tokens.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.token_id.cmp(&b.id.token_id)));
+        Ok(result)
+    }
+
     pub async fn fetch_token_data(&self, chain: Chain, token_id: String) -> Result<Asset, String> {
         let provider = self.provider(chain)?;
         if !provider.get_is_token_address(&token_id) {
@@ -1083,6 +1159,12 @@ fn merge_discovered_accounts(base: &[Account], discovered: &[Account]) -> Vec<Ac
         }
     }
     merged
+}
+
+fn token_candidates(chain: Chain, contracts: Vec<String>, enabled: Vec<AssetId>) -> std::collections::BTreeSet<String> {
+    let canonical = |token: String| if EVMChain::from_chain(chain).is_some() { gem_evm::ethereum_address_checksum_or_original(&token) } else { token };
+    let enabled: std::collections::HashSet<_> = enabled.into_iter().filter(|id| id.chain == chain).filter_map(|id| id.token_id).map(canonical).collect();
+    contracts.into_iter().map(canonical).filter(|token| !enabled.contains(token) && !AssetId::from_token(chain, token).is_native_mirror()).collect()
 }
 
 pub fn has_non_zero_balance(balance: &Balance) -> bool {
@@ -1378,6 +1460,18 @@ mod tests {
         };
 
         assert_eq!(near_public_key_reference(&wallet, &named_acc).as_deref(), Some("ed25519:6j4b6zUaty6fD1awqcGCCU9JYGCWYUgdJhQrzfZhqE25"));
+    }
+
+    #[test]
+    fn discovery_deduplicates_contracts_and_excludes_enabled_tokens_on_the_same_chain() {
+        let link = "0x514910771af9ca656af840dff83e8264ecf986ca";
+        let checksum = ethereum_address_checksum(link).unwrap();
+        let candidates = vec![link.into(), checksum.clone()];
+        assert_eq!(
+            token_candidates(Chain::Ethereum, candidates.clone(), vec![AssetId::token(Chain::SmartChain, link)]).into_iter().collect::<Vec<_>>(),
+            vec![checksum]
+        );
+        assert!(token_candidates(Chain::Ethereum, candidates, vec![AssetId::token(Chain::Ethereum, link)]).is_empty());
     }
 
     #[test]
