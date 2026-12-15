@@ -36,7 +36,7 @@ const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧
 pub fn render(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     if let Some(onboarding) = &app.onboarding {
-        render_onboarding(frame, area, onboarding, !app.wallets.is_empty(), app.lock_password_requirement(), app.spinner_tick, &mut app.scroll.private_key_chains);
+        render_onboarding(frame, area, onboarding, app.store.has_wallets(), app.lock_password_requirement(), app.spinner_tick, &mut app.scroll.private_key_chains);
         return;
     }
 
@@ -129,7 +129,7 @@ fn address_type_label(app: &App, chain: Chain, address: &str) -> Option<&'static
 
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     let wallet_text = if app.tab == Tab::Statistics {
-        format!("All wallets ({})", app.wallets.len())
+        format!("Active wallets ({})", app.wallets.len())
     } else {
         app.active_wallet
             .as_ref()
@@ -1709,10 +1709,22 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
 }
 
 fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
-    let management_shortcuts = format!("[K] Move Up  [J] Move Down  [c] Currency ({})  [d] Delete", app.display_currency.symbol());
-    let actions = vec![shortcut_hints("[l/Enter] Switch  [e] Export  [a] Add Wallet  [r] Rename  [p] Password"), shortcut_hints(&management_shortcuts)];
+    let management_shortcuts = format!("[K] Move Up  [J] Move Down  [c] Currency ({})", app.display_currency.symbol());
+    let actions = if app.wallets.is_empty() {
+        vec![shortcut_hints("[i] Inactive  [a] Add Wallet  [p] Password")]
+    } else {
+        vec![
+            shortcut_hints("[l/Enter] Switch  [e] Export  [a] Add Wallet  [r] Rename  [p] Password"),
+            shortcut_hints(&management_shortcuts),
+            shortcut_hints("[i] Inactive  [z] Deactivate  [d] Delete"),
+        ]
+    };
     let body = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title("Wallet Management")));
 
+    if app.wallets.is_empty() {
+        frame.render_widget(Paragraph::new(shortcut_hints("No active wallets. Press [i] to reactivate a wallet.")).block(Block::bordered().title("Wallets")), body);
+        return;
+    }
     let active_id = app.active_wallet.as_ref().map(|w| &w.id);
     let wallet_len = app.wallets.len();
     let header = Row::new(vec!["Wallet", "Derived From", "Type", "Chains"]).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
@@ -2361,6 +2373,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from("h / Esc   Go back (Send -> Receive -> Portfolio -> Wallets; Nodes)"),
                 Line::from("C-u       Clear input in Send and Message forms"),
                 Line::from("e         Export keys, sign or verify messages from Wallets"),
+                Line::from("z / i     Deactivate / View inactive wallets (Wallets)"),
                 Line::from("w         Swap (from Portfolio or Receive)"),
                 Line::from("H         Fetch transaction history (from Receive page)"),
                 Line::from("r         Refresh balances or transaction history"),
@@ -2960,6 +2973,10 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             }
             frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Rename Wallet")), box_area);
         }
+        Modal::InactiveWallets { wallets, selected } => {
+            let items = wallets.iter().map(|wallet| ListItem::new(wallet.name.as_str())).collect();
+            render_picker_options(frame, box_area, "Inactive Wallets", items, *selected, "[↑/↓] Move  [l/Enter] Reactivate  [h/Esc] Back", "No inactive wallets");
+        }
         Modal::ConfirmDeleteWallet { wallet } => {
             let lines = vec![
                 Line::from(Span::styled(format!("Delete wallet '{}' ({})?", wallet.name, wallet.id), Style::default().fg(DANGER).add_modifier(Modifier::BOLD))),
@@ -3479,6 +3496,7 @@ mod tests {
         assert!(wallets_text.lines().any(|row| row.contains("Address") && row.contains("Watched address") && row.contains("Singlecoin")));
         assert!(wallets_text.contains("[a] Add Wallet"));
         assert!(wallets_text.contains("[K] Move Up"));
+        assert!(wallets_text.contains("[i] Inactive  [z] Deactivate  [d] Delete"));
         assert!(wallets_text.contains("[e] Export") && !wallets_text.contains("[x] Actions"));
         app.handle_key(KeyEvent::from(KeyCode::Char('x')));
         assert!(app.modal.is_none());

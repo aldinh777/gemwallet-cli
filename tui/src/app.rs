@@ -781,6 +781,10 @@ pub enum Modal {
         name: String,
         error: Option<String>,
     },
+    InactiveWallets {
+        wallets: Vec<Wallet>,
+        selected: usize,
+    },
     ConfirmDeleteWallet {
         wallet: Wallet,
     },
@@ -1421,12 +1425,12 @@ fn starknet_account_labels(wallet: Option<&Wallet>) -> HashMap<String, &'static 
 
 impl App {
     pub fn new(store: Arc<LocalStore>, wallet_service: Arc<WalletService>, network: Arc<WalletNetwork>, event_tx: mpsc::UnboundedSender<BackgroundEvent>) -> Self {
-        let wallets = store.wallets();
+        let wallets = store.active_wallets();
         let active_wallet = store.current_wallet();
         let mut onboarding = None;
         let mut modal = None;
 
-        if wallets.is_empty() {
+        if !store.has_wallets() {
             onboarding = Some(OnboardingState::default());
         } else if !wallet_service.is_unlocked() {
             modal = Some(Modal::Unlock {
@@ -1451,7 +1455,7 @@ impl App {
             swap_submitting: false,
             event_tx,
             should_quit: false,
-            tab: Tab::Portfolio,
+            tab: if wallets.is_empty() && onboarding.is_none() { Tab::Wallets } else { Tab::Portfolio },
             onboarding,
             modal,
             wallets,
@@ -1514,7 +1518,7 @@ impl App {
     pub fn reload_active_wallet_data(&mut self) {
         let prev_wallet_id = self.active_wallet.as_ref().map(|w| w.id.clone());
         let previous_hypercore_addresses = self.hypercore_addresses();
-        self.wallets = self.store.wallets();
+        self.wallets = self.store.active_wallets();
         let active_wallet = self.store.current_wallet();
         if self.active_wallet.as_ref().map(|wallet| &wallet.accounts) != active_wallet.as_ref().map(|wallet| &wallet.accounts) || prev_wallet_id.as_ref() != active_wallet.as_ref().map(|wallet| &wallet.id) {
             self.starknet_account_labels = starknet_account_labels(active_wallet.as_ref());
@@ -2491,7 +2495,7 @@ impl App {
                     self.busy_label = None;
                 }
                 if !discovered_accounts.is_empty()
-                    && let Some(wallet) = self.active_wallet.clone().filter(|w| w.id == wallet_id).or_else(|| self.store.wallets().into_iter().find(|w| w.id == wallet_id))
+                    && let Some(wallet) = self.store.active_wallets().into_iter().find(|w| w.id == wallet_id)
                 {
                     let _ = self.wallet_service.add_accounts(&wallet, discovered_accounts);
                 }
@@ -2714,7 +2718,7 @@ impl App {
                 self.busy_label = None;
                 match result {
                     Ok(discovered) => {
-                        let named_added = match self.active_wallet.clone().filter(|w| w.id == wallet_id).or_else(|| self.store.wallets().into_iter().find(|w| w.id == wallet_id)) {
+                        let named_added = match self.store.active_wallets().into_iter().find(|w| w.id == wallet_id) {
                             Some(wallet) => match self.wallet_service.add_accounts_counting(&wallet, discovered) {
                                 Ok((_, added)) => added,
                                 Err(error) => {
@@ -2850,7 +2854,7 @@ impl App {
     }
 
     pub fn lock_password_requirement(&self) -> LockPasswordRequirement {
-        if self.wallets.is_empty() {
+        if !self.store.has_wallets() {
             LockPasswordRequirement::CreateNew
         } else if self.wallet_service.is_unlocked() {
             LockPasswordRequirement::AlreadyUnlocked
@@ -4264,6 +4268,31 @@ impl App {
         self.wallets_selected = self.active_wallet.as_ref().and_then(|active| self.wallets.iter().position(|wallet| wallet.id == active.id)).unwrap_or_default();
     }
 
+    fn set_wallet_active(&mut self, wallet: &Wallet, active: bool) {
+        let previous = self.active_wallet.as_ref().map(|current| current.id.clone());
+        if let Err(error) = self.store.set_wallet_active(&wallet.id, active) {
+            self.set_status(error, true);
+            return;
+        }
+        self.statistics.invalidate_wallets();
+        self.reload_active_wallet_data();
+        if self.active_wallet.as_ref().map(|current| &current.id) != previous.as_ref() {
+            self.open_wallets();
+            self.spawn_refresh_nodes();
+            if self.wallet_service.is_unlocked() {
+                self.spawn_refresh_balances();
+            } else {
+                self.spawn_refresh_prices();
+            }
+        }
+        if active {
+            self.wallets_selected = self.wallets.iter().position(|current| current.id == wallet.id).unwrap_or_default();
+            self.set_status(format!("Reactivated {}", wallet.name), false);
+        } else {
+            self.set_status(format!("Deactivated {} · [i] Inactive wallets", wallet.name), false);
+        }
+    }
+
     fn handle_wallets_key(&mut self, key: KeyEvent) {
         let len = self.wallets.len();
         match key.code {
@@ -4301,9 +4330,20 @@ impl App {
                 }
             }
             KeyCode::Char('a') => {
-                let mut onboarding = OnboardingState::for_wallets(&self.wallets, OnboardingMode::Menu);
+                let mut onboarding = OnboardingState::for_wallets(&self.store.wallets(), OnboardingMode::Menu);
                 onboarding.derivation_source = self.wallets.get(self.wallets_selected).filter(|wallet| matches!(wallet.wallet_type, WalletType::Single | WalletType::Multicoin)).cloned();
                 self.onboarding = Some(onboarding);
+            }
+            KeyCode::Char('z') if key.modifiers.is_empty() => {
+                if let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() {
+                    self.set_wallet_active(&wallet, false);
+                }
+            }
+            KeyCode::Char('i') => {
+                self.modal = Some(Modal::InactiveWallets {
+                    wallets: self.store.inactive_wallets(),
+                    selected: 0,
+                });
             }
             KeyCode::Char('K') => self.move_selected_wallet(true),
             KeyCode::Char('J') => self.move_selected_wallet(false),
@@ -4314,7 +4354,7 @@ impl App {
                 }
             }
             KeyCode::Char('p') => {
-                if !self.wallets.is_empty() {
+                if self.store.has_wallets() {
                     self.modal = Some(Modal::ChangeLockPassword {
                         current: Zeroizing::new(String::new()),
                         new_password: Zeroizing::new(String::new()),
@@ -4497,7 +4537,7 @@ impl App {
         let Some(mut state) = self.onboarding.take() else {
             return;
         };
-        let can_cancel = !self.wallets.is_empty();
+        let can_cancel = self.store.has_wallets();
         let pw_req = self.lock_password_requirement();
         let menu_len = 3 + usize::from(state.derivation_source.is_some());
 
@@ -4896,6 +4936,7 @@ impl App {
             && matches!(
                 &modal,
                 Modal::WalletExport { .. }
+                    | Modal::InactiveWallets { .. }
                     | Modal::PickPrivateKey { .. }
                     | Modal::ExportSecretReveal { .. }
                     | Modal::PickMessageChain { .. }
@@ -5638,6 +5679,18 @@ impl App {
                 },
                 _ => {}
             },
+            Modal::InactiveWallets { wallets, selected } => match key.code {
+                KeyCode::Esc => return,
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(wallets.len().saturating_sub(1)),
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+                KeyCode::Enter => {
+                    if let Some(wallet) = wallets.get(*selected) {
+                        self.set_wallet_active(wallet, true);
+                    }
+                    return;
+                }
+                _ => {}
+            },
             Modal::ConfirmDeleteWallet { wallet } => match key.code {
                 KeyCode::Esc | KeyCode::Char('n') => return,
                 KeyCode::Enter | KeyCode::Char('y') => {
@@ -5645,7 +5698,7 @@ impl App {
                     match self.wallet_service.delete_wallet(wallet) {
                         Ok(()) => {
                             self.reload_active_wallet_data();
-                            if self.wallets.is_empty() {
+                            if !self.store.has_wallets() {
                                 self.onboarding = Some(OnboardingState::default());
                             }
                             self.set_status(format!("Deleted wallet '{name}'"), false);
@@ -8694,6 +8747,82 @@ mod tests {
         assert_ne!(sibling.account(Chain::Solana).unwrap().address, original.account(Chain::Solana).unwrap().address);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_inactive_wallets_leave_statistics_and_can_be_restored_after_restart() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = test_app("inactive_wallets");
+        let create = |name: &str, chain| {
+            app.wallet_service
+                .import_wallet(
+                    name.into(),
+                    WalletImportKind::SinglePhrase {
+                        words: app.wallet_service.generate_mnemonic(12).unwrap(),
+                        chain,
+                        bip39_passphrase: Zeroizing::new(String::new()),
+                    },
+                    Some(Zeroizing::new("wallet-test-password".into())),
+                )
+                .unwrap()
+        };
+        let first = create("First", Chain::Solana);
+        let second = create("Second", Chain::Ethereum);
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        let press = |app: &mut App, ch| app.handle_key(KeyEvent::from(KeyCode::Char(ch)));
+        press(&mut app, '4');
+        assert_eq!(app.statistics.account_tracking().1, 2);
+        press(&mut app, '1');
+        press(&mut app, 'z');
+        assert_eq!(app.active_wallet.as_ref().unwrap().id, first.id);
+        assert_eq!(app.wallets.len(), 1);
+        assert!(app.store.set_current_wallet_id(second.id.clone()).is_err());
+        assert!(app.send_recipients(RecipientNetwork::Chain(Chain::Ethereum)).is_empty());
+        press(&mut app, '4');
+        assert_eq!(app.statistics.account_tracking().1, 1);
+        assert!(app.statistics.asset(&crate::statistics::StatisticsAssetId::Chain(Chain::Ethereum.as_asset_id())).is_none());
+        press(&mut app, '1');
+        press(&mut app, 'z');
+        assert!(app.active_wallet.is_none());
+        assert!(app.statistics.rows().is_empty());
+        drop(app);
+
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let service = Arc::new(WalletService::new(store.clone()).unwrap());
+        let network = Arc::new(WalletNetwork::new(store.clone()));
+        let mut app = App::new(store, service, network, mpsc::unbounded_channel().0);
+        assert_eq!(app.tab, Tab::Wallets);
+        assert!(app.onboarding.is_none());
+        assert!(matches!(app.lock_password_requirement(), LockPasswordRequirement::VerifyExisting));
+        app.handle_paste("incorrect");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(!app.wallet_service.is_unlocked());
+        app.handle_paste("wallet-test-password");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.wallet_service.is_unlocked());
+        press(&mut app, 'a');
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.onboarding.is_none());
+        press(&mut app, 'i');
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let text: String = terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect();
+        assert!(text.contains("Inactive Wallets") && text.contains("First") && text.contains("Second") && text.contains("[l/Enter] Reactivate"));
+        press(&mut app, 'h');
+        assert!(app.wallets.is_empty() && app.modal.is_none());
+        press(&mut app, 'i');
+        press(&mut app, 'j');
+        press(&mut app, 'l');
+        assert_eq!(app.active_wallet.as_ref().unwrap().id, second.id);
+        press(&mut app, 'i');
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.active_wallet.as_ref().unwrap().id, second.id);
+        assert_eq!(app.wallets[app.wallets_selected].id, first.id);
+        assert!(app.store.inactive_wallets().is_empty());
+        press(&mut app, '4');
+        assert_eq!(app.statistics.account_tracking().1, 2);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

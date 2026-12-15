@@ -109,7 +109,7 @@ impl WalletService {
             return Err("lock password cannot be empty".to_string());
         }
         let password = Zeroizing::new(passphrase.as_bytes().to_vec());
-        if let Some(wallet) = self.store.current_wallet() {
+        if let Some(wallet) = self.store.current_wallet().or_else(|| self.store.wallets().into_iter().next()) {
             let keystore_id = self.keystore.keystore_id(wallet.id.id());
             if !self.keystore.opens_with(keystore_id, password.to_vec()) {
                 return Err("invalid lock password".to_string());

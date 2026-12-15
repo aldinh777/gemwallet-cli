@@ -37,6 +37,8 @@ pub struct LocalState {
     contacts: Vec<ContactData>,
     #[serde(default)]
     pub wallets: Vec<Wallet>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    inactive_wallets: BTreeSet<String>,
     #[serde(default)]
     pub derived_wallets: HashMap<String, DerivedWalletOrigin>,
     #[serde(default)]
@@ -78,6 +80,14 @@ pub struct MoneroScanBalance {
 }
 
 impl LocalState {
+    fn active_wallets(&self) -> impl Iterator<Item = &Wallet> {
+        self.wallets.iter().filter(|wallet| !self.inactive_wallets.contains(&wallet.id.id()))
+    }
+
+    fn current_wallet(&self) -> Option<&Wallet> {
+        self.active_wallets().find(|wallet| Some(&wallet.id) == self.current_wallet_id.as_ref()).or_else(|| self.active_wallets().next())
+    }
+
     fn pending_monero_for_address(&self, address: &str) -> Option<[u8; 32]> {
         self.pending_monero.iter().find_map(|(key, transfer)| {
             let wallet = self.monero.get(key)?;
@@ -364,15 +374,43 @@ impl LocalStore {
         })
     }
 
-    pub fn current_wallet(&self) -> Option<Wallet> {
+    pub fn has_wallets(&self) -> bool {
+        !self.lock_state().wallets.is_empty()
+    }
+
+    pub fn active_wallets(&self) -> Vec<Wallet> {
+        self.lock_state().active_wallets().cloned().collect()
+    }
+
+    pub fn inactive_wallets(&self) -> Vec<Wallet> {
         let state = self.lock_state();
-        let current_id = state.current_wallet_id.as_ref();
-        current_id.and_then(|id| state.wallets.iter().find(|wallet| &wallet.id == id)).or_else(|| state.wallets.first()).cloned()
+        state.wallets.iter().filter(|wallet| state.inactive_wallets.contains(&wallet.id.id())).cloned().collect()
+    }
+
+    pub fn current_wallet(&self) -> Option<Wallet> {
+        self.lock_state().current_wallet().cloned()
+    }
+
+    pub fn set_wallet_active(&self, wallet_id: &WalletId, active: bool) -> Result<(), String> {
+        let mut state = self.lock_state();
+        if !state.wallets.iter().any(|wallet| &wallet.id == wallet_id) {
+            return Err("Wallet no longer exists".into());
+        }
+        let mut updated = state.clone();
+        if active {
+            updated.inactive_wallets.remove(&wallet_id.id());
+        } else {
+            updated.inactive_wallets.insert(wallet_id.id());
+        }
+        updated.current_wallet_id = updated.current_wallet().map(|wallet| wallet.id.clone());
+        self.persist_locked(&updated)?;
+        *state = updated;
+        Ok(())
     }
 
     pub fn set_current_wallet_id(&self, wallet_id: WalletId) -> Result<(), String> {
         let mut state = self.lock_state();
-        if !state.wallets.iter().any(|wallet| wallet.id == wallet_id) {
+        if !state.active_wallets().any(|wallet| wallet.id == wallet_id) {
             return Err(format!("unknown wallet id: {wallet_id}"));
         }
         state.current_wallet_id = Some(wallet_id);
@@ -418,13 +456,14 @@ impl LocalStore {
 
     pub fn move_wallet(&self, wallet_id: &WalletId, move_up: bool) -> Result<Option<usize>, String> {
         let mut state = self.lock_state();
-        let position = state.wallets.iter().position(|wallet| &wallet.id == wallet_id).ok_or_else(|| format!("unknown wallet id: {wallet_id}"))?;
-        let new_position = if move_up { position.checked_sub(1) } else { (position + 1 < state.wallets.len()).then_some(position + 1) };
+        let visible: Vec<_> = state.wallets.iter().enumerate().filter_map(|(index, wallet)| (!state.inactive_wallets.contains(&wallet.id.id())).then_some(index)).collect();
+        let position = visible.iter().position(|&index| &state.wallets[index].id == wallet_id).ok_or_else(|| format!("unknown wallet id: {wallet_id}"))?;
+        let new_position = if move_up { position.checked_sub(1) } else { (position + 1 < visible.len()).then_some(position + 1) };
         let Some(new_position) = new_position else {
             return Ok(None);
         };
 
-        state.wallets.swap(position, new_position);
+        state.wallets.swap(visible[position], visible[new_position]);
         for (index, wallet) in state.wallets.iter_mut().enumerate() {
             wallet.index = index as i32;
         }
@@ -471,6 +510,7 @@ impl LocalStore {
         let mut state = self.lock_state();
         state.wallets.retain(|wallet| &wallet.id != wallet_id);
         let key = wallet_id.id();
+        state.inactive_wallets.remove(&key);
         state.derived_wallets.remove(&key);
         state.assets.remove(&key);
         state.portfolio_pins.remove(&key);
@@ -480,7 +520,8 @@ impl LocalStore {
         state.monero.remove(&key);
         state.pending_monero.remove(&key);
         if state.current_wallet_id.as_ref() == Some(wallet_id) {
-            state.current_wallet_id = state.wallets.first().map(|wallet| wallet.id.clone());
+            let next = state.active_wallets().next().map(|wallet| wallet.id.clone());
+            state.current_wallet_id = next;
         }
         self.persist_locked(&state)
     }
@@ -489,6 +530,7 @@ impl LocalStore {
         let mut state = self.lock_state();
         state.contacts.clear();
         state.wallets.clear();
+        state.inactive_wallets.clear();
         state.derived_wallets.clear();
         state.current_wallet_id = None;
         state.assets.clear();
@@ -838,13 +880,15 @@ fn upsert_wallet_locked(state: &mut LocalState, wallet: &Wallet, default_assets:
     } else {
         state.wallets.push(wallet.clone());
     }
-    let assets = state.assets.entry(key).or_default();
+    let assets = state.assets.entry(key.clone()).or_default();
     for asset in default_assets {
         if !assets.iter().any(|existing| existing.id == asset.id) {
             assets.push(asset);
         }
     }
-    state.current_wallet_id = Some(wallet.id.clone());
+    if !state.inactive_wallets.contains(&key) {
+        state.current_wallet_id = Some(wallet.id.clone());
+    }
 }
 
 pub fn resolve_data_dir(explicit: Option<PathBuf>) -> PathBuf {
@@ -976,6 +1020,33 @@ mod tests {
     fn temp_dir(name: &str) -> PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("gemwallet_tui_test_{name}_{nanos}"))
+    }
+
+    #[test]
+    fn test_reordering_skips_inactive_wallets_and_deletion_keeps_them_hidden() {
+        let dir = temp_dir("inactive_wallet_order");
+        let store = LocalStore::open(Some(dir.clone())).unwrap();
+        let ids = ["first", "hidden", "last"].map(|name| WalletId::Multicoin(name.into()));
+        for id in &ids {
+            let wallet = Wallet {
+                id: id.clone(),
+                ..Wallet::mock_with_accounts(vec![Account::mock(Chain::Solana, "address")])
+            };
+            store.upsert_wallet(wallet, vec![Asset::from_chain(Chain::Solana)]).unwrap();
+        }
+        store.set_wallet_active(&ids[1], false).unwrap();
+        assert_eq!(store.move_wallet(&ids[2], true).unwrap(), Some(0));
+        assert_eq!(store.active_wallets()[0].id, ids[2]);
+        assert_eq!(store.wallets()[1].id, ids[1]);
+        store.delete_wallet(&ids[2]).unwrap();
+        assert_eq!(store.current_wallet().unwrap().id, ids[0]);
+        store.delete_wallet(&ids[0]).unwrap();
+        assert!(store.current_wallet().is_none());
+        assert!(store.has_wallets());
+        assert_eq!(store.inactive_wallets()[0].id, ids[1]);
+        store.clear_wallets().unwrap();
+        assert!(store.lock_state().inactive_wallets.is_empty());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

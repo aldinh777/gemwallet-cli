@@ -203,6 +203,18 @@ impl Statistics {
         }
     }
 
+    pub fn invalidate_wallets(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        *self = Self {
+            refresh_id: self.refresh_id.wrapping_add(1),
+            sort_metric: self.sort_metric,
+            ascending: self.ascending,
+            ..Self::default()
+        };
+    }
+
     pub fn needs_refresh(&self, wallets: &[Wallet], store: &LocalStore) -> bool {
         !self.has_started_refresh() || self.selections.len() != wallets.len() || wallets.iter().any(|wallet| self.selections.get(&wallet.id) != Some(&WalletSelection::new(wallet, &store.wallet_assets(&wallet.id))))
     }

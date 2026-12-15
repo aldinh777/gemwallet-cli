@@ -78,7 +78,7 @@ impl WalletNetwork {
         };
         let found = self
             .store
-            .wallets()
+            .active_wallets()
             .iter()
             .any(|wallet| wallet.id == recipient.wallet_id && wallet.accounts.iter().any(|account| account.chain == chain && account.address == recipient.address));
         found.then_some(recipient.address.as_str()).ok_or_else(|| "The selected receive wallet address changed".into())
@@ -240,7 +240,7 @@ impl WalletNetwork {
         }
         if !self
             .store
-            .wallets()
+            .active_wallets()
             .iter()
             .any(|wallet| wallet.id == input.wallet.id && wallet.accounts.len() == input.wallet.accounts.len() && input.wallet.accounts.iter().all(|account| wallet.accounts.contains(account)))
         {
