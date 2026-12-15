@@ -37,6 +37,8 @@ Press `c` on Wallets, Portfolio overview, or Statistics to choose the global dis
 
 Portfolio shows Hyperliquid DeFi below Native Assets and Contract Tokens when there is a Spot or Earn balance. Each token shows one combined balance, the current Hyperliquid price, and the balance value. When a 24-hour reference price is available, the price shows the percentage change and the balance value shows the change in the selected display currency. The portfolio total counts each spot balance once and includes Earn supply.
 
+In Portfolio, **Add Token** is gray when the selected row has no network that supports custom tokens. When it is available, pressing `t` opens the token form on a supported network from that row.
+
 Asset logos and charts follow the shared [Asset logos](../PRODUCT.md#asset-logos) and [Charts](../PRODUCT.md#charts) sections.
 
 ## CLI statistics

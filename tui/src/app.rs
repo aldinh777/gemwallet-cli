@@ -3140,9 +3140,9 @@ impl App {
                 }
             }
             KeyCode::Char('t') => {
-                if self.active_wallet.is_some() {
+                if let Some(chain_index) = self.portfolio_add_token_chain_index(&groups, monero_index) {
                     self.modal = Some(Modal::AddToken {
-                        chain_index: 0,
+                        chain_index,
                         token_address: String::new(),
                         focus_address: true,
                         error: None,
@@ -5503,6 +5503,16 @@ impl App {
         self.ordered_wallet_chains().into_iter().filter(|chain| chain.default_asset_type().is_some()).collect()
     }
 
+    pub(crate) fn portfolio_add_token_chain_index(&self, groups: &[PortfolioGroup], monero_index: Option<usize>) -> Option<usize> {
+        if monero_index == Some(self.portfolio_selected) {
+            return None;
+        }
+        let index = self.portfolio_selected - usize::from(monero_index.is_some_and(|index| index < self.portfolio_selected));
+        let group = groups.get(index)?;
+        let chains = self.token_capable_chains();
+        group.holdings.iter().find_map(|holding| chains.iter().position(|chain| *chain == holding.asset.chain()))
+    }
+
     fn sign_and_broadcast(&mut self, prepared: PreparedTransfer) {
         let Some(wallet) = self.active_wallet.clone() else {
             self.set_status("No active wallet", true);
@@ -6001,6 +6011,46 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn test_portfolio_add_token_follows_selected_network() {
+        use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+        let (mut app, dir) = test_app("portfolio_add_token");
+        app.active_wallet = Some(Wallet::mock_with_accounts(vec![
+            Account::mock(Chain::Ethereum, "0x1111111111111111111111111111111111111111"),
+            Account::mock(Chain::Bitcoin, "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"),
+            Account::mock(Chain::Solana, "11111111111111111111111111111111"),
+        ]));
+        app.assets = [Chain::Ethereum, Chain::Bitcoin, Chain::Solana].map(Asset::from_chain).to_vec();
+        app.onboarding = None;
+        app.tab = Tab::Portfolio;
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+
+        for (symbol, expected_color) in [("BTC", Color::DarkGray), ("SOL", Color::Cyan)] {
+            app.portfolio_selected = app.filtered_portfolio_groups().iter().position(|group| group.symbol == symbol).unwrap();
+            terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let rows: Vec<String> = buffer.content().chunks(80).map(|row| row.iter().map(|cell| cell.symbol()).collect()).collect();
+            let actions = rows.iter().position(|row| row.contains("Portfolio Actions")).unwrap();
+            assert!(rows[actions + 1].contains("[l/Enter] Open") && rows[actions + 1].contains("[r] Refresh"));
+            let footer = &rows[actions + 2];
+            let (prefix, _) = footer.split_once("[t] Add Token").unwrap();
+            let column = prefix.chars().count() as u16;
+            assert_eq!(buffer[(column, (actions + 2) as u16)].fg, expected_color);
+            assert!(footer.contains("[h/Esc] Wallets"));
+
+            app.handle_key(KeyEvent::from(KeyCode::Char('t')));
+            if symbol == "SOL" {
+                let Some(Modal::AddToken { chain_index, .. }) = &app.modal else { panic!("expected Add Token") };
+                assert_eq!(app.token_capable_chains()[*chain_index], Chain::Solana);
+            } else {
+                assert!(app.modal.is_none());
+            }
+        }
+        drop(app);
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[tokio::test]
     async fn test_swap_action_is_disabled_for_an_asset_without_a_route() {

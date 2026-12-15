@@ -385,10 +385,25 @@ fn swap_action(label: &'static str, enabled: bool) -> Span<'static> {
     if enabled { Span::raw(label) } else { Span::styled(label, Style::default().fg(MUTED)) }
 }
 
+fn portfolio_shortcuts(actions: &[(&'static str, &'static str, bool)]) -> Line<'static> {
+    let mut spans = Vec::new();
+    for &(key, label, enabled) in actions {
+        if !spans.is_empty() {
+            spans.push(Span::raw("  "));
+        }
+        if enabled {
+            spans.extend([Span::styled(key, Style::default().fg(ACCENT)), Span::raw(label)]);
+        } else {
+            spans.extend([Span::styled(key, Style::default().fg(MUTED)), Span::styled(label, Style::default().fg(MUTED))]);
+        }
+    }
+    Line::from(spans)
+}
+
 fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let display = app.display_rate();
     let rate = &display;
-    let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Length(1), Constraint::Min(6)]).split(area);
+    let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(4), Constraint::Length(1), Constraint::Min(6)]).split(area);
     let groups = app.filtered_portfolio_groups();
     let monero = app.portfolio_monero_wallet();
     let monero_count = usize::from(monero.is_some());
@@ -402,24 +417,39 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let defi_value = show_defi.then(|| app.hypercore_portfolio_value(&groups)).flatten();
     let total_count = groups.len() + monero_count;
 
-    let filter_label = if app.portfolio_filtering {
-        Line::from(format!("Filter (typing): {}_", app.portfolio_filter))
+    let filtered = !app.portfolio_filter.is_empty();
+    let (title, actions) = if app.portfolio_filtering {
+        (
+            "Portfolio Actions".to_string(),
+            vec![Line::from(format!("Filter: {}_", app.portfolio_filter)), portfolio_shortcuts(&[("[Enter/Esc]", " Done", true)])],
+        )
     } else {
-        let swap = swap_action("[w] Swap", app.portfolio_swap_holding(&groups, monero_index).is_some());
-        if app.portfolio_filter.is_empty() {
-            Line::from(vec![
-                Span::raw("[c] Currency  [/] Filter  [p] Pin/Unpin  [l/Enter] Open  [r] Refresh  "),
-                swap,
-                Span::raw("  [a] Add Chain  [t] Add Token  [d] Remove  [h/Esc] Wallets"),
-            ])
+        let title = if filtered {
+            format!("Portfolio Actions · Filter: {}", app.portfolio_filter)
         } else {
-            Line::from(vec![
-                Span::raw(format!("Filter: '{}' ([/] edit, [Esc] clear)  [c] Currency  [p] Pin/Unpin  [l/Enter] Open  [r] Refresh  ", app.portfolio_filter)),
-                swap,
-            ])
+            "Portfolio Actions".to_string()
+        };
+        let can_swap = app.portfolio_swap_holding(&groups, monero_index).is_some();
+        let can_add_token = app.portfolio_add_token_chain_index(&groups, monero_index).is_some();
+        let mut asset_actions = vec![("[l/Enter]", " Open", true), ("[w]", " Swap", can_swap), ("[p]", " Pin/Unpin", true), ("[d]", " Remove", true), ("[r]", " Refresh", true)];
+        if filtered {
+            asset_actions.push(("[Esc]", " Clear", true));
         }
+        (
+            title,
+            vec![
+                portfolio_shortcuts(&asset_actions),
+                portfolio_shortcuts(&[
+                    ("[a]", " Add Chain", true),
+                    ("[t]", " Add Token", can_add_token),
+                    ("[/]", " Filter", true),
+                    ("[c]", " Currency", true),
+                    (if filtered { "[h]" } else { "[h/Esc]" }, " Wallets", true),
+                ]),
+            ],
+        )
     };
-    let bar = Paragraph::new(filter_label).block(Block::default().borders(Borders::ALL).title("Portfolio Actions"));
+    let bar = Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title(title));
     frame.render_widget(bar, chunks[0]);
     let defi_adjustment = defi_value.map(|(_, usd, pnl)| (usd, pnl));
     frame.render_widget(Paragraph::new(portfolio_title(rate, &groups, &app.prices, monero_count, monero_usd.zip(monero_price), defi_adjustment)), chunks[1]);
