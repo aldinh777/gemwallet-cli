@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use gem_derivation::supports_legacy_substrate_derivation;
+use gem_derivation::{BitcoinAddressType, supports_legacy_substrate_derivation};
 use gem_keystore::Mnemonic;
 use gem_monero::rpc::transfer::{self as monero_transfer, PreparedTransfer as PreparedMoneroTransfer, SignedTransfer as SignedMoneroTransfer};
 use gem_near::address::is_implicit_address;
@@ -152,6 +152,7 @@ pub enum OnboardingMode {
     ImportMnemonic,
     ImportPrivateKey,
     PickPrivateKeyChain,
+    PickMnemonicChain,
     LockPassword,
     ScanningChains,
 }
@@ -182,9 +183,41 @@ pub enum ImportMnemonicField {
     Name,
     Kind,
     Chain,
+    Scheme,
+    Path,
     WordCount,
     PhraseGrid,
     Bip39Passphrase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MnemonicScheme {
+    Bitcoin(BitcoinAddressType),
+    Ed25519,
+    Sr25519,
+}
+
+impl MnemonicScheme {
+    fn cycle(self, backwards: bool) -> Self {
+        match self {
+            Self::Bitcoin(kind) => {
+                let types = BitcoinAddressType::ALL;
+                let index = types.iter().position(|item| *item == kind).unwrap_or_default();
+                let step = if backwards { types.len() - 1 } else { 1 };
+                Self::Bitcoin(types[(index + step) % types.len()])
+            }
+            Self::Ed25519 => Self::Sr25519,
+            Self::Sr25519 => Self::Ed25519,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Bitcoin(kind) => kind.label(),
+            Self::Ed25519 => "Ed25519",
+            Self::Sr25519 => "Sr25519",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +314,10 @@ pub struct OnboardingState {
     pub generated_words: Option<Zeroizing<Vec<String>>>,
     pub name: String,
     pub multicoin: bool,
+    pub mnemonic_path: String,
+    pub mnemonic_scheme: Option<MnemonicScheme>,
+    pub path_preview: Option<String>,
+    path_input_invalid: bool,
     pub chain_index: usize,
     pub chain_search: String,
     pub chain_search_index: usize,
@@ -311,6 +348,10 @@ impl Default for OnboardingState {
             generated_words: None,
             name: "Wallet1".to_string(),
             multicoin: true,
+            mnemonic_path: String::new(),
+            mnemonic_scheme: None,
+            path_preview: None,
+            path_input_invalid: false,
             chain_index: 0,
             chain_search: String::new(),
             chain_search_index: 0,
@@ -341,10 +382,10 @@ impl OnboardingState {
         }
     }
 
-    pub fn matching_private_key_chains(&self) -> impl Iterator<Item = KeyNetwork> + '_ {
+    pub fn matching_import_chains(&self) -> impl Iterator<Item = KeyNetwork> + '_ {
         Self::key_networks().filter(|network| match network {
             KeyNetwork::Chain(chain) => chain_matches_query(*chain, &self.chain_search),
-            KeyNetwork::Monero => monero_matches(&self.chain_search),
+            KeyNetwork::Monero => self.mode == OnboardingMode::PickPrivateKeyChain && monero_matches(&self.chain_search),
         })
     }
 
@@ -392,6 +433,85 @@ impl OnboardingState {
                 };
                 Ok(WalletImportKind::PrivateKey { value, chain })
             }
+        }
+    }
+
+    fn select_mnemonic_chain(&mut self, index: usize) {
+        self.chain_index = index;
+        self.mnemonic_scheme = match Chain::all()[index] {
+            chain if is_bitcoin_address_chain(chain) => Some(MnemonicScheme::Bitcoin(BitcoinAddressType::P2wpkh)),
+            Chain::Polkadot => Some(MnemonicScheme::Ed25519),
+            Chain::Kusama => Some(MnemonicScheme::Sr25519),
+            _ => None,
+        };
+        self.reset_mnemonic_path();
+    }
+
+    fn base_mnemonic_path(&self) -> &'static str {
+        match self.mnemonic_scheme {
+            Some(MnemonicScheme::Bitcoin(kind)) => kind.derivation_path(),
+            Some(MnemonicScheme::Sr25519) => "",
+            None if Chain::all()[self.chain_index] == Chain::Bittensor => "",
+            _ => gem_derivation::default_derivation_path(Chain::all()[self.chain_index]),
+        }
+    }
+
+    fn reset_mnemonic_path(&mut self) {
+        self.clear_mnemonic_path();
+        self.mnemonic_path.push_str(self.base_mnemonic_path());
+    }
+
+    pub fn mnemonic_account_path(&self) -> &str {
+        if !self.mnemonic_path.is_empty() {
+            return &self.mnemonic_path;
+        }
+        match self.base_mnemonic_path() {
+            "" => "substrate",
+            path => path,
+        }
+    }
+
+    pub fn validate_mnemonic_path(&self) -> Result<(), String> {
+        if self.path_input_invalid {
+            return Err("Invalid path input. Use Ctrl+U to clear.".into());
+        }
+        let path = self.mnemonic_account_path();
+        if path == "substrate" {
+            return Ok(());
+        }
+        match self.mnemonic_scheme {
+            Some(MnemonicScheme::Ed25519) if !path.starts_with("m/") => return Err("Ed25519 needs a hardened m/ path".into()),
+            Some(MnemonicScheme::Sr25519) if !path.starts_with('/') => return Err("Sr25519 needs /soft or //hard junctions".into()),
+            _ => {}
+        }
+        gem_derivation::validate_mnemonic_path(Chain::all()[self.chain_index], path).map_err(|error| error.to_string())
+    }
+
+    fn clear_mnemonic_path(&mut self) {
+        self.mnemonic_path.clear();
+        self.path_input_invalid = false;
+        self.path_preview = None;
+        self.error = None;
+    }
+
+    fn append_mnemonic_path(&mut self, text: &str) {
+        if self.mnemonic_path.len() + text.len() > 128
+            || (self.mnemonic_path.is_empty() && !text.starts_with(['m', '/']))
+            || !text.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.'".contains(c))
+            || text.contains("///")
+            || self.mnemonic_path.ends_with("//") && text.starts_with('/')
+            || self.mnemonic_path.ends_with('/') && text.starts_with("//")
+        {
+            self.path_input_invalid = true;
+            self.error = Some("Invalid path input. Use Ctrl+U to clear.".into());
+        } else if !self.path_input_invalid {
+            self.mnemonic_path.push_str(text);
+            if let Some(MnemonicScheme::Bitcoin(kind)) = &mut self.mnemonic_scheme
+                && let Some(selected) = BitcoinAddressType::from_derivation_path(&self.mnemonic_path)
+            {
+                *kind = selected;
+            }
+            self.error = None;
         }
     }
 
@@ -452,6 +572,7 @@ impl OnboardingState {
             *word = Zeroizing::new(String::new());
         }
         self.phrase_cell = 0;
+        self.clear_mnemonic_path();
         self.key_input = Zeroizing::default();
         self.second_key = Zeroizing::default();
         self.restore_height.clear();
@@ -2228,7 +2349,7 @@ impl App {
 
     fn open_monero(&mut self, wallet: Wallet) {
         if wallet.wallet_type != WalletType::Multicoin || !self.wallet_service.is_unlocked() {
-            self.set_status("Select and unlock a multicoin wallet to use Monero", true);
+            self.set_status("Select and unlock a Multichain wallet to use Monero", true);
             return;
         }
         if self.active_wallet.as_ref().is_none_or(|active| active.id != wallet.id) {
@@ -2856,11 +2977,13 @@ impl App {
                 OnboardingMode::CreateConfirmPassphrase => {
                     state.bip39_passphrase.push_str(&sanitized);
                 }
+                OnboardingMode::ImportMnemonic if state.path_preview.is_some() => return,
                 OnboardingMode::ImportMnemonic => match state.mnemonic_field {
                     ImportMnemonicField::Name => state.name.push_str(&sanitized),
+                    ImportMnemonicField::Path => state.append_mnemonic_path(text.trim()),
                     ImportMnemonicField::PhraseGrid => state.paste_into_grid(&sanitized),
                     ImportMnemonicField::Bip39Passphrase => state.bip39_passphrase.push_str(&sanitized),
-                    ImportMnemonicField::Kind | ImportMnemonicField::Chain | ImportMnemonicField::WordCount => {}
+                    ImportMnemonicField::Kind | ImportMnemonicField::Chain | ImportMnemonicField::Scheme | ImportMnemonicField::WordCount => {}
                 },
                 OnboardingMode::ImportPrivateKey => match state.key_field {
                     ImportKeyField::Name => state.name.push_str(&sanitized),
@@ -2877,7 +3000,7 @@ impl App {
                     }
                     ImportKeyField::Chain => {}
                 },
-                OnboardingMode::PickPrivateKeyChain => {
+                OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => {
                     state.chain_search.extend(sanitized.chars().filter(|ch| !ch.is_control()));
                     state.chain_search_index = 0;
                 }
@@ -4331,7 +4454,12 @@ impl App {
                     WalletImportKind::MulticoinPhrase { words, bip39_passphrase }
                 } else {
                     let chain = Chain::all()[state.chain_index];
-                    WalletImportKind::SinglePhrase { words, chain, bip39_passphrase }
+                    WalletImportKind::SinglePhrase {
+                        words,
+                        chain,
+                        path: state.mnemonic_account_path().to_owned(),
+                        bip39_passphrase,
+                    }
                 };
                 match self.wallet_service.import_wallet(state.name.clone(), import, lock_pw) {
                     Ok(wallet) => self.finish_onboarding_success(state, format!("Imported wallet '{}'", wallet.name)),
@@ -4428,6 +4556,9 @@ impl App {
                     }
                     1 => {
                         state.mode = OnboardingMode::ImportMnemonic;
+                        if !state.multicoin {
+                            state.select_mnemonic_chain(state.chain_index);
+                        }
                         state.mnemonic_field = ImportMnemonicField::PhraseGrid;
                         state.phrase_cell = 0;
                         state.error = None;
@@ -4496,6 +4627,12 @@ impl App {
                 }
                 _ => {}
             },
+            OnboardingMode::ImportMnemonic if state.path_preview.is_some() && key.code != KeyCode::Enter => {
+                if key.code == KeyCode::Esc {
+                    state.path_preview = None;
+                    state.mnemonic_field = ImportMnemonicField::Path;
+                }
+            }
             OnboardingMode::ImportMnemonic => match key.code {
                 KeyCode::Esc => {
                     state.clear_secrets();
@@ -4505,20 +4642,33 @@ impl App {
                     state.mode = OnboardingMode::Menu;
                 }
                 KeyCode::Down if state.mnemonic_field != ImportMnemonicField::PhraseGrid => {
-                    state.mnemonic_field = next_mnemonic_field(state.mnemonic_field, state.multicoin);
+                    state.mnemonic_field = next_mnemonic_field(state.mnemonic_field, state.multicoin, state.mnemonic_scheme.is_some());
                 }
                 KeyCode::Up if state.mnemonic_field != ImportMnemonicField::PhraseGrid => {
-                    state.mnemonic_field = prev_mnemonic_field(state.mnemonic_field, state.multicoin);
+                    state.mnemonic_field = prev_mnemonic_field(state.mnemonic_field, state.multicoin, state.mnemonic_scheme.is_some());
                 }
-                KeyCode::Left if state.mnemonic_field == ImportMnemonicField::Kind => state.multicoin = !state.multicoin,
-                KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Kind => state.multicoin = !state.multicoin,
-                KeyCode::Left if state.mnemonic_field == ImportMnemonicField::Chain => {
-                    let all = Chain::all();
-                    state.chain_index = (state.chain_index + all.len() - 1) % all.len();
+                KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Kind => {
+                    state.multicoin = !state.multicoin;
+                    if state.multicoin {
+                        state.mnemonic_scheme = None;
+                        state.clear_mnemonic_path();
+                    } else {
+                        state.select_mnemonic_chain(state.chain_index);
+                    }
                 }
-                KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Chain => {
-                    let all = Chain::all();
-                    state.chain_index = (state.chain_index + 1) % all.len();
+                KeyCode::Enter | KeyCode::Char('/') if state.mnemonic_field == ImportMnemonicField::Chain => {
+                    state.chain_search.clear();
+                    state.chain_search_index = state.chain_index;
+                    state.mode = OnboardingMode::PickMnemonicChain;
+                }
+                KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Chain => {
+                    let count = Chain::all().len();
+                    let step = if key.code == KeyCode::Left { count - 1 } else { 1 };
+                    state.select_mnemonic_chain((state.chain_index + step) % count);
+                }
+                KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Scheme => {
+                    state.mnemonic_scheme = state.mnemonic_scheme.map(|scheme| scheme.cycle(key.code == KeyCode::Left));
+                    state.reset_mnemonic_path();
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::WordCount => {
                     state.word_count_24 = !state.word_count_24;
@@ -4558,6 +4708,11 @@ impl App {
                 }
                 _ if is_erase_key(key) => match state.mnemonic_field {
                     ImportMnemonicField::Name => backspace_string(&mut state.name, key),
+                    ImportMnemonicField::Path => {
+                        state.path_input_invalid = false;
+                        backspace_string(&mut state.mnemonic_path, key);
+                        state.error = None;
+                    }
                     ImportMnemonicField::PhraseGrid => {
                         if clears_whole_input(key) {
                             state.phrase_words[state.phrase_cell] = Zeroizing::new(String::new());
@@ -4575,6 +4730,7 @@ impl App {
                 },
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => match state.mnemonic_field {
                     ImportMnemonicField::Name => state.name.push(ch),
+                    ImportMnemonicField::Path => state.append_mnemonic_path(ch.encode_utf8(&mut [0; 4])),
                     ImportMnemonicField::PhraseGrid => {
                         if !ch.is_whitespace() {
                             state.phrase_words[state.phrase_cell].push(ch.to_ascii_lowercase());
@@ -4587,8 +4743,16 @@ impl App {
                 KeyCode::Enter => {
                     let active_count = state.active_word_count();
                     let filled = state.filled_word_count();
-                    if filled < active_count {
-                        if matches!(state.mnemonic_field, ImportMnemonicField::Name | ImportMnemonicField::Kind | ImportMnemonicField::Chain | ImportMnemonicField::WordCount) {
+                    if !state.multicoin
+                        && let Err(error) = state.validate_mnemonic_path()
+                    {
+                        state.mnemonic_field = ImportMnemonicField::Path;
+                        state.error = Some(error);
+                    } else if filled < active_count {
+                        if matches!(
+                            state.mnemonic_field,
+                            ImportMnemonicField::Name | ImportMnemonicField::Kind | ImportMnemonicField::Chain | ImportMnemonicField::Scheme | ImportMnemonicField::Path | ImportMnemonicField::WordCount
+                        ) {
                             state.mnemonic_field = ImportMnemonicField::PhraseGrid;
                             state.error = None;
                         } else {
@@ -4598,6 +4762,15 @@ impl App {
                         let phrase = state.joined_phrase();
                         if !Mnemonic::is_valid(phrase.as_str()) {
                             state.error = Some("Invalid recovery phrase word or checksum".to_string());
+                        } else if !state.multicoin && state.path_preview.take().is_none() {
+                            let chain = Chain::all()[state.chain_index];
+                            match WalletService::custom_path_accounts(&phrase, &state.bip39_passphrase, chain, state.mnemonic_account_path()) {
+                                Ok(accounts) => {
+                                    state.path_preview = Some(accounts.into_iter().map(|account| account.address).collect::<Vec<_>>().join("\n"));
+                                    state.error = None;
+                                }
+                                Err(error) => state.error = Some(error),
+                            }
                         } else if pw_req == LockPasswordRequirement::AlreadyUnlocked {
                             let stay = self.submit_onboarding(&mut state, PendingOnboardingAction::ImportMnemonic, None);
                             if !stay && state.error.is_none() {
@@ -4677,12 +4850,16 @@ impl App {
                 }
                 _ => {}
             },
-            OnboardingMode::PickPrivateKeyChain => match key.code {
+            OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => match key.code {
                 KeyCode::Esc => {
-                    state.mode = OnboardingMode::ImportPrivateKey;
+                    state.mode = if state.mode == OnboardingMode::PickMnemonicChain {
+                        OnboardingMode::ImportMnemonic
+                    } else {
+                        OnboardingMode::ImportPrivateKey
+                    };
                 }
                 KeyCode::Up => state.chain_search_index = state.chain_search_index.saturating_sub(1),
-                KeyCode::Down => state.chain_search_index = (state.chain_search_index + 1).min(state.matching_private_key_chains().count().saturating_sub(1)),
+                KeyCode::Down => state.chain_search_index = (state.chain_search_index + 1).min(state.matching_import_chains().count().saturating_sub(1)),
                 _ if is_erase_key(key) => {
                     backspace_string(&mut state.chain_search, key);
                     state.chain_search_index = 0;
@@ -4692,8 +4869,18 @@ impl App {
                     state.chain_search_index = 0;
                 }
                 KeyCode::Enter => {
-                    let selected = state.matching_private_key_chains().nth(state.chain_search_index);
-                    if let Some(network) = selected {
+                    let selected = state.matching_import_chains().nth(state.chain_search_index);
+                    if state.mode == OnboardingMode::PickMnemonicChain {
+                        if let Some(KeyNetwork::Chain(chain)) = selected
+                            && let Some(index) = Chain::all().iter().position(|candidate| *candidate == chain)
+                        {
+                            if index != state.chain_index {
+                                state.select_mnemonic_chain(index);
+                            }
+                            state.mnemonic_field = if state.mnemonic_scheme.is_some() { ImportMnemonicField::Scheme } else { ImportMnemonicField::Path };
+                            state.mode = OnboardingMode::ImportMnemonic;
+                        }
+                    } else if let Some(network) = selected {
                         state.select_key_network(network);
                         state.key_field = ImportKeyField::PrivateKey;
                         state.mode = OnboardingMode::ImportPrivateKey;
@@ -6033,7 +6220,7 @@ fn take_onboarding_lock_password(req: LockPasswordRequirement, passphrase: &mut 
     }
 }
 
-fn next_mnemonic_field(field: ImportMnemonicField, multicoin: bool) -> ImportMnemonicField {
+fn next_mnemonic_field(field: ImportMnemonicField, multicoin: bool, has_scheme: bool) -> ImportMnemonicField {
     match field {
         ImportMnemonicField::Name => ImportMnemonicField::Kind,
         ImportMnemonicField::Kind => {
@@ -6043,23 +6230,27 @@ fn next_mnemonic_field(field: ImportMnemonicField, multicoin: bool) -> ImportMne
                 ImportMnemonicField::Chain
             }
         }
-        ImportMnemonicField::Chain => ImportMnemonicField::WordCount,
+        ImportMnemonicField::Chain if has_scheme => ImportMnemonicField::Scheme,
+        ImportMnemonicField::Chain | ImportMnemonicField::Scheme => ImportMnemonicField::Path,
+        ImportMnemonicField::Path => ImportMnemonicField::WordCount,
         ImportMnemonicField::WordCount => ImportMnemonicField::PhraseGrid,
         ImportMnemonicField::PhraseGrid => ImportMnemonicField::Bip39Passphrase,
         ImportMnemonicField::Bip39Passphrase => ImportMnemonicField::Name,
     }
 }
 
-fn prev_mnemonic_field(field: ImportMnemonicField, multicoin: bool) -> ImportMnemonicField {
+fn prev_mnemonic_field(field: ImportMnemonicField, multicoin: bool, has_scheme: bool) -> ImportMnemonicField {
     match field {
         ImportMnemonicField::Name => ImportMnemonicField::Bip39Passphrase,
         ImportMnemonicField::Kind => ImportMnemonicField::Name,
         ImportMnemonicField::Chain => ImportMnemonicField::Kind,
+        ImportMnemonicField::Path if has_scheme => ImportMnemonicField::Scheme,
+        ImportMnemonicField::Path | ImportMnemonicField::Scheme => ImportMnemonicField::Chain,
         ImportMnemonicField::WordCount => {
             if multicoin {
                 ImportMnemonicField::Kind
             } else {
-                ImportMnemonicField::Chain
+                ImportMnemonicField::Path
             }
         }
         ImportMnemonicField::PhraseGrid => ImportMnemonicField::WordCount,
@@ -7023,6 +7214,7 @@ mod tests {
             .import_wallet(
                 "Cardano".into(),
                 WalletImportKind::SinglePhrase {
+                    path: String::new(),
                     words: app.wallet_service.generate_mnemonic(12).unwrap(),
                     chain: Chain::Cardano,
                     bip39_passphrase: Zeroizing::default(),
@@ -8290,7 +8482,7 @@ mod tests {
         assert_eq!(app.busy_label.as_deref(), Some("Checking TON wallet addresses..."));
         assert!(created.account(Chain::Ton).is_none());
 
-        // Import multicoin wallet -> triggers full-chain scan, then keeps only non-zero balance chains
+        // Import Multichain wallet -> triggers full-chain scan, then keeps only non-zero balance chains
         let imported = app
             .wallet_service
             .import_wallet(
@@ -8445,6 +8637,166 @@ mod tests {
         });
         assert_eq!(app.store.current_wallet().unwrap().accounts, vec![funded]);
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_bitcoin_phrase_address_type_and_path() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = test_app("bitcoin_phrase_type");
+        let press = |app: &mut App, key| app.handle_key(KeyEvent::from(key));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        let phrase = Zeroizing::new(app.wallet_service.generate_mnemonic(12).unwrap().join(" "));
+        app.handle_paste(&phrase);
+        app.onboarding.as_mut().unwrap().mnemonic_field = ImportMnemonicField::Kind;
+        for code in [KeyCode::Right, KeyCode::Down, KeyCode::Enter] {
+            press(&mut app, code);
+        }
+        app.handle_paste("bitcoin");
+        press(&mut app, KeyCode::Enter);
+        let accounts = gem_derivation::derive_bitcoin_accounts_for_chain_with_passphrase(&phrase, "", Chain::Bitcoin).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        for kind in BitcoinAddressType::ALL {
+            let state = app.onboarding.as_ref().unwrap();
+            assert_eq!(state.mnemonic_field, ImportMnemonicField::Scheme);
+            assert_eq!(state.mnemonic_scheme, Some(MnemonicScheme::Bitcoin(kind)));
+            assert_eq!(state.mnemonic_path, kind.derivation_path());
+            terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+            let text = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+            assert!(text.contains("Address type") && text.contains(kind.label()) && text.contains(kind.derivation_path()));
+            press(&mut app, KeyCode::Enter);
+            let expected = accounts.iter().find(|account| account.derivation_path == kind.derivation_path()).unwrap();
+            assert_eq!(app.onboarding.as_ref().unwrap().path_preview.as_deref(), Some(expected.address.as_str()));
+            for code in [KeyCode::Esc, KeyCode::Up, KeyCode::Right] {
+                press(&mut app, code);
+            }
+        }
+        press(&mut app, KeyCode::Left);
+        press(&mut app, KeyCode::Down);
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_account_path(), BitcoinAddressType::P2tr.derivation_path());
+        app.handle_paste("m/49'/0'/2'/0/7");
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_scheme, Some(MnemonicScheme::Bitcoin(BitcoinAddressType::P2shP2wpkh)));
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_path, "m/49'/0'/2'/0/7");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_phrase_chain_search_and_substrate_schemes() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = test_app("phrase_search");
+        let keys = |app: &mut App, codes: &[KeyCode]| {
+            for code in codes {
+                app.handle_key(KeyEvent::from(*code));
+            }
+        };
+        let clear = |app: &mut App| app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let phrase = Zeroizing::new(words.join(" "));
+        keys(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+        app.handle_paste(&phrase);
+        app.onboarding.as_mut().unwrap().mnemonic_field = ImportMnemonicField::Kind;
+        keys(&mut app, &[KeyCode::Right, KeyCode::Down, KeyCode::Enter]);
+        app.handle_paste("monero");
+        assert_eq!(app.onboarding.as_ref().unwrap().matching_import_chains().count(), 0);
+        keys(&mut app, &[KeyCode::Enter, KeyCode::Esc]);
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Chain);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        for (chain, query, default) in [(Chain::Polkadot, "DOT", MnemonicScheme::Ed25519), (Chain::Kusama, "kusama", MnemonicScheme::Sr25519)] {
+            keys(&mut app, &[KeyCode::Char('/')]);
+            app.handle_paste(query);
+            keys(&mut app, &[KeyCode::Enter]);
+            let state = app.onboarding.as_ref().unwrap();
+            assert_eq!(state.mnemonic_field, ImportMnemonicField::Scheme);
+            assert_eq!(state.mnemonic_scheme, Some(default));
+            assert_eq!(Chain::all()[state.chain_index], chain);
+            let accounts = gem_derivation::derive_accounts_from_mnemonic_with_passphrase(&phrase, "", vec![chain]).unwrap();
+            for _ in 0..2 {
+                let state = app.onboarding.as_ref().unwrap();
+                let scheme = state.mnemonic_scheme.unwrap();
+                let ed = scheme == MnemonicScheme::Ed25519;
+                let path = if ed { gem_derivation::default_derivation_path(chain) } else { "substrate" };
+                assert_eq!(state.mnemonic_path, if ed { path } else { "" });
+                terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+                let text = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+                assert!(text.contains(scheme.label()) && text.contains(path));
+                keys(&mut app, &[KeyCode::Down]);
+                clear(&mut app);
+                app.handle_paste(if ed { "//Alice" } else { "m/0'" });
+                keys(&mut app, &[KeyCode::Enter]);
+                let state = app.onboarding.as_ref().unwrap();
+                assert!(state.error.is_some() && state.path_preview.is_none());
+                clear(&mut app);
+                keys(&mut app, &[KeyCode::Enter]);
+                let expected = accounts.iter().find(|account| account.derivation_path == path).unwrap();
+                assert_eq!(app.onboarding.as_ref().unwrap().path_preview.as_deref(), Some(expected.address.as_str()));
+                keys(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Right]);
+            }
+            keys(&mut app, &[KeyCode::Up]);
+        }
+        assert!(!app.store.has_wallets());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_single_chain_mnemonic_path_preview_and_import() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = test_app("custom_path");
+        let keys = |app: &mut App, codes: &[KeyCode]| {
+            for code in codes {
+                app.handle_key(KeyEvent::from(*code));
+            }
+        };
+        keys(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Up, KeyCode::Up, KeyCode::Right, KeyCode::Down]);
+        let state = app.onboarding.as_mut().unwrap();
+        assert!(!state.multicoin);
+        assert_eq!(state.mnemonic_field, ImportMnemonicField::Chain);
+        keys(&mut app, &[KeyCode::Char('/')]);
+        app.handle_paste("ethereum");
+        keys(&mut app, &[KeyCode::Enter]);
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_path, gem_derivation::default_derivation_path(Chain::Ethereum));
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Path);
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        app.handle_paste("m/44'/60'/1'/0/5");
+        keys(&mut app, &[KeyCode::Up, KeyCode::Right, KeyCode::Left, KeyCode::Down]);
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_path, gem_derivation::default_derivation_path(Chain::Ethereum));
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        app.handle_paste("m/44'//1");
+        keys(&mut app, &[KeyCode::Enter]);
+        assert!(app.onboarding.as_ref().unwrap().error.is_some());
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        let path = "m/44'/60'/1'/0/5";
+        app.handle_paste(path);
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let text = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(text.contains(path));
+        keys(&mut app, &[KeyCode::Enter]);
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::PhraseGrid);
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let phrase = Zeroizing::new(words.join(" "));
+        app.handle_paste(&phrase);
+        keys(&mut app, &[KeyCode::Enter]);
+        let address = app.onboarding.as_ref().unwrap().path_preview.clone().unwrap();
+        assert!(!app.store.has_wallets());
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let preview = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(preview.contains(&address) && preview.contains(path));
+        keys(&mut app, &[KeyCode::Esc]);
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Path);
+        keys(&mut app, &[KeyCode::Enter, KeyCode::Enter]);
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword);
+        app.handle_paste("lockpw123");
+        keys(&mut app, &[KeyCode::Down]);
+        app.handle_paste("lockpw123");
+        keys(&mut app, &[KeyCode::Enter]);
+        let wallet = app.active_wallet.as_ref().unwrap();
+        assert_eq!(wallet.id, WalletId::Single(Chain::Ethereum, address.clone()));
+        assert_eq!(wallet.accounts[0].derivation_path, path);
+        let exported = app.wallet_service.export_account_key(wallet, &wallet.accounts[0], Zeroizing::new("lockpw123".into())).unwrap();
+        assert_eq!(gem_derivation::derive_account_from_private_key_value(&exported.secret, Chain::Ethereum).unwrap().address, address);
+        drop(app);
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -8654,6 +9006,7 @@ mod tests {
             .import_wallet(
                 "Solana".to_string(),
                 WalletImportKind::SinglePhrase {
+                    path: String::new(),
                     words: app.wallet_service.generate_mnemonic(12).unwrap(),
                     chain: Chain::Solana,
                     bip39_passphrase: Zeroizing::new(String::new()),
@@ -8685,6 +9038,7 @@ mod tests {
                 .import_wallet(
                     name.into(),
                     WalletImportKind::SinglePhrase {
+                        path: String::new(),
                         words: app.wallet_service.generate_mnemonic(12).unwrap(),
                         chain,
                         bip39_passphrase: Zeroizing::new(String::new()),

@@ -25,20 +25,20 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    A[Import Wallet] --> B[Multi-Coin or a network] --> C[Secret Phrase, private key or address] --> D{Already in the app?}
+    A[Import Wallet] --> B[Multichain or a network] --> C[Secret Phrase, private key or address] --> D{Already in the app?}
     D -- yes --> E[Opens the existing wallet]
     D -- no --> F[Wallet imported] --> G[Wallet screen]
 ```
 
-1. The user taps Import Wallet and picks Multi-Coin or a network.
+1. The user taps Import Wallet and picks Multichain or a network.
 2. The user types, pastes or scans a Secret Phrase, a private key or an address, and taps Import.
 3. The wallet is imported, named and selected in one step, and the wallet screen opens.
 
 The Import screen, top to bottom:
 
-| Part | Multi-Coin | A single network |
+| Part | Multichain | A single network |
 |---|---|---|
-| Title | Multi-Coin | the network, such as Ethereum |
+| Title | Multichain | the network, such as Ethereum |
 | Picker | none | Phrase, Private Key where the network supports one, and Address |
 | Input | the Secret Phrase | the picked kind |
 | Buttons under the input | Paste | Paste and Scan, side by side |
@@ -47,7 +47,7 @@ The Import screen, top to bottom:
 
 | When | Expected | Why |
 |---|---|---|
-| The user picks Multi-Coin | it takes a Secret Phrase | |
+| The user picks Multichain | it takes a Secret Phrase | |
 | The user picks a single network | it takes a Secret Phrase, a private key where the network supports one, or an address for a watch-only wallet | |
 | The user taps Paste | the copied text fills the input; a pasted Secret Phrase or private key is then cleared from the clipboard | a secret must not stay on the clipboard |
 | A private key is entered for Sui or Aptos | Sui takes `suiprivkey1…` (SIP-15) and Aptos `ed25519-priv-0x…` (AIP-80), and both still take bare hex | bare hex is what the app and older wallets exported before the standard formats |
@@ -69,7 +69,7 @@ In CLI private-key import, focus Chain and press Enter or `/` to search by netwo
 
 ## Derive a wallet from an existing wallet
 
-In the CLI, highlight a wallet backed by a Secret Phrase in Wallets and press `a`. Below **Import Single-Chain Private Key**, the menu shows **Derive from** followed by the wallet’s name. With the wallet unlocked, selecting that option creates and selects a sibling wallet on the supported networks. First-run onboarding offers create and import.
+In the CLI, highlight a wallet backed by a Secret Phrase in Wallets and press `a`. Below **Import Singlechain Private Key**, the menu shows **Derive from** followed by the wallet’s name. With the wallet unlocked, selecting that option creates and selects a sibling wallet on the supported networks. First-run onboarding offers create and import.
 
 The initial balance scan checks every network that supports sibling derivation for a multicoin sibling. It adds funded accounts to the sibling’s existing networks. A single-chain sibling scans its own network.
 

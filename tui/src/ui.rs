@@ -1585,8 +1585,8 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
                     WalletId::View(_, _) => "Address".to_string(),
                 });
             let type_label = match &wallet.id {
-                WalletId::Multicoin(_) => "Multicoin",
-                WalletId::MoneroPrivateKey(_) | WalletId::Single(_, _) | WalletId::PrivateKey(_, _) | WalletId::View(_, _) => "Singlecoin",
+                WalletId::Multicoin(_) => "Multichain",
+                WalletId::MoneroPrivateKey(_) | WalletId::Single(_, _) | WalletId::PrivateKey(_, _) | WalletId::View(_, _) => "Singlechain",
             };
             Row::new(vec![Cell::from(wallet_label), Cell::from(derived_label), Cell::from(type_label), Cell::from(unique_wallet_chain_count(wallet).to_string())]).style(style)
         })
@@ -1613,8 +1613,8 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
             render_scanning_chains(frame, area, state, spinner_tick);
             return;
         }
-        OnboardingMode::PickPrivateKeyChain => {
-            render_private_key_chain_picker(frame, area, state, private_key_chains);
+        OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => {
+            render_import_chain_picker(frame, area, state, private_key_chains);
             return;
         }
         OnboardingMode::Menu | OnboardingMode::CreateShowPhrase | OnboardingMode::CreateConfirmPassphrase | OnboardingMode::ImportPrivateKey => {}
@@ -1629,9 +1629,9 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
         OnboardingMode::Menu => {
             let words_label = if state.word_count_24 { "24 words" } else { "12 words" };
             let items = [
-                format!("Create New Multicoin Wallet ({words_label})   [press w to toggle 12/24]"),
+                format!("Create New Multichain Wallet ({words_label})   [press w to toggle 12/24]"),
                 "Import Recovery Phrase (12/24 words)".to_string(),
-                "Import Single-Chain Private Key".to_string(),
+                "Import Singlechain Private Key".to_string(),
             ];
             let derive = state.derivation_source.as_ref().map(|wallet| format!("Derive from {}", wallet.name));
             for (index, item) in items.into_iter().chain(derive).enumerate() {
@@ -1711,7 +1711,7 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
             };
             lines.push(shortcut_hints(actions).style(Style::default().fg(MUTED)));
         }
-        OnboardingMode::ImportMnemonic | OnboardingMode::PickPrivateKeyChain | OnboardingMode::LockPassword | OnboardingMode::ScanningChains => {}
+        OnboardingMode::ImportMnemonic | OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain | OnboardingMode::LockPassword | OnboardingMode::ScanningChains => {}
     }
 
     if let Some(error) = &state.error {
@@ -1727,7 +1727,7 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
     );
 }
 
-fn render_private_key_chain_picker(frame: &mut Frame, area: Rect, state: &OnboardingState, scroll: &mut ListState) {
+fn render_import_chain_picker(frame: &mut Frame, area: Rect, state: &OnboardingState, scroll: &mut ListState) {
     let box_area = centered_rect(76, 72, area);
     frame.render_widget(Clear, box_area);
     let block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title("Select Chain");
@@ -1735,7 +1735,7 @@ fn render_private_key_chain_picker(frame: &mut Frame, area: Rect, state: &Onboar
     frame.render_widget(block, box_area);
     frame.render_widget(Paragraph::new(format!("Search: {}_", state.chain_search)), search_area);
 
-    let items: Vec<_> = state.matching_private_key_chains().map(|network| ListItem::new(format!(" {}", network.label()))).collect();
+    let items: Vec<_> = state.matching_import_chains().map(|network| ListItem::new(format!(" {}", network.label()))).collect();
     if items.is_empty() {
         frame.render_widget(Paragraph::new("No matching chains").style(Style::default().fg(MUTED)), list_area);
     } else {
@@ -1754,7 +1754,26 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     let inner = outer.inner(box_area);
     frame.render_widget(outer, box_area);
 
-    let meta_height = if state.multicoin { 4 } else { 5 };
+    if let Some(addresses) = &state.path_preview {
+        let chain = Chain::all()[state.chain_index];
+        let lines = vec![
+            Line::styled(format!("Verify the receiving address for {}", ChainAsset::from_chain(chain).network_name), Style::default().fg(ACCENT)),
+            Line::from(format!("Path  {}", if state.mnemonic_account_path() == "substrate" { "(substrate)" } else { state.mnemonic_account_path() })),
+            Line::from(""),
+        ];
+        let mut text = Text::from(lines);
+        if let Some(scheme) = state.mnemonic_scheme {
+            text.push_line(scheme.label());
+        }
+        text.extend(addresses.lines().map(Line::from));
+        text.push_line("");
+        text.push_line("Keep this path with your recovery information.");
+        text.push_line(shortcut_hints("[Enter] Continue  [Esc] Edit path"));
+        frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), inner);
+        return;
+    }
+
+    let meta_height = if state.multicoin { 4 } else { 5 + u16::from(state.mnemonic_scheme.is_some()) };
     let error_height = if state.error.is_some() { 2 } else { 0 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -1774,14 +1793,39 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         Line::from(vec![Span::styled(" Wallet Name : ", field_style(ImportMnemonicField::Name)), Span::raw(format!(" {}", state.name))]),
         Line::from(vec![
             Span::styled(" Mode        : ", field_style(ImportMnemonicField::Kind)),
-            Span::raw(if state.multicoin { " Multicoin (auto-scan all chains)" } else { " Single chain" }),
+            Span::raw(if state.multicoin { " Multichain (auto-scan all chains)" } else { " Singlechain" }),
         ]),
     ];
     if !state.multicoin {
         meta_lines.push(Line::from(vec![
             Span::styled(" Chain       : ", field_style(ImportMnemonicField::Chain)),
-            Span::raw(format!(" {} ({selected_chain})", ChainAsset::from_chain(selected_chain).network_name)),
+            Span::raw(format!(" {} ({selected_chain})  ", ChainAsset::from_chain(selected_chain).network_name)),
+            Span::styled("[Enter or /] Search", Style::default().fg(ACCENT)),
         ]));
+        if let Some(scheme) = state.mnemonic_scheme {
+            meta_lines.push(Line::from(vec![
+                Span::styled(if is_bitcoin_address_chain(selected_chain) { " Address type: " } else { " Scheme      : " }, field_style(ImportMnemonicField::Scheme)),
+                Span::raw(format!(" {}  ", scheme.label())),
+                Span::styled("[←/→]", Style::default().fg(ACCENT)),
+            ]));
+        }
+        let path = if state.mnemonic_path.is_empty() {
+            let hint = if state.mnemonic_account_path() == "substrate" {
+                "(substrate)  /soft or //hard"
+            } else {
+                state.mnemonic_account_path()
+            };
+            Span::styled(format!(" {hint}"), Style::default().fg(MUTED))
+        } else {
+            let width = usize::from(inner.width.saturating_sub(17));
+            let start = state.mnemonic_path.len().saturating_sub(width);
+            Span::raw(format!("{}{}", if start > 0 { "…" } else { " " }, &state.mnemonic_path[start..]))
+        };
+        let mut path_line = Line::from(vec![Span::styled(" Path        : ", field_style(ImportMnemonicField::Path)), path]);
+        if state.validate_mnemonic_path().is_err() {
+            path_line.push_span(Span::styled("  Invalid path", Style::default().fg(DANGER)));
+        }
+        meta_lines.push(path_line);
     }
     meta_lines.push(Line::from(vec![
         Span::styled(" Phrase Size : ", field_style(ImportMnemonicField::WordCount)),
@@ -1870,11 +1914,11 @@ fn render_lock_password(frame: &mut Frame, area: Rect, state: &OnboardingState, 
     frame.render_widget(Clear, box_area);
 
     let action_summary = match state.pending_action {
-        Some(PendingOnboardingAction::CreateWallet) => format!("Create Multicoin Wallet ({})", state.name),
-        Some(PendingOnboardingAction::ImportMnemonic) if state.multicoin => format!("Import Multicoin Wallet ({})", state.name),
+        Some(PendingOnboardingAction::CreateWallet) => format!("Create Multichain Wallet ({})", state.name),
+        Some(PendingOnboardingAction::ImportMnemonic) if state.multicoin => format!("Import Multichain Wallet ({})", state.name),
         Some(PendingOnboardingAction::ImportMnemonic) => {
             let chain = Chain::all()[state.chain_index];
-            format!("Import Single-Chain Wallet ({} · {})", state.name, chain)
+            format!("Import Singlechain Wallet ({} · {})", state.name, chain)
         }
         Some(PendingOnboardingAction::ImportPrivateKey) => format!("Import Private Key ({} · {})", state.name, state.key_network.label()),
         None => state.name.clone(),
@@ -3352,11 +3396,11 @@ mod tests {
         assert!(wallets_text.contains("Test-1"));
         assert!(wallets_text.contains("Test (account 1)"));
         assert!(wallets_text.contains("Derived From"));
-        assert!(wallets_text.lines().any(|row| row.contains("Seed Phrase") && row.contains("Test") && row.contains("Multicoin")));
-        assert!(wallets_text.lines().any(|row| row.contains("Seed Phrase") && row.contains("Imported SOL") && row.contains("Singlecoin")));
-        assert!(wallets_text.lines().any(|row| row.contains("Bitcoin Private Key") && row.contains("Imported BTC") && row.contains("Singlecoin")));
+        assert!(wallets_text.lines().any(|row| row.contains("Seed Phrase") && row.contains("Test") && row.contains("Multichain")));
+        assert!(wallets_text.lines().any(|row| row.contains("Seed Phrase") && row.contains("Imported SOL") && row.contains("Singlechain")));
+        assert!(wallets_text.lines().any(|row| row.contains("Bitcoin Private Key") && row.contains("Imported BTC") && row.contains("Singlechain")));
         assert!(wallets_text.lines().any(|row| row.contains("TON Private Key") && row.contains("Imported TON")));
-        assert!(wallets_text.lines().any(|row| row.contains("Address") && row.contains("Watched address") && row.contains("Singlecoin")));
+        assert!(wallets_text.lines().any(|row| row.contains("Address") && row.contains("Watched address") && row.contains("Singlechain")));
         assert!(wallets_text.contains("[a] Add Wallet"));
         assert!(wallets_text.contains("[K] Move Up"));
         assert!(wallets_text.contains("[i] Inactive  [z] Deactivate  [d] Delete"));
@@ -3381,7 +3425,7 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('a')));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let onboarding_text = buffer_text(terminal.backend().buffer());
-        let import_row = onboarding_text.find("Import Single-Chain Private Key").unwrap();
+        let import_row = onboarding_text.find("Import Singlechain Private Key").unwrap();
         let derive_row = onboarding_text.find("Derive from Test").unwrap();
         assert!(import_row < derive_row, "{onboarding_text}");
         app.handle_key(KeyEvent::from(KeyCode::Esc));
@@ -3875,7 +3919,7 @@ mod tests {
 
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let text = buffer_text(terminal.backend().buffer());
-        assert!(text.contains("Import Single-Chain Private Key"));
+        assert!(text.contains("Import Singlechain Private Key"));
         assert!(!text.contains("Derive from"));
 
         // 1. Word table UI: all entered cells (including the active focused cell) are masked with *

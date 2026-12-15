@@ -33,6 +33,16 @@ cargo run --manifest-path tui/Cargo.toml
 
 In any editable field, press `Ctrl+U` to clear the field and keep typing. In the seed phrase grid, this clears only the selected word.
 
+## Single-chain recovery
+
+Choose **Import Recovery Phrase** and set Mode to **Singlechain**. On **Chain**, press Enter or `/` to search by name or symbol. Use ↑ and ↓ to select a result and Enter to confirm.
+
+On Polkadot and Kusama, use ← and → on **Scheme** to choose Ed25519 or Sr25519. Ed25519 starts with the chain’s hardened path and uses that default when cleared. Sr25519 starts at the root with an empty path and accepts `//hard` and `/soft` junctions.
+
+Use `Ctrl+U` to clear the suggested path before entering a custom one. Verify the receiving address before continuing. Keep your exact path with your recovery information. The path appears on Receive and is stored as public account information. Enter any passphrase separately.
+
+Examples include `m/44'/60'/0'/0/3` for Ethereum, `m/44'/501'/2'/0'` for Solana and `//account/0` for Substrate. On Bitcoin, use ← and → on **Address type** to fill in the path for Native SegWit (BIP84), Legacy-SegWit (BIP49), Legacy (BIP44) or Taproot (BIP86). You can then edit the account and address indices. Cardano uses the payment path and the same account’s staking key at `2/0`.
+
 ## Wallet Actions and Export
 
 On the Wallets tab, select a wallet and press `e` (Export) for Sign Message or Verify Message. Choose the action and chain before filling in the form. Use ↑ and ↓ to move between fields and Enter to insert a newline in the message or activate Review or Verify. These actions support EVM personal messages (EIP-191), Solana Ed25519, Stellar SEP-53, NEAR NEP-413, and the Gem XRP message format. Verify Message works while locked and preserves the original message bytes, including spaces and line breaks. For NEAR, paste a JSON payload with `message`, `recipient`, a 32-byte base64 `nonce`, and an optional `callbackUrl`. Verify using the implicit address or the displayed Ed25519 public key. Gem XRP message signatures are hex-encoded compact secp256k1 signatures with the recovery byte appended. The signed digest is SHA-256 over the UTF-8 prefix `Gem Wallet XRPL Signed Message v1:\n` (ending in a line feed) followed by the message bytes.
@@ -57,9 +67,9 @@ Gem Wallet Core asks eligible providers for quotes. Review the estimated and min
 
 ## Monero Preview
 
-To restore a Monero wallet from keys, choose **Import Single-Chain Private Key**, select **Monero (XMR)**, then enter the private spend key, private view key and restore block height. Use a height at or before the first payment. The importer accepts deterministic mainnet pairs with two 64-character hexadecimal keys.
+To restore a Monero wallet from keys, choose **Import Singlechain Private Key**, select **Monero (XMR)**, then enter the private spend key, private view key and restore block height. Use a height at or before the first payment. The importer accepts deterministic mainnet pairs with two 64-character hexadecimal keys.
 
-Unlock and select an existing BIP39 multicoin wallet. Open Portfolio, press `a` for Add Chain, and check Monero. After the mainnet node check, enter a restore block height or a UTC date in `YYYY-MM-DD` format. Use a restore point at or before your first XMR payment.
+Unlock and select an existing BIP39 Multichain wallet. Open Portfolio, press `a` for Add Chain, and check Monero. After the mainnet node check, enter a restore block height or a UTC date in `YYYY-MM-DD` format. Use a restore point at or before your first XMR payment.
 
 Gem scans locally while the selected wallet is unlocked and saves completed batches to disk. It resumes from the saved checkpoint when you return to the wallet. Portfolio shows the XMR price from CoinGecko and scan progress, then displays the balance once caught up. Open the XMR row to see the receive address and QR code. A checkmark marks XMR when the scan reaches the node’s current block height. Statistics includes the locally scanned XMR balance for each Monero-enabled wallet and values it at the latest available quote. Press `R` on Receive to rebuild the local balance from a block height or UTC date. Select Send to enter a Monero mainnet recipient and XMR amount. Review the recipient, amount, and network fee before approving the locally signed transaction. The wallet keeps the signed transaction in its private state for retry and waits for it to settle before preparing another XMR send. Use a Monero daemon you trust for sending, since it supplies funding blocks and decoys for the transaction. To edit or test the daemon RPC or copy the Cake Wallet explorer URL, select Monero in Nodes & Explorers.
 
