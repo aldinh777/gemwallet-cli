@@ -897,6 +897,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "coinmarketcap"
+version = "2.114.106"
+dependencies = [
+ "gem_client",
+ "gem_reqwest",
+ "primitives",
+ "reqwest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "combine"
 version = "4.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2254,6 +2266,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gem_tracing"
+version = "2.114.106"
+dependencies = [
+ "date_time",
+]
+
+[[package]]
 name = "gem_tron"
 version = "2.114.106"
 dependencies = [
@@ -2518,6 +2537,7 @@ dependencies = [
  "num-bigint 0.5.1",
  "number_formatter",
  "payment",
+ "prices",
  "primitives",
  "qrcode",
  "ratatui",
@@ -3058,6 +3078,17 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "jupiter"
+version = "2.114.106"
+dependencies = [
+ "gem_client",
+ "gem_reqwest",
+ "reqwest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3751,6 +3782,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
+]
+
+[[package]]
+name = "prices"
+version = "2.114.106"
+dependencies = [
+ "async-trait",
+ "chain_traits",
+ "coingecko",
+ "coinmarketcap",
+ "futures",
+ "gem_client",
+ "gem_hypercore",
+ "gem_reqwest",
+ "gem_ton",
+ "gem_tracing",
+ "jupiter",
+ "primitives",
+ "serde",
+ "serde_serializers",
+ "tokio",
 ]
 
 [[package]]

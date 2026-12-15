@@ -50,6 +50,7 @@ gem_xrp = { path = "../core/crates/gem_xrp" }
 gemstone = { path = "../core/gemstone" }
 number_formatter = { path = "../core/crates/number_formatter" }
 payment = { path = "../core/crates/payment" }
+prices = { path = "../core/crates/prices" }
 primitives = { path = "../core/crates/primitives" }
 signer = { path = "../core/crates/signer" }
 

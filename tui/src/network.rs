@@ -29,6 +29,7 @@ use gemstone::services::node::{GemNodeService, rules as node_rules};
 use gemstone::{gem_swapper::GemSwapper, services::swap::GemSwapService};
 use num_bigint::{BigInt, BigUint};
 use number_formatter::{BigNumberFormatter, Decimal};
+use prices::providers::defillama::{client::DefiLlamaClient, mapper::defillama_id_for_asset_id};
 use primitives::node::Node;
 use primitives::node_config::get_nodes_for_chain;
 use primitives::{
@@ -778,6 +779,7 @@ impl WalletNetwork {
         let api_client = GemApiClient::new(ReqwestClient::new(API_URL.to_string(), reqwest_client()));
         let mut outcome = if assets.is_empty() { PriceFetchOutcome::default() } else { fetch_gem_usd_prices(&api_client, asset_ids).await };
 
+        let missing_tokens = missing_token_prices(assets, &outcome);
         let mut missing_native: Vec<(String, &str)> = assets
             .iter()
             .filter(|asset| !asset.id.is_token() && !outcome.prices.contains_key(&asset.id.to_string()))
@@ -788,31 +790,44 @@ impl WalletNetwork {
             missing_native.push((MONERO_PRICE_KEY.to_string(), "monero"));
         }
 
-        let mut cg_error: Option<String> = None;
-        if !missing_native.is_empty() {
-            let cg_ids: Vec<String> = missing_native.iter().map(|(_, id)| (*id).to_string()).collect();
-            let cg_client = CoinGeckoClient::new(RemoteProviderConfig {
-                url: "https://api.coingecko.com".to_string(),
-                key: String::new(),
-            });
-            match cg_client.get_coin_markets_ids(cg_ids, 250).await {
-                Ok(markets) => {
-                    let by_id: HashMap<&str, _> = markets.iter().map(|market| (market.id.as_str(), market)).collect();
-                    for (key, cg_id) in missing_native {
-                        if let Some(market) = by_id.get(cg_id)
-                            && let Some(price) = market.current_price
-                            && price.is_finite()
-                            && price > 0.0
-                        {
-                            outcome.prices.insert(key, Price::new(price, market.price_change_percentage_24h.unwrap_or(0.0), DateTime::now(), PriceProvider::Coingecko));
+        let native_quotes = async {
+            let mut cg_error: Option<String> = None;
+            if !missing_native.is_empty() {
+                let cg_ids: Vec<String> = missing_native.iter().map(|(_, id)| (*id).to_string()).collect();
+                let cg_client = CoinGeckoClient::new(RemoteProviderConfig {
+                    url: "https://api.coingecko.com".to_string(),
+                    key: String::new(),
+                });
+                match cg_client.get_coin_markets_ids(cg_ids, 250).await {
+                    Ok(markets) => {
+                        let by_id: HashMap<&str, _> = markets.iter().map(|market| (market.id.as_str(), market)).collect();
+                        for (key, cg_id) in missing_native {
+                            if let Some(market) = by_id.get(cg_id)
+                                && let Some(price) = market.current_price
+                                && price.is_finite()
+                                && price > 0.0
+                            {
+                                outcome.prices.insert(key, Price::new(price, market.price_change_percentage_24h.unwrap_or(0.0), DateTime::now(), PriceProvider::Coingecko));
+                            }
                         }
                     }
-                }
-                Err(error) => {
-                    cg_error = Some(provider_error_reason(error.as_ref()));
+                    Err(error) => {
+                        cg_error = Some(provider_error_reason(error.as_ref()));
+                    }
                 }
             }
-        }
+
+            cg_error
+        };
+        let token_quotes = async {
+            if missing_tokens.is_empty() {
+                return PriceFetchOutcome::default();
+            }
+            let client = DefiLlamaClient::new(ReqwestClient::new("https://coins.llama.fi".into(), reqwest_client()));
+            fetch_defillama_prices(&client, &missing_tokens).await
+        };
+        let (cg_error, fallback) = tokio::join!(native_quotes, token_quotes);
+        outcome.prices.extend(fallback.prices);
 
         if include_monero && !outcome.prices.contains_key(MONERO_PRICE_KEY) {
             let reason = cg_error.as_deref().unwrap_or("no usable USD quote");
@@ -824,8 +839,11 @@ impl WalletNetwork {
             if outcome.prices.contains_key(&key) {
                 outcome.errors.remove(&key);
             } else {
-                let reason = outcome.errors.entry(key).or_insert_with(|| "asset missing from response".into());
+                let reason = outcome.errors.entry(key.clone()).or_insert_with(|| "asset missing from response".into());
                 *reason = format!("Gem API /v1/assets · {reason}");
+                if let Some(error) = fallback.errors.get(&key) {
+                    reason.push_str(&format!(" · DefiLlama · {error}"));
+                }
                 if asset.id.is_native() && get_coingecko_market_id_for_chain(asset.chain()).is_some() {
                     reason.push_str(&format!(" · CoinGecko · {}", cg_error.as_deref().unwrap_or("no usable USD quote")));
                 }
@@ -1259,6 +1277,47 @@ async fn fetch_xbt_usd_price(client: &impl Client) -> Result<Price, String> {
     Ok(Price::new(price, change_24h, DateTime::now(), PriceProvider::Coingecko))
 }
 
+fn missing_token_prices(assets: &[Asset], outcome: &PriceFetchOutcome) -> BTreeMap<String, String> {
+    assets
+        .iter()
+        .filter(|asset| asset.id.is_token())
+        .filter_map(|asset| {
+            let key = asset.id.to_string();
+            if outcome.prices.contains_key(&key) {
+                return None;
+            }
+            let coin = defillama_id_for_asset_id(&asset.id)?;
+            coin.bytes().all(|byte| byte.is_ascii_alphanumeric() || b":_-.".contains(&byte)).then_some((key, coin))
+        })
+        .collect()
+}
+
+async fn fetch_defillama_prices<C: Client>(client: &DefiLlamaClient<C>, missing: &BTreeMap<String, String>) -> PriceFetchOutcome {
+    let mut outcome = PriceFetchOutcome::default();
+    let entries = missing.iter().collect::<Vec<_>>();
+    for batch in entries.chunks(30) {
+        let coins = batch.iter().map(|(_, coin)| (*coin).clone()).collect::<Vec<_>>();
+        let (quotes, changes) = tokio::join!(client.get_prices(&coins), client.get_daily_changes(&coins));
+        for &(key, coin) in batch {
+            let quote = match &quotes {
+                Ok(response) => response.coins.get(coin).filter(|quote| quote.price.is_finite() && quote.price > 0.0),
+                Err(error) => {
+                    outcome.errors.insert(key.clone(), provider_error_reason(error.as_ref()));
+                    continue;
+                }
+            };
+            let Some(quote) = quote else {
+                outcome.errors.insert(key.clone(), "no usable USD quote".into());
+                continue;
+            };
+            let change = changes.as_ref().ok().and_then(|response| response.coins.get(coin)).copied().filter(|pct| pct.is_finite() && *pct > -100.0);
+            let timestamp = quote.timestamp.and_then(DateTime::checked_from_timestamp).unwrap_or_else(DateTime::now);
+            outcome.prices.insert(key.clone(), Price::new(quote.price, change.unwrap_or(0.0), timestamp, PriceProvider::DefiLlama));
+        }
+    }
+    outcome
+}
+
 async fn fetch_gem_usd_prices<C: Client>(client: &GemApiClient<C>, mut pending: Vec<AssetId>) -> PriceFetchOutcome {
     pending.retain(|id| *id != Chain::BitcoinBlake2b.as_asset_id());
     let mut outcome = PriceFetchOutcome::default();
@@ -1337,6 +1396,45 @@ mod tests {
         assert_eq!(token.usd_value(), Some(10.0));
         assert_eq!(token.price_change_24h(), None);
         assert_eq!(token.market_pnl(), None);
+    }
+
+    #[tokio::test]
+    async fn test_defillama_missing_token_prices() {
+        let token = |chain, contract: &str| Asset::new(AssetId::token(chain, contract), "SP500 xStock".into(), "SPYx".into(), 18, primitives::AssetType::ERC20);
+        let contract = "0x90A2a4c76b5D8c0bc892A69EA28Aa775a8f2dD48";
+        let spy = token(Chain::XLayer, contract);
+        let eth = token(Chain::Ethereum, contract);
+        let mut primary = PriceFetchOutcome::default();
+        primary.prices.insert(eth.id.to_string(), Price::new(710.0, 1.0, DateTime::now(), PriceProvider::Coingecko));
+        let missing = missing_token_prices(&[spy.clone(), eth, Asset::from_chain(Chain::XLayer), token(Chain::XLayer, "bad,other:token")], &primary);
+        assert_eq!(missing, BTreeMap::from([(spy.id.to_string(), format!("xlayer:{contract}"))]));
+        let client = DefiLlamaClient::new(gem_client::testkit::MockClient::new().with_get(move |path| {
+            let id = format!("xlayer:{contract}");
+            let value = if path == format!("/prices/current/{id}") {
+                serde_json::json!({"price": 702.5, "timestamp": 1797344576})
+            } else {
+                assert_eq!(path, format!("/percentage/{id}?period=1d"));
+                serde_json::json!(-0.71)
+            };
+            Ok(serde_json::to_vec(&serde_json::json!({"coins":{(id): value}})).unwrap())
+        }));
+        let outcome = fetch_defillama_prices(&client, &missing).await;
+        assert_eq!(outcome.prices[&spy.id.to_string()], Price::new(702.5, -0.71, DateTime::from_timestamp(1797344576), PriceProvider::DefiLlama));
+    }
+
+    #[tokio::test]
+    async fn test_defillama_partial_batch_keeps_valid_quote_when_change_is_unavailable() {
+        let client = DefiLlamaClient::new(gem_client::testkit::MockClient::new().with_get(|path| match path {
+            "/prices/current/bsc:a,bsc:b,bsc:c" => Ok(br#"{"coins":{"bsc:a":{"price":3.5},"bsc:b":{"price":0}}}"#.to_vec()),
+            "/percentage/bsc:a,bsc:b,bsc:c?period=1d" => Err(ClientError::Network("offline".into())),
+            _ => panic!("unexpected request {path}"),
+        }));
+        let missing = ["a", "b", "c"].map(|id| (format!("smartchain_{id}"), format!("bsc:{id}"))).into();
+        let outcome = fetch_defillama_prices(&client, &missing).await;
+        assert_eq!(outcome.prices.len(), 1);
+        assert_eq!(outcome.prices["smartchain_a"].price, 3.5);
+        assert_eq!(outcome.errors.len(), 2);
+        assert!(outcome.errors.contains_key("smartchain_b") && outcome.errors.contains_key("smartchain_c"));
     }
 
     #[tokio::test]
