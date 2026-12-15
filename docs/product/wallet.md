@@ -39,6 +39,8 @@ Portfolio shows Hyperliquid DeFi below Native Assets and Contract Tokens when th
 
 In Portfolio, **Add Token** is gray when the selected row has no network that supports custom tokens. When it is available, pressing `t` opens the token form on a supported network from that row.
 
+In Portfolio, **Add Chain** is available for multicoin wallets. In single-chain wallets, **Add Chain** is gray and `a` has no effect.
+
 Asset logos and charts follow the shared [Asset logos](../PRODUCT.md#asset-logos) and [Charts](../PRODUCT.md#charts) sections.
 
 ## CLI statistics
@@ -123,6 +125,8 @@ flowchart LR
 Showing and copying a Secret Phrase or private key follow the shared [Secrets](../PRODUCT.md#secrets) section.
 
 ### CLI wallet actions
+
+In the Wallets table, **Type** shows **Multicoin** or **Singlecoin**. **Derived From** shows **Seed Phrase**, **Address**, or the network followed by **Private Key**, such as **Bitcoin Private Key** or **TON Private Key**. A sibling wallet shows the source wallet name and account number there.
 
 The Wallets tab opens with the active wallet highlighted in its current position. The Wallets tab puts seed phrase and account private-key export under Export. The user re-enters the wallet password before either secret is revealed. Account export uses the selected account's derivation path and shows the network, address, and any other wallet networks that share the key.
 

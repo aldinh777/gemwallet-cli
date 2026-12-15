@@ -175,7 +175,7 @@ impl WalletService {
         let password = self.resolve_global_password(&existing_wallets, lock_password)?;
         let name = if name.trim().is_empty() { next_default_wallet_name(&existing_wallets) } else { name.trim().to_string() };
 
-        let (wallet_id, wallet_type, mut accounts) = match import {
+        let (wallet_id, wallet_type, accounts) = match import {
             WalletImportKind::MulticoinPhrase { words, bip39_passphrase } => self.import_mnemonic_wallet(words, DEFAULT_MULTICOIN_CHAINS.to_vec(), WalletType::Multicoin, Chain::Ethereum, &bip39_passphrase, &password)?,
             WalletImportKind::SinglePhrase { words, chain, bip39_passphrase } => self.import_mnemonic_wallet(words, vec![chain], WalletType::Single, chain, &bip39_passphrase, &password)?,
             WalletImportKind::PrivateKey { value, chain } => {
@@ -185,11 +185,17 @@ impl WalletService {
                     .map_err(|error| error.to_string())?;
                 let wallet_id = WalletId::from_id(&stored.wallet_id).ok_or_else(|| "invalid derived wallet id".to_string())?;
                 let accounts = expand_starknet_accounts(stored.accounts.into_iter().map(account_from_gem))?;
+                let accounts = if let [account] = accounts.as_slice()
+                    && chain == Chain::Ton
+                {
+                    ton_wallet_accounts(account).map(Vec::from).map_err(|error| error.to_string())?
+                } else {
+                    accounts
+                };
                 (wallet_id, stored.wallet_type, accounts)
             }
         };
 
-        accounts.retain(|account| account.chain != Chain::Ton);
         let default_assets = accounts.iter().map(|account| Asset::from_chain(account.chain)).collect();
         let index = existing_wallets.len() as i32;
         let wallet = Wallet {
@@ -605,7 +611,11 @@ impl WalletService {
             return Ok(Some(wallet));
         }
 
-        let mut unique_accounts = if wallet.source == WalletSource::Create { wallet.accounts.clone() } else { Vec::with_capacity(discovered.len()) };
+        let mut unique_accounts = if wallet.source == WalletSource::Create || sibling_wallet_account_index(&wallet).is_some() {
+            wallet.accounts.clone()
+        } else {
+            Vec::with_capacity(discovered.len())
+        };
         for account in discovered {
             let accounts = if account.chain == Chain::Starknet && account.extended_public_key.is_some() {
                 starknet_wallet_accounts(&account).map(Vec::from).map_err(|error| error.to_string())?

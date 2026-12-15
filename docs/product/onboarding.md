@@ -65,6 +65,14 @@ The Import screen, top to bottom:
 
 Names follow the shared [Names](../PRODUCT.md#names) section.
 
+In CLI private-key import, focus Chain and press Enter or `/` to search by network name or ticker. Use the arrow keys to highlight a match and press Enter to select it. Esc returns to the form with the previous selection.
+
+## Derive a wallet from an existing wallet
+
+In the CLI, highlight a wallet backed by a Secret Phrase in Wallets and press `a`. Below **Import Single-Chain Private Key**, the menu shows **Derive from** followed by the wallet’s name. With the wallet unlocked, selecting that option creates and selects a sibling wallet on the supported networks. First-run onboarding offers create and import.
+
+The initial balance scan checks every network that supports sibling derivation for a multicoin sibling. It adds funded accounts to the sibling’s existing networks. A single-chain sibling scans its own network.
+
 ## App lock offer
 
 ```mermaid
@@ -107,7 +115,7 @@ flowchart TD
 | The wallet was imported | it fetches its balances, discovers its tokens, and loads its transactions and NFTs, four separate requests at the same time | |
 | An imported wallet's token discovery has not completed | a "Loading" row stays above the list | |
 
-When creating or importing a TON-capable wallet, the CLI checks the V4R2 and W5 addresses on TON mainnet independently and saves each address that holds TON or has an active wallet contract. If neither address is found, adding TON manually makes both available on the Receive screen. Both are displayed in non-bounceable form so either can receive funds before deployment. The first outgoing transfer from an undeployed address deploys its wallet contract.
+When creating or importing a TON-capable wallet, the CLI checks the V4R2 and W5 addresses on TON mainnet independently and saves each address that holds TON or has an active wallet contract. A single-chain TON wallet starts with both addresses and keeps both available on the Receive screen if the scan finds neither. Both are displayed in non-bounceable form so either can receive funds before deployment. The first outgoing transfer from an undeployed address deploys its wallet contract.
 
 ## Rules
 

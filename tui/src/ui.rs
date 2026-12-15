@@ -6,7 +6,7 @@ use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
 use number_formatter::currency::add_thousands_separator;
 use number_formatter::{BigNumberFormatter, Decimal, Rounding, ValueFormatter, ValueStyle};
-use primitives::{Asset, AssetBalance, AssetId, Chain, ChainAsset, Price, TransactionInputType, known_assets::WALLET_DEFAULT_ASSETS};
+use primitives::{Asset, AssetBalance, AssetId, Chain, ChainAsset, Price, TransactionInputType, WalletId, known_assets::WALLET_DEFAULT_ASSETS};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -15,8 +15,8 @@ use ratatui::widgets::{Block, Borders, Cell, Clear, Gauge, List, ListItem, ListS
 
 use crate::app::{
     App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, Modal, MoneroSendState, NodeChain,
-    NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, WalletSecret, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, monero_portfolio_index,
-    monero_usd_value, portfolio_totals, private_key_options, signing_accounts,
+    NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SendField, Tab, WalletChainScan, WalletSecret, asset_24h_pnl_usd, asset_usd_value, enabled_chain_set,
+    monero_portfolio_index, monero_usd_value, portfolio_totals, private_key_options, signing_accounts,
 };
 use crate::contacts::{ContactEditor, ContactField, RecipientNetwork, contact_addresses};
 use crate::debug_log::{DebugLog, LogLevel};
@@ -36,7 +36,7 @@ const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧
 pub fn render(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     if let Some(onboarding) = &app.onboarding {
-        render_onboarding(frame, area, onboarding, !app.wallets.is_empty(), app.lock_password_requirement(), app.spinner_tick);
+        render_onboarding(frame, area, onboarding, !app.wallets.is_empty(), app.lock_password_requirement(), app.spinner_tick, &mut app.scroll.private_key_chains);
         return;
     }
 
@@ -440,7 +440,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             vec![
                 portfolio_shortcuts(&asset_actions),
                 portfolio_shortcuts(&[
-                    ("[a]", " Add Chain", true),
+                    ("[a]", " Add Chain", app.can_manage_chains()),
                     ("[t]", " Add Token", can_add_token),
                     ("[/]", " Filter", true),
                     ("[c]", " Currency", true),
@@ -1608,7 +1608,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
 fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(4), Constraint::Min(6)]).split(area);
     let actions = vec![
-        Line::from("[l/Enter] Switch  [x] Actions  [e] Export  [a/A] Create/Derive  [r] Rename"),
+        Line::from("[l/Enter] Switch  [x] Actions  [e] Export  [a] Add Wallet  [r] Rename"),
         Line::from(format!("[c] Currency ({})  [K] Move Up  [J] Move Down  [p] Password  [d] Delete", app.display_currency.symbol())),
     ];
     frame.render_widget(Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title("Wallet Management")), chunks[0]);
@@ -1641,14 +1641,16 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
                         .unwrap_or(origin.source_wallet_name.as_str());
                     format!("{source_name} (account {})", origin.account_index)
                 })
-                .unwrap_or_else(|| "-".to_string());
-            Row::new(vec![
-                Cell::from(wallet_label),
-                Cell::from(derived_label),
-                Cell::from(format!("{:?}", wallet.wallet_type)),
-                Cell::from(unique_wallet_chain_count(wallet).to_string()),
-            ])
-            .style(style)
+                .unwrap_or_else(|| match &wallet.id {
+                    WalletId::Multicoin(_) | WalletId::Single(_, _) => "Seed Phrase".to_string(),
+                    WalletId::PrivateKey(chain, _) => format!("{} Private Key", ChainAsset::from_chain(*chain).network_name),
+                    WalletId::View(_, _) => "Address".to_string(),
+                });
+            let type_label = match &wallet.id {
+                WalletId::Multicoin(_) => "Multicoin",
+                WalletId::Single(_, _) | WalletId::PrivateKey(_, _) | WalletId::View(_, _) => "Singlecoin",
+            };
+            Row::new(vec![Cell::from(wallet_label), Cell::from(derived_label), Cell::from(type_label), Cell::from(unique_wallet_chain_count(wallet).to_string())]).style(style)
         })
         .collect();
 
@@ -1659,7 +1661,7 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     render_stateful_table(frame, chunks[1], table, Some(app.wallets_selected), wallet_len, &mut app.scroll.wallets);
 }
 
-fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can_cancel: bool, pw_req: LockPasswordRequirement, spinner_tick: usize) {
+fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can_cancel: bool, pw_req: LockPasswordRequirement, spinner_tick: usize, private_key_chains: &mut ListState) {
     match state.mode {
         OnboardingMode::ImportMnemonic => {
             render_import_mnemonic(frame, area, state);
@@ -1671,6 +1673,10 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
         }
         OnboardingMode::ScanningChains => {
             render_scanning_chains(frame, area, state, spinner_tick);
+            return;
+        }
+        OnboardingMode::PickPrivateKeyChain => {
+            render_private_key_chain_picker(frame, area, state, private_key_chains);
             return;
         }
         OnboardingMode::Menu | OnboardingMode::CreateShowPhrase | OnboardingMode::CreateConfirmPassphrase | OnboardingMode::ImportPrivateKey => {}
@@ -1689,7 +1695,8 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
                 "Import Recovery Phrase (12/24 words)".to_string(),
                 "Import Single-Chain Private Key".to_string(),
             ];
-            for (index, item) in items.iter().enumerate() {
+            let derive = state.derivation_source.as_ref().map(|wallet| format!("Derive from {}", wallet.name));
+            for (index, item) in items.into_iter().chain(derive).enumerate() {
                 let style = if index == state.menu_index {
                     Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
                 } else {
@@ -1748,15 +1755,14 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
                 Span::raw(format!(" {}", "*".repeat(state.key_input.len().min(32)))),
             ]));
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled(
-                match pw_req {
-                    LockPasswordRequirement::AlreadyUnlocked => "[Tab] Next field  [Left/Right] Cycle chain  [Enter] Import  [Esc] Back",
-                    LockPasswordRequirement::CreateNew | LockPasswordRequirement::VerifyExisting => "[Tab] Next field  [Left/Right] Cycle chain  [Enter] Next: Lock Password  [Esc] Back",
-                },
-                Style::default().fg(MUTED),
-            )));
+            let actions = match (state.key_field, pw_req) {
+                (ImportKeyField::Chain, _) => "[Tab] Next field  [Enter or /] Search chains  [Left/Right] Cycle  [Esc] Back",
+                (_, LockPasswordRequirement::AlreadyUnlocked) => "[Tab] Next field  [Enter] Import  [Esc] Back",
+                (_, LockPasswordRequirement::CreateNew | LockPasswordRequirement::VerifyExisting) => "[Tab] Next field  [Enter] Next: Lock Password  [Esc] Back",
+            };
+            lines.push(Line::from(Span::styled(actions, Style::default().fg(MUTED))));
         }
-        OnboardingMode::ImportMnemonic | OnboardingMode::LockPassword | OnboardingMode::ScanningChains => {}
+        OnboardingMode::ImportMnemonic | OnboardingMode::PickPrivateKeyChain | OnboardingMode::LockPassword | OnboardingMode::ScanningChains => {}
     }
 
     if let Some(error) = &state.error {
@@ -1770,6 +1776,28 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
             .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title("Onboarding")),
         box_area,
     );
+}
+
+fn render_private_key_chain_picker(frame: &mut Frame, area: Rect, state: &OnboardingState, scroll: &mut ListState) {
+    let box_area = centered_rect(76, 72, area);
+    frame.render_widget(Clear, box_area);
+    let block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title("Select Chain");
+    let [search_area, list_area, footer_area] = Layout::vertical([Constraint::Length(2), Constraint::Min(1), Constraint::Length(1)]).areas(block.inner(box_area));
+    frame.render_widget(block, box_area);
+    frame.render_widget(Paragraph::new(format!("Search: {}_", state.chain_search)), search_area);
+
+    let items: Vec<_> = state
+        .matching_private_key_chains()
+        .map(|(_, chain)| ListItem::new(format!(" {} ({chain})", ChainAsset::from_chain(chain).network_name)))
+        .collect();
+    if items.is_empty() {
+        frame.render_widget(Paragraph::new("No matching chains").style(Style::default().fg(MUTED)), list_area);
+    } else {
+        let count = items.len();
+        let list = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD));
+        render_stateful_list(frame, list_area, list, state.chain_search_index, count, scroll);
+    }
+    frame.render_widget(Paragraph::new("[↑/↓] Move  [Enter] Select  [Esc] Cancel").style(Style::default().fg(MUTED)), footer_area);
 }
 
 fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState) {
@@ -1969,8 +1997,11 @@ fn render_scanning_chains(frame: &mut Frame, area: Rect, state: &OnboardingState
     let box_area = centered_rect(90, 88, area);
     frame.render_widget(Clear, box_area);
 
-    let ton_only = state.scan.as_ref().is_some_and(|scan| matches!(scan.statuses.as_slice(), [(Chain::Ton, _)]));
-    let title = if ton_only { " Checking TON Addresses " } else { " Importing Wallet " };
+    let (title, action) = match state.scan.as_ref().map(|scan| scan.scope) {
+        Some(WalletChainScan::Ton) => (" Checking TON Addresses ", "Checking V4R2 and W5"),
+        Some(WalletChainScan::Sibling) => (" Checking Sibling Wallet ", "Scanning supported chains for balances"),
+        Some(WalletChainScan::AllChains) | None => (" Importing Wallet ", "Scanning chains for balances"),
+    };
     let outer = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title(title);
     let inner = outer.inner(box_area);
     frame.render_widget(outer, box_area);
@@ -1989,7 +2020,6 @@ fn render_scanning_chains(frame: &mut Frame, area: Rect, state: &OnboardingState
         .constraints([Constraint::Length(3), Constraint::Length(3), Constraint::Min(8), Constraint::Length(3)])
         .split(inner);
 
-    let action = if ton_only { "Checking V4R2 and W5" } else { "Scanning chains for balances" };
     let header_lines = vec![
         Line::from(Span::styled(format!(" {spinner} {action} — {}", scan.wallet_name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
         Line::from(vec![
@@ -3210,6 +3240,20 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         app.modal = None;
         app.tab = Tab::Wallets;
+        app.wallets.extend(
+            [
+                (WalletId::Single(Chain::Solana, "sol-phrase-wallet".into()), "Imported SOL"),
+                (WalletId::PrivateKey(Chain::Bitcoin, "btc-key-wallet".into()), "Imported BTC"),
+                (WalletId::PrivateKey(Chain::Ton, "ton-key-wallet".into()), "Imported TON"),
+                (WalletId::View(Chain::Ethereum, "address-wallet".into()), "Watched address"),
+            ]
+            .map(|(id, name)| primitives::Wallet {
+                wallet_type: id.wallet_type(),
+                id,
+                name: name.into(),
+                ..primitives::Wallet::mock_with_accounts(Vec::new())
+            }),
+        );
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let wallets_text = buffer_text(terminal.backend().buffer());
         let active_name = app.active_wallet.as_ref().unwrap().name.clone();
@@ -3217,7 +3261,21 @@ mod tests {
         assert!(wallets_text.contains("Test-1"));
         assert!(wallets_text.contains("Test (account 1)"));
         assert!(wallets_text.contains("Derived From"));
+        assert!(wallets_text.lines().any(|row| row.contains("Seed Phrase") && row.contains("Test") && row.contains("Multicoin")));
+        assert!(wallets_text.lines().any(|row| row.contains("Seed Phrase") && row.contains("Imported SOL") && row.contains("Singlecoin")));
+        assert!(wallets_text.lines().any(|row| row.contains("Bitcoin Private Key") && row.contains("Imported BTC") && row.contains("Singlecoin")));
+        assert!(wallets_text.lines().any(|row| row.contains("TON Private Key") && row.contains("Imported TON")));
+        assert!(wallets_text.lines().any(|row| row.contains("Address") && row.contains("Watched address") && row.contains("Singlecoin")));
+        assert!(wallets_text.contains("[a] Add Wallet"));
         assert!(wallets_text.contains("[K] Move Up"));
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('a')));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let onboarding_text = buffer_text(terminal.backend().buffer());
+        let import_row = onboarding_text.find("Import Single-Chain Private Key").unwrap();
+        let derive_row = onboarding_text.find("Derive from Test").unwrap();
+        assert!(import_row < derive_row, "{onboarding_text}");
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
 
         app.handle_key(KeyEvent::from(KeyCode::Char('L')));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
@@ -3348,6 +3406,44 @@ mod tests {
         assert!(nodes_text.contains(&last_label), "expected scrolled Nodes list to render '{last_label}'");
         assert!(app.scroll.node_chains.offset() > 0);
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_portfolio_add_chain_is_disabled_for_single_chain_wallets() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("gemwallet_tui_add_chain_{nanos}"));
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let wallet_service = Arc::new(WalletService::new(store.clone()).unwrap());
+        let network = Arc::new(WalletNetwork::new(store.clone()));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut app = App::new(store, wallet_service, network, tx);
+        app.onboarding = None;
+        app.tab = Tab::Portfolio;
+        app.assets = vec![Asset::from_chain(Chain::Ethereum)];
+        let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
+        let account = primitives::Account::mock(Chain::Ethereum, "address");
+
+        for (id, color) in [(primitives::WalletId::Single(Chain::Ethereum, "single".into()), MUTED), (primitives::WalletId::Multicoin("multicoin".into()), ACCENT)] {
+            app.active_wallet = Some(primitives::Wallet {
+                wallet_type: id.wallet_type(),
+                id,
+                ..primitives::Wallet::mock_with_accounts(vec![account.clone()])
+            });
+            terminal.draw(|frame| render(frame, &mut app)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let text = buffer_text(buffer);
+            let (row, column) = text.lines().enumerate().find_map(|(row, line)| line.find("[a] Add Chain").map(|column| (row as u16, column as u16))).unwrap();
+            assert_eq!(buffer[(column, row)].fg, color);
+
+            app.handle_key(KeyEvent::from(KeyCode::Char('a')));
+            if color == MUTED {
+                assert!(app.modal.is_none());
+                assert!(app.status_message.is_none());
+            } else {
+                assert!(matches!(app.modal, Some(Modal::Unlock { .. })));
+            }
+        }
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -3607,6 +3703,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_private_key_import_chain_picker() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("gemwallet_tui_private_key_picker_{nanos}"));
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let wallet_service = Arc::new(WalletService::new(store.clone()).unwrap());
+        let network = Arc::new(WalletNetwork::new(store.clone()));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut app = App::new(store, wallet_service, network, tx);
+        let mut terminal = Terminal::new(TestBackend::new(120, 38)).unwrap();
+
+        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Tab, KeyCode::Char('/')] {
+            app.handle_key(KeyEvent::from(code));
+        }
+        let original_chain_index = app.onboarding.as_ref().unwrap().chain_index;
+        app.handle_paste("no matching network");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert!(buffer_text(terminal.backend().buffer()).contains("No matching chains"));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        let state = app.onboarding.as_ref().unwrap();
+        assert_eq!(state.mode, OnboardingMode::ImportPrivateKey);
+        assert_eq!(state.chain_index, original_chain_index);
+
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        for ch in "SOL".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::SHIFT));
+        }
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let picker = buffer_text(terminal.backend().buffer());
+        assert!(picker.contains("Select Chain"));
+        assert!(picker.contains("Solana (solana)"));
+        assert!(!picker.contains("Ethereum"));
+
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        let state = app.onboarding.as_ref().unwrap();
+        assert_eq!(state.mode, OnboardingMode::ImportPrivateKey);
+        assert_eq!(state.key_field, ImportKeyField::PrivateKey);
+        assert_eq!(Chain::all()[state.chain_index], Chain::Solana);
+        assert!(state.key_input.is_empty());
+        assert!(app.store.wallets().is_empty());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let import = buffer_text(terminal.backend().buffer());
+        assert!(import.contains("Solana (solana)"));
+        assert!(import.contains("Private Key"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn test_render_import_word_table_lock_password_and_scanning_screens() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("gemwallet_tui_import_ui_{nanos}"));
@@ -3618,6 +3763,11 @@ mod tests {
 
         let backend = TestBackend::new(120, 38);
         let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("Import Single-Chain Private Key"));
+        assert!(!text.contains("Derive from"));
 
         // 1. Word table UI: all entered cells (including the active focused cell) are masked with *
         app.onboarding.as_mut().unwrap().mode = OnboardingMode::ImportMnemonic;
@@ -3652,7 +3802,7 @@ mod tests {
             image_url: None,
             source: primitives::WalletSource::Import,
         };
-        let mut scan = crate::app::ImportScanState::new(&dummy_wallet);
+        let mut scan = crate::app::WalletChainScanState::new(&dummy_wallet, WalletChainScan::AllChains);
         scan.update_chain(Chain::Ethereum, ChainScanStatus::Found { formatted_balance: "1.2 ETH".to_string() });
         scan.update_chain(Chain::Bitcoin, ChainScanStatus::Empty);
         app.onboarding.as_mut().unwrap().mode = OnboardingMode::ScanningChains;
