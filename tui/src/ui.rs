@@ -193,7 +193,6 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn render_debug(frame: &mut Frame, area: Rect, debug: &mut DebugLog) {
-    let [filters, logs] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
     let filter_labels = [(None, "[a] All"), (Some(LogLevel::Info), "[i] Info"), (Some(LogLevel::Error), "[e] Errors")];
     let mut actions = Line::default();
     for (filter, label) in filter_labels {
@@ -202,7 +201,10 @@ fn render_debug(frame: &mut Frame, area: Rect, debug: &mut DebugLog) {
         actions.push_span(Span::raw("  "));
     }
     actions.spans.extend(shortcut_hints("[↑/↓ or wheel] Scroll  [←/→] Pan").spans);
-    frame.render_widget(Paragraph::new(actions), filters);
+    let actions = Paragraph::new(actions).block(Block::bordered().title("Debug Actions")).wrap(Wrap { trim: true });
+    let height = actions.line_count(area.width) as u16;
+    let [filters, logs] = Layout::vertical([Constraint::Length(height), Constraint::Min(3)]).areas(area);
+    frame.render_widget(actions, filters);
 
     let visible_rows = usize::from(logs.height.saturating_sub(2));
     debug.offset = debug.offset.min(debug.entries().count().saturating_sub(visible_rows));
@@ -356,11 +358,11 @@ fn render_statistics_panels(frame: &mut Frame, area: Rect, actions_block: Block<
     let side_by_side = area.width >= 76;
     let summary_width = if side_by_side { area.width - actions_width } else { area.width };
     let summary_height = summary.line_count(summary_width.saturating_sub(2)) as u16;
-    let actions = Paragraph::new(vec![shortcut_hints("[c] Currency  [Enter] Wallets"), shortcut_hints("[r] Refresh  [<] [>] Sort")])
+    let actions = Paragraph::new(vec![shortcut_hints("[c] Currency  [Enter] Wallets"), shortcut_hints("[r] Refresh"), shortcut_hints("[<] [>] Sort  [s] Direction")])
         .block(actions_block)
         .wrap(Wrap { trim: true });
     if side_by_side {
-        let [panels, tables] = Layout::vertical([Constraint::Length(summary_height.max(4)), Constraint::Min(4)]).areas(area);
+        let [panels, tables] = Layout::vertical([Constraint::Length(summary_height.max(5)), Constraint::Min(4)]).areas(area);
         let [actions_area, summary_area] = Layout::horizontal([Constraint::Length(actions_width), Constraint::Fill(1)]).areas(panels);
         frame.render_widget(actions, actions_area);
         frame.render_widget(summary, summary_area);
@@ -1685,7 +1687,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
 fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(4), Constraint::Min(6)]).split(area);
     let management_shortcuts = format!("[c] Currency ({})  [K] Move Up  [J] Move Down  [p] Password  [d] Delete", app.display_currency.symbol());
-    let actions = vec![shortcut_hints("[l/Enter] Switch  [x] Actions  [e] Export  [a] Add Wallet  [r] Rename"), shortcut_hints(&management_shortcuts)];
+    let actions = vec![shortcut_hints("[l/Enter] Switch  [e] Export  [a] Add Wallet  [r] Rename"), shortcut_hints(&management_shortcuts)];
     frame.render_widget(Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title("Wallet Management")), chunks[0]);
 
     let active_id = app.active_wallet.as_ref().map(|w| &w.id);
@@ -2172,16 +2174,6 @@ fn message_text(message: &str, limit: usize) -> String {
     if characters.next().is_some() { format!("\"{text}…\"") } else { format!("\"{text}\"") }
 }
 
-fn render_wallet_menu(frame: &mut Frame, area: Rect, title: &str, wallet: &str, options: [&str; 2], selected: usize, help_text: &str) {
-    let block = Block::default().borders(Borders::ALL).title(title);
-    let [name, choices, help] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1)]).areas(block.inner(area));
-    frame.render_widget(block, area);
-    frame.render_widget(Paragraph::new(wallet), name);
-    let list = List::new(options).highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD));
-    render_stateful_list(frame, choices, list, selected, options.len(), &mut ListState::default());
-    frame.render_widget(Paragraph::new(shortcut_hints(help_text)).style(Style::default().fg(MUTED)), help);
-}
-
 fn render_contact_editor(frame: &mut Frame, area: Rect, editor: &ContactEditor) {
     let mut lines = Vec::new();
     for field in editor.fields() {
@@ -2332,7 +2324,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from("l / Enter Open / Switch (Wallet -> Portfolio -> Receive -> Send; Nodes)"),
                 Line::from("h / Esc   Go back (Send -> Receive -> Portfolio -> Wallets; Nodes)"),
                 Line::from("C-u       Clear input in Send and Message forms"),
-                Line::from("x / e     Open Wallet Actions / Export from Wallets"),
+                Line::from("e         Export keys, sign or verify messages from Wallets"),
                 Line::from("w         Swap (from Portfolio or Receive)"),
                 Line::from("H         Fetch transaction history (from Receive page)"),
                 Line::from("r         Refresh balances or transaction history"),
@@ -2623,15 +2615,21 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Custom RPC")), box_area);
         }
         Modal::WalletExport { wallet, selected } => {
-            render_wallet_menu(
-                frame,
-                box_area,
-                "Export Wallet",
-                &wallet.name,
-                ["Export Seed Phrase", "Export Private Key"],
-                *selected,
-                "[↑/↓] Select  [l/Enter] Open  [h/Esc] Close",
-            );
+            use crate::app::WalletAction;
+            let block = Block::bordered().title("Export Wallet");
+            let [name, choices, help] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1)]).areas(block.inner(box_area));
+            frame.render_widget(block, box_area);
+            frame.render_widget(Paragraph::new(wallet.name.as_str()), name);
+            let options = WalletAction::options(wallet);
+            let list = List::new(options.iter().map(|action| match action {
+                WalletAction::Seed => "Export Seed Phrase",
+                WalletAction::PrivateKey => "Export Private Key",
+                WalletAction::Sign => "Sign Message",
+                WalletAction::Verify => "Verify Message",
+            }))
+            .highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD));
+            render_stateful_list(frame, choices, list, *selected, options.len(), &mut ListState::default());
+            frame.render_widget(Paragraph::new(shortcut_hints("[↑/↓] Select  [l/Enter] Open  [h/Esc] Close")).style(Style::default().fg(MUTED)), help);
         }
         Modal::PickPrivateKey { wallet, selected } => {
             let items = private_key_options(wallet, &app.store)
@@ -2643,15 +2641,11 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 .collect::<Vec<_>>();
             let count = items.len();
             let mut state = ListState::default();
-            let back = if wallet.wallet_type == primitives::WalletType::PrivateKey { "Close" } else { "Back" };
-            let title = format!("Export Private Key  [↑/↓] Select  [l/Enter] Open  [h/Esc] {back}");
+            let title = "Export Private Key  [↑/↓] Select  [l/Enter] Open  [h/Esc] Back";
             let list = List::new(items)
-                .block(Block::default().borders(Borders::ALL).title(shortcut_hints(&title)))
+                .block(Block::default().borders(Borders::ALL).title(shortcut_hints(title)))
                 .highlight_style(Style::default().bg(ACCENT).fg(Color::Black));
             render_stateful_list(frame, box_area, list, *selected, count, &mut state);
-        }
-        Modal::WalletActions { wallet, selected } => {
-            render_wallet_menu(frame, box_area, "Wallet Actions", &wallet.name, ["Sign Message", "Verify Message"], *selected, "[↑/↓] Select  [l/Enter] Open  [h/Esc] Close");
         }
         Modal::PickMessageChain { wallet, action, selected } => {
             let (title, items) = match action {
@@ -3099,7 +3093,7 @@ mod tests {
         let action_row = overview.lines().nth(statistics_actions + 1).unwrap();
         assert!(action_row.starts_with("│[c] Currency") && action_row.ends_with('│'));
         assert_eq!(buffer[(1, (statistics_actions + 1) as u16)].fg, ACCENT);
-        assert!(overview.lines().nth(statistics_actions + 2).unwrap().contains("[<] [>] Sort"));
+        assert!(overview.lines().nth(statistics_actions + 3).unwrap().contains("[<] [>] Sort  [s] Direction"));
         let summary_column = 32;
         assert!(overview.lines().nth(statistics_actions).unwrap().chars().skip(summary_column).collect::<String>().starts_with("┌Statistics Summary"));
         let tracking = format!("0/{} Accounts Tracked", app.statistics.account_tracking().1);
@@ -3122,6 +3116,7 @@ mod tests {
         let mut narrow = Terminal::new(TestBackend::new(65, 32)).unwrap();
         narrow.draw(|frame| render(frame, &mut app)).unwrap();
         let stacked = buffer_text(narrow.backend().buffer());
+        assert!(stacked.contains("[<] [>] Sort  [s] Direction"));
         assert!(stacked.lines().any(|line| line.starts_with("┌Statistics Summary")));
         assert!(stacked.lines().any(|line| line.starts_with(&format!("│{tracking}"))));
         app.handle_key(KeyEvent::new(KeyCode::Char('<'), KeyModifiers::SHIFT));
@@ -3284,6 +3279,8 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('i')));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let logs = buffer_text(terminal.backend().buffer());
+        assert!(logs.lines().any(|line| line.starts_with("┌Debug Actions") && line.ends_with('┐')));
+        assert!(logs.lines().any(|line| line.starts_with("│[a] All  [i] Info  [e] Errors") && line.contains("[←/→] Pan") && line.ends_with('│')));
         assert!(logs.contains("Statistics refresh started"));
         assert!(!logs.contains("HTTP 429"));
 
@@ -3398,6 +3395,22 @@ mod tests {
         assert!(wallets_text.lines().any(|row| row.contains("Address") && row.contains("Watched address") && row.contains("Singlecoin")));
         assert!(wallets_text.contains("[a] Add Wallet"));
         assert!(wallets_text.contains("[K] Move Up"));
+        assert!(wallets_text.contains("[e] Export") && !wallets_text.contains("[x] Actions"));
+        app.handle_key(KeyEvent::from(KeyCode::Char('x')));
+        assert!(app.modal.is_none());
+        let original = app.wallets_selected;
+        let labels = ["Export Seed Phrase", "Export Private Key", "Sign Message", "Verify Message"];
+        for (index, first) in [(original, 0), (app.wallets.len() - 2, 1), (app.wallets.len() - 1, 3)] {
+            app.wallets_selected = index;
+            app.handle_key(KeyEvent::from(KeyCode::Char('e')));
+            terminal.draw(|frame| render(frame, &mut app)).unwrap();
+            let menu = buffer_text(terminal.backend().buffer());
+            assert!(labels[..first].iter().all(|label| !menu.contains(label)));
+            let positions = labels[first..].iter().map(|label| menu.find(label).unwrap()).collect::<Vec<_>>();
+            assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+            app.handle_key(KeyEvent::from(KeyCode::Esc));
+        }
+        app.wallets_selected = original;
 
         app.handle_key(KeyEvent::from(KeyCode::Char('a')));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();

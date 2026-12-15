@@ -478,6 +478,29 @@ pub enum MessageField {
     Submit,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WalletAction {
+    Seed,
+    PrivateKey,
+    Sign,
+    Verify,
+}
+
+impl WalletAction {
+    pub fn options(wallet: &Wallet) -> &'static [Self] {
+        match wallet.wallet_type {
+            WalletType::View => &[Self::Verify],
+            WalletType::PrivateKey => &[Self::PrivateKey, Self::Sign, Self::Verify],
+            WalletType::Single | WalletType::Multicoin => &[Self::Seed, Self::PrivateKey, Self::Sign, Self::Verify],
+        }
+    }
+
+    fn menu(self, wallet: &Wallet) -> Modal {
+        let selected = Self::options(wallet).iter().position(|item| *item == self).expect("available wallet action");
+        Modal::WalletExport { wallet: wallet.clone(), selected }
+    }
+}
+
 pub fn signing_accounts(wallet: &Wallet) -> impl Iterator<Item = &Account> {
     wallet.accounts.iter().filter(|account| MessageFormat::for_chain(account.chain).is_some())
 }
@@ -593,10 +616,6 @@ pub enum Modal {
         selected: usize,
     },
     PickPrivateKey {
-        wallet: Wallet,
-        selected: usize,
-    },
-    WalletActions {
         wallet: Wallet,
         selected: usize,
     },
@@ -4150,16 +4169,7 @@ impl App {
             }
             KeyCode::Char('e') => {
                 if let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() {
-                    match wallet.wallet_type {
-                        WalletType::View => self.set_status("Watch-only wallets have no secrets to export", true),
-                        WalletType::PrivateKey => self.open_private_key_export(wallet),
-                        WalletType::Single | WalletType::Multicoin => self.modal = Some(Modal::WalletExport { wallet, selected: 0 }),
-                    }
-                }
-            }
-            KeyCode::Char('x') => {
-                if let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() {
-                    self.modal = Some(Modal::WalletActions { wallet, selected: 0 });
+                    self.modal = Some(Modal::WalletExport { wallet, selected: 0 });
                 }
             }
             KeyCode::Char('d') => {
@@ -4723,7 +4733,6 @@ impl App {
                 Modal::WalletExport { .. }
                     | Modal::PickPrivateKey { .. }
                     | Modal::ExportSecretReveal { .. }
-                    | Modal::WalletActions { .. }
                     | Modal::PickMessageChain { .. }
                     | Modal::SignMessage { field: MessageField::Submit, .. }
                     | Modal::VerifyMessage {
@@ -5132,23 +5141,27 @@ impl App {
             },
             Modal::WalletExport { wallet, selected } => match key.code {
                 KeyCode::Esc => return,
-                KeyCode::Down | KeyCode::Char('j') => *selected = 1,
-                KeyCode::Up | KeyCode::Char('k') => *selected = 0,
-                KeyCode::Enter if *selected == 0 => {
-                    self.prompt_secret_export(wallet.clone(), WalletSecret::SeedPhrase, None);
-                    return;
-                }
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(WalletAction::options(wallet).len() - 1),
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
                 KeyCode::Enter => {
-                    self.open_private_key_export(wallet.clone());
+                    match WalletAction::options(wallet)[*selected] {
+                        WalletAction::Seed => self.prompt_secret_export(wallet.clone(), WalletSecret::SeedPhrase, None),
+                        WalletAction::PrivateKey => self.open_private_key_export(wallet.clone()),
+                        WalletAction::Sign if signing_accounts(wallet).next().is_none() => {
+                            self.set_status("This wallet has no accounts that support message signing", true);
+                        }
+                        choice => {
+                            let action = if choice == WalletAction::Sign { MessageAction::Sign } else { MessageAction::Verify };
+                            self.modal = Some(Modal::PickMessageChain { wallet: wallet.clone(), action, selected: 0 });
+                        }
+                    }
                     return;
                 }
                 _ => {}
             },
             Modal::PickPrivateKey { wallet, selected } => match key.code {
                 KeyCode::Esc => {
-                    if wallet.wallet_type != WalletType::PrivateKey {
-                        self.modal = Some(Modal::WalletExport { wallet: wallet.clone(), selected: 1 });
-                    }
+                    self.modal = Some(WalletAction::PrivateKey.menu(wallet));
                     return;
                 }
                 KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(private_key_options(wallet, &self.store).count().saturating_sub(1)),
@@ -5161,27 +5174,13 @@ impl App {
                 }
                 _ => {}
             },
-            Modal::WalletActions { wallet, selected } => match key.code {
-                KeyCode::Esc => return,
-                KeyCode::Down | KeyCode::Char('j') => *selected = 1,
-                KeyCode::Up | KeyCode::Char('k') => *selected = 0,
-                KeyCode::Enter => {
-                    let action = if *selected == 0 { MessageAction::Sign } else { MessageAction::Verify };
-                    if matches!(action, MessageAction::Sign) && (wallet.wallet_type == WalletType::View || signing_accounts(wallet).next().is_none()) {
-                        self.set_status("This wallet has no accounts that support message signing", true);
-                    } else {
-                        self.modal = Some(Modal::PickMessageChain { wallet: wallet.clone(), action, selected: 0 });
-                        return;
-                    }
-                }
-                _ => {}
-            },
             Modal::PickMessageChain { wallet, action, selected } => match key.code {
                 KeyCode::Esc => {
-                    self.modal = Some(Modal::WalletActions {
-                        wallet: wallet.clone(),
-                        selected: usize::from(matches!(action, MessageAction::Verify)),
-                    });
+                    let choice = match action {
+                        MessageAction::Sign => WalletAction::Sign,
+                        MessageAction::Verify => WalletAction::Verify,
+                    };
+                    self.modal = Some(choice.menu(wallet));
                     return;
                 }
                 KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
@@ -6794,7 +6793,9 @@ mod tests {
         assert!(app.modal.is_none());
 
         let message = "hl  two lines\r\nwith trailing spaces  \n";
-        app.handle_key(KeyEvent::from(KeyCode::Char('x')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('e')));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         assert!(matches!(app.modal, Some(Modal::PickMessageChain { action: MessageAction::Sign, .. })));
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
@@ -6820,7 +6821,9 @@ mod tests {
         app.lock_wallet();
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         assert!(!app.wallet_service.is_unlocked());
-        app.handle_key(KeyEvent::from(KeyCode::Char('x')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('e')));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_key(KeyEvent::from(KeyCode::Char('j')));
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         assert!(matches!(app.modal, Some(Modal::PickMessageChain { action: MessageAction::Verify, .. })));
@@ -6843,7 +6846,7 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('h')));
         assert!(matches!(app.modal, Some(Modal::PickMessageChain { action: MessageAction::Verify, .. })));
         app.handle_key(KeyEvent::from(KeyCode::Char('h')));
-        assert!(matches!(app.modal, Some(Modal::WalletActions { selected: 1, .. })));
+        assert!(matches!(app.modal, Some(Modal::WalletExport { selected: 3, .. })));
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -6861,7 +6864,9 @@ mod tests {
         app.tab = Tab::Wallets;
         app.lock_wallet();
         app.handle_key(KeyEvent::from(KeyCode::Esc));
-        app.handle_key(KeyEvent::from(KeyCode::Char('x')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('e')));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         let Some(Modal::PickMessageChain {
             wallet: selected_wallet,
