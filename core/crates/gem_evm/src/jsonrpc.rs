@@ -128,6 +128,10 @@ pub enum EthereumRpc {
     GetTransactionByHash {
         hash: String,
     },
+    GetTransactionCountAt {
+        address: String,
+        height: u64,
+    },
     GetTransactionCount {
         address: String,
         block: BlockParameter,
@@ -167,7 +171,7 @@ impl ToJsonRpcRequest for EthereumRpc {
             Self::GetBlockReceipts { .. } => method::ETH_GET_BLOCK_RECEIPTS,
             Self::GetCode { .. } => method::ETH_GET_CODE,
             Self::GetTransactionByHash { .. } => method::ETH_GET_TRANSACTION_BY_HASH,
-            Self::GetTransactionCount { .. } => method::ETH_GET_TRANSACTION_COUNT,
+            Self::GetTransactionCountAt { .. } | Self::GetTransactionCount { .. } => method::ETH_GET_TRANSACTION_COUNT,
             Self::GetTransactionReceipt { .. } => method::ETH_GET_TRANSACTION_RECEIPT,
             Self::SendRawTransaction { .. } => method::ETH_SEND_RAW_TRANSACTION,
             Self::TraceCall { .. } => method::TRACE_CALL,
@@ -183,6 +187,7 @@ impl ToJsonRpcRequest for EthereumRpc {
             Self::FeeHistory { blocks, reward_percentiles } => {
                 json!([format!("0x{blocks:x}"), Value::from(&BlockParameter::Latest), reward_percentiles])
             }
+            Self::GetTransactionCountAt { address, height } => json!([address, format!("0x{height:x}")]),
             Self::GetBalance { address, block } | Self::GetCode { address, block } | Self::GetTransactionCount { address, block } => {
                 json!([address, Value::from(block)])
             }

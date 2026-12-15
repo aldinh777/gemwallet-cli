@@ -6,6 +6,7 @@ mod ankr;
 mod blockscout;
 mod chain_provider;
 pub mod client;
+pub mod discovery;
 #[cfg(feature = "indexer")]
 mod etherscan;
 #[cfg(feature = "indexer")]
