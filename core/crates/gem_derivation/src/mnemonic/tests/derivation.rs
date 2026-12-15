@@ -82,6 +82,12 @@ fn test_mnemonic_derivation_coverage_for_every_chain() {
             assert_eq!(accounts[0].derivation_path, "m/44'/354'/0'/0'/0'");
             assert_eq!(accounts[1].address, expected.address);
             assert_eq!(accounts[1].derivation_path, "substrate");
+        } else if chain == Chain::Kusama {
+            assert_eq!(accounts.len(), 2);
+            assert_eq!(accounts[0].address, expected.address);
+            assert_eq!(accounts[0].derivation_path, expected.path);
+            assert_eq!(accounts[1].address, "D8B1pUPu14f4NssXcTgwecFjbRX32aes3v3vqdbUcXzQG9R");
+            assert_eq!(accounts[1].derivation_path, "m/44'/434'/0'/0'/0'");
         } else if chain == Chain::Ton {
             assert_eq!(accounts.len(), 2);
             assert_eq!(accounts[0].address, expected.address);
@@ -137,7 +143,7 @@ fn test_substrate_and_legacy_polkadot_key_formats_are_distinct() {
     assert_eq!(substrate_key[0], 1);
     assert_eq!(legacy_key.len(), 32);
     assert_eq!(legacy_account.address, "14E9StbjYhJiAfsNMEcq5tETq79Q6EqaGyebdziY214hNWDH");
-    assert!(crate::derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(PHRASE, "", Chain::Kusama).is_err());
+    assert!(crate::derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(PHRASE, "", Chain::Bittensor).is_err());
 }
 
 #[test]

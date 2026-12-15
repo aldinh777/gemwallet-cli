@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gem_derivation::{
     derive_account_from_private_key, derive_account_from_private_key_value, derive_accounts_from_mnemonic, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic,
-    derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account, import_account_from_private_key,
+    derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account, import_account_from_private_key, supports_legacy_substrate_derivation,
 };
 use gem_keystore::{FileKeystore, Keystore, KeystoreError, KeystoreId, SecretKind};
 use primitives::{Account, Chain, SignerInput, WalletId, WalletType};
@@ -197,7 +197,7 @@ impl GemKeystore {
     pub(super) fn signing_key_for_sender(&self, keystore_id: &str, chain: Chain, sender_address: &str, password: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, GemstoneError> {
         let password = Zeroizing::new(password);
         match self.inner.decrypt_mnemonic(keystore_id, &password) {
-            Ok(phrase) if chain == Chain::Polkadot => {
+            Ok(phrase) if supports_legacy_substrate_derivation(chain) => {
                 let substrate_key = derive_private_key_from_mnemonic(&phrase, chain)?;
                 if derive_account_from_private_key(&substrate_key, chain)?.address == sender_address {
                     return Ok(substrate_key);
@@ -244,7 +244,7 @@ impl GemKeystore {
         let is_legacy_single_solana_mnemonic = wallet_type == WalletType::Single && chain == Chain::Solana && kind == SecretKind::Mnemonic;
         let derived = derive_wallet_id_from_account(&account, wallet_type)?;
         if &derived != expected {
-            if chain == Chain::Polkadot && kind == SecretKind::Mnemonic {
+            if supports_legacy_substrate_derivation(chain) && kind == SecretKind::Mnemonic {
                 let phrase = self.inner.decrypt_mnemonic(keystore_id, password)?;
                 let legacy_key = derive_legacy_substrate_private_key_from_mnemonic_with_passphrase(&phrase, "", chain)?;
                 let legacy_account = derive_account_from_private_key(&legacy_key, chain)?;
