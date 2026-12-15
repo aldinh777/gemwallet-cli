@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use gem_derivation::supports_legacy_substrate_derivation;
 use gem_keystore::Mnemonic;
 use gem_monero::rpc::transfer::{self as monero_transfer, PreparedTransfer as PreparedMoneroTransfer, SignedTransfer as SignedMoneroTransfer};
 use gem_near::address::is_implicit_address;
@@ -3595,14 +3596,16 @@ impl App {
                 let result = self.wallet_service.add_missing_ton_addresses(&wallet);
                 self.apply_added_addresses_result(result, "Both TON wallet addresses are already enabled", "TON wallet address(es)");
             }
-        } else if holdings.iter().any(|h| h.asset.chain() == Chain::Polkadot) {
+        } else if let Some(holding) = holdings.iter().find(|holding| supports_legacy_substrate_derivation(holding.asset.chain())) {
+            let chain = holding.asset.chain();
+            let name = &holding.asset.name;
             if !self.wallet_service.is_unlocked() {
-                self.prompt_unlock_modal("Unlock wallet to derive Polkadot address types");
+                self.prompt_unlock_modal(format!("Unlock wallet to derive {name} address types"));
                 return;
             }
             if let Some(wallet) = self.active_wallet.clone() {
-                let result = self.wallet_service.add_missing_polkadot_addresses(&wallet);
-                self.apply_added_addresses_result(result, "All Polkadot address types are already enabled", "Polkadot address type(s)");
+                let result = self.wallet_service.add_missing_substrate_addresses(&wallet, chain);
+                self.apply_added_addresses_result(result, &format!("All {name} address types are already enabled"), &format!("{name} address type(s)"));
             }
         } else if holdings.iter().any(|h| h.asset.chain() == Chain::Near)
             && let Some(wallet) = self.active_wallet.clone()
@@ -8353,7 +8356,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_receive_fetch_addresses_shortcut_restores_polkadot_and_near_addresses() {
+    async fn test_receive_fetch_addresses_shortcut_restores_substrate_and_near_addresses() {
         let (mut app, dir) = test_app("receive_f_dot_near");
         let words = app.wallet_service.generate_mnemonic(12).unwrap();
         let wallet = app
@@ -8362,21 +8365,26 @@ mod tests {
             .unwrap();
         app.onboarding = None;
 
-        // Polkadot: remove substrate address, then press 'F' on DOT Receive screen to restore it
-        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Polkadot).unwrap();
-        let substrate_addr = wallet.accounts.iter().find(|a| a.chain == Chain::Polkadot && a.derivation_path == "substrate").unwrap().address.clone();
-        app.wallet_service.remove_holding(&wallet, &Asset::from_chain(Chain::Polkadot), &substrate_addr).unwrap();
-        app.reload_active_wallet_data();
-        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "DOT".to_string(), chain_index: 0 };
+        for (chain, removed_path) in [(Chain::Polkadot, "substrate"), (Chain::Kusama, "m/44'/434'/0'/0'/0'")] {
+            let wallet = app.wallet_service.enable_chain(app.active_wallet.as_ref().unwrap_or(&wallet), chain).unwrap();
+            let asset = Asset::from_chain(chain);
+            let removed = wallet.accounts.iter().find(|account| account.chain == chain && account.derivation_path == removed_path).unwrap();
+            app.wallet_service.remove_holding(&wallet, &asset, &removed.address).unwrap();
+            app.reload_active_wallet_data();
+            app.portfolio_screen = PortfolioScreen::AssetReceive {
+                symbol: asset.symbol.clone(),
+                chain_index: 0,
+            };
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
-        let dot_count = app.active_wallet.as_ref().unwrap().accounts.iter().filter(|a| a.chain == Chain::Polkadot).count();
-        assert_eq!(dot_count, 2);
-        assert_eq!(app.status_message.as_ref().map(|(m, _)| m.as_str()), Some("Added 1 Polkadot address type(s)"));
+            app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+            assert_eq!(app.active_wallet.as_ref().unwrap().accounts.iter().filter(|account| account.chain == chain).count(), 2);
+            let added = format!("Added 1 {} address type(s)", asset.name);
+            assert_eq!(app.status_message.as_ref().map(|(message, _)| message.as_str()), Some(added.as_str()));
 
-        // Pressing 'F' again reports all Polkadot address types are already enabled
-        app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
-        assert_eq!(app.status_message.as_ref().map(|(m, _)| m.as_str()), Some("All Polkadot address types are already enabled"));
+            app.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+            let enabled = format!("All {} address types are already enabled", asset.name);
+            assert_eq!(app.status_message.as_ref().map(|(message, _)| message.as_str()), Some(enabled.as_str()));
+        }
 
         // NEAR: remove default hex address while keeping a named address, press 'F' to restore default and handle fetched named addresses
         let wallet = app.wallet_service.enable_chain(app.active_wallet.as_ref().unwrap(), Chain::Near).unwrap();

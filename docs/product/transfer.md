@@ -90,7 +90,7 @@ In the CLI, Send shows the entered amount and available balance in both the asse
 
 In the CLI, Starknet Receive lists OpenZeppelin, Argent, Braavos and OKX accounts derived from the wallet's Starknet key. For an existing wallet, `F` adds any missing Starknet addresses. Each account has its own balance and activation status. `A` reviews activation for the selected account. The CLI uses a single Stark signer for these accounts.
 
-The CLI labels the implicit NEAR address and the original Polkadot address `Legacy` in Receive.
+The CLI labels the implicit NEAR address and the Polkadot and Kusama Ed25519 addresses `Legacy` in Receive. The Kusama Substrate address is the primary address for mnemonic wallets. Use **Fetch Addresses** in KSM Receive to add the Legacy address to an existing mnemonic wallet.
 
 The CLI sends native TAO to Bittensor mainnet addresses without a memo. Regular transfers keep the sender account open. Choosing Max allows the sender account to close if its remaining balance is too low.
 

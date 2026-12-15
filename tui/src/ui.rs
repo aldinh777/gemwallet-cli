@@ -1,6 +1,6 @@
 use crate::display_currency::{DisplayCurrency, DisplayRate};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use gem_derivation::{BitcoinAddressType, TonWalletVersion, ton_wallet_version};
+use gem_derivation::{BitcoinAddressType, TonWalletVersion, supports_legacy_substrate_derivation, ton_wallet_version};
 use gem_keystore::Mnemonic;
 use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
@@ -113,7 +113,7 @@ fn address_type_label(app: &App, chain: Chain, address: &str) -> Option<&'static
             TonWalletVersion::W5 => "W5",
         });
     }
-    if chain == Chain::Polkadot {
+    if supports_legacy_substrate_derivation(chain) {
         return wallet
             .and_then(|w| w.accounts.iter().find(|acc| acc.chain == chain && acc.address == address))
             .map(|acc| if acc.derivation_path == "substrate" { "Substrate" } else { "Legacy" });
@@ -923,7 +923,9 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     let supports_fetch_addresses = if selected_starknet.is_some() {
         can_manage_starknet
     } else {
-        holdings.iter().any(|h| is_bitcoin_address_chain(h.asset.chain()) || matches!(h.asset.chain(), Chain::Polkadot | Chain::Near | Chain::Ton))
+        holdings
+            .iter()
+            .any(|h| is_bitcoin_address_chain(h.asset.chain()) || supports_legacy_substrate_derivation(h.asset.chain()) || matches!(h.asset.chain(), Chain::Near | Chain::Ton))
     };
     let show_activate = can_manage_starknet && selected_starknet.is_some_and(|h| !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
 
@@ -3730,8 +3732,8 @@ mod tests {
             assert!(receive.contains("[F] Fetch Addresses") && !receive.contains("[A] Activate"), "{receive}");
         }
 
-        // DOT Receive screen lists Substrate and Legacy types and [a] Add DOT Types action
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Polkadot).unwrap();
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Kusama).unwrap();
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Near).unwrap();
         let (wallet, _) = app
             .wallet_service
@@ -3748,12 +3750,14 @@ mod tests {
         let _ = wallet;
         app.reload_active_wallet_data();
 
-        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "DOT".to_string(), chain_index: 0 };
-        terminal.draw(|frame| render(frame, &mut app)).unwrap();
-        let dot_receive_text = buffer_text(terminal.backend().buffer());
-        assert!(dot_receive_text.contains("Legacy ("), "expected Legacy in:\n{dot_receive_text}");
-        assert!(dot_receive_text.contains("Substrate"), "expected Substrate in:\n{dot_receive_text}");
-        assert!(dot_receive_text.contains("[F] Fetch Addresses"), "expected [F] Fetch Addresses action in:\n{dot_receive_text}");
+        for symbol in ["DOT", "KSM"] {
+            app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: symbol.to_string(), chain_index: 0 };
+            terminal.draw(|frame| render(frame, &mut app)).unwrap();
+            let receive = buffer_text(terminal.backend().buffer());
+            for label in ["Legacy (", "Substrate", "[F] Fetch Addresses"] {
+                assert!(receive.contains(label), "{receive}");
+            }
+        }
 
         // NEAR Receive screen lists Legacy and Named accounts and [F] Fetch Addresses action
         app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "NEAR".to_string(), chain_index: 0 };
