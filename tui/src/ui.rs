@@ -100,6 +100,17 @@ fn bitcoin_address_type_for_account(wallet: Option<&primitives::Wallet>, chain: 
         .or_else(|| BitcoinAddressType::from_address(address))
 }
 
+fn substrate_path(chain: Chain, path: &str) -> Option<&str> {
+    if chain.chain_type() != primitives::ChainType::Polkadot {
+        return None;
+    }
+    match path {
+        "substrate" | "" => Some(""),
+        path if path.starts_with('/') => Some(path.split("///").next().unwrap_or_default()),
+        _ => None,
+    }
+}
+
 fn address_type_label(app: &App, chain: Chain, address: &str) -> Option<&'static str> {
     let wallet = app.active_wallet.as_ref();
     if is_bitcoin_address_chain(chain) {
@@ -115,7 +126,7 @@ fn address_type_label(app: &App, chain: Chain, address: &str) -> Option<&'static
     if supports_legacy_substrate_derivation(chain) {
         return wallet
             .and_then(|w| w.accounts.iter().find(|acc| acc.chain == chain && acc.address == address))
-            .map(|acc| if acc.derivation_path == "substrate" { "Substrate" } else { "Legacy" });
+            .map(|acc| if substrate_path(chain, &acc.derivation_path).is_some() { "Substrate" } else { "Legacy" });
     }
     if chain == Chain::Near {
         return Some(if is_implicit_address(address) { "Legacy" } else { "Named" });
@@ -1146,9 +1157,14 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             Span::styled(holding.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
         ]));
         if let Some(account) = app.active_wallet.as_ref().and_then(|w| w.accounts.iter().find(|a| a.chain == chain && a.address == holding.address))
-            && !account.derivation_path.is_empty()
+            && (!account.derivation_path.is_empty() || chain.chain_type() == primitives::ChainType::Polkadot)
         {
-            lines.push(Line::from(vec![Span::styled("Path    : ", Style::default().fg(MUTED)), Span::raw(account.derivation_path.as_str())]));
+            let path = match substrate_path(chain, &account.derivation_path) {
+                Some("") => Span::raw("(substrate)"),
+                Some(path) => Span::raw(format!("(substrate) {path}")),
+                None => Span::raw(account.derivation_path.as_str()),
+            };
+            lines.push(Line::from(vec![Span::styled("Path    : ", Style::default().fg(MUTED)), path]));
         }
         if chain == Chain::Starknet {
             let kind = type_label.map(|label| format!(" ({label})")).unwrap_or_default();
@@ -4005,7 +4021,12 @@ mod tests {
         app.portfolio_screen = PortfolioScreen::AssetReceive { symbol, chain_index: 0 };
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let receive = buffer_text(terminal.backend().buffer());
+        assert!(receive.lines().any(|line| line.trim_end_matches(['│', ' ']).ends_with("Path    : (substrate)")));
         assert!(receive.contains("Receive — TAO") && receive.contains("[s] Send"), "{receive}");
+        let account = app.active_wallet.as_mut().unwrap().accounts.iter_mut().find(|account| account.chain == Chain::Bittensor).unwrap();
+        account.derivation_path = "//actual/path/here".into();
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert!(buffer_text(terminal.backend().buffer()).contains("Path    : (substrate) //actual/path/here"));
         app.handle_key(KeyEvent::from(KeyCode::Char('s')));
         assert!(app.is_in_send_view());
         assert_eq!(app.selected_send_asset().unwrap().id, Chain::Bittensor.as_asset_id());
@@ -4042,11 +4063,21 @@ mod tests {
         app.reload_active_wallet_data();
 
         for symbol in ["DOT", "KSM"] {
-            app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: symbol.to_string(), chain_index: 0 };
-            terminal.draw(|frame| render(frame, &mut app)).unwrap();
-            let receive = buffer_text(terminal.backend().buffer());
-            for label in ["Legacy (", "Substrate", "[f] Fetch Addresses"] {
-                assert!(receive.contains(label), "{receive}");
+            let holdings = app.group_holdings(symbol);
+            assert_eq!(holdings.len(), 2);
+            for (chain_index, holding) in holdings.iter().enumerate() {
+                app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: symbol.to_string(), chain_index };
+                terminal.draw(|frame| render(frame, &mut app)).unwrap();
+                let receive = buffer_text(terminal.backend().buffer());
+                for label in ["Legacy (", "Substrate", "[f] Fetch Addresses"] {
+                    assert!(receive.contains(label), "{receive}");
+                }
+                let account = wallet.accounts.iter().find(|account| account.address == holding.address && account.chain == holding.asset.chain()).unwrap();
+                if account.derivation_path == "substrate" {
+                    assert!(receive.lines().any(|line| line.trim_end_matches(['│', ' ']).ends_with("Path    : (substrate)")));
+                } else {
+                    assert!(receive.contains(&format!("Path    : {}", account.derivation_path)));
+                }
             }
         }
 
