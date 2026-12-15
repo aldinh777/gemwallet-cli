@@ -184,6 +184,12 @@ pub struct HypercoreBalances {
     pub price_error: Option<String>,
 }
 
+impl HypercoreBalances {
+    pub fn tokens_with_balance(&self) -> impl Iterator<Item = &HypercoreTokenBalance> {
+        self.tokens.iter().filter(|token| token.balance().is_some_and(|balance| !balance.is_zero()))
+    }
+}
+
 #[derive(Debug)]
 pub struct HypercoreTokenBalance {
     pub index: i64,
@@ -195,23 +201,39 @@ pub struct HypercoreTokenBalance {
 
 impl HypercoreTokenBalance {
     pub fn includes_priced_spot(&self, id: &AssetId) -> bool {
-        if id.chain != Chain::HyperCore || self.price.is_none() || self.spot.as_ref().is_none_or(Decimal::is_zero) {
+        if id.chain != Chain::HyperCore || self.usd_price().is_none() || self.spot.as_ref().is_none_or(Decimal::is_zero) {
             return false;
         }
         let spot_id = if id.is_native() { &*primitives::asset_constants::HYPERCORE_SPOT_HYPE_ASSET_ID } else { id };
         spot_id.token_components().is_some_and(|(symbol, _, index)| index.map_or(self.symbol == symbol, |index| self.index == i64::from(index)))
     }
 
+    pub fn balance(&self) -> Option<Decimal> {
+        match (&self.spot, &self.earn) {
+            (Some(spot), Some(earn)) => Some(spot + earn),
+            (Some(amount), None) | (None, Some(amount)) => Some(amount.clone()),
+            (None, None) => None,
+        }
+    }
+
+    pub fn usd_price(&self) -> Option<f64> {
+        self.price.map(|(price, _)| price).filter(|price| price.is_finite() && *price > 0.0)
+    }
+
+    fn previous_usd_price(&self) -> Option<f64> {
+        self.price.and_then(|(_, previous)| previous).filter(|price| price.is_finite() && *price > 0.0)
+    }
+
+    pub fn price_change_24h(&self) -> Option<f64> {
+        Some((self.usd_price()? / self.previous_usd_price()? - 1.0) * 100.0).filter(|change| change.is_finite())
+    }
+
     pub fn usd_value(&self) -> Option<f64> {
-        self.price.map(|(price, _)| self.quantity() * price)
+        Some(self.balance()?.to_f64()? * self.usd_price()?).filter(|value| value.is_finite())
     }
 
-    pub fn market_pnl(&self) -> f64 {
-        self.price.and_then(|(price, previous)| previous.map(|previous| self.quantity() * (price - previous))).unwrap_or(0.0)
-    }
-
-    fn quantity(&self) -> f64 {
-        [&self.spot, &self.earn].into_iter().filter_map(|amount| amount.as_ref().and_then(Decimal::to_f64)).sum()
+    pub fn market_pnl(&self) -> Option<f64> {
+        Some(self.balance()?.to_f64()? * (self.usd_price()? - self.previous_usd_price()?)).filter(|pnl| pnl.is_finite())
     }
 }
 
@@ -1240,6 +1262,28 @@ mod tests {
         assert_eq!(balances.len(), 2);
         assert_eq!(balances[&0].to_plain_string(), "44.69692315");
         assert_eq!(balances[&197].to_plain_string(), "0.00000001");
+    }
+
+    #[test]
+    fn test_hypercore_market_change_uses_combined_balance() {
+        let mut token = HypercoreTokenBalance {
+            index: 150,
+            symbol: "HYPE".into(),
+            price: Some((5.0, Some(10.0))),
+            spot: Some("1.25".parse().unwrap()),
+            earn: Some("0.75".parse().unwrap()),
+        };
+
+        assert_eq!(token.balance(), Some(Decimal::from(2)));
+        assert_eq!(token.usd_value(), Some(10.0));
+        assert_eq!(token.price_change_24h(), Some(-50.0));
+        assert_eq!(token.market_pnl(), Some(-10.0));
+
+        token.price = Some((5.0, None));
+        assert_eq!(token.usd_price(), Some(5.0));
+        assert_eq!(token.usd_value(), Some(10.0));
+        assert_eq!(token.price_change_24h(), None);
+        assert_eq!(token.market_pnl(), None);
     }
 
     #[tokio::test]

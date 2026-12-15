@@ -5537,7 +5537,7 @@ impl App {
         let mut tokens: Vec<_> = self
             .hypercore_balances
             .iter()
-            .flat_map(|balances| &balances.tokens)
+            .flat_map(HypercoreBalances::tokens_with_balance)
             .filter(|token| "hyperliquid defi".contains(&query) || token.symbol.to_ascii_lowercase().contains(&query))
             .collect();
         tokens.sort_by_key(|token| !self.portfolio_pins.contains(&format!("defi:{}", token.index)));
@@ -5545,14 +5545,8 @@ impl App {
     }
 
     pub fn hypercore_portfolio_value(&self, groups: &[PortfolioGroup]) -> Option<(f64, f64, f64)> {
-        let balances = self.hypercore_balances.as_ref()?;
-        let gross_usd = self.filtered_hypercore_tokens().filter_map(HypercoreTokenBalance::usd_value).reduce(|total, value| total + value);
-        let gross_pnl: f64 = self.filtered_hypercore_tokens().map(HypercoreTokenBalance::market_pnl).sum();
-        let gross_usd = match gross_usd {
-            Some(usd) => usd,
-            None if balances.tokens.is_empty() && balances.spot_error.is_none() && balances.earn_error.is_none() => 0.0,
-            None => return None,
-        };
+        let gross_usd = self.filtered_hypercore_tokens().filter_map(HypercoreTokenBalance::usd_value).reduce(|total, value| total + value)?;
+        let gross_pnl: f64 = self.filtered_hypercore_tokens().filter_map(HypercoreTokenBalance::market_pnl).sum();
 
         let mut overlap_usd = 0.0;
         let mut overlap_pnl = 0.0;
@@ -5570,10 +5564,6 @@ impl App {
             }
         }
         Some((gross_usd, gross_usd - overlap_usd, gross_pnl - overlap_pnl))
-    }
-
-    pub fn has_hypercore_account(&self) -> bool {
-        self.active_wallet.as_ref().is_some_and(|wallet| wallet.account(Chain::HyperCore).is_some())
     }
 
     fn hypercore_addresses(&self) -> BTreeSet<String> {
