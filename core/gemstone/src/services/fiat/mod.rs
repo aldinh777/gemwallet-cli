@@ -1,3 +1,4 @@
+use super::remote_wallet_id;
 pub mod model;
 pub mod quote;
 pub mod rules;
@@ -34,7 +35,7 @@ impl GemFiatService {
 
 impl GemFiatService {
     pub async fn sync_transactions(&self, wallet_id: WalletId) -> Result<(), GemServiceError> {
-        let transactions = self.api.client.get_fiat_transactions(wallet_id.id()).await.map_err(GemApiError::from)?;
+        let transactions = self.api.client.get_fiat_transactions(remote_wallet_id(&wallet_id)?).await.map_err(GemApiError::from)?;
         let asset_ids = transactions.iter().map(|data| data.transaction.asset_id.clone()).collect();
         self.assets.sync_missing_assets(asset_ids).await?;
         self.store.set_transactions(wallet_id, transactions).await
@@ -44,7 +45,7 @@ impl GemFiatService {
         Ok(self
             .api
             .client
-            .get_fiat_quotes(wallet_id.id(), quote_type, asset_id.to_string(), amount, currency.to_string())
+            .get_fiat_quotes(remote_wallet_id(&wallet_id)?, quote_type, asset_id.to_string(), amount, currency.to_string())
             .await
             .map_err(GemApiError::from)?
             .quotes)
@@ -55,6 +56,6 @@ impl GemFiatService {
     }
 
     pub async fn get_quote_url(&self, wallet_id: WalletId, quote_id: String) -> Result<FiatQuoteUrl, GemServiceError> {
-        Ok(self.api.client.get_fiat_quote_url(wallet_id.id(), quote_id).await.map_err(GemApiError::from)?)
+        Ok(self.api.client.get_fiat_quote_url(remote_wallet_id(&wallet_id)?, quote_id).await.map_err(GemApiError::from)?)
     }
 }

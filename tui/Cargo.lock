@@ -2061,6 +2061,8 @@ dependencies = [
 name = "gem_monero"
 version = "2.114.106"
 dependencies = [
+ "async-trait",
+ "chain_traits",
  "curve25519-dalek 5.0.0",
  "futures",
  "gem_client",
@@ -2069,6 +2071,7 @@ dependencies = [
  "gem_jsonrpc",
  "monero-epee",
  "monero-wallet",
+ "primitives",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
@@ -2396,6 +2399,7 @@ dependencies = [
  "gem_keystore",
  "gem_mantle",
  "gem_monad",
+ "gem_monero",
  "gem_near",
  "gem_optimism",
  "gem_polkadot",

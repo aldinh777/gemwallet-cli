@@ -1,3 +1,5 @@
+use primitives::WalletId;
+
 pub mod address_details;
 pub mod amount;
 pub mod app_start;
@@ -112,3 +114,12 @@ pub use wallet_connect::{GemSessionProposal, GemWalletConnectService, GemWalletC
 pub use wallet_home::GemWalletHomeService;
 pub use wallet_preferences::{GemDiscoveryStep, GemWalletPreferencesService, GemWalletPreferencesStore};
 pub use wallet_session::{GemWalletSessionService, GemWalletSessionStore};
+
+fn remote_wallet_id(wallet: &WalletId) -> Result<String, GemServiceError> {
+    if wallet.is_local_only() {
+        return Err(GemServiceError::Unsupported {
+            msg: "This wallet requires a local scan".into(),
+        });
+    }
+    Ok(wallet.id())
+}

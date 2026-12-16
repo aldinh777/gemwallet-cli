@@ -1,4 +1,7 @@
 use crate::display_currency::DisplayCurrency;
+pub use block_explorers::MONERO_EXPLORER_URL;
+use gemstone::address::parse_address;
+pub use primitives::node_config::DEFAULT_MONERO_NODE_URL;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
@@ -18,7 +21,7 @@ use ratatui::widgets::{ListState, TableState};
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
-use crate::contacts::{ContactEditor, ContactField, ContactRecipient, RecipientChoice, RecipientNetwork, RecipientSource, contact_addresses};
+use crate::contacts::{ContactEditor, ContactField, ContactRecipient, RecipientChoice, RecipientSource, contact_addresses};
 use crate::debug_log::{DebugLog, LogLevel, error_reason};
 use crate::message::MessageFormat;
 use crate::network::{BalanceFetchUpdate, ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, WalletNetwork};
@@ -51,12 +54,6 @@ pub enum NodeFocus {
     Group(NodeGroup),
     RpcList,
     ExplorerList,
-}
-
-#[derive(Clone, Copy)]
-pub enum NodeChain<'a> {
-    Standard(&'a NodeOverview),
-    Monero,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -237,27 +234,16 @@ pub enum ImportKeyField {
     Height,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyNetwork {
-    Chain(Chain),
-    Monero,
+pub fn network_label(chain: Chain) -> String {
+    format!("{} ({chain})", ChainAsset::from_chain(chain).network_name)
 }
 
-impl KeyNetwork {
-    pub fn label(self) -> String {
-        match self {
-            Self::Chain(chain) => format!("{} ({chain})", ChainAsset::from_chain(chain).network_name),
-            Self::Monero => "Monero (monero)".into(),
-        }
-    }
-
-    fn fields(self) -> &'static [ImportKeyField] {
-        use ImportKeyField::*;
-        match self {
-            Self::Monero => &[Name, Chain, PrivateKey, SecondKey, Height],
-            Self::Chain(primitives::Chain::Cardano) => &[Name, Chain, PrivateKey, SecondKey],
-            _ => &[Name, Chain, PrivateKey],
-        }
+fn key_fields(chain: Chain) -> &'static [ImportKeyField] {
+    use ImportKeyField::*;
+    match chain {
+        primitives::Chain::Monero => &[Name, Chain, PrivateKey, SecondKey, Height],
+        primitives::Chain::Cardano => &[Name, Chain, PrivateKey, SecondKey],
+        _ => &[Name, Chain, PrivateKey],
     }
 }
 
@@ -288,7 +274,7 @@ impl WalletChainScanState {
             scope,
             wallet_id: wallet.id.clone(),
             wallet_name: wallet.name.clone(),
-            statuses: Chain::all().into_iter().map(|chain| (chain, ChainScanStatus::Scanning)).collect(),
+            statuses: Chain::address_based().into_iter().map(|chain| (chain, ChainScanStatus::Scanning)).collect(),
         }
     }
 
@@ -353,7 +339,7 @@ pub struct OnboardingState {
     address_preview: Option<Result<String, String>>,
     pub reviewing_address: bool,
     path_input_invalid: bool,
-    pub mnemonic_network: KeyNetwork,
+    pub mnemonic_network: Chain,
     pub chain_search: String,
     pub chain_search_index: usize,
     pub phrase_words: Vec<Zeroizing<String>>,
@@ -361,7 +347,7 @@ pub struct OnboardingState {
     pub key_input: Zeroizing<String>,
     pub second_key: Zeroizing<String>,
     pub restore_height: String,
-    pub key_network: KeyNetwork,
+    pub key_network: Chain,
     pub bip39_passphrase: Zeroizing<String>,
     pub passphrase: Zeroizing<String>,
     pub confirm_passphrase: Zeroizing<String>,
@@ -399,7 +385,7 @@ impl OnboardingState {
             address_preview: None,
             reviewing_address: false,
             path_input_invalid: false,
-            mnemonic_network: KeyNetwork::Chain(Chain::Bitcoin),
+            mnemonic_network: Chain::Bitcoin,
             chain_search: String::new(),
             chain_search_index: 0,
             phrase_words: (0..25).map(|_| Zeroizing::new(String::new())).collect(),
@@ -407,7 +393,7 @@ impl OnboardingState {
             key_input: Zeroizing::default(),
             second_key: Zeroizing::default(),
             restore_height: String::new(),
-            key_network: KeyNetwork::Chain(Chain::Bitcoin),
+            key_network: Chain::Bitcoin,
             bip39_passphrase: Zeroizing::new(String::new()),
             passphrase: Zeroizing::new(String::new()),
             confirm_passphrase: Zeroizing::new(String::new()),
@@ -419,15 +405,12 @@ impl OnboardingState {
         }
     }
 
-    pub fn matching_import_chains(&self) -> impl Iterator<Item = KeyNetwork> + '_ {
-        Self::key_networks().filter(|network| match network {
-            KeyNetwork::Chain(chain) => chain_matches_query(*chain, &self.chain_search),
-            KeyNetwork::Monero => monero_matches(&self.chain_search),
-        })
+    pub fn matching_import_chains(&self) -> impl Iterator<Item = Chain> + '_ {
+        Self::key_networks().filter(|chain| chain_matches_query(*chain, &self.chain_search))
     }
 
-    fn key_networks() -> impl Iterator<Item = KeyNetwork> {
-        Chain::all().into_iter().map(KeyNetwork::Chain).chain([KeyNetwork::Monero])
+    fn key_networks() -> impl Iterator<Item = Chain> {
+        Chain::all().into_iter()
     }
 
     fn open_key_networks(&mut self) {
@@ -436,7 +419,7 @@ impl OnboardingState {
         self.chain_search_index = Self::key_networks().position(|network| network == self.key_network).unwrap_or_default();
     }
 
-    fn select_key_network(&mut self, network: KeyNetwork) {
+    fn select_key_network(&mut self, network: Chain) {
         if self.key_network != network {
             self.clear_secrets();
             self.key_network = network;
@@ -444,7 +427,7 @@ impl OnboardingState {
     }
 
     fn move_key_field(&mut self, forward: bool) {
-        let fields = self.key_network.fields();
+        let fields = key_fields(self.key_network);
         let index = fields.iter().position(|field| *field == self.key_field).unwrap_or_default();
         self.key_field = fields[(index + if forward { 1 } else { fields.len() - 1 }) % fields.len()];
     }
@@ -465,12 +448,12 @@ impl OnboardingState {
 
     fn key_import(&self) -> Result<WalletImportKind, &'static str> {
         match self.key_network {
-            KeyNetwork::Monero => Ok(WalletImportKind::Monero {
+            Chain::Monero => Ok(WalletImportKind::Monero {
                 height: self.monero_height()?,
                 spend: self.key_input.clone(),
                 view: self.second_key.clone(),
             }),
-            KeyNetwork::Chain(chain) => {
+            chain => {
                 let value = if chain == Chain::Cardano {
                     if self.key_input.contains(':') || self.second_key.contains(':') {
                         return Err("Enter the payment and stake keys separately");
@@ -518,23 +501,18 @@ impl OnboardingState {
     }
 
     pub fn monero_phrase(&self) -> bool {
-        !self.multicoin && self.mnemonic_network == KeyNetwork::Monero
+        !self.multicoin && self.mnemonic_network == Chain::Monero
     }
 
-    fn select_mnemonic_chain(&mut self, network: KeyNetwork) {
-        if self.mnemonic_network != network && (self.monero_phrase() || network == KeyNetwork::Monero) {
+    fn select_mnemonic_chain(&mut self, network: Chain) {
+        if self.mnemonic_network != network && (self.monero_phrase() || network == Chain::Monero) {
             self.clear_secrets();
         }
         self.mnemonic_network = network;
         self.set_phrase_type(PhraseType::Bip39);
         self.contract_code.clear();
         self.contract_data.clear();
-        let KeyNetwork::Chain(chain) = network else {
-            self.mnemonic_scheme = None;
-            self.reset_mnemonic_path();
-            return;
-        };
-        self.mnemonic_scheme = match chain {
+        self.mnemonic_scheme = match network {
             chain if is_bitcoin_address_chain(chain) => Some(MnemonicScheme::Bitcoin(BitcoinAddressType::P2wpkh)),
             Chain::Ton => Some(MnemonicScheme::Ton(Some(TonWalletVersion::V4R2))),
             Chain::Starknet => Some(MnemonicScheme::Starknet(Some(StarknetAccountType::OpenZeppelin))),
@@ -547,7 +525,7 @@ impl OnboardingState {
     }
 
     pub fn base_mnemonic_path(&self) -> &'static str {
-        let KeyNetwork::Chain(chain) = self.mnemonic_network else { return MoneroDerivation::DEFAULT_PATH };
+        let chain = self.mnemonic_network;
         match self.mnemonic_scheme {
             Some(MnemonicScheme::Bitcoin(kind)) => kind.derivation_path(),
             Some(MnemonicScheme::Sr25519) => "",
@@ -585,7 +563,8 @@ impl OnboardingState {
             return Err("Invalid path input. Use Ctrl+U to clear.".into());
         }
         let path = self.mnemonic_account_path();
-        let KeyNetwork::Chain(chain) = self.mnemonic_network else {
+        let chain = self.mnemonic_network;
+        if chain == Chain::Monero {
             return MoneroDerivation::validate_path(path).map_err(|error| error.to_string());
         };
         if path == "substrate" {
@@ -631,9 +610,9 @@ impl OnboardingState {
 
     pub fn phrase_types(&self) -> &'static [PhraseType] {
         match (self.multicoin, self.mnemonic_network) {
-            (false, KeyNetwork::Monero) => &[PhraseType::Bip39, PhraseType::Polyseed, PhraseType::MoneroLegacy],
-            (false, KeyNetwork::Chain(Chain::Algorand)) => &[PhraseType::Bip39, PhraseType::AlgorandNative],
-            (false, KeyNetwork::Chain(Chain::Ton)) => &[PhraseType::Bip39, PhraseType::TonNative],
+            (false, Chain::Monero) => &[PhraseType::Bip39, PhraseType::Polyseed, PhraseType::MoneroLegacy],
+            (false, Chain::Algorand) => &[PhraseType::Bip39, PhraseType::AlgorandNative],
+            (false, Chain::Ton) => &[PhraseType::Bip39, PhraseType::TonNative],
             _ => &[PhraseType::Bip39],
         }
     }
@@ -708,13 +687,13 @@ impl OnboardingState {
             });
         }
         match self.mnemonic_network {
-            KeyNetwork::Monero => Ok(WalletImportKind::MoneroPhrase {
+            Chain::Monero => Ok(WalletImportKind::MoneroPhrase {
                 derivation: self.monero_derivation()?,
                 phrase: self.joined_phrase(),
                 bip39_passphrase: self.bip39_passphrase.clone(),
                 height: self.monero_height()?,
             }),
-            KeyNetwork::Chain(chain) => Ok(WalletImportKind::SinglePhrase {
+            chain => Ok(WalletImportKind::SinglePhrase {
                 contract: self.wallet_contract()?,
                 words: Zeroizing::new(self.active_phrase_words()),
                 chain,
@@ -736,7 +715,8 @@ impl OnboardingState {
     fn derive_preview(&self) -> Result<String, String> {
         let (chain, path) = if self.multicoin {
             (MULTICOIN_IDENTITY_CHAIN, gem_derivation::default_derivation_path(MULTICOIN_IDENTITY_CHAIN))
-        } else if let KeyNetwork::Chain(chain) = self.mnemonic_network {
+        } else if self.mnemonic_network != Chain::Monero {
+            let chain = self.mnemonic_network;
             self.validate_mnemonic_path()?;
             (chain, self.mnemonic_account_path())
         } else {
@@ -953,8 +933,8 @@ impl WalletAction {
     pub fn options(wallet: &Wallet) -> &'static [Self] {
         match wallet.wallet_type {
             WalletType::View => &[Self::Verify],
-            WalletType::Single if matches!(wallet.id, WalletId::MoneroPhrase(_)) => &[Self::Seed, Self::PrivateKey, Self::Verify],
-            WalletType::PrivateKey if matches!(wallet.id, WalletId::MoneroPrivateKey(_)) => &[Self::PrivateKey, Self::Verify],
+            WalletType::Single if matches!(wallet.id, WalletId::Single(Chain::Monero, _)) => &[Self::Seed, Self::PrivateKey, Self::Verify],
+            WalletType::PrivateKey if matches!(wallet.id, WalletId::PrivateKey(Chain::Monero, _)) => &[Self::PrivateKey, Self::Verify],
             WalletType::PrivateKey => &[Self::PrivateKey, Self::Sign, Self::Verify],
             WalletType::Single | WalletType::Multicoin => &[Self::Seed, Self::PrivateKey, Self::Sign, Self::Verify],
         }
@@ -975,7 +955,7 @@ pub fn exportable_accounts(wallet: &Wallet) -> impl Iterator<Item = &Account> {
 }
 
 pub fn private_key_options<'a>(wallet: &'a Wallet, store: &LocalStore) -> impl Iterator<Item = WalletSecret> + use<'a> {
-    let monero = if matches!(wallet.id, WalletId::Multicoin(_) | WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_)) {
+    let monero = if matches!(wallet.id, WalletId::Multicoin(_) | WalletId::PrivateKey(Chain::Monero, _) | WalletId::Single(Chain::Monero, _)) {
         store.enabled_monero_address(&wallet.id).map(|address| WalletSecret::MoneroKeys { address })
     } else {
         None
@@ -1046,7 +1026,7 @@ pub enum Modal {
     Swap(Box<crate::swap::SwapForm>),
     Help,
     PickRecipient {
-        network: RecipientNetwork,
+        network: Chain,
         choices: Vec<RecipientChoice>,
         selected: usize,
     },
@@ -1413,8 +1393,6 @@ pub struct App {
     pub last_price_errors: HashMap<String, String>,
 }
 
-pub const MONERO_EXPLORER_URL: &str = "https://explorer.monero.com/";
-pub const DEFAULT_MONERO_NODE_URL: &str = "https://xmr-node.cakewallet.com:18081";
 const MONERO_NODE_PREFERENCE_KEY: &str = "node_monero";
 const MONERO_MIN_BATCH_LIMIT: usize = 1;
 const MONERO_MAX_BATCH_LIMIT: usize = 1024;
@@ -2157,7 +2135,7 @@ impl App {
     pub fn ordered_node_chains(&self) -> Vec<Chain> {
         let mut chains = self.ordered_wallet_chains();
         let seen: HashSet<Chain> = chains.iter().copied().collect();
-        let mut remaining = Chain::all();
+        let mut remaining = Chain::address_based();
         remaining.retain(|chain| !seen.contains(chain));
         remaining.sort_by_key(|chain| node_chain_order(*chain));
         chains.extend(remaining);
@@ -2201,21 +2179,19 @@ impl App {
         }
         let enabled = |chain| self.active_wallet.as_ref().is_some_and(|wallet| wallet.account(chain).is_some());
         chains.sort_by(|a, b| enabled(*b).cmp(&enabled(*a)).then_with(|| compare_usd_desc(self.chain_usd_value(*a), self.chain_usd_value(*b))));
-        chains
-    }
-
-    pub fn monero_chain_index(&self, filter: &str, chains: &[Chain]) -> Option<usize> {
-        let wallet = self.active_wallet.as_ref()?;
-        if wallet.wallet_type != WalletType::Multicoin || !monero_matches(filter) {
-            return None;
+        if let Some(index) = chains.iter().position(|chain| *chain == Chain::Monero) {
+            chains.remove(index);
+            if self.can_manage_chains() {
+                let enabled_count = chains.iter().take_while(|chain| enabled(**chain)).count();
+                let position = if self.monero_enabled() {
+                    enabled_count
+                } else {
+                    chains.iter().skip(enabled_count).position(|chain| *chain == Chain::Zcash).map_or(enabled_count, |i| enabled_count + i + 1)
+                };
+                chains.insert(position, Chain::Monero);
+            }
         }
-        let enabled_count = chains.iter().take_while(|chain| wallet.account(**chain).is_some()).count();
-        let index = if self.monero_enabled() {
-            enabled_count
-        } else {
-            chains.iter().skip(enabled_count).position(|chain| *chain == Chain::Zcash).map_or(enabled_count, |index| enabled_count + index + 1)
-        };
-        Some(index)
+        chains
     }
 
     pub fn active_monero_wallet(&self) -> Option<crate::storage::MoneroWalletState> {
@@ -2224,7 +2200,9 @@ impl App {
     }
 
     pub fn monero_only(&self) -> bool {
-        self.active_wallet.as_ref().is_some_and(|wallet| matches!(wallet.id, WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_)))
+        self.active_wallet
+            .as_ref()
+            .is_some_and(|wallet| matches!(wallet.id, WalletId::PrivateKey(Chain::Monero, _) | WalletId::Single(Chain::Monero, _)))
     }
 
     pub fn monero_enabled(&self) -> bool {
@@ -2232,14 +2210,14 @@ impl App {
     }
 
     pub fn portfolio_monero_wallet(&self) -> Option<crate::storage::MoneroWalletState> {
-        if !monero_matches(&self.portfolio_filter) {
+        if !chain_matches_query(Chain::Monero, &self.portfolio_filter) {
             return None;
         }
         self.active_monero_wallet()
     }
 
     fn toggle_monero(&mut self, wallet: Wallet) -> bool {
-        if matches!(wallet.id, WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_)) {
+        if matches!(wallet.id, WalletId::PrivateKey(Chain::Monero, _) | WalletId::Single(Chain::Monero, _)) {
             self.set_status("Monero is the only network in this wallet", true);
             return false;
         }
@@ -2261,25 +2239,23 @@ impl App {
         false
     }
 
-    pub fn filtered_nodes(&self) -> Vec<NodeChain<'_>> {
-        let mut nodes: Vec<_> = self.nodes.iter().filter(|overview| chain_matches_query(overview.chain, &self.node_filter)).map(NodeChain::Standard).collect();
-        if monero_matches(&self.node_filter) {
+    pub fn filtered_nodes(&self) -> Vec<Chain> {
+        let mut nodes: Vec<_> = self.nodes.iter().map(|overview| overview.chain).filter(|chain| chain_matches_query(*chain, &self.node_filter)).collect();
+        if !nodes.contains(&Chain::Monero) && chain_matches_query(Chain::Monero, &self.node_filter) {
             let active = self.active_wallet_chains();
             let privacy_order = (!self.monero_enabled()).then(|| node_chain_order(Chain::Zcash));
-            let index = nodes
-                .iter()
-                .take_while(|node| matches!(node, NodeChain::Standard(overview) if active.contains(&overview.chain) || privacy_order.is_some_and(|order| node_chain_order(overview.chain) <= order)))
-                .count();
-            nodes.insert(index, NodeChain::Monero);
+            let index = nodes.iter().take_while(|node| active.contains(*node) || privacy_order.is_some_and(|order| node_chain_order(**node) <= order)).count();
+            nodes.insert(index, Chain::Monero);
         }
         nodes
     }
 
     pub fn selected_node_overview(&self) -> Option<&NodeOverview> {
-        match self.filtered_nodes().get(self.node_chain_index).copied()? {
-            NodeChain::Standard(overview) => Some(overview),
-            NodeChain::Monero => None,
-        }
+        self.node_overview(*self.filtered_nodes().get(self.node_chain_index)?)
+    }
+
+    pub fn node_overview(&self, chain: Chain) -> Option<&NodeOverview> {
+        self.nodes.iter().find(|overview| overview.chain == chain)
     }
 
     fn clamp_selections(&mut self) {
@@ -2299,17 +2275,10 @@ impl App {
             }
         }
 
-        let node_counts: Vec<_> = self
-            .filtered_nodes()
-            .into_iter()
-            .map(|node| match node {
-                NodeChain::Standard(overview) => (overview.available_nodes.len(), overview.available_explorers.len()),
-                NodeChain::Monero => (1, 1),
-            })
-            .collect();
-        if !node_counts.is_empty() {
-            self.node_chain_index = self.node_chain_index.min(node_counts.len() - 1);
-            let (url_len, explorer_len) = node_counts[self.node_chain_index];
+        let nodes = self.filtered_nodes();
+        if !nodes.is_empty() {
+            self.node_chain_index = self.node_chain_index.min(nodes.len() - 1);
+            let (url_len, explorer_len) = self.node_overview(nodes[self.node_chain_index]).map_or((1, 1), |overview| (overview.available_nodes.len(), overview.available_explorers.len()));
             if self.node_url_index >= url_len {
                 self.node_url_index = 0;
             }
@@ -3497,30 +3466,34 @@ impl App {
         self.statistics.refresh(&self.wallets, &self.store, self.network.clone(), self.event_tx.clone());
     }
 
-    pub fn send_recipient_network(&self) -> Option<RecipientNetwork> {
+    pub fn send_recipient_network(&self) -> Option<Chain> {
         match self.portfolio_screen {
-            PortfolioScreen::MoneroSend => Some(RecipientNetwork::Monero),
-            _ => self.selected_send_asset().map(|asset| RecipientNetwork::Chain(asset.chain())),
+            PortfolioScreen::MoneroSend => Some(Chain::Monero),
+            _ => self.selected_send_asset().map(Asset::chain),
         }
     }
 
-    pub(crate) fn wallet_recipient_addresses(&self, wallet: &Wallet, network: RecipientNetwork) -> Vec<String> {
+    pub(crate) fn wallet_recipient_addresses(&self, wallet: &Wallet, network: Chain) -> Vec<String> {
         match network {
-            RecipientNetwork::Chain(chain) => wallet.accounts.iter().filter(|account| account.chain == chain).map(|account| account.address.clone()).collect(),
-            RecipientNetwork::Monero => self.store.enabled_monero_address(&wallet.id).into_iter().collect(),
+            Chain::Monero => self.store.enabled_monero_address(&wallet.id).into_iter().collect(),
+            chain => wallet.accounts.iter().filter(|account| account.chain == chain).map(|account| account.address.clone()).collect(),
         }
     }
 
-    fn send_recipients(&self, network: RecipientNetwork) -> Vec<RecipientChoice> {
+    fn send_recipients(&self, network: Chain) -> Vec<RecipientChoice> {
         let mut recipients = Vec::new();
-        if let RecipientNetwork::Chain(chain) = network {
+        {
             let contacts = self.store.contacts();
-            recipients.extend(contact_addresses(&contacts).filter(|(_, address)| address.chain == chain).map(|(contact, address)| RecipientChoice {
-                source: RecipientSource::Contact(contact.contact.id.clone()),
-                name: contact.contact.name.clone(),
-                address: address.address.clone(),
-                memo: address.memo.clone(),
-            }));
+            recipients.extend(
+                contact_addresses(&contacts)
+                    .filter(|(_, address)| address.chain == network && (network != Chain::Monero || address.memo.is_none()))
+                    .map(|(contact, address)| RecipientChoice {
+                        source: RecipientSource::Contact(contact.contact.id.clone()),
+                        name: contact.contact.name.clone(),
+                        address: address.address.clone(),
+                        memo: address.memo.clone(),
+                    }),
+            );
         }
         for wallet in self.wallets.iter().filter(|wallet| self.active_wallet.as_ref().is_none_or(|active| wallet.id != active.id)) {
             recipients.extend(self.wallet_recipient_addresses(wallet, network).into_iter().map(|address| RecipientChoice {
@@ -3533,19 +3506,21 @@ impl App {
         recipients
     }
 
-    pub fn recipient_name(&self, network: RecipientNetwork, address: &str, memo: Option<&str>) -> Option<(&'static str, String)> {
-        let address = network.parse_address(address)?;
+    pub fn recipient_name(&self, network: Chain, address: &str, memo: Option<&str>) -> Option<(&'static str, String)> {
+        let address = parse_address(address.trim(), network)?;
         let memo = memo.map(str::trim).filter(|memo| !memo.is_empty());
         if let Some(source @ RecipientSource::Wallet(id)) = &self.send.recipient_source
             && memo.is_none()
             && let Some(wallet) = self.wallets.iter().find(|wallet| &wallet.id == id)
-            && self.wallet_recipient_addresses(wallet, network).iter().any(|candidate| network.parse_address(candidate).as_deref() == Some(address.as_str()))
+            && self
+                .wallet_recipient_addresses(wallet, network)
+                .iter()
+                .any(|candidate| parse_address(candidate.trim(), network).as_deref() == Some(address.as_str()))
         {
             return Some((source.label(), wallet.name.clone()));
         }
-        let RecipientNetwork::Chain(chain) = network else { return None };
         let contacts = self.store.contacts();
-        let matches_address = |saved: &primitives::ContactAddress| saved.chain == chain && saved.address == address && saved.memo.as_deref() == memo;
+        let matches_address = |saved: &primitives::ContactAddress| saved.chain == network && saved.address == address && saved.memo.as_deref() == memo;
         if let Some(source @ RecipientSource::Contact(id)) = &self.send.recipient_source
             && let Some(contact) = contacts.iter().find(|contact| &contact.contact.id == id && contact.addresses.iter().any(matches_address))
         {
@@ -4215,8 +4190,8 @@ impl App {
         if key.modifiers == KeyModifiers::CONTROL
             && let Some(network) = self.send_recipient_network()
         {
-            match (key.code, network) {
-                (KeyCode::Char('p'), _) => {
+            match key.code {
+                KeyCode::Char('p') => {
                     self.modal = Some(Modal::PickRecipient {
                         network,
                         choices: self.send_recipients(network),
@@ -4224,11 +4199,11 @@ impl App {
                     });
                     return true;
                 }
-                (KeyCode::Char('s'), RecipientNetwork::Chain(chain)) => {
+                KeyCode::Char('s') => {
                     self.open_contact_save(ContactRecipient {
-                        chain,
+                        chain: network,
                         address: self.send.recipient.clone(),
-                        memo: self.send.memo.clone(),
+                        memo: if monero { String::new() } else { self.send.memo.clone() },
                     });
                     return true;
                 }
@@ -4383,7 +4358,7 @@ impl App {
 
     fn handle_nodes_key(&mut self, key: KeyEvent) {
         let nodes = self.filtered_nodes();
-        let selected_monero = matches!(nodes.get(self.node_chain_index), Some(NodeChain::Monero));
+        let selected_monero = matches!(nodes.get(self.node_chain_index), Some(Chain::Monero));
         let filtered_len = nodes.len();
         match key.code {
             KeyCode::Char('/') => self.node_filtering = true,
@@ -4629,7 +4604,11 @@ impl App {
             }
             KeyCode::Char('a') => {
                 let mut onboarding = OnboardingState::for_wallets(&self.store.wallets(), OnboardingMode::Menu);
-                onboarding.derivation_source = self.wallets.get(self.wallets_selected).filter(|wallet| matches!(wallet.id, WalletId::Single(..) | WalletId::Multicoin(_))).cloned();
+                onboarding.derivation_source = self
+                    .wallets
+                    .get(self.wallets_selected)
+                    .filter(|wallet| !wallet.id.is_local_only() && matches!(wallet.id, WalletId::Single(..) | WalletId::Multicoin(_)))
+                    .cloned();
                 self.onboarding = Some(onboarding);
             }
             KeyCode::Char('g') => self.open_wallet_groups(None),
@@ -4679,6 +4658,7 @@ impl App {
 
     fn open_private_key_export(&mut self, wallet: Wallet) {
         if let WalletId::PrivateKey(chain, _) = &wallet.id
+            && !chain.requires_local_scan()
             && wallet.accounts.is_empty()
         {
             let kind = WalletSecret::ImportedPrivateKey(*chain);
@@ -4775,7 +4755,7 @@ impl App {
                     }
                 };
                 match self.wallet_service.import_wallet(state.name.clone(), import, lock_pw) {
-                    Ok(wallet) => self.finish_onboarding_success(state, format!("Imported '{}' · {}", wallet.name, state.key_network.label())),
+                    Ok(wallet) => self.finish_onboarding_success(state, format!("Imported '{}' · {}", wallet.name, network_label(state.key_network))),
                     Err(error) => {
                         if !error.contains("lock password") {
                             state.mode = OnboardingMode::ImportPrivateKey;
@@ -4956,7 +4936,7 @@ impl App {
                     state.mnemonic_field = prev_mnemonic_field(&state);
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Kind => {
-                    if state.mnemonic_network == KeyNetwork::Monero {
+                    if state.mnemonic_network == Chain::Monero {
                         state.clear_secrets();
                     }
                     state.multicoin = !state.multicoin;
@@ -5165,10 +5145,10 @@ impl App {
                     if state.key_input.trim().is_empty() {
                         state.key_field = ImportKeyField::PrivateKey;
                         state.error = Some("Private key cannot be empty".into());
-                    } else if state.key_network.fields().contains(&ImportKeyField::SecondKey) && state.second_key.trim().is_empty() {
+                    } else if key_fields(state.key_network).contains(&ImportKeyField::SecondKey) && state.second_key.trim().is_empty() {
                         state.key_field = ImportKeyField::SecondKey;
                         state.error = None;
-                    } else if state.key_network == KeyNetwork::Monero
+                    } else if state.key_network == Chain::Monero
                         && let Err(error) = state.monero_height()
                     {
                         state.key_field = ImportKeyField::Height;
@@ -5372,7 +5352,7 @@ impl App {
                     if let Some(choice) = choices.get(*selected) {
                         if self.send_recipient_network() != Some(*network) {
                             self.set_status("The send network changed. Choose a recipient again.", true);
-                        } else if let Some(address) = network.parse_address(&choice.address) {
+                        } else if let Some(address) = parse_address(choice.address.trim(), *network) {
                             self.send.recipient = address;
                             self.send.memo = choice.memo.clone().unwrap_or_default();
                             self.send.recipient_source = Some(choice.source.clone());
@@ -5597,8 +5577,7 @@ impl App {
             },
             Modal::ManageChains { filter, filtering, selected } => {
                 let chains = self.manage_chains_list(filter);
-                let monero_index = self.monero_chain_index(filter, &chains);
-                let count = chains.len() + usize::from(monero_index.is_some());
+                let count = chains.len();
                 *selected = (*selected).min(count.saturating_sub(1));
                 if *filtering {
                     if handle_inline_filter_key(filter, filtering, key) {
@@ -5615,14 +5594,14 @@ impl App {
                             *selected = selected.saturating_sub(1);
                         }
                         KeyCode::Enter | KeyCode::Char(' ') => {
-                            if monero_index == Some(*selected) {
+                            if chains.get(*selected) == Some(&Chain::Monero) {
                                 if let Some(wallet) = self.active_wallet.clone() {
                                     if self.toggle_monero(wallet) {
                                         return;
                                     }
-                                    *selected = self.monero_chain_index(filter, &chains).unwrap_or(*selected);
+                                    *selected = self.manage_chains_list(filter).iter().position(|chain| *chain == Chain::Monero).unwrap_or(*selected);
                                 }
-                            } else if let Some(&chain) = chains.get(*selected - usize::from(monero_index.is_some_and(|index| index < *selected)))
+                            } else if let Some(&chain) = chains.get(*selected)
                                 && let Some(wallet) = self.active_wallet.clone()
                             {
                                 let enabling = wallet.account(chain).is_none();
@@ -6808,11 +6787,6 @@ fn monero_restore_point(input: &str) -> Option<gem_monero::rpc::RestorePoint> {
     u64::try_from(midnight.and_utc().timestamp()).ok().map(gem_monero::rpc::RestorePoint::UnixTimestamp)
 }
 
-pub fn monero_matches(filter: &str) -> bool {
-    let filter = filter.trim().to_ascii_lowercase();
-    "monero".contains(&filter) || "xmr".contains(&filter)
-}
-
 fn filtered_chains(filter: &str) -> Vec<Chain> {
     Chain::all().into_iter().filter(|chain| chain_matches_query(*chain, filter)).collect()
 }
@@ -7241,8 +7215,8 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.send.recipient, SECOND);
         assert!(app.send.memo.is_empty());
-        assert_eq!(app.recipient_name(RecipientNetwork::Chain(Chain::Xrp), SECOND, None), Some(("Wallet", "Savings".into())));
-        assert_eq!(app.recipient_name(RecipientNetwork::Chain(Chain::Xrp), SENDER, None), None);
+        assert_eq!(app.recipient_name(Chain::Xrp, SECOND, None), Some(("Wallet", "Savings".into())));
+        assert_eq!(app.recipient_name(Chain::Xrp, SENDER, None), None);
 
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 35)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
@@ -7290,7 +7264,21 @@ mod tests {
         assert_eq!(choices.iter().map(|choice| choice.name.as_str()).collect::<Vec<_>>(), ["Monero savings"]);
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.send.recipient, address);
-        assert_eq!(app.recipient_name(RecipientNetwork::Monero, &address, None), Some(("Wallet", "Monero savings".into())));
+        assert_eq!(app.recipient_name(Chain::Monero, &address, None), Some(("Wallet", "Monero savings".into())));
+        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        assert!(matches!(&app.modal, Some(Modal::ContactEditor(editor)) if editor.recipient.chain == Chain::Monero && editor.recipient.memo.is_empty()));
+        app.handle_paste("XMR contact");
+        for _ in 0..4 {
+            app.handle_key(KeyEvent::from(KeyCode::Down));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.store.contacts()[0].addresses[0].chain, Chain::Monero);
+        app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.recipient_name(Chain::Monero, &address, None), Some(("Contact", "XMR contact".into())));
+        assert!(app.send.memo.is_empty());
+        assert_eq!(filtered_chains("xmr"), [Chain::Monero]);
+        assert_eq!(filtered_chains("monero"), [Chain::Monero]);
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -7316,6 +7304,11 @@ mod tests {
         key(&mut app, KeyCode::Enter);
         assert!(render(&mut app).iter().any(|line| line.contains("No matching networks")));
         app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        for query in ["xMr", "Monero"] {
+            app.handle_paste(query);
+            assert_eq!(render(&mut app).iter().filter(|line| line.contains("(XMR)")).count(), 1);
+            app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        }
         for ch in "xRp".chars() {
             key(&mut app, KeyCode::Char(ch));
         }
@@ -7561,7 +7554,7 @@ mod tests {
         }
         app.handle_paste("xmr");
         app.handle_key(KeyEvent::from(KeyCode::Enter));
-        assert_eq!(app.onboarding.as_ref().unwrap().key_network, KeyNetwork::Monero);
+        assert_eq!(app.onboarding.as_ref().unwrap().key_network, Chain::Monero);
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let form = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
         assert!(form.contains("Private spend key") && form.contains("Private view key") && form.contains("Restore block height"));
@@ -7576,7 +7569,7 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert!(app.onboarding.is_none());
         let imported = app.active_wallet.as_ref().unwrap();
-        assert_eq!(imported.id, WalletId::MoneroPrivateKey(address.clone()));
+        assert_eq!(imported.id, WalletId::PrivateKey(Chain::Monero, address.clone()));
         assert_eq!(app.active_monero_wallet().unwrap().scan.next_height().unwrap(), 321);
         assert_eq!(app.wallet_service.monero_account(imported).unwrap().0, address);
         let reopened = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
@@ -7676,7 +7669,7 @@ mod tests {
         let (mut app, dir) = test_app("key_import_back");
         let state = app.onboarding.as_mut().unwrap();
         state.mode = OnboardingMode::ImportPrivateKey;
-        state.select_key_network(KeyNetwork::Monero);
+        state.select_key_network(Chain::Monero);
         state.key_field = ImportKeyField::PrivateKey;
         app.handle_paste("spend");
         app.handle_key(KeyEvent::from(KeyCode::Down));
@@ -7690,7 +7683,7 @@ mod tests {
         app.handle_paste("cardano");
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         let state = app.onboarding.as_ref().unwrap();
-        assert_eq!(state.key_network, KeyNetwork::Chain(Chain::Cardano));
+        assert_eq!(state.key_network, Chain::Cardano);
         assert_eq!(state.key_field, ImportKeyField::PrivateKey);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -8000,7 +7993,7 @@ mod tests {
         let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
         assert!(rendered.find("[x]").unwrap() < rendered.find("[ ] Monero (monero)").unwrap());
         let chains = app.manage_chains_list("");
-        assert_eq!(chains[app.monero_chain_index("", &chains).unwrap() - 1], Chain::Zcash);
+        assert_eq!(chains[chains.iter().position(|chain| *chain == Chain::Monero).unwrap() - 1], Chain::Zcash);
         app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
         app.handle_paste("xmr");
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -8390,7 +8383,7 @@ mod tests {
         disabled.disabled = true;
         app.store.save_monero_wallet(&wallet.id, disabled).unwrap();
         app.node_filter.clear();
-        assert!(matches!(app.filtered_nodes().last(), Some(NodeChain::Monero)));
+        assert!(matches!(app.filtered_nodes().last(), Some(Chain::Monero)));
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -9143,7 +9136,7 @@ mod tests {
         let state = app.onboarding.as_mut().unwrap();
         state.mode = OnboardingMode::ImportMnemonic;
         state.multicoin = false;
-        state.select_mnemonic_chain(KeyNetwork::Chain(Chain::Ton));
+        state.select_mnemonic_chain(Chain::Ton);
         state.mnemonic_field = ImportMnemonicField::Path;
         for code in [KeyCode::Down, KeyCode::Down, KeyCode::Left, KeyCode::Right] {
             app.handle_key(KeyEvent::from(code));
@@ -9277,7 +9270,7 @@ mod tests {
             drop(app);
             let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
             let wallet = store.current_wallet().unwrap();
-            assert_eq!(wallet.id, WalletId::MoneroPhrase(address.clone()));
+            assert_eq!(wallet.id, WalletId::Single(Chain::Monero, address.clone()));
             assert_eq!(store.monero_wallet(&wallet.id).unwrap().scan.next_height().unwrap(), 321);
             assert_eq!(store.monero_derivation(&wallet.id), Some(derivation));
             assert_eq!(wallet.wallet_type, WalletType::Single);
@@ -9708,7 +9701,7 @@ mod tests {
             let state = app.onboarding.as_ref().unwrap();
             assert_eq!(state.mnemonic_field, ImportMnemonicField::Scheme);
             assert_eq!(state.mnemonic_scheme, Some(default));
-            assert_eq!(state.mnemonic_network, KeyNetwork::Chain(chain));
+            assert_eq!(state.mnemonic_network, chain);
             let accounts = gem_derivation::derive_accounts_from_mnemonic_with_passphrase(&phrase, "", vec![chain]).unwrap();
             for _ in 0..2 {
                 let state = app.onboarding.as_ref().unwrap();
@@ -9750,7 +9743,7 @@ mod tests {
         let state = app.onboarding.as_mut().unwrap();
         state.mode = OnboardingMode::ImportMnemonic;
         state.multicoin = false;
-        state.select_mnemonic_chain(KeyNetwork::Chain(Chain::Cardano));
+        state.select_mnemonic_chain(Chain::Cardano);
         state.mnemonic_field = ImportMnemonicField::PhraseGrid;
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
@@ -10023,7 +10016,7 @@ mod tests {
         assert_eq!(state.mode, OnboardingMode::ScanningChains);
         let scan = state.scan.as_ref().unwrap();
         assert_eq!(scan.scope, WalletChainScan::Sibling);
-        let supported_chains = Chain::all().into_iter().filter(|chain| gem_derivation::supports_sibling_account_derivation(*chain)).collect::<Vec<_>>();
+        let supported_chains = Chain::address_based().into_iter().filter(|chain| gem_derivation::supports_sibling_account_derivation(*chain)).collect::<Vec<_>>();
         assert_eq!(scan.statuses.iter().map(|(chain, _)| *chain).collect::<Vec<_>>(), supported_chains);
         assert!(scan.statuses.iter().any(|(chain, _)| *chain == Chain::Monad));
         assert!(!scan.statuses.iter().any(|(chain, _)| *chain == Chain::Ton));
@@ -10138,11 +10131,11 @@ mod tests {
         assert_eq!(app.active_wallet.as_ref().unwrap().id, first.id);
         assert_eq!(app.wallets.len(), 1);
         assert!(app.store.set_current_wallet_id(second.id.clone()).is_err());
-        assert!(app.send_recipients(RecipientNetwork::Chain(Chain::Ethereum)).is_empty());
+        assert!(app.send_recipients(Chain::Ethereum).is_empty());
         press(&mut app, 'S');
         assert_eq!(app.statistics.account_tracking().1, 1);
-        let ethereum = crate::statistics::StatisticsAssetId::Chain(Chain::Ethereum.as_asset_id());
-        let solana = crate::statistics::StatisticsAssetId::Chain(Chain::Solana.as_asset_id());
+        let ethereum = Chain::Ethereum.as_asset_id();
+        let solana = Chain::Solana.as_asset_id();
         assert!(app.statistics.asset(&ethereum).is_none());
         assert!(app.statistics.asset(&solana).is_some());
         for key in ['g', 'j', 'l'] {
@@ -10514,7 +10507,7 @@ mod tests {
 
         // ordered_node_chains includes every chain with active wallet chains at the top
         let ordered = app.ordered_node_chains();
-        assert_eq!(ordered.len(), Chain::all().len());
+        assert_eq!(ordered.len(), Chain::address_based().len());
         assert!(ordered.iter().all(|chain| chain.as_ref() != "world"));
         assert!(app.manage_chains_list("world").is_empty());
         assert!(MessageFormat::verification_chains().all(|(chain, _)| chain.as_ref() != "world"));
@@ -10632,14 +10625,7 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(!app.node_filtering);
-        let filtered: Vec<Chain> = app
-            .filtered_nodes()
-            .into_iter()
-            .filter_map(|node| match node {
-                NodeChain::Standard(overview) => Some(overview.chain),
-                NodeChain::Monero => None,
-            })
-            .collect();
+        let filtered = app.filtered_nodes();
         assert_eq!(filtered, vec![Chain::Polkadot, Chain::Kusama]);
         assert_eq!(app.selected_node_overview().map(|n| n.chain), Some(Chain::Polkadot));
 
@@ -10654,7 +10640,7 @@ mod tests {
         assert!(app.node_filter.is_empty());
         assert_eq!(app.node_focus, NodeFocus::Chains);
         app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
-        assert!(matches!(app.filtered_nodes().get(app.node_chain_index), Some(NodeChain::Monero)));
+        assert!(matches!(app.filtered_nodes().get(app.node_chain_index), Some(Chain::Monero)));
         app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         assert_eq!(app.selected_node_overview().map(|n| n.chain), Some(Chain::Polkadot));
         app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
@@ -10688,7 +10674,7 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.node_filter.is_empty());
         assert_eq!(app.filtered_nodes().len(), 4);
-        assert!(matches!(app.filtered_nodes().get(1), Some(NodeChain::Monero)));
+        assert!(matches!(app.filtered_nodes().get(1), Some(Chain::Monero)));
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -10979,7 +10965,7 @@ mod tests {
         let clear = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
         let state = app.onboarding.as_mut().unwrap();
         state.mode = OnboardingMode::ImportPrivateKey;
-        state.key_network = KeyNetwork::Monero;
+        state.key_network = Chain::Monero;
         state.key_field = ImportKeyField::SecondKey;
         state.key_input.push_str("first");
         state.second_key.push_str("second");
@@ -11110,10 +11096,12 @@ mod tests {
         app.modal = None;
 
         // Onboarding ImportMnemonic phrase cell
-        let mut onboarding = OnboardingState::default();
-        onboarding.mode = OnboardingMode::ImportMnemonic;
-        onboarding.mnemonic_field = ImportMnemonicField::PhraseGrid;
-        onboarding.phrase_cell = 1;
+        let mut onboarding = OnboardingState {
+            mode: OnboardingMode::ImportMnemonic,
+            mnemonic_field: ImportMnemonicField::PhraseGrid,
+            phrase_cell: 1,
+            ..OnboardingState::default()
+        };
         onboarding.phrase_words[1] = Zeroizing::new("abandon".to_string());
         app.onboarding = Some(onboarding);
         app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));

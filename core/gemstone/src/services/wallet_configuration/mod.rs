@@ -1,3 +1,4 @@
+use super::remote_wallet_id;
 pub mod rules;
 #[cfg(test)]
 pub(crate) mod testkit;
@@ -34,7 +35,7 @@ impl GemWalletConfigurationService {
 
     pub async fn refresh(&self, wallet: &Wallet) -> Result<(), GemServiceError> {
         let wallet_id = wallet.id.clone();
-        let result = self.api.client.get_wallet_configuration(wallet_id.id()).await.map_err(GemApiError::from)?;
+        let result = self.api.client.get_wallet_configuration(remote_wallet_id(&wallet_id)?).await.map_err(GemApiError::from)?;
         for key in rules::externally_controlled_banners(&wallet_id, &result.configuration) {
             let state = banner_rules::default_state(key.event);
             self.banners.set_banner_state(key, state).await?;

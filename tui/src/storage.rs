@@ -566,7 +566,7 @@ impl LocalStore {
 
     pub fn insert_monero_wallet(&self, wallet: &Wallet, height: usize, derivation: Option<MoneroDerivation>) -> Result<(), String> {
         let address = match (&wallet.id, &derivation) {
-            (WalletId::MoneroPrivateKey(address), None) | (WalletId::MoneroPhrase(address), Some(_)) => address,
+            (WalletId::PrivateKey(Chain::Monero, address), None) | (WalletId::Single(Chain::Monero, address), Some(_)) => address,
             _ => return Err("Invalid Monero wallet derivation".into()),
         };
         let mut state = self.lock_state();

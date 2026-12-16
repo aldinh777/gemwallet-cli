@@ -1,3 +1,4 @@
+use super::remote_wallet_id;
 use std::sync::Arc;
 
 use primitives::rewards::{RedemptionRequest, RedemptionResult};
@@ -49,7 +50,7 @@ impl GemRewardsService {
 
     pub async fn create_referral(&self, wallet_id: WalletId, code: String) -> Result<Rewards, GemServiceError> {
         let wallet = self.session.require_wallet(wallet_id).await?;
-        let wallet_id = wallet.id.id();
+        let wallet_id = remote_wallet_id(&wallet.id)?;
         let request = AuthenticatedRequest {
             auth: self.auth.get_auth_payload(wallet).await?,
             data: ReferralCode { code: code.trim().to_string() },
@@ -63,7 +64,7 @@ impl GemRewardsService {
             auth: self.auth.get_auth_payload(wallet).await?,
             data: ReferralCode { code: code.trim().to_string() },
         };
-        self.api.client.use_referral_code(wallet_id.id(), request).await.map_err(GemApiError::from)?;
+        self.api.client.use_referral_code(remote_wallet_id(&wallet_id)?, request).await.map_err(GemApiError::from)?;
         self.get_rewards(wallet_id).await
     }
 
@@ -73,7 +74,7 @@ impl GemRewardsService {
             auth: self.auth.get_auth_payload(wallet).await?,
             data: RedemptionRequest { id: redemption_id },
         };
-        let result = self.api.client.redeem_rewards(wallet_id.id(), request).await.map_err(GemApiError::from)?;
+        let result = self.api.client.redeem_rewards(remote_wallet_id(&wallet_id)?, request).await.map_err(GemApiError::from)?;
         if let Some(asset) = &result.redemption.option.asset {
             self.balance.enable_assets(wallet_id, vec![asset.id.clone()]).await?;
         }
@@ -83,7 +84,7 @@ impl GemRewardsService {
 
 impl GemRewardsService {
     async fn get_rewards(&self, wallet_id: WalletId) -> Result<Rewards, GemServiceError> {
-        Ok(self.api.client.get_rewards(wallet_id.id()).await.map_err(GemApiError::from)?)
+        Ok(self.api.client.get_rewards(remote_wallet_id(&wallet_id)?).await.map_err(GemApiError::from)?)
     }
 }
 

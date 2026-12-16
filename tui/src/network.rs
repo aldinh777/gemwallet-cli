@@ -291,7 +291,7 @@ impl WalletNetwork {
     }
 
     pub async fn seed_default_public_nodes(&self) {
-        for chain in Chain::all() {
+        for chain in Chain::address_based() {
             let key = format!("node_{}", chain.as_ref());
             let current = gemstone::services::preferences::GemPreferencesStore::get(self.store.as_ref(), key);
             let is_retired_default = matches!(
@@ -790,8 +790,11 @@ impl WalletNetwork {
             .filter_map(|asset| get_coingecko_market_id_for_chain(asset.chain()).map(|cg_id| (asset.id.to_string(), cg_id)))
             .collect();
 
-        if include_monero {
-            missing_native.push((MONERO_PRICE_KEY.to_string(), "monero"));
+        if include_monero
+            && !assets.iter().any(|asset| asset.chain() == Chain::Monero)
+            && let Some(id) = get_coingecko_market_id_for_chain(Chain::Monero)
+        {
+            missing_native.push((AssetId::from_chain(Chain::Monero).to_string(), id));
         }
 
         let native_quotes = async {

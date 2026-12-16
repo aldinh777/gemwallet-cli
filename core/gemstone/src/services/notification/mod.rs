@@ -1,3 +1,4 @@
+use super::remote_wallet_id;
 pub mod model;
 pub use model::{GemNotificationIcon, GemNotificationRow, notification_row};
 
@@ -46,7 +47,7 @@ impl GemNotificationService {
         self.store.mark_notifications_read(wallet_id.clone(), DateTime::from_timestamp(last_visit as i64)).await?;
         self.sync(wallet_id.clone(), last_visit).await?;
         if self.store.has_unread_notifications(wallet_id.clone()).await? {
-            self.api.client.mark_notifications_read(wallet_id.id()).await.map_err(GemApiError::from)?;
+            self.api.client.mark_notifications_read(remote_wallet_id(&wallet_id)?).await.map_err(GemApiError::from)?;
         }
         Ok(())
     }

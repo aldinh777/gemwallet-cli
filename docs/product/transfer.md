@@ -94,7 +94,7 @@ The CLI labels the implicit NEAR address and the Polkadot and Kusama Ed25519 add
 
 The CLI sends native TAO to Bittensor mainnet addresses without a memo. Regular transfers keep the sender account open. Choosing Max allows the sender account to close if its remaining balance is too low.
 
-In the CLI, `Ctrl+P` in Send lists contacts and addresses in the other wallets on the selected network. For Monero, it lists other wallets with Monero enabled. Selecting a wallet address clears any previous memo. Review shows the selected wallet’s name and full recipient address.
+In the CLI, `Ctrl+P` in Send lists contacts and addresses in the other wallets on the selected network. For Monero, the list includes saved XMR contacts and other wallets with Monero enabled. Press `Ctrl+S` to save the recipient. Selecting a wallet address clears any previous memo. Review shows the selected contact or wallet name and the full recipient address.
 
 ## Rules
 

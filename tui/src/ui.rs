@@ -14,15 +14,15 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
-    App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, KeyNetwork, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, MnemonicScheme, Modal,
-    MoneroSendState, NodeChain, NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret,
-    asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, monero_portfolio_index, monero_usd_value, portfolio_totals, private_key_options, signing_accounts,
+    App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, MnemonicScheme, Modal, MoneroSendState,
+    NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret, asset_24h_pnl_usd, asset_usd_value,
+    enabled_chain_set, monero_portfolio_index, monero_usd_value, network_label, portfolio_totals, private_key_options, signing_accounts,
 };
-use crate::contacts::{ContactEditor, ContactField, RecipientNetwork, contact_addresses};
+use crate::contacts::{ContactEditor, ContactField, contact_addresses};
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::message::MessageFormat;
 use crate::network::{ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY};
-use crate::statistics::{SortMetric, StatisticsAsset, StatisticsAssetId};
+use crate::statistics::{SortMetric, StatisticsAsset};
 use crate::wallet_service::is_bitcoin_address_chain;
 
 const ACCENT: Color = Color::Cyan;
@@ -65,9 +65,11 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 
     if let Some(Modal::ManageChains { filter, filtering, selected }) = &app.modal {
         let chains = app.manage_chains_list(filter);
-        let enabled = enabled_chain_set(app.active_wallet.as_ref());
-        let monero = app.monero_chain_index(filter, &chains).map(|index| (index, app.monero_enabled()));
-        render_manage_chains_modal(frame, area, filter, *filtering, *selected, &chains, &enabled, monero, &mut app.scroll.manage_chains);
+        let mut enabled = enabled_chain_set(app.active_wallet.as_ref());
+        if app.monero_enabled() {
+            enabled.insert(Chain::Monero);
+        }
+        render_manage_chains_modal(frame, area, filter, *filtering, *selected, &chains, &enabled, &mut app.scroll.manage_chains);
     } else if let Some(modal) = &app.modal {
         render_modal(frame, area, app, modal);
     }
@@ -88,7 +90,7 @@ fn unique_wallet_chain_count(wallet: &primitives::Wallet) -> usize {
     for account in &wallet.accounts {
         chains.insert(account.chain);
     }
-    chains.len() + usize::from(matches!(wallet.id, WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_)))
+    chains.len() + usize::from(matches!(wallet.id, WalletId::PrivateKey(Chain::Monero, _) | WalletId::Single(Chain::Monero, _)))
 }
 
 fn bitcoin_address_type_for_account(wallet: Option<&primitives::Wallet>, chain: Chain, address: &str) -> Option<BitcoinAddressType> {
@@ -295,7 +297,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
             .map(|(name, row)| Row::new([name.to_string(), format!("{} {}", row.symbol, statistics_exact_balance(&row)), row.usd.map_or_else(|| "-".to_string(), |v| rate.balance(v))]))
             .collect::<Vec<_>>();
         let len = rows.len();
-        let wallet_title = if detail.id == StatisticsAssetId::Monero { "Wallets · Scanned balances" } else { "Wallets" };
+        let wallet_title = if detail.id == Chain::Monero.as_asset_id() { "Wallets · Scanned balances" } else { "Wallets" };
         let table = Table::new(rows, [Constraint::Fill(3), Constraint::Fill(4), Constraint::Fill(2)])
             .header(Row::new(["Wallet".into(), "Balance".into(), format!("{} Value", rate.currency.symbol())]).style(Style::default().fg(ACCENT)))
             .block(Block::default().borders(Borders::ALL).title(wallet_title))
@@ -786,10 +788,9 @@ impl DisplayRate {
         self.convert(usd).map_or_else(|| "-".into(), |amount| self.format_converted(amount))
     }
 
-    fn transaction_estimate(&self, app: &App, amount: impl std::fmt::Display, decimals: u32, asset_id: Option<&AssetId>) -> Span<'static> {
+    fn transaction_estimate(&self, app: &App, amount: impl std::fmt::Display, decimals: u32, asset_id: &AssetId) -> Span<'static> {
         let estimate = (|| {
-            let price_key = asset_id.map(ToString::to_string);
-            let price = app.statistics.display_price(asset_id, app.prices.get(price_key.as_deref().unwrap_or(MONERO_PRICE_KEY)))?;
+            let price = app.statistics.display_price(asset_id, app.prices.get(&asset_id.to_string()))?;
             let units = BigNumberFormatter::value_as_f64(amount, decimals).ok()?;
             let amount = self.convert(units * price.price)?;
             let formatted = if self.currency == DisplayCurrency::Usd { format_usd_amount(amount, 6) } else { self.format_converted(amount) };
@@ -1218,6 +1219,7 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         );
         Line::from(vec![Span::styled(" Available : ", Style::default().fg(MUTED)), Span::raw(format!(" {units} {symbol}")), estimate])
     };
+    let xmr_id = Chain::Monero.as_asset_id();
     let (symbol, asset_label, available, recipient_valid, decimals, asset_id) = if monero {
         let balance = app
             .active_monero_wallet()
@@ -1230,10 +1232,10 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         (
             "XMR",
             " XMR (Monero) on monero".into(),
-            format_available(balance.as_ref(), 12, "XMR", None),
-            gem_monero::rpc::transfer::validate_recipient(recipient),
+            format_available(balance.as_ref(), 12, "XMR", &xmr_id),
+            validate_address(recipient, Chain::Monero),
             12,
-            None,
+            &xmr_id,
         )
     } else if let Some(asset) = app.selected_send_asset() {
         let chain = asset.chain();
@@ -1249,10 +1251,10 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         (
             asset.symbol.as_str(),
             format!(" {} ({}) on {chain}{from_label}", asset.symbol, asset.name),
-            format_available(app.send_balance(asset), asset.decimals, &asset.symbol, Some(&asset.id)),
+            format_available(app.send_balance(asset), asset.decimals, &asset.symbol, &asset.id),
             validate_address(recipient, chain),
             asset.decimals,
-            Some(&asset.id),
+            &asset.id,
         )
     } else {
         frame.render_widget(Paragraph::new("No assets available in this wallet.").block(Block::default().borders(Borders::ALL).title("Send")), area);
@@ -1297,11 +1299,7 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         Span::styled(" Max", Style::default().fg(MUTED)),
     ];
 
-    let shortcuts = if monero {
-        "Send Transaction  [Ctrl+P] Wallets  [Ctrl+U] Clear  [Esc] Back"
-    } else {
-        "[Ctrl+P] Pick recipient  [Ctrl+S] Save contact  [Ctrl+U] Clear  [Esc] Back"
-    };
+    let shortcuts = "Send Transaction  [Ctrl+P] Pick recipient  [Ctrl+S] Save contact  [Ctrl+U] Clear  [Esc] Back";
     let recipient = app
         .send_recipient_network()
         .and_then(|network| app.recipient_name(network, &app.send.recipient, Some(&app.send.memo)))
@@ -1405,7 +1403,10 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(42), Constraint::Percentage(58)]).split(content);
     let right_chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Percentage(55), Constraint::Percentage(45)]).split(chunks[1]);
 
-    let active_chains = app.active_wallet_chains();
+    let mut active_chains = app.active_wallet_chains();
+    if app.monero_enabled() {
+        active_chains.insert(Chain::Monero);
+    }
     let (chain_items, url_items, explorer_items, selected_monero) = {
         let filtered_nodes = app.filtered_nodes();
         let chain_items: Vec<ListItem> = filtered_nodes
@@ -1413,10 +1414,8 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
             .enumerate()
             .map(|(index, node)| {
                 let selected = index == app.node_chain_index;
-                let (label, in_portfolio) = match node {
-                    NodeChain::Standard(overview) => (format!(" {} ({})", ChainAsset::from_chain(overview.chain).network_name, overview.chain), active_chains.contains(&overview.chain)),
-                    NodeChain::Monero => (" Monero (monero)".into(), app.monero_enabled()),
-                };
+                let label = format!(" {}", network_label(*node));
+                let in_portfolio = active_chains.contains(node);
                 let style = if selected && app.node_focus == NodeFocus::Chains {
                     Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
                 } else if selected {
@@ -1431,7 +1430,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
             .collect();
 
         let selected_node = filtered_nodes.get(app.node_chain_index).copied();
-        let selected_monero = matches!(selected_node, Some(NodeChain::Monero));
+        let selected_monero = matches!(selected_node, Some(Chain::Monero));
         let mut url_items = Vec::new();
         let mut explorer_items = Vec::new();
         if selected_monero {
@@ -1445,7 +1444,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
             url_items.push(ListItem::new(format!(" * {}", app.monero_node_url())).style(setting_style(NodeFocus::RpcList)));
             explorer_items.push(ListItem::new(format!(" * Cake Wallet · {MONERO_EXPLORER_URL}")).style(setting_style(NodeFocus::ExplorerList)));
         }
-        if let Some(NodeChain::Standard(overview)) = selected_node {
+        if let Some(overview) = selected_node.and_then(|chain| app.node_overview(chain)) {
             for (index, node) in overview.available_nodes.iter().enumerate() {
                 let active = node.url == overview.active_url;
                 let prefix = if active { "*" } else { " " };
@@ -1590,14 +1589,14 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
                     format!("{source_name} (account {})", origin.account_index)
                 })
                 .unwrap_or_else(|| match &wallet.id {
-                    WalletId::Multicoin(_) | WalletId::Single(_, _) | WalletId::MoneroPhrase(_) => "Seed Phrase".to_string(),
-                    WalletId::MoneroPrivateKey(_) => "Monero Private Keys".into(),
+                    WalletId::Multicoin(_) | WalletId::Single(_, _) => "Seed Phrase".to_string(),
+                    WalletId::PrivateKey(Chain::Monero, _) => "Monero Private Keys".into(),
                     WalletId::PrivateKey(chain, _) => format!("{} Private Key", ChainAsset::from_chain(*chain).network_name),
                     WalletId::View(_, _) => "Address".to_string(),
                 });
             let type_label = match &wallet.id {
                 WalletId::Multicoin(_) => "Multichain",
-                WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_) | WalletId::Single(_, _) | WalletId::PrivateKey(_, _) | WalletId::View(_, _) => "Singlechain",
+                WalletId::Single(_, _) | WalletId::PrivateKey(_, _) | WalletId::View(_, _) => "Singlechain",
             };
             Row::new(vec![Cell::from(wallet_label), Cell::from(derived_label), Cell::from(type_label), Cell::from(unique_wallet_chain_count(wallet).to_string())]).style(style)
         })
@@ -1695,23 +1694,23 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
                 lines.push(Line::from(vec![Span::styled(format!(" {label:<20} : "), style), Span::raw(value)]));
             };
             field(ImportKeyField::Name, "Wallet Name", state.name.clone());
-            field(ImportKeyField::Chain, "Chain", state.key_network.label());
+            field(ImportKeyField::Chain, "Chain", network_label(state.key_network));
             let (first, second) = match state.key_network {
-                KeyNetwork::Monero => ("Private spend key", Some("Private view key")),
-                KeyNetwork::Chain(Chain::Cardano) => ("Payment private key", Some("Stake private key")),
+                Chain::Monero => ("Private spend key", Some("Private view key")),
+                Chain::Cardano => ("Payment private key", Some("Stake private key")),
                 _ => ("Private Key", None),
             };
             field(ImportKeyField::PrivateKey, first, "*".repeat(state.key_input.len().min(32)));
             if let Some(label) = second {
                 field(ImportKeyField::SecondKey, label, "*".repeat(state.second_key.len().min(32)));
             }
-            if state.key_network == KeyNetwork::Monero {
+            if state.key_network == Chain::Monero {
                 field(ImportKeyField::Height, "Restore block height", state.restore_height.clone());
             }
             let hint = match state.key_network {
-                KeyNetwork::Monero => " Use matching hex keys and a block before your first payment.",
-                KeyNetwork::Chain(Chain::Cardano) => " Payment starts with addr_xsk1 and stake starts with stake_xsk1.",
-                KeyNetwork::Chain(chain) if chain.chain_type() == primitives::ChainType::Bitcoin => " Use compressed mainnet WIF. Check the selected network.",
+                Chain::Monero => " Use matching hex keys and a block before your first payment.",
+                Chain::Cardano => " Payment starts with addr_xsk1 and stake starts with stake_xsk1.",
+                chain if chain.chain_type() == primitives::ChainType::Bitcoin => " Use compressed mainnet WIF. Check the selected network.",
                 _ => "",
             };
             lines.push(Line::from(hint));
@@ -1746,7 +1745,7 @@ fn render_import_chain_picker(frame: &mut Frame, area: Rect, state: &OnboardingS
     frame.render_widget(block, box_area);
     frame.render_widget(Paragraph::new(format!("Search: {}_", state.chain_search)), search_area);
 
-    let items: Vec<_> = state.matching_import_chains().map(|network| ListItem::new(format!(" {}", network.label()))).collect();
+    let items: Vec<_> = state.matching_import_chains().map(|network| ListItem::new(format!(" {}", network_label(network)))).collect();
     if items.is_empty() {
         frame.render_widget(Paragraph::new("No matching chains").style(Style::default().fg(MUTED)), list_area);
     } else {
@@ -1771,7 +1770,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     let address = state.preview_address();
     let label = if state.multicoin {
         " Ethereum address · Multichain "
-    } else if state.custom_contract() && network == KeyNetwork::Chain(Chain::Ton) {
+    } else if state.custom_contract() && network == Chain::Ton {
         " Contract address from code and data · Verify ownership "
     } else {
         " Derived address "
@@ -1791,7 +1790,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         if state.multicoin {
             text.push_line(Line::styled("Verify the Ethereum address for this multichain wallet", Style::default().fg(ACCENT)));
         } else {
-            text.push_line(Line::styled(format!("Verify the receiving address for {}", network.label()), Style::default().fg(ACCENT)));
+            text.push_line(Line::styled(format!("Verify the receiving address for {}", network_label(network)), Style::default().fg(ACCENT)));
             if monero {
                 text.push_line(format!("{} · {} words · Restore block height {}", state.phrase_type.label(), state.active_word_count(), state.restore_height));
                 if bip39 {
@@ -1825,7 +1824,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
             } else {
                 "Keep your original seed phrase for recovery."
             });
-        } else if state.custom_contract() && network == KeyNetwork::Chain(Chain::Ton) {
+        } else if state.custom_contract() && network == Chain::Ton {
             text.push_line(Line::styled("Code and data determine this address. Verify it carefully.", Style::default().fg(WARN)));
             text.push_line("The phrase may not control it. Unknown contracts cannot sign.");
             text.push_line(if state.phrase_type == PhraseType::TonNative {
@@ -1870,13 +1869,13 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     if !state.multicoin {
         meta_lines.push(Line::from(vec![
             Span::styled(" Chain       : ", field_style(ImportMnemonicField::Chain)),
-            Span::raw(format!(" {}  ", network.label())),
+            Span::raw(format!(" {}  ", network_label(network))),
             Span::styled("[Enter or /] Search", Style::default().fg(ACCENT)),
         ]));
         if let Some(scheme) = state.mnemonic_scheme {
             meta_lines.push(Line::from(vec![
                 Span::styled(
-                    if matches!(network, KeyNetwork::Chain(Chain::Starknet | Chain::Ton)) {
+                    if matches!(network, Chain::Starknet | Chain::Ton) {
                         " Contract    : "
                     } else if matches!(scheme, MnemonicScheme::Bitcoin(_)) {
                         " Address type: "
@@ -1897,7 +1896,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
             ]));
         }
         if state.custom_contract() {
-            let fields = if network == KeyNetwork::Chain(Chain::Ton) {
+            let fields = if network == Chain::Ton {
                 [(" Code BOC    : ", "Base64 contract code"), (" Data BOC    : ", "Base64 initial data")]
             } else {
                 [(" Class hash  : ", "0x…"), (" Constructor : ", r#"JSON array, e.g. ["$pubkey"]"#)]
@@ -2067,10 +2066,10 @@ fn render_lock_password(frame: &mut Frame, area: Rect, state: &OnboardingState, 
         Some(PendingOnboardingAction::CreateWallet) => format!("Create Multichain Wallet ({})", state.name),
         Some(PendingOnboardingAction::ImportMnemonic) if state.multicoin => format!("Import Multichain Wallet ({})", state.name),
         Some(PendingOnboardingAction::ImportMnemonic) => {
-            let chain = state.mnemonic_network.label();
+            let chain = network_label(state.mnemonic_network);
             format!("Import Singlechain Wallet ({} · {})", state.name, chain)
         }
-        Some(PendingOnboardingAction::ImportPrivateKey) => format!("Import Private Key ({} · {})", state.name, state.key_network.label()),
+        Some(PendingOnboardingAction::ImportPrivateKey) => format!("Import Private Key ({} · {})", state.name, network_label(state.key_network)),
         None => state.name.clone(),
     };
 
@@ -2508,7 +2507,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Help")), box_area);
         }
         Modal::ContactEditor(editor) => render_contact_editor(frame, box_area, editor),
-        Modal::PickRecipient { network, choices, selected } => {
+        Modal::PickRecipient { choices, selected, .. } => {
             let items = choices
                 .iter()
                 .map(|choice| {
@@ -2519,11 +2518,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     ListItem::new(label)
                 })
                 .collect();
-            let empty = if *network == RecipientNetwork::Monero {
-                "No other wallets have Monero enabled."
-            } else {
-                "No contacts or other wallets on this network."
-            };
+            let empty = "No contacts or other wallets on this network.";
             render_picker_options(frame, box_area, "Choose Recipient", items, *selected, "[Enter] Select  [Esc] Back", empty);
         }
         Modal::SaveToContact { selected, .. } => {
@@ -2563,7 +2558,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let fee_value = &prepared.load_data.fee.fee;
             let (fee, fee_estimate) = if let Some(asset) = fee_asset {
                 let units = BigNumberFormatter::plain_value(fee_value, asset.decimals).unwrap_or_else(|_| fee_value.to_string());
-                (format!("{units} {}", asset.symbol), rate.transaction_estimate(app, fee_value, asset.decimals, Some(fee_id)))
+                (format!("{units} {}", asset.symbol), rate.transaction_estimate(app, fee_value, asset.decimals, fee_id))
             } else {
                 (format!("{fee_value} atomic units ({fee_id})"), Span::default())
             };
@@ -2583,7 +2578,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 )
             } else {
                 let amount = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| prepared.value.to_string());
-                let estimate = rate.transaction_estimate(app, &prepared.value, prepared.asset.decimals, Some(&prepared.asset.id));
+                let estimate = rate.transaction_estimate(app, &prepared.value, prepared.asset.decimals, &prepared.asset.id);
                 let max_note = if prepared.load_input.is_max_value && &prepared.asset.id == fee_id {
                     if matches!(prepared.load_data.fee.gas_price_type, primitives::GasPriceType::Regular { .. }) {
                         "  (MAX after fee, Legacy tx)"
@@ -2608,11 +2603,11 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 {
                     let total_uint = &prepared.value + fee_uint;
                     let total = BigNumberFormatter::plain_value(&total_uint, prepared.asset.decimals).unwrap_or_else(|_| total_uint.to_string());
-                    let estimate = rate.transaction_estimate(app, &total_uint, prepared.asset.decimals, Some(&prepared.asset.id));
+                    let estimate = rate.transaction_estimate(app, &total_uint, prepared.asset.decimals, &prepared.asset.id);
                     transfer_lines.push(Line::from(vec![Span::raw(format!("Total   : {total} {}", prepared.asset.symbol)), estimate]));
                 }
                 transfer_lines.push(Line::from(format!("Memo    : {}", prepared.memo.as_deref().unwrap_or("-"))));
-                if let Some((source, name)) = app.recipient_name(RecipientNetwork::Chain(prepared.chain), &prepared.to_address, prepared.memo.as_deref()) {
+                if let Some((source, name)) = app.recipient_name(prepared.chain, &prepared.to_address, prepared.memo.as_deref()) {
                     transfer_lines.push(Line::from(format!("{source:<8}: {}", shorten_mid(&name, 24, 8))));
                 }
                 ("Review Transfer", transfer_lines)
@@ -2650,7 +2645,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     let rate = app.display_rate();
                     let xmr = |label, amount: u128| {
                         let units = BigNumberFormatter::plain_value(amount, 12).unwrap_or_else(|_| amount.to_string());
-                        let estimate = rate.transaction_estimate(app, amount, 12, None);
+                        let estimate = rate.transaction_estimate(app, amount, 12, &Chain::Monero.as_asset_id());
                         Line::from(vec![Span::raw(format!("{label}: {units} XMR")), estimate])
                     };
                     let total = u128::from(prepared.amount()) + u128::from(prepared.fee());
@@ -2661,7 +2656,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                         xmr("Network fee", prepared.fee().into()),
                         xmr("Total", total),
                     ];
-                    if let Some((source, name)) = app.recipient_name(RecipientNetwork::Monero, prepared.recipient(), None) {
+                    if let Some((source, name)) = app.recipient_name(Chain::Monero, prepared.recipient(), None) {
                         lines.push(Line::from(format!("{source}: {}", shorten_mid(&name, 24, 8))));
                     }
                     lines.extend([Line::from(""), shortcut_hints("[Enter] Sign and send   [Esc] Back")]);
@@ -3184,12 +3179,11 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     }
 }
 
-fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filtering: bool, selected: usize, chains: &[Chain], enabled: &std::collections::HashSet<Chain>, monero: Option<(usize, bool)>, scroll_state: &mut ListState) {
+fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filtering: bool, selected: usize, chains: &[Chain], enabled: &std::collections::HashSet<Chain>, scroll_state: &mut ListState) {
     let box_area = centered_rect(72, 72, area);
     frame.render_widget(Clear, box_area);
 
-    let monero_count = usize::from(monero.is_some());
-    let chain_len = chains.len() + monero_count;
+    let chain_len = chains.len();
     let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(5)]).split(box_area);
 
     let top = if filtering {
@@ -3201,12 +3195,12 @@ fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filte
     };
     frame.render_widget(Paragraph::new(top).block(Block::default().borders(Borders::ALL).title("Add Chain")), chunks[0]);
 
-    let mut items: Vec<ListItem> = chains
+    let items: Vec<ListItem> = chains
         .iter()
         .enumerate()
         .map(|(idx, chain)| {
             let check = if enabled.contains(chain) { "[x]" } else { "[ ]" };
-            let style = if idx + usize::from(monero.is_some_and(|(index, _)| idx >= index)) == selected {
+            let style = if idx == selected {
                 Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
             } else if enabled.contains(chain) {
                 Style::default().fg(SUCCESS)
@@ -3216,17 +3210,6 @@ fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filte
             ListItem::new(format!(" {check} {} ({chain})", ChainAsset::from_chain(*chain).network_name)).style(style)
         })
         .collect();
-    if let Some((index, enabled)) = monero {
-        let check = if enabled { "[x]" } else { "[ ]" };
-        let style = if selected == index {
-            Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
-        } else if enabled {
-            Style::default().fg(SUCCESS)
-        } else {
-            Style::default()
-        };
-        items.insert(index, ListItem::new(format!(" {check} {}", KeyNetwork::Monero.label())).style(style));
-    }
     render_stateful_list(frame, chunks[1], List::new(items).block(Block::default().borders(Borders::ALL)), selected, chain_len, scroll_state);
 }
 
@@ -3489,9 +3472,9 @@ mod tests {
         app.store.save_monero_wallet(&second.id, disabled).unwrap();
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         app.handle_key(KeyEvent::from(KeyCode::Char('S')));
-        let monero = app.statistics.asset(&StatisticsAssetId::Monero).unwrap();
+        let monero = app.statistics.asset(&Chain::Monero.as_asset_id()).unwrap();
         assert_eq!(monero.usd, Some(300.0));
-        assert_eq!(app.statistics.wallet_rows(&StatisticsAssetId::Monero, &app.wallets).len(), 1);
+        assert_eq!(app.statistics.wallet_rows(&Chain::Monero.as_asset_id(), &app.wallets).len(), 1);
         app.handle_background(crate::app::BackgroundEvent::StatisticsLoaded {
             refresh_id: 1,
             update: crate::statistics::StatisticsUpdate::Account {
@@ -3762,7 +3745,7 @@ mod tests {
         app.modal = Some(Modal::ManageChains {
             filter: String::new(),
             filtering: false,
-            selected: last_index + usize::from(app.monero_chain_index("", &chains).is_some_and(|index| index <= last_index)),
+            selected: last_index,
         });
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
 
@@ -3784,7 +3767,7 @@ mod tests {
             })
             .collect();
         app.handle_background(crate::app::BackgroundEvent::NodesLoaded(nodes));
-        app.node_chain_index = app.filtered_nodes().iter().position(|node| matches!(node, NodeChain::Standard(overview) if overview.chain == last_chain)).unwrap();
+        app.node_chain_index = app.filtered_nodes().iter().position(|node| *node == last_chain).unwrap();
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
 
         let buffer = terminal.backend().buffer();
@@ -4132,7 +4115,7 @@ mod tests {
         let state = app.onboarding.as_ref().unwrap();
         assert_eq!(state.mode, OnboardingMode::ImportPrivateKey);
         assert_eq!(state.key_field, ImportKeyField::PrivateKey);
-        assert_eq!(state.key_network, KeyNetwork::Chain(Chain::Solana));
+        assert_eq!(state.key_network, Chain::Solana);
         assert!(state.key_input.is_empty());
         assert!(app.store.wallets().is_empty());
         terminal.draw(|frame| render(frame, &mut app)).unwrap();

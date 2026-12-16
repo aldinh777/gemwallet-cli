@@ -1,3 +1,4 @@
+use super::remote_wallet_id;
 pub mod collectible;
 pub mod model;
 pub mod rules;
@@ -57,7 +58,7 @@ where
 
 impl GemNftService {
     pub async fn refresh_asset(&self, wallet_id: WalletId, asset_id: NFTAssetId) -> Result<(), GemServiceError> {
-        self.api.client.refresh_nft_asset(wallet_id.id(), asset_id).await.map_err(GemApiError::from)?;
+        self.api.client.refresh_nft_asset(remote_wallet_id(&wallet_id)?, asset_id).await.map_err(GemApiError::from)?;
         Ok(())
     }
 
@@ -67,7 +68,7 @@ impl GemNftService {
     }
 
     pub async fn sync_wallet(&self, wallet_id: WalletId) -> Result<usize, GemServiceError> {
-        let data = self.api.client.get_nft_assets(wallet_id.id()).await.map_err(GemApiError::from)?;
+        let data = self.api.client.get_nft_assets(remote_wallet_id(&wallet_id)?).await.map_err(GemApiError::from)?;
         let count = data.len();
         self.store.save_nfts(wallet_id, data).await?;
         Ok(count)

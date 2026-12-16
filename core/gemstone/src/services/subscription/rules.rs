@@ -17,6 +17,7 @@ impl SubscriptionChanges {
 pub fn wallet_subscriptions(wallets: &[Wallet]) -> Vec<WalletSubscription> {
     wallets
         .iter()
+        .filter(|wallet| !wallet.id.is_local_only())
         .map(|wallet| WalletSubscription {
             wallet_id: wallet.id.clone(),
             source: Some(wallet.source.clone()),
@@ -150,10 +151,20 @@ mod tests {
     fn test_wallet_subscriptions_group_chains_by_address() {
         let wallet = Wallet {
             id: WalletId::Multicoin("wallet1".into()),
-            ..Wallet::mock_with_accounts(vec![Account::mock(Chain::Ethereum, "0xevm"), Account::mock(Chain::Polygon, "0xevm"), Account::mock(Chain::Bitcoin, "bc1")])
+            ..Wallet::mock_with_accounts(vec![
+                Account::mock(Chain::Ethereum, "0xevm"),
+                Account::mock(Chain::Polygon, "0xevm"),
+                Account::mock(Chain::Bitcoin, "bc1"),
+                Account::mock(Chain::Monero, "local"),
+            ])
         };
 
-        let subscriptions = wallet_subscriptions(&[wallet]);
+        let local = Wallet {
+            id: WalletId::Single(Chain::Monero, "local".into()),
+            ..Wallet::mock_with_accounts(vec![])
+        };
+        let subscriptions = wallet_subscriptions(&[wallet, local]);
+        assert_eq!(subscriptions.len(), 1);
 
         assert_eq!(
             subscriptions[0].subscriptions,

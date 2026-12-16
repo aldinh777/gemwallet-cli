@@ -3,7 +3,7 @@ use primitives::{Asset, AssetId, Chain, Currency, FiatRate};
 use serde::{Deserialize, Serialize};
 
 use crate::app::{App, BackgroundEvent, Modal};
-use crate::network::{MONERO_PRICE_KEY, WalletNetwork};
+use crate::network::WalletNetwork;
 
 use crate::statistics::native_quote_chain;
 
@@ -56,6 +56,7 @@ impl DisplayCurrency {
     fn quote_asset(&self) -> Option<AssetId> {
         match self {
             Self::Sat => Some(Chain::Bitcoin.as_asset_id()),
+            Self::Monero => Some(Chain::Monero.as_asset_id()),
             Self::Asset { id, .. } => Some(id.clone()),
             _ => None,
         }
@@ -88,11 +89,10 @@ impl App {
         let multiplier = match &self.display_currency {
             DisplayCurrency::Usd => Some(1.0),
             DisplayCurrency::Eur | DisplayCurrency::Idr | DisplayCurrency::Jpy => self.fiat_rates.iter().find(|rate| rate.symbol.as_ref() == self.display_currency.symbol()).map(|rate| rate.rate),
-            DisplayCurrency::Sat | DisplayCurrency::Asset { .. } => self.display_currency.quote_asset().and_then(|id| {
+            DisplayCurrency::Sat | DisplayCurrency::Monero | DisplayCurrency::Asset { .. } => self.display_currency.quote_asset().and_then(|id| {
                 let units = if self.display_currency == DisplayCurrency::Sat { 100_000_000.0 } else { 1.0 };
-                self.statistics.display_price(Some(&id), self.prices.get(&id.to_string())).map(|price| units / price.price)
+                self.statistics.display_price(&id, self.prices.get(&id.to_string())).map(|price| units / price.price)
             }),
-            DisplayCurrency::Monero => self.statistics.display_price(None, self.prices.get(MONERO_PRICE_KEY)).map(|price| price.price.recip()),
         };
         DisplayRate {
             currency: self.display_currency.clone(),
@@ -103,6 +103,7 @@ impl App {
     pub fn display_price_assets(&self) -> (Vec<Asset>, bool) {
         let mut assets = self.assets.clone();
         if let Some(id) = self.display_currency.quote_asset()
+            && !id.chain.requires_local_scan()
             && !assets.iter().any(|a| a.id == id)
         {
             let base = if id.is_native() {

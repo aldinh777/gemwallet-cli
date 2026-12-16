@@ -205,6 +205,7 @@ impl WalletService {
         };
         let mut monero = None;
         let (wallet_id, wallet_type, accounts) = match import {
+            WalletImportKind::SinglePhrase { chain: Chain::Monero, .. } | WalletImportKind::PrivateKey { chain: Chain::Monero, .. } => return Err("Use the Monero import form and set a restore height".into()),
             WalletImportKind::MoneroPhrase {
                 phrase,
                 bip39_passphrase,
@@ -213,7 +214,7 @@ impl WalletService {
             } => {
                 let key = derivation.derive_key(&phrase, &bip39_passphrase).map_err(|error| error.to_string())?;
                 let address = gem_monero::mainnet_address_from_bip32_key(&key).ok_or("Invalid Monero key")?;
-                let id = WalletId::MoneroPhrase(address);
+                let id = WalletId::Single(Chain::Monero, address);
                 if existing_wallets.iter().any(|wallet| wallet.id == id) {
                     return Err("This Monero phrase wallet already exists".into());
                 }
@@ -235,7 +236,7 @@ impl WalletService {
             WalletImportKind::Monero { spend, view, height } => {
                 let keys = gem_monero::PrivateKeys::from_hex(&spend, &view).ok_or("Enter matching 64-digit hexadecimal Monero spend and view keys")?;
                 let address = gem_monero::mainnet_address_from_bip32_key(&keys.spend).ok_or("Invalid Monero key")?;
-                let id = WalletId::MoneroPrivateKey(address);
+                let id = WalletId::PrivateKey(Chain::Monero, address);
                 if existing_wallets.iter().any(|wallet| wallet.id == id) {
                     return Err("This Monero key wallet already exists".into());
                 }
@@ -380,11 +381,11 @@ impl WalletService {
     fn imported_monero_key(&self, id: &WalletId, password: &[u8]) -> Result<Zeroizing<[u8; 32]>, String> {
         let keystore_id = self.keystore.keystore_id(id.id());
         let spend = match id {
-            WalletId::MoneroPrivateKey(_) => {
+            WalletId::PrivateKey(Chain::Monero, _) => {
                 let bytes = self.raw_keystore.decrypt_private_key(&keystore_id, password).map_err(|error| error.to_string())?;
                 Zeroizing::new(bytes.as_slice().try_into().map_err(|_| "Invalid Monero key length")?)
             }
-            WalletId::MoneroPhrase(_) => {
+            WalletId::Single(Chain::Monero, _) => {
                 let derivation = self.store.monero_derivation(id).ok_or("Missing Monero derivation")?;
                 let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, password).map_err(|error| error.to_string())?;
                 let passphrase = self.load_bip39_passphrase(&keystore_id, password)?.unwrap_or_default();
@@ -400,7 +401,7 @@ impl WalletService {
 
     pub fn monero_account(&self, wallet: &Wallet) -> Result<(String, gem_monero::BlockScanner), String> {
         let password = self.current_passphrase().ok_or("Unlock your wallet to use Monero")?;
-        if let WalletId::MoneroPrivateKey(address) | WalletId::MoneroPhrase(address) = &wallet.id {
+        if let WalletId::PrivateKey(Chain::Monero, address) | WalletId::Single(Chain::Monero, address) = &wallet.id {
             let spend = self.imported_monero_key(&wallet.id, &password)?;
             let scanner = gem_monero::BlockScanner::from_bip32_key(&spend, []).map_err(|_| "Invalid Monero keys")?;
             return Ok((address.clone(), scanner));
@@ -418,6 +419,9 @@ impl WalletService {
     }
 
     pub fn enable_chain(&self, wallet: &Wallet, chain: Chain) -> Result<Wallet, String> {
+        if chain.requires_local_scan() {
+            return Err("Set a restore height to enable local scanning".into());
+        }
         let account_index = sibling_wallet_account_index(wallet);
         if let Some(index) = account_index
             && wallet.account(chain).is_none()
@@ -748,10 +752,10 @@ impl WalletService {
         let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
         match sibling_wallet_account_index(wallet) {
             Some(index) => {
-                let chains = Chain::all().into_iter().filter(|chain| supports_sibling_account_derivation(*chain)).collect::<Vec<_>>();
+                let chains = Chain::address_based().into_iter().filter(|chain| supports_sibling_account_derivation(*chain)).collect::<Vec<_>>();
                 derive_accounts_with_bitcoin_variants_at_index(&phrase, bip39.as_str(), &chains, index)
             }
-            None => derive_accounts_with_bitcoin_variants(&phrase, bip39.as_str(), &Chain::all()),
+            None => derive_accounts_with_bitcoin_variants(&phrase, bip39.as_str(), &Chain::address_based()),
         }
     }
 
@@ -817,7 +821,7 @@ impl WalletService {
                 Ok(ExportedSecret { secret, bip39_passphrase })
             }
             WalletType::PrivateKey => {
-                let chain = wallet.id.chain().ok_or("Missing private-key wallet chain")?;
+                let chain = wallet.id.chain().filter(|chain| !chain.requires_local_scan()).ok_or("Missing private-key wallet chain")?;
                 let key = self.keystore.export_private_key(keystore_id, chain, password.to_vec()).map_err(|error| error.to_string())?;
                 Ok(ExportedSecret {
                     secret: Zeroizing::new(key),
@@ -848,7 +852,7 @@ impl WalletService {
         }
         let password = self.verify_passphrase(&wallet, lock_password)?;
         let keys = match &wallet.id {
-            WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_) => {
+            WalletId::PrivateKey(Chain::Monero, _) | WalletId::Single(Chain::Monero, _) => {
                 let spend = self.imported_monero_key(&wallet.id, &password)?;
                 gem_monero::private_keys_for_address(&spend, address).ok_or("Could not verify the selected Monero account keys")?
             }
@@ -1406,7 +1410,7 @@ mod tests {
         assert_eq!(wallet.accounts.len(), DEFAULT_MULTICOIN_CHAINS.len() + BitcoinAddressType::ALL.len() - 1);
 
         let all_accounts = service.derive_all_chain_accounts(&wallet).unwrap();
-        assert_eq!(all_accounts.len(), Chain::all().len() + 3 + (BitcoinAddressType::ALL.len() - 1) * 2 + 3);
+        assert_eq!(all_accounts.len(), Chain::address_based().len() + 3 + (BitcoinAddressType::ALL.len() - 1) * 2 + 3);
 
         for (chain, prefix) in [(Chain::Axelar, "axelar1"), (Chain::Kaspa, "kaspa:"), (Chain::Starknet, "0x"), (Chain::InternetComputer, "")] {
             let derived = all_accounts.iter().find(|acc| acc.chain == chain).unwrap_or_else(|| panic!("missing account for {chain:?}"));
@@ -1606,8 +1610,7 @@ mod tests {
         );
 
         // Removing Taproot and calling add_missing_bitcoin_addresses restores it
-        let trimmed = service.remove_holding(&wallet, &Asset::from_chain(Chain::Bitcoin), "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr").unwrap();
-        let _ = trimmed;
+        service.remove_holding(&wallet, &Asset::from_chain(Chain::Bitcoin), "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr").unwrap();
         let current = service.store.current_wallet().unwrap();
         assert_eq!(current.accounts.iter().filter(|a| a.chain == Chain::Bitcoin).count(), 3);
         let (restored, added) = service.add_missing_bitcoin_addresses_for_chain(&current, Chain::Bitcoin).unwrap();

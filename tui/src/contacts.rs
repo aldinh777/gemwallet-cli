@@ -14,22 +14,6 @@ pub struct ContactRecipient {
     pub memo: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RecipientNetwork {
-    Chain(Chain),
-    Monero,
-}
-
-impl RecipientNetwork {
-    pub fn parse_address(self, address: &str) -> Option<String> {
-        let address = address.trim();
-        match self {
-            Self::Chain(chain) => parse_address(address, chain),
-            Self::Monero => gem_monero::rpc::transfer::validate_recipient(address).then(|| address.to_string()),
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub enum RecipientSource {
     Contact(String),

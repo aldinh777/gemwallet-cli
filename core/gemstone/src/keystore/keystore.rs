@@ -217,10 +217,10 @@ impl GemKeystore {
 
     fn verify_migrated_secret(&self, keystore_id: &str, password: &[u8], expected: &WalletId, kind: SecretKind) -> Result<(), GemstoneError> {
         let (wallet_type, chain) = match expected {
+            WalletId::PrivateKey(Chain::Monero, _) | WalletId::Single(Chain::Monero, _) => return Err(GemstoneError::from("Monero wallets have no v3 keystore")),
             WalletId::Multicoin(_) => (WalletType::Multicoin, Chain::Ethereum),
             WalletId::Single(chain, _) => (WalletType::Single, *chain),
             WalletId::PrivateKey(chain, _) => (WalletType::PrivateKey, *chain),
-            WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_) => return Err(GemstoneError::from("Monero wallets have no v3 keystore")),
             WalletId::View(_, _) => return Err(GemstoneError::from("view wallets have no keystore secret")),
         };
         let kind_matches_type = match kind {

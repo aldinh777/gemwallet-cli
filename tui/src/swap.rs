@@ -1,3 +1,4 @@
+use gemstone::address::parse_address;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -16,7 +17,7 @@ use number_formatter::BigNumberFormatter;
 use primitives::{Asset, AssetId, ChainAsset, TransactionType, Wallet, WalletType};
 
 use crate::app::{App, BackgroundEvent, ChainHolding, Modal, PortfolioGroup};
-use crate::contacts::RecipientNetwork;
+
 use crate::network::{PreparedSwap, SwapRecipient};
 
 const QUOTE_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -391,7 +392,7 @@ impl SwapForm {
     }
 
     fn recipient_choices(&self, app: &App) -> Vec<(String, SwapChoice)> {
-        let network = RecipientNetwork::Chain(self.receive().chain());
+        let network = self.receive().chain();
         let active_address = self.wallet.account(self.receive().chain()).map(|account| account.address.as_str());
         let mut choices = Vec::new();
         if let Some(address) = active_address {
@@ -399,7 +400,7 @@ impl SwapForm {
         }
         for wallet in app.wallets.iter().filter(|wallet| wallet.id != self.wallet.id) {
             for address in app.wallet_recipient_addresses(wallet, network) {
-                if Some(address.as_str()) != active_address && network.parse_address(&address).is_some() {
+                if Some(address.as_str()) != active_address && parse_address(address.trim(), network).is_some() {
                     choices.push((
                         format!("{}  {address}", wallet.name),
                         SwapChoice::Recipient(Some(SwapRecipient {
@@ -674,8 +675,8 @@ impl App {
             .any(|asset| wallet.account(asset.chain()).is_some() && self.network.swap.supports_pair(pay, &asset.id, false))
             || self.wallets.iter().filter(|other| other.id != wallet.id).any(|other| {
                 self.store.wallet_assets(&other.id).iter().filter(|asset| eligible(asset)).any(|asset| {
-                    let network = RecipientNetwork::Chain(asset.chain());
-                    self.network.swap.supports_pair(pay, &asset.id, true) && self.wallet_recipient_addresses(other, network).iter().any(|address| network.parse_address(address).is_some())
+                    let network = asset.chain();
+                    self.network.swap.supports_pair(pay, &asset.id, true) && self.wallet_recipient_addresses(other, network).iter().any(|address| parse_address(address.trim(), network).is_some())
                 })
             })
     }
@@ -712,8 +713,8 @@ impl App {
         for other in self.wallets.iter().filter(|other| other.id != wallet.id) {
             let mut wallet_assets = Vec::new();
             for asset in self.store.wallet_assets(&other.id).into_iter().filter(|asset| asset.chain().is_swap_supported()) {
-                let network = RecipientNetwork::Chain(asset.chain());
-                if let Some(address) = self.wallet_recipient_addresses(other, network).into_iter().find(|address| network.parse_address(address).is_some()) {
+                let network = asset.chain();
+                if let Some(address) = self.wallet_recipient_addresses(other, network).into_iter().find(|address| parse_address(address.trim(), network).is_some()) {
                     let index = *asset_indices.entry(asset.id.clone()).or_insert_with(|| {
                         let index = assets.len();
                         assets.push(asset);
