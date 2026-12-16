@@ -2235,10 +2235,51 @@ fn message_text(message: &str, limit: usize) -> String {
 }
 
 fn render_contact_editor(frame: &mut Frame, area: Rect, editor: &ContactEditor) {
-    let mut lines = Vec::new();
+    if let Some(search) = &editor.network_search {
+        let [input, list] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
+        let query = Paragraph::new(format!("{}_", search.query)).block(Block::bordered().title("Search by network or symbol"));
+        frame.render_widget(query, input);
+        let items = search
+            .matches()
+            .map(|chain| {
+                let asset = ChainAsset::from_chain(chain);
+                ListItem::new(format!(" {} ({})", asset.network_name, asset.asset.symbol))
+            })
+            .collect();
+        render_picker_options(frame, list, "Select Network", items, search.selected, "[↑/↓] Move  [Enter] Select  [Esc] Cancel", "No matching networks");
+        return;
+    }
+
+    let block = Block::bordered().title(" Edit Contact ").border_style(Style::default().fg(ACCENT));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let hint = match editor.field {
+        ContactField::Network => "[↑/↓] Move  [Enter or /] Search  [←/→] Cycle  [Esc] Cancel",
+        ContactField::Save => "[↑/↓] Move  [Enter] Save  [Esc] Cancel",
+        _ => "[↑/↓] Move  [Enter] Next  [Ctrl+U] Clear  [Esc] Cancel",
+    };
+    let mut footer = Vec::new();
+    if let Some(error) = &editor.error {
+        footer.push(Line::styled(error.as_str(), Style::default().fg(DANGER)));
+    }
+    footer.push(shortcut_hints(hint).style(Style::default().fg(MUTED)));
+    let footer = Paragraph::new(footer).wrap(Wrap { trim: true });
+    let [form, hints] = Layout::vertical([Constraint::Min(1), Constraint::Length(footer.line_count(inner.width) as u16)]).areas(inner);
+    frame.render_widget(footer, hints);
+
+    let [labels, values] = Layout::horizontal([Constraint::Length(13), Constraint::Fill(1)]).spacing(2).areas(form);
+    let mut label_lines = Vec::new();
+    let mut value_lines = Vec::new();
+    let mut focus_end = 0;
+    let spaced = form.height >= 12;
     for field in editor.fields() {
-        let style = if editor.field == field { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() };
-        let value = match field {
+        let focused = editor.field == field;
+        let style = if focused {
+            Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(MUTED)
+        };
+        let mut value = match field {
             ContactField::Name => editor.name.clone(),
             ContactField::Description => editor.description.clone(),
             ContactField::Network => ChainAsset::from_chain(editor.recipient.chain).network_name,
@@ -2246,13 +2287,24 @@ fn render_contact_editor(frame: &mut Frame, area: Rect, editor: &ContactEditor) 
             ContactField::Memo => editor.recipient.memo.clone(),
             ContactField::Save => String::new(),
         };
-        lines.push(Line::from(vec![Span::styled(format!(" {} ", field.label()), style), Span::raw(format!(" {value}"))]));
+        if focused && !matches!(field, ContactField::Network | ContactField::Save) {
+            value.push('_');
+        }
+        let height = Paragraph::new(value.as_str()).wrap(Wrap { trim: false }).line_count(values.width).max(1);
+        label_lines.push(Line::styled(format!(" {:<11} ", field.label()), style));
+        label_lines.resize(label_lines.len() + height - 1, Line::default());
+        value_lines.push(Line::from(value));
+        if focused {
+            focus_end = label_lines.len();
+        }
+        if spaced {
+            label_lines.push(Line::default());
+            value_lines.push(Line::default());
+        }
     }
-    if let Some(error) = &editor.error {
-        lines.push(Line::from(Span::styled(error.as_str(), Style::default().fg(DANGER))));
-    }
-    lines.push(shortcut_hints("[↑/↓] Move  [←/→] Network  [Ctrl+U] Clear  [Enter] Select  [Esc] Cancel").style(Style::default().fg(MUTED)));
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::bordered().title("Edit Contact")), area);
+    let scroll = (focus_end.saturating_sub(usize::from(form.height)) as u16, 0);
+    frame.render_widget(Paragraph::new(label_lines).scroll(scroll), labels);
+    frame.render_widget(Paragraph::new(value_lines).wrap(Wrap { trim: false }).scroll(scroll), values);
 }
 
 fn render_picker_options(frame: &mut Frame, area: Rect, title: &str, items: Vec<ListItem<'_>>, selected: usize, shortcuts: &str, empty: &str) {
@@ -2308,13 +2360,19 @@ fn render_token_picker(frame: &mut Frame, area: Rect, picker: &crate::app::Token
     frame.render_widget(Paragraph::new(shortcut_hints(shortcuts)), help);
 }
 
+fn centered_dialog(area: Rect, width: u16, height: u16) -> Rect {
+    let width = area.width.min(width);
+    let height = area.height.min(height);
+    Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height)
+}
+
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     let box_area = if matches!(modal, Modal::AddToken { picker: Some(_), .. }) {
         centered_rect(94, 84, area)
     } else if let Modal::Unlock { error, .. } = modal {
-        let width = area.width.min(40);
-        let height = area.height.min(6 + u16::from(error.is_some()));
-        Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height)
+        centered_dialog(area, 40, 6 + u16::from(error.is_some()))
+    } else if matches!(modal, Modal::ContactEditor(_)) {
+        centered_dialog(area, 84, 18)
     } else if matches!(
         modal,
         Modal::Swap(_)

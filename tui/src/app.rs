@@ -5405,7 +5405,7 @@ impl App {
                 }
             }
             Modal::ContactEditor(editor) => match key.code {
-                KeyCode::Esc => return,
+                KeyCode::Esc if editor.network_search.is_none() => return,
                 KeyCode::Enter if editor.field == ContactField::Save => match editor.contact().and_then(|contact| self.store.save_contact(contact)) {
                     Ok(()) => {
                         self.set_status("Contact saved", false);
@@ -7292,6 +7292,60 @@ mod tests {
         assert_eq!(app.send.recipient, address);
         assert_eq!(app.recipient_name(RecipientNetwork::Monero, &address, None), Some(("Wallet", "Monero savings".into())));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_contacts_network_search_preserves_draft_and_aligns_fields() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = test_app("contact_network_search");
+        app.onboarding = None;
+        let mut terminal = Terminal::new(TestBackend::new(65, 24)).unwrap();
+        let mut render = |app: &mut App| {
+            terminal.draw(|frame| crate::ui::render(frame, app)).unwrap();
+            terminal.backend().buffer().content().chunks(65).map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>()).collect::<Vec<_>>()
+        };
+        let key = |app: &mut App, code| app.handle_key(KeyEvent::from(code));
+        key(&mut app, KeyCode::Char('P'));
+        key(&mut app, KeyCode::Char('n'));
+        app.handle_paste("Exchange");
+        key(&mut app, KeyCode::Down);
+        app.handle_paste("Deposit account");
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Char('/'));
+        app.handle_paste("no-such-network");
+        key(&mut app, KeyCode::Enter);
+        assert!(render(&mut app).iter().any(|line| line.contains("No matching networks")));
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        for ch in "xRp".chars() {
+            key(&mut app, KeyCode::Char(ch));
+        }
+        assert!(render(&mut app).iter().any(|line| line.contains("(XRP)")));
+        key(&mut app, KeyCode::Enter);
+        app.handle_paste(&"Z".repeat(50));
+        key(&mut app, KeyCode::Down);
+        app.handle_paste("12345");
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Up);
+        let lines = render(&mut app);
+        let column = |text: &str| lines.iter().find_map(|line| line.split_once(text).map(|(left, _)| left.chars().count())).unwrap();
+        for value in ["Deposit account", "XRP", "ZZZZ", "12345"] {
+            assert_eq!(column(value), column("Exchange"));
+        }
+        let address = lines.iter().position(|line| line.contains("ZZZZ")).unwrap();
+        assert_eq!(lines[address + 1].chars().nth(column("Exchange")), Some('Z'));
+
+        for (query, action) in [("Ethereum", KeyCode::Esc), ("XRP", KeyCode::Enter)] {
+            key(&mut app, KeyCode::Enter);
+            app.handle_paste(query);
+            key(&mut app, action);
+            assert!(matches!(&app.modal, Some(Modal::ContactEditor(editor)) if editor.network_search.is_none() && editor.recipient.chain == Chain::Xrp && editor.recipient.memo == "12345"));
+        }
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Enter);
+        app.handle_paste("Solana");
+        key(&mut app, KeyCode::Enter);
+        assert!(matches!(&app.modal, Some(Modal::ContactEditor(editor)) if editor.recipient.chain == Chain::Solana && editor.recipient.memo.is_empty() && editor.recipient.address == "Z".repeat(50)));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
