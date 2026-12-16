@@ -458,8 +458,7 @@ impl Statistics {
                     && let Some(asset) = self.representative_asset(id)
                     && let Some(price) = self.market_price(asset)
                 {
-                    let decimals = if id.is_native() { ChainAsset::from_chain(*chain).asset.decimals } else { asset.decimals };
-                    let spot_usd = BigNumberFormatter::f64_value(balance.balance.available.clone(), decimals) * price.price;
+                    let spot_usd = BigNumberFormatter::f64_value(balance.balance.available.clone(), asset.decimals) * price.price;
                     counted_usd += spot_usd;
                     counted_pnl += asset_24h_pnl_usd(spot_usd, price.price_change_percentage_24h);
                 }
@@ -827,8 +826,8 @@ mod tests {
             &mut DebugLog::default(),
         );
         let (usd, pnl) = statistics.hypercore_totals_adjustment().unwrap();
-        assert!((usd - 18.0).abs() < 1e-10);
-        assert!((pnl + 1.5).abs() < 1e-10);
+        assert!((usd - 23.0).abs() < 1e-10);
+        assert!((pnl - 1.0).abs() < 1e-10);
 
         assert_eq!(symbols(&statistics), ["HYPE", "ETH", "TEST"]);
 

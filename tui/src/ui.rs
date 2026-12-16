@@ -3999,13 +3999,13 @@ mod tests {
         let portfolio = buffer_text(terminal.backend().buffer());
         let native_row = portfolio.lines().position(|line| line.contains("Native Assets")).unwrap();
         let token_row = portfolio.lines().position(|line| line.contains("Contract Tokens")).unwrap();
-        let defi_row = portfolio.lines().position(|line| line.contains("Hyperliquid DeFi") && line.contains("$85.00")).unwrap();
+        let defi_row = portfolio.lines().position(|line| line.contains("Hyperliquid DeFi") && line.contains("$35.00")).unwrap();
         assert!(native_row < token_row && token_row < defi_row, "{portfolio}");
-        let defi_lines: Vec<_> = portfolio.lines().skip(defi_row + 1).take(3).collect();
+        let defi_lines: Vec<_> = portfolio.lines().skip(defi_row + 1).take(2).collect();
         assert!(defi_lines[0].contains("Balance") && defi_lines[0].contains("Price") && defi_lines[0].contains("USD Balance"), "{portfolio}");
-        assert_eq!(defi_lines[1].trim_matches('│').split_whitespace().collect::<Vec<_>>(), ["HYPE", "1", "$50.00", "(+25.00%)", "$50.00", "(+$10.00)"]);
-        assert_eq!(defi_lines[2].trim_matches('│').split_whitespace().collect::<Vec<_>>(), ["USDC", "35", "$1.00", "(+0.00%)", "$35.00", "($0.00)"]);
-        assert!(portfolio.contains("Total: $2,277.00"), "{portfolio}");
+        assert!(!portfolio.lines().skip(defi_row).any(|line| line.contains("HYPE")));
+        assert_eq!(defi_lines[1].trim_matches('│').split_whitespace().collect::<Vec<_>>(), ["USDC", "35", "$1.00", "(+0.00%)", "$35.00", "($0.00)"]);
+        assert!(portfolio.contains("Total: $2,267.00"), "{portfolio}");
 
         app.portfolio_selected = app.filtered_portfolio_groups().len() - 1;
         app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));

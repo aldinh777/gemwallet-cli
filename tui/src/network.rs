@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -198,16 +198,20 @@ pub struct HypercoreTokenBalance {
 }
 
 impl HypercoreTokenBalance {
+    fn defi_spot(&self) -> Option<&Decimal> {
+        static HYPE_INDEX: LazyLock<Option<i64>> = LazyLock::new(|| primitives::asset_constants::HYPERCORE_SPOT_HYPE_ASSET_ID.token_components()?.2.map(i64::from));
+        self.spot.as_ref().filter(|_| Some(self.index) != *HYPE_INDEX)
+    }
+
     pub fn includes_priced_spot(&self, id: &AssetId) -> bool {
-        if id.chain != Chain::HyperCore || self.usd_price().is_none() || self.spot.as_ref().is_none_or(Decimal::is_zero) {
+        if id.chain != Chain::HyperCore || self.usd_price().is_none() || self.defi_spot().is_none_or(Decimal::is_zero) {
             return false;
         }
-        let spot_id = if id.is_native() { &*primitives::asset_constants::HYPERCORE_SPOT_HYPE_ASSET_ID } else { id };
-        spot_id.token_components().is_some_and(|(symbol, _, index)| index.map_or(self.symbol == symbol, |index| self.index == i64::from(index)))
+        id.token_components().is_some_and(|(symbol, _, index)| index.map_or(self.symbol == symbol, |index| self.index == i64::from(index)))
     }
 
     pub fn balance(&self) -> Option<Decimal> {
-        match (&self.spot, &self.earn) {
+        match (self.defi_spot(), self.earn.as_ref()) {
             (Some(spot), Some(earn)) => Some(spot + earn),
             (Some(amount), None) | (None, Some(amount)) => Some(amount.clone()),
             (None, None) => None,
@@ -1379,10 +1383,27 @@ mod tests {
     }
 
     #[test]
-    fn test_hypercore_market_change_uses_combined_balance() {
+    fn test_hypercore_defi_excludes_only_spot_hype() {
         let mut token = HypercoreTokenBalance {
             index: 150,
             symbol: "HYPE".into(),
+            price: Some((5.0, Some(10.0))),
+            spot: Some("1.25".parse().unwrap()),
+            earn: Some("0.75".parse().unwrap()),
+        };
+        assert_eq!(token.balance(), token.earn);
+        assert_eq!(token.usd_value(), Some(3.75));
+        assert_eq!(token.market_pnl(), Some(-3.75));
+        assert!(!token.includes_priced_spot(&Chain::HyperCore.as_asset_id()));
+        token.earn = None;
+        assert!(token.balance().is_none());
+    }
+
+    #[test]
+    fn test_hypercore_market_change_uses_combined_balance() {
+        let mut token = HypercoreTokenBalance {
+            index: 197,
+            symbol: "UBTC".into(),
             price: Some((5.0, Some(10.0))),
             spot: Some("1.25".parse().unwrap()),
             earn: Some("0.75".parse().unwrap()),
