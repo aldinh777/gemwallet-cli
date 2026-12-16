@@ -85,6 +85,10 @@ Use the left and right arrows on Contract to choose OpenZeppelin (default), Arge
 
 For Custom, enter a nonzero class hash and a JSON array of constructor values, such as `[0, "$pubkey", "0x1"]`. Quote hexadecimal values and integers larger than 64 bits. Use `[]` for an empty constructor. The CLI uses the derived public key as the salt and substitutes it for each `"$pubkey"`. Keep the class hash, constructor and path for recovery. The CLI can display an unknown contract’s address and balance, but signing and activation are disabled unless the address matches a supported preset for the derived key.
 
+### Algorand single-chain phrase import
+
+Use the left and right arrows on Phrase Type to switch between BIP-39 (default) and Algorand Native. Algorand Native takes 25 English words and restores one address. The path stays visible in gray and cannot be edited. Phrase Size and the BIP-39 passphrase are hidden. Verify the address before saving. The wallet encrypts the phrase so you can export it later.
+
 ### TON single-chain phrase import
 
 Use the left and right arrows on Phrase Type to switch between BIP-39 and TON Native. For BIP-39, use the same arrows on Phrase Size to select 12, 15, 18, 21 or 24 words. TON Native always uses 24 words and hides Phrase Size. Choose the format used by the original wallet. Word count alone cannot identify it. TON Native checks the TON seed version and derives the key directly. The path stays visible in gray and cannot be edited. The BIP-39 passphrase is hidden. Only TON Native phrases without a separate mnemonic password are supported. The wallet lock password still protects the stored phrase.

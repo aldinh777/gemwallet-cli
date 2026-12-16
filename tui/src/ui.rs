@@ -1808,8 +1808,8 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
                 if bip39 {
                     text.push_line(format!("Path  {}", state.mnemonic_account_path()));
                 }
-            } else if state.phrase_type == PhraseType::TonNative {
-                text.push_line("TON Native · 24 words");
+            } else if !bip39 {
+                text.push_line(format!("{} · {} words", state.phrase_type.label(), state.active_word_count()));
             } else {
                 text.push_line(format!("Path  {}", if state.mnemonic_account_path() == "substrate" { "(substrate)" } else { state.mnemonic_account_path() }));
             }
@@ -1853,6 +1853,8 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
             } else {
                 "Keep the wallet ID, version and path for recovery."
             });
+        } else if state.phrase_type == PhraseType::AlgorandNative {
+            text.push_line("Keep your 25-word Algorand Native phrase for recovery.");
         } else {
             text.push_line("Keep this path with your recovery information.");
         }
@@ -1993,9 +1995,10 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     let grid_title = if monero {
         let status = if phrase_ok { "Checksum OK" } else { state.phrase_type.label() };
         format!(" Monero seed ({filled}/{active_count} filled · {valid_words} valid words · {status}) ")
-    } else if state.phrase_type == PhraseType::TonNative {
-        let status = if phrase_ok { "TON Native verified" } else { "TON Native" };
-        format!(" Recovery Words ({filled}/24 filled · {valid_words} valid words · {status}) ")
+    } else if !bip39 {
+        let label = state.phrase_type.label();
+        let verified = if phrase_ok { " verified" } else { "" };
+        format!(" Recovery Words ({filled}/{active_count} filled · {valid_words} valid words · {label}{verified}) ")
     } else if phrase_ok {
         format!(" Recovery Words ({valid_words}/{active_count} valid · Checksum OK) ")
     } else {
