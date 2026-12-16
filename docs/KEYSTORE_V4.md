@@ -10,7 +10,7 @@ Gem Keystore v4 stores one encrypted secret file per controlled wallet. The CLI 
 
 ## Core Ownership
 
-- `gem_keystore`: BIP-39 and TON Native mnemonic helpers, v4 encrypted file format, v3 WalletCore reader, raw secret storage. The `Keystore` trait is the backend-neutral contract (import, decrypt, verify, change password, list, delete); `FileKeystore` is its unix file backend (owner-only files, atomic rename, process-global lock). Sealing and opening a v4 secret lives in `storage/secret.rs`, so a browser backend only has to supply record IO. `open`, `import_v3` and `delete_v3` are file-backend-only.
+- `gem_keystore`: BIP-39, Algorand Native, Monero and TON Native mnemonic helpers, v4 encrypted file format, v3 WalletCore reader, raw secret storage. The `Keystore` trait is the backend-neutral contract (import, decrypt, verify, change password, list, delete); `FileKeystore` is its unix file backend (owner-only files, atomic rename, process-global lock). Sealing and opening a v4 secret lives in `storage/secret.rs`, so a browser backend only has to supply record IO. `open`, `import_v3` and `delete_v3` are file-backend-only.
 - `gem_derivation`: wallet id derivation, account derivation, private-key import validation, chain address creation, account public keys (`Account.extended_public_key`).
 - `gem_auth`: shared device-auth header format (Ed25519 build + verify), used by both the client and the backend.
 - `gemstone`: Rust service layer over `gem_keystore` and `gem_derivation`, plus keystore-internal signing (`GemKeystore.sign`/`sign_auth`, `MessageSigner.sign_with_keystore`) routed over the per-chain `gem_*` signer crates, and the client device-auth wrappers.
@@ -81,12 +81,14 @@ Current crypto:
 
 The encrypted payload is exactly one of:
 
-- normalized BIP-39 or TON Native mnemonic phrase
+- normalized BIP-39, Algorand Native, Monero or TON Native mnemonic phrase
 - raw private-key bytes
 
 v4 does not store wallet names, app wallet ids, account lists, addresses, public keys, derivation paths, xpubs, or WalletCore `activeAccounts`.
 
 Single-chain Monero phrase wallets use `single_monero_<address>` and store the validated phrase in an encrypted mnemonic record. The optional BIP-39 passphrase uses the existing separate encrypted store. The wallet metadata keeps the derivation type and any BIP-39 path independently of scan checkpoints. The wallet verifies the derived address before using the keys. Existing `privateKey_monero_<address>` records continue to hold only the spend key.
+
+Single-chain Algorand Native import checks the 25 English words, zero padding and SHA-512/256 checksum before encrypting the normalized phrase. The account stores `algorand-native` in its derivation path field. Signing decodes the Ed25519 seed directly from the phrase without a passphrase or derivation path.
 
 Single-chain TON Native import validates 24 English words against the TON seed version before storing the phrase as a mnemonic. The account records the derivation mode as `ton-native` in its derivation path field. Signing uses that mode to derive the Ed25519 key directly from the TON seed. BIP-39 import retains its own checksum validation.
 

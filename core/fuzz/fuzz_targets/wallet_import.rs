@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use gem_keystore::MoneroMnemonic;
+use gem_keystore::{AlgorandMnemonic, MoneroMnemonic};
 use gemstone::keystore::{GemImportType, GemKeystore};
 use gemstone::services::wallet::{GemWalletImportKind, GemWalletImportType, rules::import_request};
 use libfuzzer_sys::fuzz_target;
@@ -14,6 +14,7 @@ static KEYSTORE: LazyLock<Arc<GemKeystore>> = LazyLock::new(|| {
 
 fuzz_target!(|input: (u8, u8, &str)| {
     let (kind, chain, text) = input;
+    let _ = AlgorandMnemonic::parse(text);
     let _ = MoneroMnemonic::parse(text);
     let chain = core_fuzz::chain(chain);
     let (kind, chain) = match kind % 4 {

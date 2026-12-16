@@ -1,3 +1,5 @@
+#[cfg(feature = "mnemonic")]
+mod algorand;
 mod error;
 #[cfg(feature = "storage")]
 mod id;
@@ -16,6 +18,8 @@ mod v3;
 #[cfg(all(test, feature = "v3"))]
 mod v3_testkit;
 
+#[cfg(feature = "mnemonic")]
+pub use algorand::AlgorandMnemonic;
 pub use error::KeystoreError;
 #[cfg(feature = "storage")]
 pub use id::KeystoreId;

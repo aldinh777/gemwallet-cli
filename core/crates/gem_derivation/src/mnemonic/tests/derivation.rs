@@ -1,12 +1,26 @@
 use primitives::{Chain, WalletType, hex};
 
-use crate::{AccountDerivationError, TON_NATIVE_PATH, TonWalletVersion, derive_account_from_mnemonic_path, derive_wallet_id_from_account, ton_wallet_accounts, ton_wallet_version};
+use crate::{ALGORAND_NATIVE_PATH, AccountDerivationError, TON_NATIVE_PATH, TonWalletVersion, derive_account_from_mnemonic_path, derive_wallet_id_from_account, ton_wallet_accounts, ton_wallet_version};
 
 use super::super::derivation::{
     account_index_from_derivation_path, derive_accounts_from_mnemonic, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index, derive_bitcoin_accounts_for_chain_with_passphrase_at_index,
     derive_private_key_from_mnemonic, derive_private_key_from_mnemonic_with_passphrase_for_account_path, supports_sibling_account_derivation,
 };
 use super::{PHRASE, TEST_PHRASE, bitcoin_family_v3_vectors, expected_derivation};
+
+#[test]
+fn test_algorand_native_derivation() {
+    let mut words = ["ability"; 25];
+    words[23] = "absent";
+    words[24] = "tree";
+    let phrase = words.join(" ");
+    let account = derive_account_from_mnemonic_path(&phrase, "", Chain::Algorand, ALGORAND_NATIVE_PATH).unwrap();
+    assert_eq!(account.address, "JVAJ6LSUTYTNUD7CBEXR5EY5UGJH4YHX4NEXYF7CFDGM5J37HD6FMAC32Y");
+    assert_eq!(account.derivation_path, ALGORAND_NATIVE_PATH);
+    assert!(derive_account_from_mnemonic_path(&phrase, "extra", Chain::Algorand, ALGORAND_NATIVE_PATH).is_err());
+    assert!(derive_account_from_mnemonic_path(&phrase, "", Chain::Solana, ALGORAND_NATIVE_PATH).is_err());
+    assert!(derive_account_from_mnemonic_path(&phrase, "", Chain::Algorand, "m/44'/283'/0'/0'/0'").is_err());
+}
 
 #[test]
 fn test_ton_native_derivation() {

@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 #[cfg(feature = "v3")]
 use crate::v3::{ReaderV3, SecretV3};
 
-use crate::{KeystoreError, KeystoreId, MoneroMnemonic, TonMnemonic};
+use crate::{AlgorandMnemonic, KeystoreError, KeystoreId, MoneroMnemonic, TonMnemonic};
 
 use super::{
     constants::{FILE_EXTENSION, WHOLE_FILE_CAP},
@@ -80,6 +80,11 @@ impl FileKeystore {
             sync_directory(&self.base_dir)?;
         }
         Ok(deleted)
+    }
+
+    fn import_native_mnemonic(&self, mut phrase: Zeroizing<String>, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {
+        let _queue = queue::lock()?;
+        self.import_payload_unlocked(SecretPayload::Mnemonic { phrase: mem::take(&mut *phrase) }, password, keystore_id)
     }
 
     fn import_mnemonic_unlocked(&self, phrase: &str, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {
@@ -175,16 +180,16 @@ impl Keystore for FileKeystore {
         self.import_mnemonic_unlocked(phrase, password, keystore_id)
     }
 
+    fn import_algorand_mnemonic(&self, phrase: &str, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {
+        self.import_native_mnemonic(AlgorandMnemonic::parse(phrase)?.into_phrase(), password, keystore_id)
+    }
+
     fn import_monero_mnemonic(&self, phrase: &str, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {
-        let mut phrase = MoneroMnemonic::parse(phrase)?.into_phrase();
-        let _queue = queue::lock()?;
-        self.import_payload_unlocked(SecretPayload::Mnemonic { phrase: mem::take(&mut *phrase) }, password, keystore_id)
+        self.import_native_mnemonic(MoneroMnemonic::parse(phrase)?.into_phrase(), password, keystore_id)
     }
 
     fn import_ton_mnemonic(&self, phrase: &str, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {
-        let mut phrase = TonMnemonic::parse(phrase)?.into_phrase();
-        let _queue = queue::lock()?;
-        self.import_payload_unlocked(SecretPayload::Mnemonic { phrase: mem::take(&mut *phrase) }, password, keystore_id)
+        self.import_native_mnemonic(TonMnemonic::parse(phrase)?.into_phrase(), password, keystore_id)
     }
 
     fn import_private_key(&self, private_key: &[u8], password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {
