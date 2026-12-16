@@ -31,6 +31,8 @@ Or directly with Cargo:
 cargo run --manifest-path tui/Cargo.toml
 ```
 
+Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. Use `N` for Nodes, `S` for Statistics, `P` for Contacts and `0` for Debug.
+
 In any editable field, press `Ctrl+U` to clear the field and keep typing. In the seed phrase grid, this clears only the selected word.
 
 ## Single-chain recovery
@@ -53,7 +55,7 @@ Seed phrase and private-key copying require a local Wayland session with `wl-cop
 
 ## Contacts
 
-Press `5` for Contacts. Use `Ctrl+P` in Send to choose a contact or another wallet’s address on the selected network. Use `Ctrl+S` in Send to save a contact. Review shows the name alongside the full address and any memo or destination tag.
+Press `P` for Contacts. Use `Ctrl+P` in Send to choose a contact or another wallet’s address on the selected network. Use `Ctrl+S` in Send to save a contact. Review shows the name alongside the full address and any memo or destination tag.
 
 ## Swaps
 

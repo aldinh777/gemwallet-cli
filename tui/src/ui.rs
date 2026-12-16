@@ -31,6 +31,8 @@ const WARN: Color = Color::Yellow;
 const DANGER: Color = Color::Red;
 const MUTED: Color = Color::DarkGray;
 const CONVERSION: Color = Color::Rgb(130, 170, 255);
+const PAGE_SHORTCUTS: &str = "[N] Nodes  [S] Statistics  [P] Contacts  [0] Debug";
+const APP_SHORTCUTS: &str = "[?] Help  [q] Quit";
 const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub fn render(frame: &mut Frame, app: &mut App) {
@@ -40,30 +42,26 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         return;
     }
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(3), Constraint::Length(3), Constraint::Min(10), Constraint::Length(2)])
-        .split(area);
-
-    render_header(frame, chunks[0], app);
-    render_tabs(frame, chunks[1], app);
+    let footer_height = if usize::from(area.width) < PAGE_SHORTCUTS.len() + APP_SHORTCUTS.len() + 2 { 3 } else { 2 };
+    let [header, body, footer] = Layout::vertical([Constraint::Length(3), Constraint::Min(10), Constraint::Length(footer_height)]).areas(area);
+    render_header(frame, header, app);
 
     match app.tab {
         Tab::Portfolio => match app.portfolio_screen.clone() {
-            PortfolioScreen::Overview => render_portfolio(frame, chunks[2], app),
-            PortfolioScreen::MoneroReceive => render_monero_receive(frame, chunks[2], app),
-            PortfolioScreen::AssetReceive { symbol, chain_index } => render_receive(frame, chunks[2], app, &symbol, chain_index),
-            PortfolioScreen::Send { .. } | PortfolioScreen::MoneroSend => render_send(frame, chunks[2], app),
+            PortfolioScreen::Overview => render_portfolio(frame, body, app),
+            PortfolioScreen::MoneroReceive => render_monero_receive(frame, body, app),
+            PortfolioScreen::AssetReceive { symbol, chain_index } => render_receive(frame, body, app, &symbol, chain_index),
+            PortfolioScreen::Send { .. } | PortfolioScreen::MoneroSend => render_send(frame, body, app),
         },
-        Tab::Nodes => render_nodes(frame, chunks[2], app),
-        Tab::Contacts => render_contacts(frame, chunks[2], app),
-        Tab::Debug => render_debug(frame, chunks[2], &mut app.debug_log),
-        Tab::Wallets => render_wallets(frame, chunks[2], app),
-        Tab::Statistics if app.wallet_service.is_unlocked() => render_statistics(frame, chunks[2], app),
+        Tab::Nodes => render_nodes(frame, body, app),
+        Tab::Contacts => render_contacts(frame, body, app),
+        Tab::Debug => render_debug(frame, body, &mut app.debug_log),
+        Tab::Wallets => render_wallets(frame, body, app),
+        Tab::Statistics if app.wallet_service.is_unlocked() => render_statistics(frame, body, app),
         Tab::Statistics => {}
     }
 
-    render_footer(frame, chunks[3], app);
+    render_footer(frame, footer, app);
 
     if let Some(Modal::ManageChains { filter, filtering, selected }) = &app.modal {
         let chains = app.manage_chains_list(filter);
@@ -168,26 +166,8 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(line).block(block), area);
 }
 
-fn render_tabs(frame: &mut Frame, area: Rect, app: &App) {
-    let spans: Vec<Span> = Tab::ALL
-        .iter()
-        .flat_map(|tab| {
-            let style = match (*tab, *tab == app.tab) {
-                (Tab::Debug, true) => Style::default().fg(Color::White).bg(Color::DarkGray).add_modifier(Modifier::BOLD),
-                (Tab::Debug, false) => Style::default().fg(Color::DarkGray),
-                (_, true) => Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD),
-                (_, false) => Style::default().fg(Color::White),
-            };
-            vec![Span::styled(format!(" {} ", tab.label()), style), Span::raw("  ")]
-        })
-        .collect();
-
-    let block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(MUTED));
-    frame.render_widget(Paragraph::new(Line::from(spans)).block(block), area);
-}
-
 fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
-    let [status, shortcuts] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
+    let [status, shortcuts] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
     let mut spans = Vec::new();
     if let Some(busy) = &app.busy_label {
         spans.push(Span::styled(format!(" [BUSY] {busy}  "), Style::default().fg(WARN).add_modifier(Modifier::BOLD)));
@@ -197,12 +177,16 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
         spans.push(Span::styled(msg.as_str(), Style::default().fg(color)));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), status);
-    frame.render_widget(
-        Paragraph::new(shortcut_hints("[1-5] Tabs  [0] Debug  [?] Help  [L] Lock  [q] Quit"))
-            .alignment(Alignment::Right)
-            .style(Style::default().fg(Color::Gray)),
-        shortcuts,
-    );
+    let mut pages = shortcut_hints(PAGE_SHORTCUTS);
+    let controls = shortcut_hints(APP_SHORTCUTS);
+    let lines = if shortcuts.height > 1 {
+        vec![pages, controls]
+    } else {
+        pages.push_span("  ");
+        pages.spans.extend(controls.spans);
+        vec![pages]
+    };
+    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Right).style(Style::default().fg(Color::Gray)), shortcuts);
 }
 
 fn render_action_bar(frame: &mut Frame, area: Rect, bar: Paragraph<'_>) -> Rect {
@@ -221,6 +205,7 @@ fn render_debug(frame: &mut Frame, area: Rect, debug: &mut DebugLog) {
         actions.push_span(Span::raw("  "));
         actions.spans.extend(shortcut_hints(label).spans.into_iter().map(|span| span.patch_style(style)));
     }
+    actions.spans.extend(shortcut_hints("  [h/Esc] Back").spans);
     let logs = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title("Debug Actions")));
 
     let visible_rows = usize::from(logs.height.saturating_sub(2));
@@ -388,9 +373,13 @@ fn render_statistics_panels(frame: &mut Frame, area: Rect, actions_block: Block<
     let side_by_side = area.width >= 76;
     let summary_width = if side_by_side { area.width - actions_width } else { area.width };
     let summary_height = summary.line_count(summary_width.saturating_sub(2)) as u16;
-    let actions = Paragraph::new(vec![shortcut_hints("[Enter] Wallets"), shortcut_hints("[<] [>] Sort  [s] Direction"), shortcut_hints("[r] Refresh  [c] Currency")])
-        .block(actions_block)
-        .wrap(Wrap { trim: true });
+    let actions = Paragraph::new(vec![
+        shortcut_hints("[Enter] Wallets  [h/Esc] Back"),
+        shortcut_hints("[<] [>] Sort  [s] Direction"),
+        shortcut_hints("[r] Refresh  [c] Currency"),
+    ])
+    .block(actions_block)
+    .wrap(Wrap { trim: true });
     if side_by_side {
         let [panels, tables] = Layout::vertical([Constraint::Length(summary_height.max(5)), Constraint::Min(4)]).areas(area);
         let [actions_area, summary_area] = Layout::horizontal([Constraint::Length(actions_width), Constraint::Fill(1)]).areas(panels);
@@ -1372,7 +1361,7 @@ fn render_contacts(frame: &mut Frame, area: Rect, app: &mut App) {
     let body = render_action_bar(
         frame,
         area,
-        Paragraph::new(shortcut_hints("[Enter] Edit  [n] New  [a] Add address  [d] Remove address  [h/Esc] Wallets")).block(Block::bordered().title("Contacts")),
+        Paragraph::new(shortcut_hints("[Enter] Edit  [n] New  [a] Add address  [d] Remove address  [h/Esc] Back")).block(Block::bordered().title("Contacts")),
     );
     let contacts = app.store.contacts();
     let rows: Vec<_> = contact_addresses(&contacts).collect();
@@ -2438,7 +2427,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let lines = vec![
                 Line::from(Span::styled("Keyboard Shortcuts", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
                 Line::from(""),
-                Line::from("1-5, 0    Switch tabs (5 opens Contacts, 0 opens Debug)"),
+                shortcut_hints(PAGE_SHORTCUTS),
                 Line::from("j/k, ↑/↓  Move selection"),
                 Line::from("l / Enter Open / Switch (Wallet -> Portfolio -> Receive; Nodes)"),
                 Line::from("s         Send from the selected Receive address"),
@@ -2449,10 +2438,10 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from("w         Swap (from Portfolio or Receive)"),
                 Line::from("r         Refresh balances"),
                 Line::from("/         Filter assets, nodes, or chains"),
-                Line::from("b         Change currency in Wallets, Portfolio or Statistics"),
-                Line::from("c / t / d Manage chains / Add custom token / Remove asset"),
+                Line::from("c         Change currency in Wallets, Portfolio or Statistics"),
+                Line::from("a / t / d Manage chains / Add custom token / Remove asset"),
                 Line::from("y         Copy address, explorer URL, or tx hash (OSC 52)"),
-                Line::from("L / C-l   Lock wallet immediately (clears lock password from memory)"),
+                Line::from("Ctrl+L    Lock wallet immediately"),
                 Line::from("u         Unlock wallet"),
                 Line::from("q / C-c   Quit"),
                 Line::from(""),
@@ -3285,7 +3274,7 @@ mod tests {
         let active_wallet_id = app.active_wallet.as_ref().unwrap().id.clone();
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('S'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Statistics);
         app.set_status("Statistics status", false);
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
@@ -3306,7 +3295,9 @@ mod tests {
         }
         assert_eq!(buffer[((summary_column + 1 + "Sort: ".len()) as u16, (statistics_actions + 2) as u16)].fg, Color::Yellow);
         let footer = overview.lines().last().unwrap();
-        assert!(footer.ends_with("[q] Quit"));
+        assert_eq!(statistics_actions, 3);
+        assert!(footer.contains("[N] Nodes  [S] Statistics  [P] Contacts  [0] Debug"));
+        assert!(footer.ends_with("[?] Help  [q] Quit"));
         assert_eq!(buffer[(buffer.area.right() - 4, buffer.area.bottom() - 1)].fg, Color::Gray);
         assert!(overview.lines().rev().nth(1).unwrap().starts_with("Statistics status"));
         let eth_rows: Vec<_> = overview.lines().filter(|line| line.starts_with("│ETH ")).collect();
@@ -3319,6 +3310,8 @@ mod tests {
         let mut narrow = Terminal::new(TestBackend::new(65, 32)).unwrap();
         narrow.draw(|frame| render(frame, &mut app)).unwrap();
         let stacked = buffer_text(narrow.backend().buffer());
+        assert!(stacked.lines().rev().nth(1).unwrap().ends_with(PAGE_SHORTCUTS));
+        assert!(stacked.lines().last().unwrap().ends_with(APP_SHORTCUTS));
         assert!(stacked.contains("[<] [>] Sort  [s] Direction"));
         assert!(stacked.lines().any(|line| line.starts_with("┌Statistics Summary")));
         assert!(stacked.lines().any(|line| line.starts_with(&format!("│{tracking}"))));
@@ -3436,8 +3429,8 @@ mod tests {
         let mut disabled = app.store.monero_wallet(&second.id).unwrap();
         disabled.disabled = true;
         app.store.save_monero_wallet(&second.id, disabled).unwrap();
-        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
-        app.handle_key(KeyEvent::from(KeyCode::Char('4')));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        app.handle_key(KeyEvent::from(KeyCode::Char('S')));
         let monero = app.statistics.asset(&StatisticsAssetId::Monero).unwrap();
         assert_eq!(monero.usd, Some(300.0));
         assert_eq!(app.statistics.wallet_rows(&StatisticsAssetId::Monero, &app.wallets).len(), 1);
@@ -3503,7 +3496,7 @@ mod tests {
         assert!(buffer_text(terminal.backend().buffer()).contains("Scroll test entry 19"));
 
         let refresh_count = |app: &App| app.debug_log.entries().filter(|entry| entry.message == "Statistics refresh started").count();
-        app.handle_key(KeyEvent::from(KeyCode::Char('4')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('S')));
         assert_eq!(app.tab, Tab::Statistics);
         assert_eq!(refresh_count(&app), 1);
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
@@ -3511,7 +3504,7 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('r')));
         assert_eq!(refresh_count(&app), 2);
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert!(!buffer_text(terminal.backend().buffer()).contains("$7,000.00"));
 
@@ -3536,9 +3529,7 @@ mod tests {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).unwrap();
 
-        assert_eq!(Tab::ALL, [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Contacts, Tab::Debug]);
-
-        for tab in Tab::ALL {
+        for tab in [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Contacts, Tab::Debug] {
             app.tab = tab;
             terminal.draw(|frame| render(frame, &mut app)).unwrap();
         }
@@ -3614,7 +3605,7 @@ mod tests {
         assert!(import_row < derive_row, "{onboarding_text}");
         app.handle_key(KeyEvent::from(KeyCode::Esc));
 
-        app.handle_key(KeyEvent::from(KeyCode::Char('L')));
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let unlock_text = buffer_text(terminal.backend().buffer());
         let title = unlock_text.lines().find_map(|line| line.split_once("┌ Unlock Wallet ")).unwrap().1;
@@ -3869,7 +3860,10 @@ mod tests {
         }
 
         for tab in [Tab::Portfolio, Tab::Statistics] {
-            app.tab = tab;
+            if tab == Tab::Statistics {
+                app.handle_key(KeyEvent::from(KeyCode::Char('S')));
+            }
+            assert_eq!(app.tab, tab);
             app.handle_key(KeyEvent::from(KeyCode::Char('c')));
             let Some(Modal::DisplayCurrency { choices, .. }) = &app.modal else { panic!("expected picker") };
             let bitcoin = choices.iter().position(|c| matches!(c, DisplayCurrency::Asset { id, .. } if *id == Chain::Bitcoin.as_asset_id())).unwrap();
@@ -3879,7 +3873,10 @@ mod tests {
         app.prices.insert(Chain::Bitcoin.to_string(), Price::new(50000.0, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
         app.select_display_currency(DisplayCurrency::Sat).unwrap();
         assert_eq!(app.display_rate().balance(1.0), "2,000 sat");
-        app.handle_key(KeyEvent::from(KeyCode::Char('1')));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.tab, Tab::Portfolio);
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
+        assert_eq!(app.tab, Tab::Wallets);
         app.handle_key(KeyEvent::from(KeyCode::Char('c')));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let picker = buffer_text(terminal.backend().buffer());
@@ -3913,7 +3910,7 @@ mod tests {
         };
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(DisplayCurrency::load(&store), eth);
-        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let converted = buffer_text(terminal.backend().buffer());
         assert!(converted.contains("ETH Balance"));

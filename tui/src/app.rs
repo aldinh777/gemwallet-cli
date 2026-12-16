@@ -37,21 +37,6 @@ pub enum Tab {
     Debug,
 }
 
-impl Tab {
-    pub const ALL: [Tab; 6] = [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Contacts, Tab::Debug];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Tab::Wallets => "1:Wallets",
-            Tab::Portfolio => "2:Portfolio",
-            Tab::Nodes => "3:Nodes",
-            Tab::Statistics => "4:Statistics",
-            Tab::Contacts => "5:Contacts",
-            Tab::Debug => "0:Debug",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NodeGroup {
     #[default]
@@ -1371,6 +1356,7 @@ pub struct App {
 
     pub should_quit: bool,
     pub tab: Tab,
+    main_tab: Tab,
     pub onboarding: Option<OnboardingState>,
     pub modal: Option<Modal>,
 
@@ -1855,6 +1841,7 @@ impl App {
             swap_submitting: false,
             event_tx,
             should_quit: false,
+            main_tab: Tab::Portfolio,
             tab: if wallets.is_empty() && onboarding.is_none() { Tab::Wallets } else { Tab::Portfolio },
             onboarding,
             modal,
@@ -3444,7 +3431,6 @@ impl App {
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Char('c') if matches!(self.tab, Tab::Wallets | Tab::Statistics) || (self.tab == Tab::Portfolio && self.portfolio_screen == PortfolioScreen::Overview) => self.open_display_currency(),
             KeyCode::Char('?') => self.modal = Some(Modal::Help),
-            KeyCode::Char('L') => self.lock_wallet(),
             KeyCode::Char('u') if key.modifiers.is_empty() => {
                 if !self.wallet_service.is_unlocked() {
                     self.modal = Some(Modal::Unlock {
@@ -3454,36 +3440,21 @@ impl App {
                     });
                 }
             }
-            KeyCode::Char('0') => self.tab = Tab::Debug,
-            KeyCode::Char('1') => self.open_wallets(),
-            KeyCode::Char('2') => {
-                self.tab = Tab::Portfolio;
-                self.portfolio_screen = PortfolioScreen::Overview;
-            }
-            KeyCode::Char('3') => {
-                self.tab = Tab::Nodes;
-                self.spawn_refresh_nodes();
-            }
-            KeyCode::Char('4') => {
-                if self.tab != Tab::Statistics {
-                    self.tab = Tab::Statistics;
-                    self.statistics.detail = None;
-                    if self.statistics.needs_refresh(&self.wallets, &self.store) {
-                        self.refresh_statistics();
-                    } else {
-                        self.statistics.load_monero_wallets(&self.wallets, &self.store);
-                    }
-                }
-            }
-            KeyCode::Char('5') => self.tab = Tab::Contacts,
+            KeyCode::Char('0') => self.open_secondary_page(Tab::Debug),
+            KeyCode::Char('N') => self.open_secondary_page(Tab::Nodes),
+            KeyCode::Char('S') => self.open_secondary_page(Tab::Statistics),
+            KeyCode::Char('P') => self.open_secondary_page(Tab::Contacts),
             _ => match self.tab {
                 Tab::Wallets => self.handle_wallets_key(key),
                 Tab::Portfolio => self.handle_portfolio_key(key),
                 Tab::Nodes => self.handle_nodes_key(key),
+                Tab::Contacts | Tab::Debug if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) => self.back_to_main(),
                 Tab::Contacts => self.handle_contacts_key(key),
                 Tab::Debug => self.debug_log.handle_key(key.code),
                 Tab::Statistics => {
-                    if key.code == KeyCode::Char('g') {
+                    if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) && self.statistics.detail.is_none() {
+                        self.back_to_main();
+                    } else if key.code == KeyCode::Char('g') {
                         self.open_wallet_groups(None);
                     } else if key.code == KeyCode::Char('r') {
                         self.refresh_statistics();
@@ -3492,6 +3463,31 @@ impl App {
                     }
                 }
             },
+        }
+    }
+
+    fn open_secondary_page(&mut self, page: Tab) {
+        if matches!(self.tab, Tab::Wallets | Tab::Portfolio) {
+            self.main_tab = self.tab;
+        }
+        if page == Tab::Nodes {
+            self.spawn_refresh_nodes();
+        } else if page == Tab::Statistics && self.tab != Tab::Statistics {
+            self.statistics.detail = None;
+            if self.statistics.needs_refresh(&self.wallets, &self.store) {
+                self.refresh_statistics();
+            } else {
+                self.statistics.load_monero_wallets(&self.wallets, &self.store);
+            }
+        }
+        self.tab = page;
+    }
+
+    fn back_to_main(&mut self) {
+        if self.active_wallet.is_none() || self.main_tab == Tab::Wallets {
+            self.open_wallets();
+        } else {
+            self.tab = Tab::Portfolio;
         }
     }
 
@@ -3575,7 +3571,6 @@ impl App {
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.contact_selected = self.contact_selected.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => self.contact_selected = (self.contact_selected + 1).min(count.saturating_sub(1)),
-            KeyCode::Esc | KeyCode::Char('h') => self.open_wallets(),
             KeyCode::Char('n') => self.modal = Some(Modal::ContactEditor(Box::new(ContactEditor::new(None, None, None)))),
             KeyCode::Enter | KeyCode::Char('l' | 'a' | 'd') => {
                 let Some((contact, address)) = contact_addresses(&contacts).nth(self.contact_selected) else { return };
@@ -4401,7 +4396,7 @@ impl App {
                 self.clamp_selections();
             }
             KeyCode::Char('h') | KeyCode::Esc => match self.node_focus {
-                NodeFocus::Chains => {}
+                NodeFocus::Chains => self.back_to_main(),
                 NodeFocus::Group(_) => self.node_focus = NodeFocus::Chains,
                 NodeFocus::RpcList => self.node_focus = NodeFocus::Group(NodeGroup::Rpc),
                 NodeFocus::ExplorerList => self.node_focus = NodeFocus::Group(NodeGroup::Explorer),
@@ -7309,7 +7304,7 @@ mod tests {
         let key = |app: &mut App, key| app.handle_key(KeyEvent::from(key));
         let shortcut = |app: &mut App, ch| app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
 
-        key(&mut app, KeyCode::Char('5'));
+        key(&mut app, KeyCode::Char('P'));
         assert_eq!(app.tab, Tab::Contacts);
         key(&mut app, KeyCode::Char('n'));
         app.handle_paste("Exchange");
@@ -8405,8 +8400,7 @@ mod tests {
         assert!(app.wallet_service.is_unlocked());
         assert_eq!(app.wallets.len(), 1);
 
-        // Lock via Shift+L -> Unlock modal appears -> wrong password fails -> right password unlocks
-        app.handle_key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT));
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
         assert!(!app.wallet_service.is_unlocked());
         assert!(matches!(app.modal, Some(Modal::Unlock { .. })));
 
@@ -8432,10 +8426,9 @@ mod tests {
         app.handle_paste("1.25abc");
         assert_eq!(app.send.amount, "1.25");
 
-        // Move down to Priority, then switch to Wallets tab (1) and create second wallet while unlocked
-        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        for _ in 0..3 {
+            app.handle_key(KeyEvent::from(KeyCode::Esc));
+        }
         assert_eq!(app.tab, Tab::Wallets);
         app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
         assert_eq!(app.onboarding.as_ref().unwrap().name, "#2");
@@ -8451,7 +8444,7 @@ mod tests {
         assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
 
         // Switching to Wallets tab and importing a third wallet enters ScanningChains, then returns to Portfolio
-        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
         app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
@@ -8472,7 +8465,7 @@ mod tests {
         assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
 
         // Switching wallets while unlocked keeps session unlocked and returns to Portfolio
-        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
         app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -8482,7 +8475,7 @@ mod tests {
         assert!(app.modal.is_none());
 
         // Lock -> Forgot password Ctrl+R -> typing RESET clears all local wallets
-        app.handle_key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT));
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
         app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
         assert!(matches!(app.modal, Some(Modal::ConfirmResetApp { .. })));
         app.handle_paste("RESET");
@@ -8822,7 +8815,10 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
         app.handle_key(KeyEvent::new(KeyCode::Char('B'), KeyModifiers::SHIFT));
-        assert_eq!(app.send.recipient, "0xAB");
+        for ch in ['N', 'S', 'P'] {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::SHIFT));
+        }
+        assert_eq!(app.send.recipient, "0xABNSP");
 
         // Moving between fields keeps the selected asset
         app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
@@ -9951,7 +9947,7 @@ mod tests {
             .unwrap();
         app.onboarding = None;
         app.reload_active_wallet_data();
-        app.handle_key(KeyEvent::from(KeyCode::Char('1')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
         assert_eq!(app.active_wallet.as_ref().unwrap().id, other.id);
         app.handle_key(KeyEvent::from(KeyCode::Up));
         assert_eq!(app.wallets[app.wallets_selected].id, original.id);
@@ -10040,7 +10036,7 @@ mod tests {
             .unwrap();
         app.onboarding = None;
         app.reload_active_wallet_data();
-        for key in [KeyCode::Char('1'), KeyCode::Char('a'), KeyCode::Up, KeyCode::Enter] {
+        for key in [KeyCode::Char('h'), KeyCode::Char('a'), KeyCode::Up, KeyCode::Enter] {
             app.handle_key(KeyEvent::from(key));
         }
 
@@ -10077,9 +10073,10 @@ mod tests {
         app.onboarding = None;
         app.reload_active_wallet_data();
         let press = |app: &mut App, ch| app.handle_key(KeyEvent::from(KeyCode::Char(ch)));
-        press(&mut app, '4');
+        press(&mut app, 'S');
         assert_eq!(app.statistics.account_tracking().1, 2);
-        press(&mut app, '1');
+        press(&mut app, 'h');
+        press(&mut app, 'h');
         press(&mut app, 'm');
         press(&mut app, 'n');
         app.handle_paste("Savings");
@@ -10088,7 +10085,7 @@ mod tests {
         assert_eq!(app.wallets.len(), 1);
         assert!(app.store.set_current_wallet_id(second.id.clone()).is_err());
         assert!(app.send_recipients(RecipientNetwork::Chain(Chain::Ethereum)).is_empty());
-        press(&mut app, '4');
+        press(&mut app, 'S');
         assert_eq!(app.statistics.account_tracking().1, 1);
         let ethereum = crate::statistics::StatisticsAssetId::Chain(Chain::Ethereum.as_asset_id());
         let solana = crate::statistics::StatisticsAssetId::Chain(Chain::Solana.as_asset_id());
@@ -10106,7 +10103,7 @@ mod tests {
         }
         assert!(app.statistics.asset(&ethereum).is_none());
         assert!(app.statistics.asset(&solana).is_some());
-        press(&mut app, '1');
+        press(&mut app, 'h');
         press(&mut app, 'm');
         press(&mut app, 'j');
         press(&mut app, 'n');
@@ -10159,7 +10156,7 @@ mod tests {
         press(&mut app, 'j');
         press(&mut app, 'l');
         assert_eq!(app.active_wallet.as_ref().unwrap().id, first.id);
-        press(&mut app, '4');
+        press(&mut app, 'S');
         assert_eq!(app.statistics.account_tracking().1, 2);
         press(&mut app, 'g');
         press(&mut app, 'k');
@@ -10201,13 +10198,14 @@ mod tests {
             .unwrap();
         app.onboarding = None;
         app.reload_active_wallet_data();
-        app.handle_key(KeyEvent::from(KeyCode::Char('1')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
         assert_eq!(app.tab, Tab::Wallets);
         assert_eq!(app.wallets_selected, 1);
 
         app.handle_key(KeyEvent::from(KeyCode::Up));
         assert_eq!(app.wallets_selected, 0);
-        app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
         app.handle_key(KeyEvent::from(KeyCode::Char('h')));
         assert_eq!(app.tab, Tab::Wallets);
         assert_eq!(app.wallets_selected, 1);
@@ -10827,19 +10825,22 @@ mod tests {
         app.onboarding = None;
         app.reload_active_wallet_data();
 
-        assert_eq!(Tab::ALL, [Tab::Wallets, Tab::Portfolio, Tab::Nodes, Tab::Statistics, Tab::Contacts, Tab::Debug]);
-        assert_eq!(Tab::Wallets.label(), "1:Wallets");
-        assert_eq!(Tab::Portfolio.label(), "2:Portfolio");
-        assert_eq!(Tab::Nodes.label(), "3:Nodes");
-
-        // 1 -> Wallets, 2 -> Portfolio, 3 -> Nodes
-        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        for removed in ('1'..='5').chain(['C', 'L']) {
+            app.handle_key(KeyEvent::from(KeyCode::Char(removed)));
+            assert!(app.wallet_service.is_unlocked());
+            assert_eq!(app.tab, Tab::Portfolio);
+        }
+        for (shortcut, page) in [('N', Tab::Nodes), ('S', Tab::Statistics), ('P', Tab::Contacts), ('0', Tab::Debug)] {
+            app.handle_key(KeyEvent::from(KeyCode::Char(shortcut)));
+            assert_eq!(app.tab, page);
+            app.handle_key(KeyEvent::from(KeyCode::Esc));
+            assert_eq!(app.tab, Tab::Portfolio);
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
         assert_eq!(app.tab, Tab::Wallets);
-        app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
-        assert_eq!(app.tab, Tab::Nodes);
-        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
-        assert_eq!(app.tab, Tab::Portfolio);
-        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        for shortcut in ['N', 'S', 'P', '0', 'h'] {
+            app.handle_key(KeyEvent::from(KeyCode::Char(shortcut)));
+        }
         assert_eq!(app.tab, Tab::Wallets);
 
         // In Wallets, 'l' switches wallet and opens Portfolio
@@ -10851,7 +10852,7 @@ mod tests {
         assert_eq!(app.portfolio_screen, PortfolioScreen::Overview);
 
         // Enter on the already active wallet opens Portfolio without switching or changing data
-        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
         app.wallets_selected = 0;
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.active_wallet.as_ref().unwrap().id, w1.id);
@@ -10906,7 +10907,7 @@ mod tests {
         // 'h' or Esc on Portfolio returns to Wallets
         app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
-        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Portfolio);
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
