@@ -11,8 +11,9 @@ use ratatui::widgets::TableState;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::app::{BackgroundEvent, FetchStatus, asset_24h_pnl_usd, asset_usd_value, compare_usd_desc, merge_staking_balance, total_asset_quantity};
+use crate::app::{BackgroundEvent, FetchStatus, asset_24h_pnl_usd, asset_usd_value, compare_usd_desc, market_pnl_24h, market_totals, merge_staking_balance, total_asset_quantity};
 use crate::debug_log::{DebugLog, LogLevel};
+use crate::display_currency::DisplayRate;
 use crate::network::{HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, PriceFetchOutcome, StatisticsAccountBalances, WalletNetwork};
 use crate::storage::{LocalStore, MoneroScanBalance};
 
@@ -58,19 +59,19 @@ pub(crate) enum SortMetric {
     #[default]
     Value,
     Price,
-    PnlUsd,
+    PnlAmount,
     PnlPercentage,
 }
 
 impl SortMetric {
-    pub(crate) const ALL: [Self; 4] = [Self::Value, Self::Price, Self::PnlPercentage, Self::PnlUsd];
+    pub(crate) const ALL: [Self; 4] = [Self::Value, Self::Price, Self::PnlPercentage, Self::PnlAmount];
 
     pub(crate) fn label(self, currency: &str) -> String {
         match self {
             Self::Value => format!("{currency} Value"),
             Self::Price => "Price".into(),
             Self::PnlPercentage => "Percentage".into(),
-            Self::PnlUsd => "PnL".into(),
+            Self::PnlAmount => "PnL".into(),
         }
     }
 
@@ -116,17 +117,16 @@ pub struct StatisticsAsset<'a> {
 }
 
 impl StatisticsAsset<'_> {
-    pub fn pnl(&self) -> Option<(f64, f64)> {
-        let percentage = self.price?.price_change_percentage_24h;
-        (percentage.is_finite() && percentage > -100.0).then_some((asset_24h_pnl_usd(self.usd?, percentage), percentage))
+    pub fn pnl_usd(&self) -> Option<f64> {
+        market_pnl_24h(self.usd?, self.price?)
     }
 
-    fn sort_value(&self, metric: SortMetric) -> Option<f64> {
+    fn sort_value(&self, metric: SortMetric, rate: &DisplayRate) -> Option<f64> {
         match metric {
             SortMetric::Value => self.usd,
             SortMetric::Price => self.price.map(|price| price.price),
-            SortMetric::PnlUsd => self.pnl().map(|(amount, _)| amount),
-            SortMetric::PnlPercentage => self.pnl().map(|(_, percentage)| percentage),
+            SortMetric::PnlAmount => rate.pnl(self.usd?, self.pnl_usd()?).map(|(amount, _)| amount),
+            SortMetric::PnlPercentage => rate.relative_change(self.price?.price_change_percentage_24h),
         }
     }
 }
@@ -406,13 +406,13 @@ impl Statistics {
         }
     }
 
-    pub fn sorted_hypercore_tokens(&self) -> Vec<&HypercoreTokenBalance> {
+    pub fn sorted_hypercore_tokens(&self, rate: &DisplayRate) -> Vec<&HypercoreTokenBalance> {
         let mut tokens: Vec<_> = self.hypercore_balances.iter().flat_map(HypercoreBalances::tokens_with_balance).collect();
         let value = |token: &HypercoreTokenBalance| match self.sort_metric {
             SortMetric::Value => token.usd_value(),
             SortMetric::Price => token.usd_price(),
-            SortMetric::PnlUsd => token.market_pnl(),
-            SortMetric::PnlPercentage => token.price_change_24h(),
+            SortMetric::PnlAmount => rate.pnl(token.usd_value()?, token.market_pnl()?).map(|(amount, _)| amount),
+            SortMetric::PnlPercentage => rate.relative_change(token.price_change_24h()?),
         };
         tokens.sort_by(|a, b| {
             let order = match (value(a), value(b)) {
@@ -424,10 +424,9 @@ impl Statistics {
         tokens
     }
 
-    pub fn hypercore_totals_adjustment(&self) -> Option<(f64, f64)> {
+    pub fn hypercore_totals_adjustment(&self) -> Option<(f64, Option<f64>)> {
         let balances = self.hypercore_balances.as_ref()?;
-        let usd = balances.tokens_with_balance().filter_map(HypercoreTokenBalance::usd_value).reduce(|total, value| total + value)?;
-        let pnl: f64 = balances.tokens_with_balance().filter_map(HypercoreTokenBalance::market_pnl).sum();
+        let (usd, pnl) = market_totals(balances.tokens_with_balance().filter_map(|token| Some((token.usd_value()?, token.market_pnl()))))?;
         let mut counted_usd = 0.0;
         let mut counted_pnl = 0.0;
         for ((chain, _), account) in &self.accounts {
@@ -437,7 +436,7 @@ impl Statistics {
             for (id, balance) in &account.balances {
                 if balances.tokens_with_balance().any(|token| token.includes_priced_spot(id))
                     && let Some(asset) = self.representative_asset(id)
-                    && let Some(price) = self.market_price(asset)
+                    && let Some(price) = self.market_price(&asset.id)
                 {
                     let spot_usd = BigNumberFormatter::f64_value(balance.balance.available.clone(), asset.decimals) * price.price;
                     counted_usd += spot_usd;
@@ -445,7 +444,7 @@ impl Statistics {
                 }
             }
         }
-        Some((usd - counted_usd, pnl - counted_pnl))
+        Some((usd - counted_usd, pnl.map(|amount| amount - counted_pnl)))
     }
 
     pub fn asset(&self, id: &AssetId) -> Option<StatisticsAsset<'_>> {
@@ -466,14 +465,14 @@ impl Statistics {
         Some(self.monero_row(quantity))
     }
 
-    pub fn rows(&self) -> Vec<StatisticsAsset<'_>> {
+    pub fn rows(&self, rate: &DisplayRate) -> Vec<StatisticsAsset<'_>> {
         let mut ids: HashSet<_> = self.assets.keys().map(statistics_asset_id).collect();
         if !self.monero_balances.is_empty() {
             ids.insert(Chain::Monero.as_asset_id());
         }
         let mut rows: Vec<_> = ids.into_iter().filter_map(|id| self.asset(&id)).collect();
         rows.sort_by(|a, b| {
-            let (a_value, b_value) = (a.sort_value(self.sort_metric), b.sort_value(self.sort_metric));
+            let (a_value, b_value) = (a.sort_value(self.sort_metric, rate), b.sort_value(self.sort_metric, rate));
             let order = match (a_value, b_value) {
                 (Some(a), Some(b)) if self.ascending => a.total_cmp(&b),
                 _ => compare_usd_desc(a_value, b_value),
@@ -512,7 +511,7 @@ impl Statistics {
 
     fn monero_row(&self, quantity: Option<BigUint>) -> StatisticsAsset<'_> {
         static XMR: LazyLock<Asset> = LazyLock::new(|| Asset::from_chain(Chain::Monero));
-        let price = self.market_price(&XMR);
+        let price = self.market_price(&XMR.id);
         let decimals = XMR.decimals;
         let usd = quantity.as_ref().zip(price).map(|(quantity, price)| BigNumberFormatter::f64_value(quantity.clone(), decimals) * price.price);
         StatisticsAsset {
@@ -533,9 +532,9 @@ impl Statistics {
             .or_else(|| self.assets.values().filter(|asset| statistics_asset_id(&asset.id) == id).min_by_key(|asset| asset.id.chain.as_ref()))
     }
 
-    fn market_price(&self, asset: &Asset) -> Option<&Price> {
+    pub fn market_price(&self, id: &AssetId) -> Option<&Price> {
         let valid_price = |id: &AssetId| self.prices.get(id).filter(|price| price.price.is_finite() && price.price > 0.0);
-        let id = statistics_asset_id(&asset.id);
+        let id = statistics_asset_id(id);
         if id != Chain::Ethereum.as_asset_id() && id != Chain::Hyperliquid.as_asset_id() {
             return valid_price(&id);
         }
@@ -567,7 +566,7 @@ impl Statistics {
                 total.balance.locked += &value.balance.locked * scale;
             }
         }
-        let price = self.market_price(asset);
+        let price = self.market_price(&asset.id);
         let usd = balance.as_ref().and_then(|balance| asset_usd_value(asset, Some(balance), price));
         StatisticsAsset {
             id: asset.id.clone(),
@@ -586,7 +585,7 @@ impl Statistics {
         self.wallet_scroll = TableState::default();
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent, wallets: &[Wallet]) {
+    pub fn handle_key(&mut self, key: KeyEvent, wallets: &[Wallet], rate: &DisplayRate) {
         if let Some(id) = self.detail.as_ref().filter(|id| self.asset(id).is_some()) {
             let len = self.wallet_rows(id, wallets).len();
             match key.code {
@@ -607,7 +606,7 @@ impl Statistics {
                 self.defi_scroll = TableState::default();
                 return;
             }
-            let rows = self.rows();
+            let rows = self.rows(rate);
             let count = rows.len() + self.hypercore_balances.iter().flat_map(HypercoreBalances::tokens_with_balance).count();
             match key.code {
                 KeyCode::Char('j') | KeyCode::Down => self.selected = (self.selected + 1).min(count.saturating_sub(1)),
@@ -722,7 +721,7 @@ mod tests {
 
         let row = statistics.asset(&id.clone()).unwrap();
         assert_eq!(row.usd, Some(6.0));
-        assert_eq!(row.pnl(), Some((1.0, 20.0)));
+        assert_eq!(row.pnl_usd(), Some(1.0));
     }
 
     #[test]
@@ -771,7 +770,12 @@ mod tests {
             ..Statistics::default()
         };
 
-        let symbols = |statistics: &Statistics| statistics.rows().iter().map(|row| row.symbol.to_string()).collect::<Vec<_>>();
+        let rate = DisplayRate {
+            currency: crate::display_currency::DisplayCurrency::Usd,
+            units_per_usd: Some(1.0),
+            benchmark_change: Some(0.0),
+        };
+        let symbols = |statistics: &Statistics| statistics.rows(&rate).iter().map(|row| row.symbol.to_string()).collect::<Vec<_>>();
         let hype = statistics.asset(&core.clone()).unwrap();
         assert_eq!(hype.id, evm);
         assert_eq!(hype.quantity.unwrap(), 1_300_000_000_000_000_000u128.into());
@@ -804,22 +808,33 @@ mod tests {
         );
         let (usd, pnl) = statistics.hypercore_totals_adjustment().unwrap();
         assert!((usd - 23.0).abs() < 1e-10);
-        assert!((pnl - 1.0).abs() < 1e-10);
+        assert!((pnl.unwrap() - 1.0).abs() < 1e-10);
 
         assert_eq!(symbols(&statistics), ["HYPE", "ETH", "TEST"]);
+        let eth_rate = DisplayRate {
+            currency: crate::display_currency::DisplayCurrency::Asset { id: eth.clone(), symbol: "ETH".into() },
+            units_per_usd: Some(1.0 / 200.0),
+            benchmark_change: Some(26.0),
+        };
+        statistics.sort_metric = SortMetric::PnlAmount;
+        assert_eq!(symbols(&statistics)[0], "HYPE");
+        assert_eq!(statistics.rows(&eth_rate)[0].symbol, "ETH");
+        statistics.handle_key(KeyEvent::from(KeyCode::Enter), &[], &eth_rate);
+        assert_eq!(statistics.detail.take(), Some(eth.clone()));
+        statistics.sort_metric = SortMetric::Value;
 
         for (key, metric, expected) in [
-            ('<', SortMetric::PnlUsd, ["HYPE", "ETH", "TEST"]),
+            ('<', SortMetric::PnlAmount, ["HYPE", "ETH", "TEST"]),
             ('>', SortMetric::Value, ["HYPE", "ETH", "TEST"]),
             ('s', SortMetric::Value, ["ETH", "HYPE", "TEST"]),
             ('>', SortMetric::Price, ["HYPE", "ETH", "TEST"]),
             ('s', SortMetric::Price, ["ETH", "HYPE", "TEST"]),
             ('>', SortMetric::PnlPercentage, ["ETH", "HYPE", "TEST"]),
-            ('>', SortMetric::PnlUsd, ["HYPE", "ETH", "TEST"]),
-            ('s', SortMetric::PnlUsd, ["ETH", "HYPE", "TEST"]),
+            ('>', SortMetric::PnlAmount, ["HYPE", "ETH", "TEST"]),
+            ('s', SortMetric::PnlAmount, ["ETH", "HYPE", "TEST"]),
             ('<', SortMetric::PnlPercentage, ["HYPE", "ETH", "TEST"]),
         ] {
-            statistics.handle_key(KeyEvent::from(KeyCode::Char(key)), &[]);
+            statistics.handle_key(KeyEvent::from(KeyCode::Char(key)), &[], &rate);
             assert_eq!(statistics.sorting().0, metric);
             assert_eq!(symbols(&statistics), expected);
         }

@@ -138,6 +138,7 @@ pub struct BalanceFetchUpdate {
     pub result: Result<Option<AssetBalance>, String>,
 }
 
+const MISSING_24H_CHANGE: f64 = -100.0;
 pub const MONERO_PRICE_KEY: &str = "monero";
 
 #[derive(Debug, Clone, Default)]
@@ -814,7 +815,9 @@ impl WalletNetwork {
                                 && price.is_finite()
                                 && price > 0.0
                             {
-                                outcome.prices.insert(key, Price::new(price, market.price_change_percentage_24h.unwrap_or(0.0), DateTime::now(), PriceProvider::Coingecko));
+                                outcome
+                                    .prices
+                                    .insert(key, Price::new(price, market.price_change_percentage_24h.unwrap_or(MISSING_24H_CHANGE), DateTime::now(), PriceProvider::Coingecko));
                             }
                         }
                     }
@@ -1281,7 +1284,7 @@ async fn fetch_xbt_usd_price(client: &impl Client) -> Result<Price, String> {
             .await
             .ok()
             .and_then(|series| compute_xbt_24h_change_pct(price, widget.updated, &series.points))
-            .unwrap_or(0.0),
+            .unwrap_or(MISSING_24H_CHANGE),
     };
     Ok(Price::new(price, change_24h, DateTime::now(), PriceProvider::Coingecko))
 }
@@ -1321,7 +1324,7 @@ async fn fetch_defillama_prices<C: Client>(client: &DefiLlamaClient<C>, missing:
             };
             let change = changes.as_ref().ok().and_then(|response| response.coins.get(coin)).copied().filter(|pct| pct.is_finite() && *pct > -100.0);
             let timestamp = quote.timestamp.and_then(DateTime::checked_from_timestamp).unwrap_or_else(DateTime::now);
-            outcome.prices.insert(key.clone(), Price::new(quote.price, change.unwrap_or(0.0), timestamp, PriceProvider::DefiLlama));
+            outcome.prices.insert(key.clone(), Price::new(quote.price, change.unwrap_or(MISSING_24H_CHANGE), timestamp, PriceProvider::DefiLlama));
         }
     }
     outcome
@@ -1459,6 +1462,7 @@ mod tests {
         let outcome = fetch_defillama_prices(&client, &missing).await;
         assert_eq!(outcome.prices.len(), 1);
         assert_eq!(outcome.prices["smartchain_a"].price, 3.5);
+        assert_eq!(outcome.prices["smartchain_a"].price_change_percentage_24h, MISSING_24H_CHANGE);
         assert_eq!(outcome.errors.len(), 2);
         assert!(outcome.errors.contains_key("smartchain_b") && outcome.errors.contains_key("smartchain_c"));
     }

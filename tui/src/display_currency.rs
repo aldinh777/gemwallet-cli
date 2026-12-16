@@ -2,7 +2,7 @@ use gemstone::services::preferences::GemPreferencesStore;
 use primitives::{Asset, AssetId, Chain, Currency, FiatRate};
 use serde::{Deserialize, Serialize};
 
-use crate::app::{App, BackgroundEvent, Modal};
+use crate::app::{App, BackgroundEvent, Modal, Tab};
 use crate::network::WalletNetwork;
 
 use crate::statistics::native_quote_chain;
@@ -82,21 +82,51 @@ impl DisplayCurrency {
 pub struct DisplayRate {
     pub currency: DisplayCurrency,
     pub units_per_usd: Option<f64>,
+    pub benchmark_change: Option<f64>,
+}
+
+impl DisplayRate {
+    pub fn relative_change(&self, change: f64) -> Option<f64> {
+        let benchmark = self.benchmark_change?;
+        let relative = (change - benchmark) / (1.0 + benchmark / 100.0);
+        (change > -100.0 && relative.is_finite()).then_some(relative)
+    }
+
+    pub fn pnl(&self, usd: f64, pnl_usd: f64) -> Option<(f64, f64)> {
+        let multiplier = self.units_per_usd?;
+        let previous = usd - pnl_usd;
+        let benchmark_move = previous * (self.benchmark_change? / 100.0);
+        let difference = pnl_usd - benchmark_move;
+        let amount = if difference.abs() <= 4.0 * f64::EPSILON * usd.abs() { 0.0 } else { difference * multiplier };
+        let percentage = if previous > 0.0 && amount != 0.0 { self.relative_change(pnl_usd / previous * 100.0)? } else { 0.0 };
+        amount.is_finite().then_some((amount, percentage))
+    }
 }
 
 impl App {
     pub fn display_rate(&self) -> DisplayRate {
+        let quote = self.display_currency.quote_asset().and_then(|id| {
+            let wallet_price = self.prices.get(&id.to_string()).filter(|price| price.price.is_finite() && price.price > 0.0);
+            if self.tab == Tab::Statistics {
+                self.statistics.market_price(&id).or(wallet_price)
+            } else {
+                wallet_price.or_else(|| self.statistics.market_price(&id))
+            }
+        });
         let multiplier = match &self.display_currency {
             DisplayCurrency::Usd => Some(1.0),
             DisplayCurrency::Eur | DisplayCurrency::Idr | DisplayCurrency::Jpy => self.fiat_rates.iter().find(|rate| rate.symbol.as_ref() == self.display_currency.symbol()).map(|rate| rate.rate),
-            DisplayCurrency::Sat | DisplayCurrency::Monero | DisplayCurrency::Asset { .. } => self.display_currency.quote_asset().and_then(|id| {
-                let units = if self.display_currency == DisplayCurrency::Sat { 100_000_000.0 } else { 1.0 };
-                self.statistics.display_price(&id, self.prices.get(&id.to_string())).map(|price| units / price.price)
-            }),
+            DisplayCurrency::Sat => quote.map(|price| 100_000_000.0 / price.price),
+            DisplayCurrency::Monero | DisplayCurrency::Asset { .. } => quote.map(|price| price.price.recip()),
+        };
+        let benchmark_change = match self.display_currency {
+            DisplayCurrency::Usd => Some(0.0),
+            _ => quote.map(|price| price.price_change_percentage_24h).filter(|change| change.is_finite() && *change > -100.0),
         };
         DisplayRate {
             currency: self.display_currency.clone(),
             units_per_usd: multiplier.filter(|n| n.is_finite() && *n > 0.0),
+            benchmark_change,
         }
     }
 
@@ -175,6 +205,34 @@ pub fn supported_fiat_rates(rates: Vec<FiatRate>) -> Vec<FiatRate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn market_returns_follow_the_selected_benchmark() {
+        let mut rate = DisplayRate {
+            currency: DisplayCurrency::Asset {
+                id: Chain::Bitcoin.as_asset_id(),
+                symbol: "BTC".into(),
+            },
+            units_per_usd: Some(1.0 / 90_000.0),
+            benchmark_change: Some(-10.0),
+        };
+        assert_eq!(rate.pnl(90_000.0, -10_000.0), Some((0.0, 0.0)));
+        let (amount, pct) = rate.pnl(3800.0, -200.0).unwrap();
+        assert!((amount - (3800.0 / 90_000.0 - 4000.0 / 100_000.0)).abs() < 1e-12);
+        assert!((pct - 100.0 / 18.0).abs() < 1e-12);
+        assert_eq!(rate.relative_change(-5.0), Some(pct));
+        assert!(rate.relative_change(-20.0).unwrap() < 0.0);
+        assert!(rate.relative_change(0.0).unwrap() > 0.0);
+        rate.currency = DisplayCurrency::Sat;
+        rate.units_per_usd = Some(100_000_000.0 / 90_000.0);
+        assert_eq!(rate.pnl(90_000.0, -10_000.0), Some((0.0, 0.0)));
+        let (sats, sat_pct) = rate.pnl(3800.0, -200.0).unwrap();
+        assert!((sats - amount * 100_000_000.0).abs() < 1e-9);
+        assert_eq!(sat_pct, pct);
+        rate.benchmark_change = None;
+        assert_eq!(rate.pnl(3800.0, -200.0), None);
+        assert_eq!(rate.relative_change(-5.0), None);
+    }
 
     #[test]
     fn native_eth_has_one_currency_across_networks() {

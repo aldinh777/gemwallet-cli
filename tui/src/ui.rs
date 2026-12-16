@@ -15,8 +15,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Gauge, List, Lis
 
 use crate::app::{
     App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, MnemonicScheme, Modal, MoneroSendState,
-    NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret, asset_24h_pnl_usd, asset_usd_value,
-    enabled_chain_set, monero_portfolio_index, monero_usd_value, network_label, portfolio_totals, private_key_options, signing_accounts,
+    NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret, asset_usd_value, enabled_chain_set,
+    market_pnl_24h, market_totals, monero_portfolio_index, monero_usd_value, network_label, private_key_options, signing_accounts,
 };
 use crate::contacts::{ContactEditor, ContactField, contact_addresses};
 use crate::debug_log::{DebugLog, LogLevel};
@@ -306,7 +306,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         return;
     }
 
-    let rows = statistics.rows();
+    let rows = statistics.rows(rate);
     let (sort_metric, ascending) = statistics.sorting();
     let summary_lines = vec![
         statistics_summary(rate, &rows, statistics.hypercore_totals_adjustment()),
@@ -314,7 +314,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         account_tracking,
     ];
     let tables = render_statistics_panels(frame, area, actions_block, summary_lines);
-    let defi_tokens = statistics.sorted_hypercore_tokens();
+    let defi_tokens = statistics.sorted_hypercore_tokens(rate);
     let defi_count = defi_tokens.len();
     let asset_count = rows.len();
     let selected = statistics.selected.min((asset_count + defi_count).saturating_sub(1));
@@ -417,9 +417,11 @@ fn statistics_asset_summary(rate: &DisplayRate, row: &StatisticsAsset<'_>) -> Ve
     let price = Line::from([Span::raw("Price: ")].into_iter().chain(format_price_spans(rate, row.price)).collect::<Vec<_>>());
     let usd = row.usd.map_or_else(|| "-".to_string(), |v| rate.balance(v));
     let mut value = vec![Span::raw(format!("Value: {usd}"))];
-    if let Some((amount, percentage)) = row.pnl() {
+    if let Some((amount, percentage)) = row.usd.zip(row.pnl_usd()).and_then(|(usd, pnl)| rate.pnl(usd, pnl)) {
         let (amount, color) = format_pnl_amount(rate, amount, percentage);
         value.push(Span::styled(format!(" ({amount})"), Style::default().fg(color)));
+    } else if row.usd.is_some() {
+        value.push(Span::styled(" (—)", Style::default().fg(MUTED)));
     }
     vec![total, price, Line::from(value)]
 }
@@ -428,14 +430,11 @@ fn statistics_exact_balance(row: &StatisticsAsset<'_>) -> String {
     row.quantity.as_ref().map_or_else(|| "-".to_string(), |quantity| Decimal::new(quantity.clone(), i64::from(row.decimals)).to_plain_string())
 }
 
-fn statistics_summary(rate: &DisplayRate, rows: &[StatisticsAsset<'_>], defi: Option<(f64, f64)>) -> Line<'static> {
-    let usd = rows.iter().filter_map(|row| row.usd).chain(defi.map(|(usd, _)| usd)).reduce(|total, usd| total + usd);
-    let pnl = rows.iter().filter_map(|row| row.pnl().zip(row.usd).map(|((pnl, _), usd)| (usd, pnl))).chain(defi).fold(None, |total, (usd, pnl)| {
-        let (total_pnl, previous_value) = total.unwrap_or((0.0, 0.0));
-        Some((total_pnl + pnl, previous_value + usd - pnl))
-    });
-    let (pnl_text, pnl_color) = pnl.map_or(("-".into(), Color::Reset), |(amount, previous_value)| {
-        let percentage = if previous_value > 0.0 { amount / previous_value * 100.0 } else { 0.0 };
+fn statistics_summary(rate: &DisplayRate, rows: &[StatisticsAsset<'_>], defi: Option<(f64, Option<f64>)>) -> Line<'static> {
+    let totals = market_totals(rows.iter().filter_map(|row| Some((row.usd?, row.pnl_usd()))).chain(defi));
+    let usd = totals.map(|(usd, _)| usd);
+    let pnl = totals.and_then(|(usd, pnl)| rate.pnl(usd, pnl?));
+    let (pnl_text, pnl_color) = pnl.map_or(("—".into(), MUTED), |(amount, percentage)| {
         let (amount, color) = format_pnl_amount(rate, amount, percentage);
         (format!("{amount} {percentage:+.2}%"), color)
     });
@@ -455,7 +454,7 @@ fn statistics_row(rate: &DisplayRate, row: &StatisticsAsset<'_>) -> Row<'static>
         Cell::from(row.symbol.to_string()),
         Cell::from(format_unit_amount(row.quantity.as_ref(), row.decimals)),
         Cell::from(Line::from(format_price_spans(rate, row.price))),
-        Cell::from(portfolio_usd_balance(rate, row.usd, row.pnl().map(|(amount, _)| amount), u16::MAX)),
+        Cell::from(portfolio_usd_balance(rate, row.usd, row.pnl_usd(), u16::MAX)),
     ])
 }
 
@@ -546,8 +545,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let bar = Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title(title));
     let content = render_action_bar(frame, area, bar);
     let [summary, tables] = Layout::vertical([Constraint::Length(1), Constraint::Min(2)]).areas(content);
-    let defi_adjustment = defi_value.map(|(_, usd, pnl)| (usd, pnl));
-    frame.render_widget(Paragraph::new(portfolio_title(rate, &groups, &app.prices, monero_count, monero_usd.zip(monero_price), defi_adjustment)), summary);
+    frame.render_widget(Paragraph::new(portfolio_title(rate, &groups, monero_count, monero_usd.zip(monero_price), defi_value)), summary);
 
     let mut rows: Vec<Row> = groups
         .iter()
@@ -620,7 +618,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             (format!("{} XMR (Monero)", spinner_glyph(app.spinner_tick)), progress)
         };
         let label = pinned_asset_label(label, app.portfolio_pins.contains(MONERO_PRICE_KEY));
-        let pnl = monero_usd.zip(monero_price).and_then(|(usd, price)| crate::app::market_pnl_24h(usd, price));
+        let pnl = monero_usd.zip(monero_price).and_then(|(usd, price)| market_pnl_24h(usd, price));
         let usd_balance = portfolio_usd_balance(rate, monero_usd, pnl, area.width.saturating_sub(6) / 5);
         let row_height = usd_balance.height() as u16;
         let row = Row::new([
@@ -865,8 +863,8 @@ fn format_market_price_spans(rate: &DisplayRate, price: Option<f64>, change: Opt
     } else {
         rate.format_converted(converted)
     };
-    let Some(pct) = change.filter(|change| change.is_finite()) else {
-        return vec![Span::raw(price_text)];
+    let Some(pct) = change.and_then(|change| rate.relative_change(change)) else {
+        return vec![Span::raw(price_text), Span::styled(" (—)", Style::default().fg(MUTED))];
     };
     let color = if pct > 0.0 {
         SUCCESS
@@ -914,8 +912,7 @@ fn format_usd_price_cell(rate: &DisplayRate, price: Option<&Price>, status: &Fet
 fn portfolio_usd_balance(rate: &DisplayRate, usd: Option<f64>, pnl: Option<f64>, width: u16) -> Text<'static> {
     let Some(value) = usd.filter(|_| rate.units_per_usd.is_some()) else { return Text::from("-") };
     let balance = rate.balance(value);
-    let Some(pnl) = pnl.filter(|amount| amount.is_finite()) else { return Text::from(balance) };
-    let (amount, color) = format_pnl_amount(rate, pnl, 0.0);
+    let (amount, color) = pnl.and_then(|pnl| rate.pnl(value, pnl)).map_or(("—".into(), MUTED), |(amount, pct)| format_pnl_amount(rate, amount, pct));
     let change = Span::styled(format!("({amount})"), Style::default().fg(color));
     if balance.len() + 1 + change.width() <= usize::from(width) {
         Text::from(Line::from(vec![Span::raw(balance), Span::raw(" "), change]))
@@ -924,47 +921,38 @@ fn portfolio_usd_balance(rate: &DisplayRate, usd: Option<f64>, pnl: Option<f64>,
     }
 }
 
-fn format_pnl_span_parts(rate: &DisplayRate, pnl_usd: f64, pct: f64) -> (String, Color) {
-    let (amount, color) = format_pnl_amount(rate, pnl_usd, pct);
+fn format_pnl_span_parts(rate: &DisplayRate, amount: f64, pct: f64) -> (String, Color) {
+    let (amount, color) = format_pnl_amount(rate, amount, pct);
     (format!("({amount} {pct:+.2}%)"), color)
 }
 
-fn format_pnl_amount(rate: &DisplayRate, pnl_usd: f64, pct: f64) -> (String, Color) {
-    if rate.convert(pnl_usd.abs()).is_none() {
-        return ("-".into(), MUTED);
-    }
-    let color = if pct > 0.0 || pnl_usd > 0.0 {
+fn format_pnl_amount(rate: &DisplayRate, amount: f64, pct: f64) -> (String, Color) {
+    let color = if pct > 0.0 || amount > 0.0 {
         SUCCESS
-    } else if pct < 0.0 || pnl_usd < 0.0 {
+    } else if pct < 0.0 || amount < 0.0 {
         DANGER
     } else {
         MUTED
     };
 
-    let abs_usd = rate.balance(pnl_usd.abs());
-    let signed_usd = if pnl_usd > 0.0 {
-        format!("+{abs_usd}")
-    } else if pnl_usd < 0.0 {
-        format!("-{abs_usd}")
+    let absolute = rate.format_converted(amount.abs());
+    let signed = if amount > 0.0 {
+        format!("+{absolute}")
+    } else if amount < 0.0 {
+        format!("-{absolute}")
     } else {
-        abs_usd
+        absolute
     };
-    (signed_usd, color)
+    (signed, color)
 }
 
-fn portfolio_title(rate: &DisplayRate, groups: &[PortfolioGroup], prices: &std::collections::HashMap<String, Price>, monero_count: usize, monero: Option<(f64, &Price)>, defi: Option<(f64, f64)>) -> Line<'static> {
+fn portfolio_title(rate: &DisplayRate, groups: &[PortfolioGroup], monero_count: usize, monero: Option<(f64, &Price)>, defi: Option<(f64, Option<f64>)>) -> Line<'static> {
     let mut spans = vec![Span::raw(format!("Assets ({})", groups.len() + monero_count))];
-    let totals = portfolio_totals(groups, prices);
-    if totals.is_some() || monero.is_some() || defi.is_some() {
-        let (base_usd, base_pnl) = totals.unwrap_or_default();
-        let (monero_usd, monero_pnl) = monero.map_or((0.0, 0.0), |(usd, price)| (usd, asset_24h_pnl_usd(usd, price.price_change_percentage_24h)));
-        let (defi_usd, defi_pnl) = defi.unwrap_or_default();
-        let total_usd = base_usd + monero_usd + defi_usd;
-        let total_pnl = base_pnl + monero_pnl + defi_pnl;
+    let assets = groups.iter().filter_map(|group| Some((group.total_usd?, group.pnl_24h_usd)));
+    let xmr = monero.map(|(usd, price)| (usd, market_pnl_24h(usd, price)));
+    if let Some((total_usd, total_pnl)) = market_totals(assets.chain(xmr).chain(defi)) {
         let total_text = rate.balance(total_usd);
-        let prev = total_usd - total_pnl;
-        let pct = if prev > 0.0 { (total_pnl / prev) * 100.0 } else { 0.0 };
-        let (pnl_text, pnl_color) = format_pnl_span_parts(rate, total_pnl, pct);
+        let (pnl_text, pnl_color) = total_pnl.and_then(|pnl| rate.pnl(total_usd, pnl)).map_or(("(—)".into(), MUTED), |(amount, pct)| format_pnl_span_parts(rate, amount, pct));
         spans.push(Span::raw(format!("  |  Total: {total_text} ")));
         spans.push(Span::styled(pnl_text, Style::default().fg(pnl_color).add_modifier(Modifier::BOLD)));
     }
@@ -3348,6 +3336,15 @@ mod tests {
         assert!(!eth_row.contains("Ethereum") && !eth_row.contains("Base"));
 
         assert!(!overview.contains("Hyperliquid DeFi"));
+        app.display_currency = DisplayCurrency::Asset {
+            id: Chain::Ethereum.as_asset_id(),
+            symbol: "ETH".into(),
+        };
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let relative = buffer_text(terminal.backend().buffer());
+        assert!(relative.contains("Total 3.95 ETH  24h PnL 0 ETH +0.00%"), "{relative}");
+        assert!(relative.lines().any(|line| line.starts_with("│ETH ") && line.contains("(+0.00%)") && line.contains("(0 ETH)")));
+        app.display_currency = DisplayCurrency::Usd;
         let mut narrow = Terminal::new(TestBackend::new(65, 32)).unwrap();
         narrow.draw(|frame| render(frame, &mut app)).unwrap();
         let stacked = buffer_text(narrow.backend().buffer());
@@ -3410,7 +3407,7 @@ mod tests {
         assert!(columns.contains("Balance") && columns.contains("Price") && columns.contains("USD Balance"));
         let usdc = defi_lines.next().unwrap();
         assert_eq!(usdc.trim_matches('│').split_whitespace().collect::<Vec<_>>(), ["USDC", "25", "$1.00", "(+33.33%)", "$25.00", "(+$6.25)"]);
-        app.statistics.selected = app.statistics.rows().len() - 1;
+        app.statistics.selected = app.statistics.rows(&app.display_rate()).len() - 1;
         app.handle_key(KeyEvent::from(KeyCode::Down));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert_eq!(app.statistics.defi_scroll.selected(), Some(0));
@@ -3957,6 +3954,28 @@ mod tests {
         assert!(converted.contains("ETH Balance"));
         assert!(converted.lines().any(|line| line.contains("ETH (Ethereum)") && line.contains("1 ETH")));
         assert_eq!(app.display_rate().balance(1050.0), "0.5 ETH");
+        let eth_line = converted.lines().find(|line| line.contains("ETH (Ethereum)")).unwrap();
+        assert!(eth_line.contains("(+0.00%)") && eth_line.contains("(0 ETH)"), "{eth_line}");
+        assert!(converted.lines().any(|line| line.contains("SOL (Solana)") && line.contains("(-14.29%)")));
+        app.display_currency = DisplayCurrency::Sat;
+        app.prices.insert(Chain::Bitcoin.to_string(), Price::new(90_000.0, -10.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let sat_text = buffer_text(terminal.backend().buffer());
+        assert!(sat_text.lines().any(|line| line.contains("ETH (Ethereum)") && line.contains("(+16.67%)")));
+        assert!(sat_text.contains("(+333,333 sat)"));
+        app.display_currency = DisplayCurrency::Asset {
+            id: Chain::Bitcoin.as_asset_id(),
+            symbol: "BTC".into(),
+        };
+        let btc_address = &wallet.account(Chain::Bitcoin).unwrap().address;
+        let btc = AssetBalance::new(Chain::Bitcoin.as_asset_id(), 100_000_000u64.into());
+        app.account_balances.entry(btc_address.clone()).or_default().insert(Chain::Bitcoin.to_string(), btc);
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let btc_text = buffer_text(terminal.backend().buffer());
+        let btc_line = btc_text.lines().find(|line| line.contains("BTC (Bitcoin)")).unwrap();
+        assert!(btc_line.contains("1 BTC (+0.00%)") && btc_line.contains("1 BTC (0 BTC)"), "{btc_line}");
+        app.account_balances.get_mut(btc_address).unwrap().remove(&Chain::Bitcoin.to_string());
+        app.prices.remove(&Chain::Bitcoin.to_string());
         app.fiat_rates_pending = true;
         app.select_display_currency(DisplayCurrency::Jpy).unwrap();
         assert_eq!(app.display_rate().balance(2.0), "-");
@@ -3975,6 +3994,7 @@ mod tests {
         app.select_display_currency(DisplayCurrency::Idr).unwrap();
         assert_eq!(app.display_rate().convert(2.0), Some(32000.0));
         assert_eq!(app.display_rate().balance(2.0), "Rp32,000");
+        assert!(app.display_rate().pnl(2100.0, 100.0).is_none());
         assert_eq!(app.display_rate().balance(0.077225), "Rp1,236");
         assert_eq!(app.display_rate().balance(0.00001), "Rp0.16");
         assert_eq!(app.display_rate().balance(0.00000001), "<Rp0.001");
@@ -4070,6 +4090,7 @@ mod tests {
         let display = DisplayRate {
             currency: DisplayCurrency::Usd,
             units_per_usd: Some(1.0),
+            benchmark_change: Some(0.0),
         };
         let rate = &display;
         assert_eq!(format_pnl_span_parts(rate, 0.005, 1.0), ("(+<$0.01 +1.00%)".to_string(), SUCCESS));

@@ -2350,24 +2350,13 @@ impl App {
                     primary.name.clone()
                 };
 
-                let mut total_usd = 0.0;
-                let mut has_any_usd = false;
-                let mut pnl_24h_usd = Some(0.0);
-                let mut representative_price: Option<Price> = self.prices.get(&primary.id.to_string()).filter(|p| p.price.is_finite() && p.price > 0.0).copied();
-
-                for holding in &holdings {
-                    let key = holding.asset.id.to_string();
-                    if representative_price.is_none()
-                        && let Some(valid) = self.prices.get(&key).filter(|p| p.price.is_finite() && p.price > 0.0)
-                    {
-                        representative_price = Some(*valid);
-                    }
-                    if let Some(usd) = holding.usd_value {
-                        has_any_usd = true;
-                        total_usd += usd;
-                        pnl_24h_usd = pnl_24h_usd.zip(self.prices.get(&key).and_then(|price| market_pnl_24h(usd, price))).map(|(total, pnl)| total + pnl);
-                    }
-                }
+                let valid_price = |asset: &Asset| self.prices.get(&asset.id.to_string()).filter(|p| p.price.is_finite() && p.price > 0.0).copied();
+                let representative_price = valid_price(&primary).or_else(|| holdings.iter().find_map(|holding| valid_price(&holding.asset)));
+                let totals = market_totals(holdings.iter().filter_map(|holding| {
+                    let usd = holding.usd_value?;
+                    let pnl = valid_price(&holding.asset).and_then(|price| market_pnl_24h(usd, &price));
+                    Some((usd, pnl))
+                }));
 
                 PortfolioGroup {
                     pinned: self.portfolio_pins.contains(&pin_key),
@@ -2375,8 +2364,8 @@ impl App {
                     symbol: primary.symbol,
                     display_name,
                     holdings,
-                    total_usd: has_any_usd.then_some(total_usd),
-                    pnl_24h_usd: pnl_24h_usd.filter(|_| has_any_usd),
+                    total_usd: totals.map(|(usd, _)| usd),
+                    pnl_24h_usd: totals.and_then(|(_, pnl)| pnl),
                     representative_price,
                 }
             })
@@ -3428,7 +3417,7 @@ impl App {
                     } else if key.code == KeyCode::Char('r') {
                         self.refresh_statistics();
                     } else {
-                        self.statistics.handle_key(key, &self.wallets);
+                        self.statistics.handle_key(key, &self.wallets, &self.display_rate());
                     }
                 }
             },
@@ -6364,9 +6353,8 @@ impl App {
         tokens.into_iter()
     }
 
-    pub fn hypercore_portfolio_value(&self, groups: &[PortfolioGroup]) -> Option<(f64, f64, f64)> {
-        let gross_usd = self.filtered_hypercore_tokens().filter_map(HypercoreTokenBalance::usd_value).reduce(|total, value| total + value)?;
-        let gross_pnl: f64 = self.filtered_hypercore_tokens().filter_map(HypercoreTokenBalance::market_pnl).sum();
+    pub fn hypercore_portfolio_value(&self, groups: &[PortfolioGroup]) -> Option<(f64, Option<f64>)> {
+        let (gross_usd, gross_pnl) = market_totals(self.filtered_hypercore_tokens().filter_map(|token| Some((token.usd_value()?, token.market_pnl()))))?;
 
         let mut overlap_usd = 0.0;
         let mut overlap_pnl = 0.0;
@@ -6383,7 +6371,7 @@ impl App {
                 overlap_pnl += asset_24h_pnl_usd(spot_usd, price.price_change_percentage_24h);
             }
         }
-        Some((gross_usd, gross_usd - overlap_usd, gross_pnl - overlap_pnl))
+        Some((gross_usd - overlap_usd, gross_pnl.map(|pnl| pnl - overlap_pnl)))
     }
 
     fn hypercore_addresses(&self) -> BTreeSet<String> {
@@ -6758,24 +6746,10 @@ pub fn asset_24h_pnl_usd(usd_value: f64, pct_24h: f64) -> f64 {
     usd_value * (pct_24h / divisor)
 }
 
-pub fn portfolio_totals(groups: &[PortfolioGroup], prices: &HashMap<String, Price>) -> Option<(f64, f64)> {
-    let mut total_usd = 0.0;
-    let mut total_pnl = 0.0;
-    let mut has_any_price = false;
-
-    for group in groups {
-        for holding in &group.holdings {
-            if let Some(usd_value) = holding.usd_value {
-                has_any_price = true;
-                total_usd += usd_value;
-                if let Some(price) = prices.get(&holding.asset.id.to_string()) {
-                    total_pnl += asset_24h_pnl_usd(usd_value, price.price_change_percentage_24h);
-                }
-            }
-        }
-    }
-
-    has_any_price.then_some((total_usd, total_pnl))
+pub fn market_totals(values: impl Iterator<Item = (f64, Option<f64>)>) -> Option<(f64, Option<f64>)> {
+    values
+        .map(|(usd, pnl)| (usd, if usd == 0.0 && pnl.is_none() { Some(0.0) } else { pnl }))
+        .reduce(|(sum, total), (usd, pnl)| (sum + usd, total.zip(pnl).map(|(a, b)| a + b)))
 }
 
 fn monero_restore_point(input: &str) -> Option<gem_monero::rpc::RestorePoint> {
@@ -8535,6 +8509,12 @@ mod tests {
     }
 
     #[test]
+    fn market_totals_require_history_for_nonzero_holdings() {
+        assert_eq!(market_totals([(50.0, Some(5.0)), (0.0, None)].into_iter()), Some((50.0, Some(5.0))));
+        assert_eq!(market_totals([(50.0, Some(5.0)), (1.0, None)].into_iter()), Some((51.0, None)));
+    }
+
+    #[test]
     fn test_portfolio_usd_and_pnl_math() {
         let eth = Asset::from_chain(Chain::Ethereum);
         let bal = AssetBalance::new_balance(
@@ -10163,7 +10143,7 @@ mod tests {
         assert!(matches!(&app.modal, Some(Modal::WalletGroups { names, selected: 1, wallet: Some(wallet) }) if names[1] == "Savings" && wallet.id == first.id));
         press(&mut app, 'l');
         assert!(app.active_wallet.is_none());
-        assert!(app.statistics.rows().is_empty());
+        assert!(app.statistics.rows(&app.display_rate()).is_empty());
         drop(app);
 
         let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
@@ -10210,7 +10190,7 @@ mod tests {
         press(&mut app, 'l');
         assert_eq!(app.tab, Tab::Statistics);
         assert_eq!(app.statistics.account_tracking().1, 0);
-        assert!(app.statistics.rows().is_empty());
+        assert!(app.statistics.rows(&app.display_rate()).is_empty());
         press(&mut app, 'g');
         press(&mut app, 'j');
         press(&mut app, 'd');
