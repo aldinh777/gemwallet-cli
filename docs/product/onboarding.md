@@ -75,6 +75,14 @@ Use the left and right arrows on Contract to choose OpenZeppelin (default), Arge
 
 For Custom, enter a nonzero class hash and a JSON array of constructor values, such as `[0, "$pubkey", "0x1"]`. Quote hexadecimal values and integers larger than 64 bits. Use `[]` for an empty constructor. The CLI uses the derived public key as the salt and substitutes it for each `"$pubkey"`. Keep the class hash, constructor and path for recovery. The CLI can display an unknown contract’s address and balance, but signing and activation are disabled unless the address matches a supported preset for the derived key.
 
+### TON single-chain phrase import
+
+Use the left and right arrows on Contract to choose V4R2 (default), W5, or Custom. Changing the contract keeps the derivation path. Verify the receiving address before continuing. Only this address is imported. For V4R2 and W5, Fetch Addresses can add the other version later.
+
+For V4R2 and W5, Wallet ID starts at the mainnet default for the selected version (`698983191` for V4R2 and `2147483409` for W5). Press Ctrl+U to clear it and enter the full unsigned 32-bit ID in decimal or with a `0x` prefix. W5 expects the complete wallet ID, including the network context. Changing the ID changes the address. Keep the version, wallet ID and derivation path for recovery.
+
+For Custom, paste the contract code and initial data as two separate single-root base64 BOCs. The CLI builds the workchain 0 address from those cells without inserting a public key. The phrase alone cannot recreate the address or prove control of the contract. Keep both BOCs and the derivation path for recovery. Signing is available only when the address matches V4R2 or W5 for the derived key.
+
 ## Derive a wallet from an existing wallet
 
 In the CLI, highlight a wallet backed by a Secret Phrase in Wallets and press `a`. Below **Import Singlechain Private Key**, the menu shows **Derive from** followed by the wallet’s name. With the wallet unlocked, selecting that option creates and selects a sibling wallet on the supported networks. First-run onboarding offers create and import.
@@ -123,7 +131,7 @@ flowchart TD
 | The wallet was imported | it fetches its balances, discovers its tokens, and loads its transactions and NFTs, four separate requests at the same time | |
 | An imported wallet's token discovery has not completed | a "Loading" row stays above the list | |
 
-When creating or importing a TON-capable wallet, the CLI checks the V4R2 and W5 addresses on TON mainnet independently and saves each address that holds TON or has an active wallet contract. A single-chain TON wallet starts with both addresses and keeps both available on the Receive screen if the scan finds neither. Both are displayed in non-bounceable form so either can receive funds before deployment. The first outgoing transfer from an undeployed address deploys its wallet contract.
+When creating or importing a multichain wallet or importing a TON private key, the CLI checks the V4R2 and W5 addresses on TON mainnet independently and saves each address that holds TON or has an active wallet contract. A TON private-key wallet starts with both addresses and keeps both available on the Receive screen if the scan finds neither. Both are displayed in non-bounceable form so either can receive funds before deployment. The first outgoing transfer from an undeployed address deploys its wallet contract.
 
 ## Rules
 

@@ -117,11 +117,14 @@ fn address_type_label(app: &App, chain: Chain, address: &str) -> Option<&'static
         return bitcoin_address_type_for_account(wallet, chain, address).map(BitcoinAddressType::label);
     }
     if chain == Chain::Ton {
-        let account = wallet?.accounts.iter().find(|account| account.chain == chain && account.address == address)?;
-        return ton_wallet_version(account).map(|version| match version {
-            TonWalletVersion::V4R2 => "V4R2",
-            TonWalletVersion::W5 => "W5",
-        });
+        let wallet = wallet?;
+        let account = wallet.accounts.iter().find(|account| account.chain == chain && account.address == address)?;
+        return ton_wallet_version(account, app.store.ton_wallet_id(&wallet.id, address))
+            .map(|version| match version {
+                TonWalletVersion::V4R2 => "V4R2",
+                TonWalletVersion::W5 => "W5",
+            })
+            .or_else(|| (wallet.wallet_type == primitives::WalletType::Single).then_some("Custom"));
     }
     if supports_legacy_substrate_derivation(chain) {
         return wallet
@@ -1037,9 +1040,11 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     let selected_idx = chain_index.min(holdings.len().saturating_sub(1));
     let selected_holding = holdings.get(selected_idx);
     let selected_starknet = selected_holding.filter(|holding| holding.asset.chain() == Chain::Starknet);
-    let unsupported_contract = selected_starknet.is_some_and(|holding| app.unsupported_starknet_contract(holding));
+    let unsupported_contract = selected_holding.is_some_and(|holding| app.unsupported_contract(holding));
     let can_manage_starknet = !unsupported_contract && selected_starknet.is_some() && app.active_wallet.as_ref().is_some_and(|wallet| wallet.wallet_type != primitives::WalletType::View);
-    let supports_fetch_addresses = if selected_starknet.is_some() {
+    let supports_fetch_addresses = if unsupported_contract {
+        false
+    } else if selected_starknet.is_some() {
         can_manage_starknet
     } else {
         holdings
@@ -1167,6 +1172,12 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             };
             lines.push(Line::from(vec![Span::styled("Path    : ", Style::default().fg(MUTED)), path]));
         }
+        if chain == Chain::Ton
+            && let Some(wallet) = &app.active_wallet
+            && let Some(id) = app.store.ton_wallet_id(&wallet.id, &holding.address)
+        {
+            lines.push(Line::from(vec![Span::styled("Wallet ID: ", Style::default().fg(MUTED)), Span::raw(id.to_string())]));
+        }
         if chain == Chain::Starknet {
             let kind = type_label.map(|label| format!(" ({label})")).unwrap_or_default();
             let activate_hint = if show_activate { " — press [A] to activate" } else { "" };
@@ -1182,7 +1193,11 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
         }
         let detail_actions = if unsupported_contract {
-            "[y] Copy Address   Signing and activation disabled"
+            if chain == Chain::Ton {
+                "[y] Copy Address   Signing disabled"
+            } else {
+                "[y] Copy Address   Signing and activation disabled"
+            }
         } else if show_activate {
             "[s] Send   [y] Copy Address   [A] Activate"
         } else {
@@ -1754,7 +1769,11 @@ fn render_import_chain_picker(frame: &mut Frame, area: Rect, state: &OnboardingS
 }
 
 fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState) {
-    let box_area = if state.custom_starknet() && area.height < 28 { area } else { centered_rect(90, 88, area) };
+    let box_area = if (state.custom_contract() || state.ton_version().is_some()) && area.height < 28 {
+        area
+    } else {
+        centered_rect(90, 88, area)
+    };
     frame.render_widget(Clear, box_area);
 
     let outer = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title(" Import Recovery Phrase ");
@@ -1772,11 +1791,20 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         if let Some(scheme) = state.mnemonic_scheme {
             text.push_line(scheme.label());
         }
+        if state.ton_version().is_some() {
+            text.push_line(format!("Wallet ID  {}", state.ton_wallet_id));
+        }
         text.extend(addresses.lines().map(Line::from));
         text.push_line("");
-        if state.custom_starknet() {
+        if state.custom_contract() && chain == Chain::Ton {
+            text.push_line(Line::styled("Code and data determine this address. Verify it carefully.", Style::default().fg(WARN)));
+            text.push_line("The phrase may not control it. Unknown contracts cannot sign.");
+            text.push_line("Keep both BOCs and the path for recovery.");
+        } else if state.custom_contract() {
             text.push_line(Line::styled("Unknown contracts cannot sign or activate. Verify this address.", Style::default().fg(WARN)));
             text.push_line("Keep the class hash, constructor JSON and path for recovery.");
+        } else if state.ton_version().is_some() {
+            text.push_line("Keep the wallet ID, version and path for recovery.");
         } else {
             text.push_line("Keep this path with your recovery information.");
         }
@@ -1788,7 +1816,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     let meta_height = if state.multicoin {
         4
     } else {
-        5 + u16::from(state.mnemonic_scheme.is_some()) + 2 * u16::from(state.custom_starknet())
+        5 + u16::from(state.mnemonic_scheme.is_some()) + u16::from(state.ton_version().is_some()) + 2 * u16::from(state.custom_contract())
     };
     let error_height = if state.error.is_some() { 2 } else { 0 };
     let chunks = Layout::default()
@@ -1821,7 +1849,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         if let Some(scheme) = state.mnemonic_scheme {
             meta_lines.push(Line::from(vec![
                 Span::styled(
-                    if selected_chain == Chain::Starknet {
+                    if matches!(selected_chain, Chain::Starknet | Chain::Ton) {
                         " Contract    : "
                     } else if is_bitcoin_address_chain(selected_chain) {
                         " Address type: "
@@ -1834,11 +1862,20 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
                 Span::styled("[←/→]", Style::default().fg(ACCENT)),
             ]));
         }
-        if state.custom_starknet() {
-            for (field, label, input, hint) in [
-                (ImportMnemonicField::ClassHash, " Class hash  : ", &state.class_hash, "0x…"),
-                (ImportMnemonicField::Constructor, " Constructor : ", &state.constructor, r#"JSON array, e.g. ["$pubkey"]"#),
-            ] {
+        if state.ton_version().is_some() {
+            meta_lines.push(Line::from(vec![
+                Span::styled(" Wallet ID   : ", field_style(ImportMnemonicField::TonWalletId)),
+                Span::raw(format!(" {}  ", state.ton_wallet_id)),
+                Span::styled("Decimal or 0x hex  [Ctrl+U] Clear", Style::default().fg(MUTED)),
+            ]));
+        }
+        if state.custom_contract() {
+            let fields = if selected_chain == Chain::Ton {
+                [(" Code BOC    : ", "Base64 contract code"), (" Data BOC    : ", "Base64 initial data")]
+            } else {
+                [(" Class hash  : ", "0x…"), (" Constructor : ", r#"JSON array, e.g. ["$pubkey"]"#)]
+            };
+            for ((label, hint), (field, input)) in fields.into_iter().zip([(ImportMnemonicField::ContractCode, &state.contract_code), (ImportMnemonicField::ContractData, &state.contract_data)]) {
                 let value = if input.is_empty() {
                     Span::styled(format!(" {hint}"), Style::default().fg(MUTED))
                 } else {

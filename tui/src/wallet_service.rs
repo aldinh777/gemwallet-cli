@@ -1,10 +1,10 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gem_derivation::{
-    BitcoinAddressType, StarknetContract, account_index_from_derivation_path, bitcoin_address_from_private_key_by_type, derive_account_from_private_key, derive_accounts_from_mnemonic_with_passphrase,
+    BitcoinAddressType, WalletContract, account_index_from_derivation_path, bitcoin_address_from_private_key_by_type, derive_account_from_private_key, derive_accounts_from_mnemonic_with_passphrase,
     derive_accounts_from_mnemonic_with_passphrase_at_index, derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_bitcoin_private_key_from_mnemonic_with_passphrase,
     derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account,
-    starknet_account_type, starknet_contract_account, starknet_wallet_accounts, supports_legacy_substrate_derivation, supports_sibling_account_derivation, ton_wallet_accounts,
+    starknet_account_type, starknet_wallet_accounts, supports_legacy_substrate_derivation, supports_sibling_account_derivation, ton_wallet_accounts,
 };
 use gem_keystore::{FileKeystore, Keystore, Mnemonic};
 use gem_near::address::is_implicit_address;
@@ -59,7 +59,7 @@ pub enum WalletImportKind {
         bip39_passphrase: Zeroizing<String>,
     },
     SinglePhrase {
-        contract: Option<StarknetContract>,
+        contract: Option<WalletContract>,
         words: Zeroizing<Vec<String>>,
         chain: Chain,
         path: String,
@@ -187,6 +187,14 @@ impl WalletService {
         let password = self.resolve_global_password(&existing_wallets, lock_password)?;
         let name = if name.trim().is_empty() { next_default_wallet_name(&existing_wallets) } else { name.trim().to_string() };
 
+        let ton_wallet_id = match &import {
+            WalletImportKind::SinglePhrase {
+                chain: Chain::Ton,
+                contract: Some(WalletContract::Ton { version, wallet_id }),
+                ..
+            } if *wallet_id != version.default_wallet_id() => Some(*wallet_id),
+            _ => None,
+        };
         let mut monero = None;
         let (wallet_id, wallet_type, accounts) = match import {
             WalletImportKind::Monero { spend, view, height } => {
@@ -222,7 +230,7 @@ impl WalletService {
                 let accounts = if let [account] = accounts.as_slice()
                     && chain == Chain::Ton
                 {
-                    ton_wallet_accounts(account).map(Vec::from).map_err(|error| error.to_string())?
+                    ton_wallet_accounts(account, None).map(Vec::from).map_err(|error| error.to_string())?
                 } else {
                     accounts
                 };
@@ -251,6 +259,8 @@ impl WalletService {
                 }
                 return Err(error);
             }
+        } else if let Some(wallet_id) = ton_wallet_id {
+            self.store.insert_ton_wallet(&wallet, default_assets, wallet_id)?;
         } else {
             self.store.upsert_wallet(wallet.clone(), default_assets)?;
         }
@@ -259,7 +269,7 @@ impl WalletService {
         Ok(wallet)
     }
 
-    pub(crate) fn custom_path_accounts(phrase: &str, passphrase: &str, chain: Chain, path: &str, contract: Option<&StarknetContract>) -> Result<Vec<Account>, String> {
+    pub(crate) fn custom_path_accounts(phrase: &str, passphrase: &str, chain: Chain, path: &str, contract: Option<&WalletContract>) -> Result<Vec<Account>, String> {
         if path == "substrate" && chain.chain_type() == ChainType::Polkadot {
             let key = derive_private_key_from_mnemonic_with_passphrase(phrase, passphrase, chain).map_err(|error| error.to_string())?;
             let mut account = derive_account_from_private_key(&key, chain).map_err(|error| error.to_string())?;
@@ -267,22 +277,18 @@ impl WalletService {
             return Ok(vec![account]);
         }
         let account = gem_derivation::derive_account_from_mnemonic_path(phrase, passphrase, chain, path).map_err(|error| error.to_string())?;
-        if chain == Chain::Starknet {
-            let contract = contract.ok_or("Select a Starknet contract")?;
-            return starknet_contract_account(account, contract).map(|account| vec![account]).map_err(|error| error.to_string());
+        if matches!(chain, Chain::Starknet | Chain::Ton) {
+            let contract = contract.ok_or("Select a wallet contract")?;
+            return contract.account(account).map(|account| vec![account]).map_err(|error| error.to_string());
         }
-        if chain == Chain::Ton {
-            ton_wallet_accounts(&account).map(Vec::from).map_err(|error| error.to_string())
-        } else {
-            Ok(vec![account])
-        }
+        Ok(vec![account])
     }
 
-    fn import_mnemonic_wallet(&self, words: Zeroizing<Vec<String>>, single: Option<(Chain, &str, Option<&StarknetContract>)>, bip39_passphrase: &Zeroizing<String>, password: &[u8]) -> Result<(WalletId, WalletType, Vec<Account>), String> {
+    fn import_mnemonic_wallet(&self, words: Zeroizing<Vec<String>>, single: Option<(Chain, &str, Option<&WalletContract>)>, bip39_passphrase: &Zeroizing<String>, password: &[u8]) -> Result<(WalletId, WalletType, Vec<Account>), String> {
         let phrase = Zeroizing::new(words.join(" "));
         let (wallet_type, wallet_id_chain, derived_accounts) = match single {
             Some((chain, path, contract)) => {
-                let accounts = if path.is_empty() && chain != Chain::Starknet {
+                let accounts = if path.is_empty() && !matches!(chain, Chain::Starknet | Chain::Ton) {
                     derive_accounts_with_bitcoin_variants(&phrase, bip39_passphrase, &[chain])?
                 } else {
                     Self::custom_path_accounts(&phrase, bip39_passphrase, chain, path, contract)?
@@ -457,14 +463,14 @@ impl WalletService {
             return Err("This wallet cannot derive TON addresses".to_string());
         }
         if let Some(account) = wallet.account(Chain::Ton).filter(|account| account.extended_public_key.is_some()) {
-            return ton_wallet_accounts(account).map(Vec::from).map_err(|error| error.to_string());
+            return ton_wallet_accounts(account, self.store.ton_wallet_id(&wallet.id, &account.address)).map(Vec::from).map_err(|error| error.to_string());
         }
         let password = self.current_passphrase().ok_or("Unlock the wallet to derive TON addresses")?;
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
         if wallet.wallet_type == WalletType::PrivateKey {
             let key = self.raw_keystore.decrypt_private_key(&keystore_id, &password).map_err(|error| error.to_string())?;
             let account = derive_account_from_private_key(&key, Chain::Ton).map_err(|error| error.to_string())?;
-            return ton_wallet_accounts(&account).map(Vec::from).map_err(|error| error.to_string());
+            return ton_wallet_accounts(&account, None).map(Vec::from).map_err(|error| error.to_string());
         }
         let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
         let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_default();
@@ -839,17 +845,15 @@ impl WalletService {
         let derived_address = if is_bitcoin_address_chain(chain) {
             let address_type = BitcoinAddressType::from_address(&account.address).ok_or("Could not verify the selected Bitcoin address type")?;
             bitcoin_address_from_private_key_by_type(&key, address_type)
-        } else if chain == Chain::Ton {
-            let derived = derive_account_from_private_key(&key, chain).map_err(|_| "Could not derive the selected TON account key")?;
-            if derived.address == account.address {
-                Ok(derived.address)
-            } else {
-                gem_derivation::ton_w5_address_from_private_key(&key)
-            }
-        } else if chain == Chain::Starknet {
-            let mut derived = derive_account_from_private_key(&key, chain).map_err(|_| "Could not derive the selected Starknet account key")?;
+        } else if matches!(chain, Chain::Ton | Chain::Starknet) {
+            let mut derived = derive_account_from_private_key(&key, chain).map_err(|_| "Could not derive the selected account key")?;
             derived.address.clone_from(&account.address);
-            if starknet_account_type(&derived).is_none() {
+            let matches = if chain == Chain::Ton {
+                gem_derivation::ton_wallet_version(&derived, self.store.ton_wallet_id(&current.id, &account.address)).is_some()
+            } else {
+                starknet_account_type(&derived).is_some()
+            };
+            if !matches {
                 return Err("The derived key does not match the selected account".into());
             }
             return Ok(key);
@@ -970,7 +974,12 @@ impl WalletService {
                 .find(|account| account.chain == chain && account.address == input.input.sender_address)
                 .ok_or_else(|| format!("no wallet account matches sender address on {chain}"))?;
             let key = self.account_key(wallet, account, &password)?;
-            return ChainTransactionSigner::new(chain).sign_input(input, key).map_err(|error| format!("signing failed: {error}"));
+            let signer = if chain == Chain::Ton {
+                ChainTransactionSigner::ton(self.store.ton_wallet_id(&wallet.id, &account.address))
+            } else {
+                ChainTransactionSigner::new(chain)
+            };
+            return signer.sign_input(input, key).map_err(|error| format!("signing failed: {error}"));
         }
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
         if wallet.wallet_type == WalletType::Multicoin && supports_sibling_account_derivation(chain) {

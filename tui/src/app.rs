@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use gem_derivation::{BitcoinAddressType, StarknetAccountType, StarknetContract, supports_legacy_substrate_derivation};
+use gem_derivation::{BitcoinAddressType, StarknetAccountType, StarknetContract, TonWalletVersion, WalletContract, supports_legacy_substrate_derivation, ton_wallet_version};
 use gem_keystore::Mnemonic;
 use gem_monero::rpc::transfer::{self as monero_transfer, PreparedTransfer as PreparedMoneroTransfer, SignedTransfer as SignedMoneroTransfer};
 use gem_near::address::is_implicit_address;
@@ -184,8 +184,9 @@ pub enum ImportMnemonicField {
     Kind,
     Chain,
     Scheme,
-    ClassHash,
-    Constructor,
+    TonWalletId,
+    ContractCode,
+    ContractData,
     Path,
     WordCount,
     PhraseGrid,
@@ -196,6 +197,7 @@ pub enum ImportMnemonicField {
 pub enum MnemonicScheme {
     Bitcoin(BitcoinAddressType),
     Starknet(Option<StarknetAccountType>),
+    Ton(Option<TonWalletVersion>),
     Ed25519,
     Sr25519,
 }
@@ -209,21 +211,30 @@ impl MnemonicScheme {
                 let step = if backwards { types.len() - 1 } else { 1 };
                 Self::Bitcoin(types[(index + step) % types.len()])
             }
-            Self::Starknet(kind) => {
-                let types = StarknetAccountType::ALL;
-                let index = types.iter().position(|item| Some(*item) == kind).unwrap_or(types.len());
-                let step = if backwards { types.len() } else { 1 };
-                Self::Starknet(types.get((index + step) % (types.len() + 1)).copied())
-            }
+            Self::Starknet(kind) => Self::Starknet(Self::cycle_contract(&StarknetAccountType::ALL, kind, backwards)),
+            Self::Ton(version) => Self::Ton(Self::cycle_contract(&[TonWalletVersion::V4R2, TonWalletVersion::W5], version, backwards)),
             Self::Ed25519 => Self::Sr25519,
             Self::Sr25519 => Self::Ed25519,
         }
+    }
+
+    fn cycle_contract<T: Copy + Eq>(types: &[T], current: Option<T>, backwards: bool) -> Option<T> {
+        let index = types.iter().position(|item| Some(*item) == current).unwrap_or(types.len());
+        let step = if backwards { types.len() } else { 1 };
+        types.get((index + step) % (types.len() + 1)).copied()
+    }
+
+    pub fn custom_contract(self) -> bool {
+        matches!(self, Self::Starknet(None) | Self::Ton(None))
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Bitcoin(kind) => kind.label(),
             Self::Starknet(kind) => kind.map_or("Custom", StarknetAccountType::label),
+            Self::Ton(Some(TonWalletVersion::V4R2)) => "V4R2",
+            Self::Ton(Some(TonWalletVersion::W5)) => "W5",
+            Self::Ton(None) => "Custom",
             Self::Ed25519 => "Ed25519",
             Self::Sr25519 => "Sr25519",
         }
@@ -324,8 +335,9 @@ pub struct OnboardingState {
     pub generated_words: Option<Zeroizing<Vec<String>>>,
     pub name: String,
     pub multicoin: bool,
-    pub class_hash: String,
-    pub constructor: String,
+    pub ton_wallet_id: String,
+    pub contract_code: String,
+    pub contract_data: String,
     pub mnemonic_path: String,
     pub mnemonic_scheme: Option<MnemonicScheme>,
     pub path_preview: Option<String>,
@@ -366,8 +378,9 @@ impl OnboardingState {
             generated_words: None,
             name: next_default_wallet_name(wallets),
             multicoin: true,
-            class_hash: String::new(),
-            constructor: String::new(),
+            ton_wallet_id: String::new(),
+            contract_code: String::new(),
+            contract_data: String::new(),
             mnemonic_path: String::new(),
             mnemonic_scheme: None,
             path_preview: None,
@@ -446,29 +459,52 @@ impl OnboardingState {
         }
     }
 
-    pub fn custom_starknet(&self) -> bool {
-        self.mnemonic_scheme == Some(MnemonicScheme::Starknet(None))
+    pub fn custom_contract(&self) -> bool {
+        self.mnemonic_scheme.is_some_and(MnemonicScheme::custom_contract)
     }
 
-    fn starknet_contract(&self) -> Result<Option<StarknetContract>, String> {
+    pub fn ton_version(&self) -> Option<TonWalletVersion> {
         match self.mnemonic_scheme {
-            Some(MnemonicScheme::Starknet(Some(kind))) => Ok(Some(StarknetContract::Preset(kind))),
-            Some(MnemonicScheme::Starknet(None)) => StarknetContract::custom(&self.class_hash, &self.constructor).map(Some).map_err(String::from),
+            Some(MnemonicScheme::Ton(version)) => version,
+            _ => None,
+        }
+    }
+
+    fn reset_ton_wallet_id(&mut self) {
+        self.ton_wallet_id = self.ton_version().map(|version| version.default_wallet_id().to_string()).unwrap_or_default();
+    }
+
+    fn wallet_contract(&self) -> Result<Option<WalletContract>, String> {
+        match self.mnemonic_scheme {
+            Some(MnemonicScheme::Starknet(Some(kind))) => Ok(Some(WalletContract::Starknet(StarknetContract::Preset(kind)))),
+            Some(MnemonicScheme::Starknet(None)) => StarknetContract::custom(&self.contract_code, &self.contract_data).map(WalletContract::Starknet).map(Some).map_err(String::from),
+            Some(MnemonicScheme::Ton(Some(version))) => {
+                let value = self.ton_wallet_id.trim();
+                let (digits, radix) = match value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
+                    Some(hex) => (hex, 16),
+                    None => (value, 10),
+                };
+                let wallet_id = u32::from_str_radix(digits, radix).map_err(|_| "Wallet ID must be 0–4294967295 or 0x-prefixed hex")?;
+                Ok(Some(WalletContract::Ton { version, wallet_id }))
+            }
+            Some(MnemonicScheme::Ton(None)) => WalletContract::custom_ton(self.contract_code.trim(), self.contract_data.trim()).map(Some).map_err(|error| error.to_string()),
             _ => Ok(None),
         }
     }
 
     fn select_mnemonic_chain(&mut self, index: usize) {
         self.chain_index = index;
-        self.class_hash.clear();
-        self.constructor.clear();
+        self.contract_code.clear();
+        self.contract_data.clear();
         self.mnemonic_scheme = match Chain::all()[index] {
             chain if is_bitcoin_address_chain(chain) => Some(MnemonicScheme::Bitcoin(BitcoinAddressType::P2wpkh)),
+            Chain::Ton => Some(MnemonicScheme::Ton(Some(TonWalletVersion::V4R2))),
             Chain::Starknet => Some(MnemonicScheme::Starknet(Some(StarknetAccountType::OpenZeppelin))),
             Chain::Polkadot => Some(MnemonicScheme::Ed25519),
             Chain::Kusama => Some(MnemonicScheme::Sr25519),
             _ => None,
         };
+        self.reset_ton_wallet_id();
         self.reset_mnemonic_path();
     }
 
@@ -598,8 +634,8 @@ impl OnboardingState {
         }
         self.phrase_cell = 0;
         self.clear_mnemonic_path();
-        self.class_hash.clear();
-        self.constructor.clear();
+        self.contract_code.clear();
+        self.contract_data.clear();
         self.key_input = Zeroizing::default();
         self.second_key = Zeroizing::default();
         self.restore_height.clear();
@@ -3011,8 +3047,18 @@ impl App {
                 OnboardingMode::ImportMnemonic if state.path_preview.is_some() => return,
                 OnboardingMode::ImportMnemonic => match state.mnemonic_field {
                     ImportMnemonicField::Name => state.name.push_str(&sanitized),
-                    ImportMnemonicField::ClassHash => state.class_hash.push_str(text.trim()),
-                    ImportMnemonicField::Constructor => state.constructor.push_str(&text.replace(['\r', '\n', '\t'], " ")),
+                    ImportMnemonicField::TonWalletId => state.ton_wallet_id.push_str(text.trim()),
+                    ImportMnemonicField::ContractCode | ImportMnemonicField::ContractData if state.mnemonic_scheme == Some(MnemonicScheme::Ton(None)) => {
+                        let input = if state.mnemonic_field == ImportMnemonicField::ContractCode {
+                            &mut state.contract_code
+                        } else {
+                            &mut state.contract_data
+                        };
+                        input.extend(text.split_ascii_whitespace());
+                        state.error = None;
+                    }
+                    ImportMnemonicField::ContractCode => state.contract_code.push_str(text.trim()),
+                    ImportMnemonicField::ContractData => state.contract_data.push_str(&text.replace(['\r', '\n', '\t'], " ")),
                     ImportMnemonicField::Path => state.append_mnemonic_path(text.trim()),
                     ImportMnemonicField::PhraseGrid => state.paste_into_grid(&sanitized),
                     ImportMnemonicField::Bip39Passphrase => state.bip39_passphrase.push_str(&sanitized),
@@ -3711,8 +3757,18 @@ impl App {
         }
     }
 
-    pub fn unsupported_starknet_contract(&self, holding: &ChainHolding) -> bool {
-        holding.asset.chain() == Chain::Starknet && self.starknet_account_types.get(&holding.address) == Some(&None)
+    pub fn unsupported_contract(&self, holding: &ChainHolding) -> bool {
+        match holding.asset.chain() {
+            Chain::Starknet => self.starknet_account_types.get(&holding.address) == Some(&None),
+            Chain::Ton => self.active_wallet.as_ref().is_some_and(|wallet| {
+                wallet.wallet_type == WalletType::Single
+                    && wallet
+                        .accounts
+                        .iter()
+                        .any(|account| account.chain == Chain::Ton && account.address == holding.address && ton_wallet_version(account, self.store.ton_wallet_id(&wallet.id, &account.address)).is_none())
+            }),
+            _ => false,
+        }
     }
 
     fn handle_asset_receive_key(&mut self, key: KeyEvent, symbol: &str, chain_index: usize) {
@@ -3724,8 +3780,13 @@ impl App {
         }
         let current_index = chain_index.min(count - 1);
 
-        if matches!(key.code, KeyCode::Char('s' | 'A' | 'f' | 'w')) && self.unsupported_starknet_contract(&holdings[current_index]) {
-            self.set_status("Unknown Starknet contract. Signing and activation are disabled.", true);
+        if matches!(key.code, KeyCode::Char('s' | 'A' | 'f' | 'w')) && self.unsupported_contract(&holdings[current_index]) {
+            let message = if holdings[current_index].asset.chain() == Chain::Ton {
+                "Unknown TON contract. Signing is disabled."
+            } else {
+                "Unknown Starknet contract. Signing and activation are disabled."
+            };
+            self.set_status(message, true);
             return;
         }
 
@@ -4459,9 +4520,9 @@ impl App {
         let is_import = self.active_wallet.as_ref().is_some_and(|w| w.source == WalletSource::Import);
         let is_multicoin = self.active_wallet.as_ref().is_some_and(|w| w.wallet_type == WalletType::Multicoin);
 
-        let is_ton = self.active_wallet.as_ref().is_some_and(|wallet| wallet.id.chain() == Some(Chain::Ton));
+        let is_ton_key = self.active_wallet.as_ref().is_some_and(|wallet| wallet.id.chain() == Some(Chain::Ton) && wallet.wallet_type == WalletType::PrivateKey);
         let scope = if is_import && is_multicoin { WalletChainScan::AllChains } else { WalletChainScan::Ton };
-        if (is_multicoin || is_ton)
+        if (is_multicoin || is_ton_key)
             && let Some(scan_state) = self.spawn_initial_wallet_scan(scope)
         {
             state.mode = OnboardingMode::ScanningChains;
@@ -4496,7 +4557,7 @@ impl App {
                     WalletImportKind::MulticoinPhrase { words, bip39_passphrase }
                 } else {
                     let chain = Chain::all()[state.chain_index];
-                    let contract = match state.starknet_contract() {
+                    let contract = match state.wallet_contract() {
                         Ok(contract) => contract,
                         Err(error) => {
                             state.error = Some(error);
@@ -4718,7 +4779,8 @@ impl App {
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Scheme => {
                     state.mnemonic_scheme = state.mnemonic_scheme.map(|scheme| scheme.cycle(key.code == KeyCode::Left));
-                    if !matches!(state.mnemonic_scheme, Some(MnemonicScheme::Starknet(_))) {
+                    state.reset_ton_wallet_id();
+                    if !matches!(state.mnemonic_scheme, Some(MnemonicScheme::Starknet(_) | MnemonicScheme::Ton(_))) {
                         state.reset_mnemonic_path();
                     }
                     state.error = None;
@@ -4760,8 +4822,12 @@ impl App {
                     }
                 }
                 _ if is_erase_key(key) => match state.mnemonic_field {
-                    ImportMnemonicField::ClassHash => backspace_string(&mut state.class_hash, key),
-                    ImportMnemonicField::Constructor => backspace_string(&mut state.constructor, key),
+                    ImportMnemonicField::TonWalletId => {
+                        backspace_string(&mut state.ton_wallet_id, key);
+                        state.error = None;
+                    }
+                    ImportMnemonicField::ContractCode => backspace_string(&mut state.contract_code, key),
+                    ImportMnemonicField::ContractData => backspace_string(&mut state.contract_data, key),
                     ImportMnemonicField::Name => backspace_string(&mut state.name, key),
                     ImportMnemonicField::Path => {
                         state.path_input_invalid = false;
@@ -4784,8 +4850,9 @@ impl App {
                     _ => {}
                 },
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => match state.mnemonic_field {
-                    ImportMnemonicField::ClassHash => state.class_hash.push(ch),
-                    ImportMnemonicField::Constructor => state.constructor.push(ch),
+                    ImportMnemonicField::TonWalletId => state.ton_wallet_id.push(ch),
+                    ImportMnemonicField::ContractCode => state.contract_code.push(ch),
+                    ImportMnemonicField::ContractData => state.contract_data.push(ch),
                     ImportMnemonicField::Name => state.name.push(ch),
                     ImportMnemonicField::Path => state.append_mnemonic_path(ch.encode_utf8(&mut [0; 4])),
                     ImportMnemonicField::PhraseGrid => {
@@ -4798,7 +4865,7 @@ impl App {
                     _ => {}
                 },
                 KeyCode::Enter => {
-                    let contract = match state.starknet_contract() {
+                    let contract = match state.wallet_contract() {
                         Ok(contract) => contract,
                         Err(error) => {
                             state.error = Some(error);
@@ -6293,9 +6360,11 @@ fn next_mnemonic_field(field: ImportMnemonicField, multicoin: bool, scheme: Opti
             }
         }
         ImportMnemonicField::Chain if scheme.is_some() => ImportMnemonicField::Scheme,
-        ImportMnemonicField::Scheme if scheme == Some(MnemonicScheme::Starknet(None)) => ImportMnemonicField::ClassHash,
-        ImportMnemonicField::ClassHash => ImportMnemonicField::Constructor,
-        ImportMnemonicField::Chain | ImportMnemonicField::Scheme | ImportMnemonicField::Constructor => ImportMnemonicField::Path,
+        ImportMnemonicField::Scheme if matches!(scheme, Some(MnemonicScheme::Ton(Some(_)))) => ImportMnemonicField::TonWalletId,
+        ImportMnemonicField::TonWalletId => ImportMnemonicField::Path,
+        ImportMnemonicField::Scheme if scheme.is_some_and(MnemonicScheme::custom_contract) => ImportMnemonicField::ContractCode,
+        ImportMnemonicField::ContractCode => ImportMnemonicField::ContractData,
+        ImportMnemonicField::Chain | ImportMnemonicField::Scheme | ImportMnemonicField::ContractData => ImportMnemonicField::Path,
         ImportMnemonicField::Path => ImportMnemonicField::WordCount,
         ImportMnemonicField::WordCount => ImportMnemonicField::PhraseGrid,
         ImportMnemonicField::PhraseGrid => ImportMnemonicField::Bip39Passphrase,
@@ -6308,9 +6377,11 @@ fn prev_mnemonic_field(field: ImportMnemonicField, multicoin: bool, scheme: Opti
         ImportMnemonicField::Name => ImportMnemonicField::Bip39Passphrase,
         ImportMnemonicField::Kind => ImportMnemonicField::Name,
         ImportMnemonicField::Chain => ImportMnemonicField::Kind,
-        ImportMnemonicField::Path if scheme == Some(MnemonicScheme::Starknet(None)) => ImportMnemonicField::Constructor,
-        ImportMnemonicField::Constructor => ImportMnemonicField::ClassHash,
-        ImportMnemonicField::ClassHash => ImportMnemonicField::Scheme,
+        ImportMnemonicField::Path if matches!(scheme, Some(MnemonicScheme::Ton(Some(_)))) => ImportMnemonicField::TonWalletId,
+        ImportMnemonicField::TonWalletId => ImportMnemonicField::Scheme,
+        ImportMnemonicField::Path if scheme.is_some_and(MnemonicScheme::custom_contract) => ImportMnemonicField::ContractData,
+        ImportMnemonicField::ContractData => ImportMnemonicField::ContractCode,
+        ImportMnemonicField::ContractCode => ImportMnemonicField::Scheme,
         ImportMnemonicField::Path if scheme.is_some() => ImportMnemonicField::Scheme,
         ImportMnemonicField::Path | ImportMnemonicField::Scheme => ImportMnemonicField::Chain,
         ImportMnemonicField::WordCount => {
@@ -8706,6 +8777,111 @@ mod tests {
         assert_eq!(app.store.current_wallet().unwrap().accounts, vec![funded]);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_ton_phrase_contract_preview_and_import() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let keys = |app: &mut App, keys: &[KeyCode]| {
+            for key in keys {
+                app.handle_key(KeyEvent::from(*key));
+            }
+        };
+        for (index, label, override_id) in [(0, "V4R2", None), (1, "W5", None), (2, "Custom", None), (0, "V4R2", Some(("0", 0))), (1, "W5", Some(("0xffffffff", u32::MAX)))] {
+            let (mut app, dir) = test_app("ton_contract");
+            keys(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+            let phrase = Zeroizing::new(app.wallet_service.generate_mnemonic(12).unwrap().join(" "));
+            app.handle_paste(&phrase);
+            app.onboarding.as_mut().unwrap().mnemonic_field = ImportMnemonicField::Kind;
+            keys(&mut app, &[KeyCode::Right, KeyCode::Down, KeyCode::Enter]);
+            app.handle_paste("ton");
+            keys(&mut app, &[KeyCode::Enter, KeyCode::Down, KeyCode::Down]);
+            app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+            let path = "m/44'/607'/3'";
+            app.handle_paste(path);
+            keys(&mut app, &[KeyCode::Up, KeyCode::Up]);
+            for _ in 0..index {
+                keys(&mut app, &[KeyCode::Right]);
+            }
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+            let text = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+            assert!(text.contains("Contract") && text.contains(label) && text.contains(path));
+            let base = gem_derivation::derive_account_from_mnemonic_path(&phrase, "", Chain::Ton, path).unwrap();
+            let expected = if label == "Custom" {
+                assert!(!text.contains("Wallet ID"));
+                assert!(text.contains("Code BOC") && text.contains("Data BOC"));
+                keys(&mut app, &[KeyCode::Down]);
+                app.handle_paste("te6ccgEB\nAQEAAwAAAv8=");
+                keys(&mut app, &[KeyCode::Down]);
+                app.handle_paste("AA==");
+                keys(&mut app, &[KeyCode::Enter]);
+                let state = app.onboarding.as_ref().unwrap();
+                assert!(state.error.as_ref().unwrap().contains("data BOC"));
+                assert!(state.path_preview.is_none() && !app.store.has_wallets());
+                app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+                app.handle_paste("te6ccgEBAQEAAgAAAA==");
+                Account {
+                    address: "UQCxYxVDTF1V3Uo3SwmFmdeWGKOxHmbOxet6DLjHjiBEZIih".into(),
+                    ..base
+                }
+            } else {
+                let version = [TonWalletVersion::V4R2, TonWalletVersion::W5][index];
+                assert!(text.contains("Wallet ID") && text.contains(&version.default_wallet_id().to_string()));
+                let default = gem_derivation::ton_wallet_accounts(&base, None).unwrap()[index].clone();
+                if let Some((value, wallet_id)) = override_id {
+                    keys(&mut app, &[KeyCode::Down]);
+                    for invalid in ["", "-1", "0x", "4294967296", "0x100000000"] {
+                        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+                        app.handle_paste(invalid);
+                        keys(&mut app, &[KeyCode::Enter]);
+                        let state = app.onboarding.as_ref().unwrap();
+                        assert!(state.error.is_some() && state.path_preview.is_none());
+                    }
+                    app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+                    app.handle_paste(value);
+                    let account = WalletContract::Ton { version, wallet_id }.account(base).unwrap();
+                    assert_ne!(account.address, default.address);
+                    account
+                } else {
+                    default
+                }
+            };
+            keys(&mut app, &[KeyCode::Enter]);
+            assert_eq!(app.onboarding.as_ref().unwrap().path_preview.as_deref(), Some(expected.address.as_str()));
+            keys(&mut app, &[KeyCode::Enter]);
+            app.handle_paste("lockpw123");
+            keys(&mut app, &[KeyCode::Down]);
+            app.handle_paste("lockpw123");
+            keys(&mut app, &[KeyCode::Enter]);
+            assert!(app.onboarding.is_none());
+            let wallet = app.store.current_wallet().unwrap();
+            assert_eq!(wallet.id, WalletId::Single(Chain::Ton, expected.address.clone()));
+            assert_eq!(wallet.accounts, vec![expected]);
+            let input = primitives::SignerInput::mock_with_input_type(
+                TransactionInputType::Transfer { asset: Asset::from_chain(Chain::Ton) },
+                wallet.id.address(),
+                "UQCUm8ivArnrArRJxOEdWU9L79QzyMa2ZZZ7YKn52__z0N1Q",
+                "10000",
+                primitives::TransactionLoadMetadata::mock_ton(0, 1_760_000_000),
+            );
+            let reopened = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+            let restored = reopened.current_wallet().unwrap();
+            assert_eq!(reopened.ton_wallet_id(&restored.id, restored.id.address()), override_id.map(|(_, id)| id));
+            let service = WalletService::new(reopened).unwrap();
+            service.unlock(Zeroizing::new("lockpw123".into())).unwrap();
+            let signed = service.sign_transaction(&restored, Chain::Ton, input);
+            keys(&mut app, &[KeyCode::Enter, KeyCode::Char('s')]);
+            if label == "Custom" {
+                assert_eq!(signed.unwrap_err(), "The derived key does not match the selected account");
+                assert_eq!(app.status_message, Some(("Unknown TON contract. Signing is disabled.".into(), true)));
+            } else {
+                assert_eq!(signed.unwrap().len(), 1);
+                assert!(app.is_in_send_view());
+            }
+            drop(app);
+            let _ = fs::remove_dir_all(dir);
+        }
     }
 
     #[tokio::test]

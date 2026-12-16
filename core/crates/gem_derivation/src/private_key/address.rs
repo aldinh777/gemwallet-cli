@@ -6,9 +6,10 @@ use gem_hash::sha2::hash160;
 use gem_hash::sha3::sha3_256;
 use gem_starknet::contract::StarknetContract;
 use gem_starknet::{StarknetAccountType, StarknetAddress};
+use gem_ton::Address as TonAddress;
 use gem_ton::signer::{TonWallet, TonWalletVersion};
 use primitives::chain_cosmos::CosmosChain;
-use primitives::{Account, Address, BitcoinChain, Chain, ChainType, hex};
+use primitives::{Account, Address, BitcoinChain, Chain, ChainType, SignerError, hex};
 use signer::{Ed25519KeyPair, Sr25519KeyPair, secp256k1_public_key, secp256k1_uncompressed_public_key, secp256k1_xonly_public_key};
 
 use crate::AccountDerivationError;
@@ -50,28 +51,23 @@ fn ton_account_public_key(account: &Account) -> Option<[u8; 32]> {
     hex::decode(account.extended_public_key.as_deref()?).ok()?.try_into().ok()
 }
 
-pub fn ton_wallet_version(account: &Account) -> Option<TonWalletVersion> {
-    let address = gem_ton::Address::parse(&account.address).ok()?;
-    Some(TonWallet::for_address(ton_account_public_key(account)?, &address).ok()?.version)
+pub fn ton_wallet_version(account: &Account, wallet_id: Option<u32>) -> Option<TonWalletVersion> {
+    let address = TonAddress::parse(&account.address).ok()?;
+    Some(TonWallet::for_address_with_id(ton_account_public_key(account)?, &address, wallet_id).ok()?.version)
 }
 
-pub fn ton_wallet_accounts(account: &Account) -> Result<[Account; 2], AccountDerivationError> {
+pub fn ton_wallet_accounts(account: &Account, wallet_id: Option<u32>) -> Result<[Account; 2], AccountDerivationError> {
     let public_key = ton_account_public_key(account).ok_or_else(|| AccountDerivationError::invalid_input("missing or invalid TON account public key"))?;
-    let address = gem_ton::Address::parse(&account.address).map_err(|error| AccountDerivationError::invalid_input(error.to_string()))?;
-    let v4 = TonWallet::new(public_key, TonWalletVersion::V4R2)?;
-    let w5 = TonWallet::new(public_key, TonWalletVersion::W5)?;
-    if address != v4.address && address != w5.address {
-        return Err(AccountDerivationError::invalid_input("TON account address does not match its public key"));
-    }
+    let address = TonAddress::parse(&account.address).map_err(|error| AccountDerivationError::invalid_input(error.to_string()))?;
+    let selected = TonWallet::for_address_with_id(public_key, &address, wallet_id)?;
+    let (v4, w5) = match selected.version {
+        TonWalletVersion::V4R2 => (selected, TonWallet::new(public_key, TonWalletVersion::W5)?),
+        TonWalletVersion::W5 => (TonWallet::new(public_key, TonWalletVersion::V4R2)?, selected),
+    };
     Ok([v4, w5].map(|wallet| Account {
         address: wallet.address.encode_non_bounceable(),
         ..account.clone()
     }))
-}
-
-pub fn ton_w5_address_from_private_key(private_key: &[u8]) -> Result<String, AccountDerivationError> {
-    let public_key = Ed25519KeyPair::from_private_key(private_key).map_err(|_| AccountDerivationError::InvalidPrivateKey)?.public_key_bytes;
-    Ok(TonWallet::new(public_key, TonWalletVersion::W5)?.address.encode_non_bounceable())
 }
 
 pub fn starknet_account_type(account: &Account) -> Option<StarknetAccountType> {
@@ -79,10 +75,33 @@ pub fn starknet_account_type(account: &Account) -> Option<StarknetAccountType> {
     StarknetAccountType::for_address(public_key.felt(), &StarknetAddress::try_parse(&account.address)?)
 }
 
-pub fn starknet_contract_account(mut account: Account, contract: &StarknetContract) -> Result<Account, AccountDerivationError> {
-    let public_key = starknet_public_key(&account)?;
-    account.address = contract.address(public_key.felt());
-    Ok(account)
+pub enum WalletContract {
+    Starknet(StarknetContract),
+    Ton { version: TonWalletVersion, wallet_id: u32 },
+    CustomTon(TonAddress),
+}
+
+impl WalletContract {
+    pub fn custom_ton(code: &str, data: &str) -> Result<Self, SignerError> {
+        TonWallet::address_from_bocs(code, data).map(Self::CustomTon)
+    }
+
+    pub fn account(&self, mut account: Account) -> Result<Account, AccountDerivationError> {
+        account.address = match self {
+            Self::Starknet(contract) => contract.address(starknet_public_key(&account)?.felt()),
+            Self::Ton { version, wallet_id } => {
+                let public_key = ton_account_public_key(&account).ok_or_else(|| AccountDerivationError::invalid_input("missing or invalid TON account public key"))?;
+                TonWallet::with_wallet_id(public_key, *version, *wallet_id)?.address.encode_non_bounceable()
+            }
+            Self::CustomTon(address) => {
+                if account.chain != Chain::Ton {
+                    return Err(AccountDerivationError::unsupported_chain(account.chain));
+                }
+                address.encode_non_bounceable()
+            }
+        };
+        Ok(account)
+    }
 }
 
 fn starknet_public_key(account: &Account) -> Result<StarknetAddress, AccountDerivationError> {

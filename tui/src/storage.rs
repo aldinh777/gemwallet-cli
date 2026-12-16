@@ -41,6 +41,8 @@ pub struct LocalState {
     inactive_wallets: BTreeSet<String>,
     #[serde(default)]
     pub derived_wallets: HashMap<String, DerivedWalletOrigin>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    ton_wallet_ids: HashMap<String, u32>,
     #[serde(default)]
     pub current_wallet_id: Option<WalletId>,
     #[serde(default)]
@@ -423,6 +425,23 @@ impl LocalStore {
         self.persist_locked(&state)
     }
 
+    pub fn ton_wallet_id(&self, wallet: &WalletId, address: &str) -> Option<u32> {
+        if !matches!(wallet, WalletId::Single(Chain::Ton, original) if original == address) {
+            return None;
+        }
+        self.lock_state().ton_wallet_ids.get(&wallet.id()).copied()
+    }
+
+    pub fn insert_ton_wallet(&self, wallet: &Wallet, assets: Vec<Asset>, wallet_id: u32) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let mut updated = state.clone();
+        upsert_wallet_locked(&mut updated, wallet, assets);
+        updated.ton_wallet_ids.insert(wallet.id.id(), wallet_id);
+        self.persist_locked(&updated)?;
+        *state = updated;
+        Ok(())
+    }
+
     pub fn insert_monero_wallet(&self, wallet: &Wallet, height: usize) -> Result<(), String> {
         let WalletId::MoneroPrivateKey(address) = &wallet.id else {
             return Err("Expected a Monero key wallet".into());
@@ -512,6 +531,7 @@ impl LocalStore {
         let key = wallet_id.id();
         state.inactive_wallets.remove(&key);
         state.derived_wallets.remove(&key);
+        state.ton_wallet_ids.remove(&key);
         state.assets.remove(&key);
         state.portfolio_pins.remove(&key);
         state.balances.remove(&key);
@@ -532,6 +552,7 @@ impl LocalStore {
         state.wallets.clear();
         state.inactive_wallets.clear();
         state.derived_wallets.clear();
+        state.ton_wallet_ids.clear();
         state.current_wallet_id = None;
         state.assets.clear();
         state.portfolio_pins.clear();

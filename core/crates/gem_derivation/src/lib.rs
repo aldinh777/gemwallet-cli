@@ -18,8 +18,8 @@ pub use mnemonic::{
     supports_legacy_substrate_derivation, supports_sibling_account_derivation, validate_mnemonic_path,
 };
 pub use private_key::{
-    ImportedPrivateKeyAccount, bitcoin_address_from_private_key_by_type, default_derivation_path, derive_account_from_private_key, derive_account_from_private_key_value, import_account_from_private_key, starknet_account_type,
-    starknet_contract_account, starknet_wallet_accounts, ton_w5_address_from_private_key, ton_wallet_accounts, ton_wallet_version,
+    ImportedPrivateKeyAccount, WalletContract, bitcoin_address_from_private_key_by_type, default_derivation_path, derive_account_from_private_key, derive_account_from_private_key_value, import_account_from_private_key,
+    starknet_account_type, starknet_wallet_accounts, ton_wallet_accounts, ton_wallet_version,
 };
 pub use wallet_id::derive_wallet_id_from_account;
 

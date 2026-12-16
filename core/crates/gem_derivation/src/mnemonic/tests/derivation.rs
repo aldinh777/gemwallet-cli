@@ -106,14 +106,14 @@ fn test_mnemonic_derivation_coverage_for_every_chain() {
 fn test_ton_wallet_accounts_verify_stored_address() {
     let accounts = derive_accounts_from_mnemonic_with_passphrase(PHRASE, "346", vec![Chain::Ton]).unwrap();
     assert!(accounts.iter().all(|account| account.derivation_path == "m/44'/607'/0'"));
-    assert_eq!(ton_wallet_version(&accounts[0]), Some(TonWalletVersion::V4R2));
-    assert_eq!(ton_wallet_version(&accounts[1]), Some(TonWalletVersion::W5));
-    assert_eq!(ton_wallet_accounts(&accounts[1]).unwrap().as_slice(), accounts);
+    assert_eq!(ton_wallet_version(&accounts[0], None), Some(TonWalletVersion::V4R2));
+    assert_eq!(ton_wallet_version(&accounts[1], None), Some(TonWalletVersion::W5));
+    assert_eq!(ton_wallet_accounts(&accounts[1], None).unwrap().as_slice(), accounts);
 
     let mut mismatched = accounts[1].clone();
     mismatched.extended_public_key = Some(hex::encode([0u8; 32]));
-    assert_eq!(ton_wallet_version(&mismatched), None);
-    assert!(ton_wallet_accounts(&mismatched).is_err());
+    assert_eq!(ton_wallet_version(&mismatched, None), None);
+    assert!(ton_wallet_accounts(&mismatched, None).is_err());
 }
 
 #[test]

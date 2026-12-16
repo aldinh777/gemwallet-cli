@@ -42,7 +42,7 @@ pub fn derive_accounts_from_mnemonic_with_passphrase(phrase: &str, passphrase: &
             account.extended_public_key = Some(extended_public_key);
         }
         if chain == Chain::Ton {
-            accounts.extend(ton_wallet_accounts(&account)?);
+            accounts.extend(ton_wallet_accounts(&account, None)?);
         } else {
             accounts.push(account);
         }
