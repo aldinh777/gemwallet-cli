@@ -11,7 +11,7 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
     App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, KeyNetwork, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, Modal, MoneroSendState,
@@ -1769,34 +1769,56 @@ fn render_import_chain_picker(frame: &mut Frame, area: Rect, state: &OnboardingS
 }
 
 fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState) {
-    let box_area = if (state.custom_contract() || state.ton_version().is_some()) && area.height < 28 {
-        area
-    } else {
-        centered_rect(90, 88, area)
-    };
+    let box_area = if area.height < 28 { area } else { centered_rect(90, 88, area) };
     frame.render_widget(Clear, box_area);
 
     let outer = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title(" Import Recovery Phrase ");
     let inner = outer.inner(box_area);
     frame.render_widget(outer, box_area);
 
-    if let Some(addresses) = &state.path_preview {
-        let chain = Chain::all()[state.chain_index];
-        let lines = vec![
-            Line::styled(format!("Verify the receiving address for {}", ChainAsset::from_chain(chain).network_name), Style::default().fg(ACCENT)),
-            Line::from(format!("Path  {}", if state.mnemonic_account_path() == "substrate" { "(substrate)" } else { state.mnemonic_account_path() })),
-            Line::from(""),
-        ];
-        let mut text = Text::from(lines);
+    let selected_chain = Chain::all()[state.chain_index];
+    let address = state.preview_address();
+    let label = if state.multicoin {
+        " Ethereum address · Multichain "
+    } else if state.custom_contract() && selected_chain == Chain::Ton {
+        " Contract address from code and data · Verify ownership "
+    } else {
+        " Derived address "
+    };
+    let style = Style::default().fg(Color::LightMagenta);
+    let content = match address {
+        Some(value) => Line::styled(value, style.add_modifier(Modifier::BOLD)),
+        None => Line::styled("Waiting for valid import details…", Style::default().fg(MUTED)),
+    };
+    let panel = Paragraph::new(content)
+        .block(Block::bordered().border_type(BorderType::Rounded).border_style(style).title(Span::styled(label, style)))
+        .wrap(Wrap { trim: false });
+    let preview_height = panel.line_count(inner.width.saturating_sub(2)) as u16;
+
+    if state.reviewing_address && address.is_some() {
+        let mut text = Text::default();
+        if state.multicoin {
+            text.push_line(Line::styled("Verify the Ethereum address for this multichain wallet", Style::default().fg(ACCENT)));
+        } else {
+            text.push_line(Line::styled(format!("Verify the receiving address for {}", ChainAsset::from_chain(selected_chain).network_name), Style::default().fg(ACCENT)));
+            text.push_line(format!("Path  {}", if state.mnemonic_account_path() == "substrate" { "(substrate)" } else { state.mnemonic_account_path() }));
+        }
+        text.push_line("");
         if let Some(scheme) = state.mnemonic_scheme {
             text.push_line(scheme.label());
         }
         if state.ton_version().is_some() {
             text.push_line(format!("Wallet ID  {}", state.ton_wallet_id));
         }
-        text.extend(addresses.lines().map(Line::from));
+        let header = Paragraph::new(text).wrap(Wrap { trim: false });
+        let [heading, address_area, instructions] = Layout::vertical([Constraint::Length(header.line_count(inner.width) as u16), Constraint::Length(preview_height), Constraint::Min(1)]).areas(inner);
+        frame.render_widget(header, heading);
+        frame.render_widget(panel, address_area);
+        let mut text = Text::default();
         text.push_line("");
-        if state.custom_contract() && chain == Chain::Ton {
+        if state.multicoin {
+            text.push_line("Other networks use their own receiving addresses.");
+        } else if state.custom_contract() && selected_chain == Chain::Ton {
             text.push_line(Line::styled("Code and data determine this address. Verify it carefully.", Style::default().fg(WARN)));
             text.push_line("The phrase may not control it. Unknown contracts cannot sign.");
             text.push_line("Keep both BOCs and the path for recovery.");
@@ -1808,8 +1830,8 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         } else {
             text.push_line("Keep this path with your recovery information.");
         }
-        text.push_line(shortcut_hints("[Enter] Continue  [Esc] Edit path"));
-        frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), inner);
+        text.push_line(shortcut_hints("[Enter] Continue  [Esc] Edit"));
+        frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), instructions);
         return;
     }
 
@@ -1818,11 +1840,15 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     } else {
         5 + u16::from(state.mnemonic_scheme.is_some()) + u16::from(state.ton_version().is_some()) + 2 * u16::from(state.custom_contract())
     };
-    let error_height = if state.error.is_some() { 2 } else { 0 };
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(meta_height), Constraint::Min(8), Constraint::Length(3 + error_height)])
-        .split(inner);
+    let error_height = if state.error.is_some() { 1 } else { 0 };
+    let [meta, grid, passphrase, address_area, footer] = Layout::vertical([
+        Constraint::Length(meta_height),
+        Constraint::Min(5),
+        Constraint::Length(1),
+        Constraint::Length(preview_height),
+        Constraint::Length(1 + error_height),
+    ])
+    .areas(inner);
 
     let field_style = |f: ImportMnemonicField| {
         if state.mnemonic_field == f {
@@ -1832,7 +1858,6 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         }
     };
 
-    let selected_chain = Chain::all()[state.chain_index];
     let mut meta_lines = vec![
         Line::from(vec![Span::styled(" Wallet Name : ", field_style(ImportMnemonicField::Name)), Span::raw(format!(" {}", state.name))]),
         Line::from(vec![
@@ -1906,7 +1931,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         Span::styled(" Phrase Size : ", field_style(ImportMnemonicField::WordCount)),
         Span::raw(if state.word_count_24 { " [24 words]  (12 words)" } else { " [12 words]  (24 words)" }),
     ]));
-    frame.render_widget(Paragraph::new(meta_lines), chunks[0]);
+    frame.render_widget(Paragraph::new(meta_lines), meta);
 
     let active_count = state.active_word_count();
     let cols = state.grid_columns();
@@ -1965,23 +1990,20 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
                 .title(Span::styled(grid_title, Style::default().fg(grid_border_color).add_modifier(Modifier::BOLD))),
         )
         .column_spacing(1);
-    frame.render_widget(table, chunks[1]);
+    frame.render_widget(table, grid);
 
     let bip39_display = if state.bip39_passphrase.is_empty() {
         " <optional 25th word; leave blank if none>".to_string()
     } else {
         format!(" {}", "*".repeat(state.bip39_passphrase.len()))
     };
-    let mut footer_lines = vec![
-        Line::from(vec![Span::styled(" BIP-39 Passphrase : ", field_style(ImportMnemonicField::Bip39Passphrase)), Span::raw(bip39_display)]),
-        Line::from(""),
-        shortcut_hints("[Space] Next cell  [Arrows] Move between cells  [Enter] Continue  [Esc] Back").style(Style::default().fg(MUTED)),
-    ];
+    frame.render_widget(Line::from(vec![Span::styled(" BIP-39 Passphrase : ", field_style(ImportMnemonicField::Bip39Passphrase)), Span::raw(bip39_display)]), passphrase);
+    frame.render_widget(panel, address_area);
+    let mut footer_lines = vec![shortcut_hints("[Space] Next cell  [Arrows] Move  [Enter] Review  [Esc] Back").style(Style::default().fg(MUTED))];
     if let Some(error) = &state.error {
-        footer_lines.push(Line::from(""));
         footer_lines.push(Line::from(Span::styled(format!("Error: {error}"), Style::default().fg(DANGER).add_modifier(Modifier::BOLD))));
     }
-    frame.render_widget(Paragraph::new(footer_lines), chunks[2]);
+    frame.render_widget(Paragraph::new(footer_lines), footer);
 }
 
 fn render_lock_password(frame: &mut Frame, area: Rect, state: &OnboardingState, pw_req: LockPasswordRequirement) {

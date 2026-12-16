@@ -69,6 +69,8 @@ Names follow the shared [Names](../PRODUCT.md#names) section.
 
 In CLI private-key import, focus Chain and press Enter or `/` to search by network name or ticker. Use the arrow keys to highlight a match and press Enter to select it. Esc returns to the form with the previous selection.
 
+The address box stays visible throughout phrase entry. The CLI previews the receiving address locally once the phrase passes its checksum and the derivation settings are valid. Editing the phrase, BIP-39 passphrase, network, path or contract clears the previous address. Multichain import previews the Ethereum address used to identify the wallet. Press Enter to review the address, then Enter to continue or Esc to edit. Previewing never saves the wallet or starts a network scan.
+
 ### Starknet single-chain phrase import
 
 Use the left and right arrows on Contract to choose OpenZeppelin (default), Argent, Braavos, OKX, or Custom. Changing the contract preserves the derivation path. Verify the receiving address before continuing. Only the selected address is imported.

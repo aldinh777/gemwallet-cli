@@ -35,6 +35,8 @@ fn sibling_wallet_account_index(wallet: &Wallet) -> Option<u32> {
         .max()
 }
 
+pub const MULTICOIN_IDENTITY_CHAIN: Chain = Chain::Ethereum;
+
 pub const DEFAULT_MULTICOIN_CHAINS: &[Chain] = &[
     Chain::Bitcoin,
     Chain::Ethereum,
@@ -269,19 +271,19 @@ impl WalletService {
         Ok(wallet)
     }
 
-    pub(crate) fn custom_path_accounts(phrase: &str, passphrase: &str, chain: Chain, path: &str, contract: Option<&WalletContract>) -> Result<Vec<Account>, String> {
+    pub(crate) fn custom_path_account(phrase: &str, passphrase: &str, chain: Chain, path: &str, contract: Option<&WalletContract>) -> Result<Account, String> {
         if path == "substrate" && chain.chain_type() == ChainType::Polkadot {
             let key = derive_private_key_from_mnemonic_with_passphrase(phrase, passphrase, chain).map_err(|error| error.to_string())?;
             let mut account = derive_account_from_private_key(&key, chain).map_err(|error| error.to_string())?;
             account.derivation_path = path.into();
-            return Ok(vec![account]);
+            return Ok(account);
         }
         let account = gem_derivation::derive_account_from_mnemonic_path(phrase, passphrase, chain, path).map_err(|error| error.to_string())?;
         if matches!(chain, Chain::Starknet | Chain::Ton) {
             let contract = contract.ok_or("Select a wallet contract")?;
-            return contract.account(account).map(|account| vec![account]).map_err(|error| error.to_string());
+            return contract.account(account).map_err(|error| error.to_string());
         }
-        Ok(vec![account])
+        Ok(account)
     }
 
     fn import_mnemonic_wallet(&self, words: Zeroizing<Vec<String>>, single: Option<(Chain, &str, Option<&WalletContract>)>, bip39_passphrase: &Zeroizing<String>, password: &[u8]) -> Result<(WalletId, WalletType, Vec<Account>), String> {
@@ -291,11 +293,11 @@ impl WalletService {
                 let accounts = if path.is_empty() && !matches!(chain, Chain::Starknet | Chain::Ton) {
                     derive_accounts_with_bitcoin_variants(&phrase, bip39_passphrase, &[chain])?
                 } else {
-                    Self::custom_path_accounts(&phrase, bip39_passphrase, chain, path, contract)?
+                    vec![Self::custom_path_account(&phrase, bip39_passphrase, chain, path, contract)?]
                 };
                 (WalletType::Single, chain, accounts)
             }
-            None => (WalletType::Multicoin, Chain::Ethereum, derive_accounts_with_bitcoin_variants(&phrase, bip39_passphrase, DEFAULT_MULTICOIN_CHAINS)?),
+            None => (WalletType::Multicoin, MULTICOIN_IDENTITY_CHAIN, derive_accounts_with_bitcoin_variants(&phrase, bip39_passphrase, DEFAULT_MULTICOIN_CHAINS)?),
         };
         let wallet_id_account = derived_accounts
             .iter()
@@ -612,7 +614,7 @@ impl WalletService {
         let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
         let bip39 = self.load_bip39_passphrase(&keystore_id, &password)?.unwrap_or_else(|| Zeroizing::new(String::new()));
         let identity_chain = match &wallet.id {
-            WalletId::Multicoin(_) => Chain::Ethereum,
+            WalletId::Multicoin(_) => MULTICOIN_IDENTITY_CHAIN,
             WalletId::Single(chain, _) => *chain,
             _ => return Err("wallet identity is not mnemonic-backed".to_string()),
         };
