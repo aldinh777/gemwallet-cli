@@ -130,9 +130,9 @@ mod tests {
                 "10000",
                 TransactionLoadMetadata::mock_ton(sequence, TEST_BLOCK_TIMESTAMP),
             );
-            let signed = TonChainSigner.sign_transfer(&input, &[7; 32]).unwrap();
+            let signed = TonChainSigner::default().sign_transfer(&input, &[7; 32]).unwrap();
             assert_eq!(hex::encode(BagOfCells::parse_base64_root(&signed).unwrap().hash), expected);
-            assert!(TonChainSigner.sign_transfer(&input, &[8; 32]).is_err());
+            assert!(TonChainSigner::default().sign_transfer(&input, &[8; 32]).is_err());
         }
     }
 

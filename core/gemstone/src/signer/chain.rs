@@ -39,7 +39,7 @@ impl ChainTransactionSigner {
             ChainType::HyperCore => Box::new(HyperCoreSigner),
             ChainType::Sui => Box::new(SuiChainSigner),
             ChainType::Solana => Box::new(SolanaChainSigner),
-            ChainType::Ton => Box::new(TonChainSigner),
+            ChainType::Ton => return Self::ton(None),
             ChainType::Tron => Box::new(TronChainSigner),
             ChainType::Cosmos => Box::new(CosmosChainSigner),
             ChainType::Near => Box::new(NearChainSigner),
@@ -58,6 +58,13 @@ impl ChainTransactionSigner {
         };
 
         Self { chain, signer }
+    }
+
+    pub fn ton(wallet_id: Option<u32>) -> Self {
+        Self {
+            chain: Chain::Ton,
+            signer: Box::new(TonChainSigner { wallet_id }),
+        }
     }
 
     pub fn sign_input(&self, input: SignerInput, private_key: Zeroizing<Vec<u8>>) -> Result<Vec<GemSignedTransaction>, GemstoneError> {

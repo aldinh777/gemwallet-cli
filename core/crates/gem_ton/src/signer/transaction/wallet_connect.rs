@@ -92,7 +92,7 @@ mod tests {
             ..TransactionLoadInput::mock_sign_data(Chain::Ton, data, TransferDataOutputType::EncodedTransaction)
         };
         let fee = input.default_fee();
-        TonChainSigner.sign_data(&SignerInput::new(input, fee), &hex::decode(TEST_PRIVATE_KEY).unwrap())
+        TonChainSigner::default().sign_data(&SignerInput::new(input, fee), &hex::decode(TEST_PRIVATE_KEY).unwrap())
     }
 
     #[test]

@@ -16,9 +16,9 @@ impl TonSigner {
         Ok(Self { key_pair, wallet })
     }
 
-    pub fn for_sender(private_key: &[u8], sender: &str) -> Result<Self, SignerError> {
+    pub fn for_sender(private_key: &[u8], sender: &str, wallet_id: Option<u32>) -> Result<Self, SignerError> {
         let key_pair = Ed25519KeyPair::from_private_key(private_key)?;
-        let wallet = TonWallet::for_address(key_pair.public_key_bytes, &Address::parse(sender)?)?;
+        let wallet = TonWallet::for_address_with_id(key_pair.public_key_bytes, &Address::parse(sender)?, wallet_id)?;
         Ok(Self { key_pair, wallet })
     }
 
