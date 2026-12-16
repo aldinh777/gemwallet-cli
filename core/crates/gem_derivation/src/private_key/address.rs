@@ -4,6 +4,7 @@ use gem_hash::blake2::blake2b_256;
 use gem_hash::keccak::keccak256;
 use gem_hash::sha2::hash160;
 use gem_hash::sha3::sha3_256;
+use gem_starknet::contract::StarknetContract;
 use gem_starknet::{StarknetAccountType, StarknetAddress};
 use gem_ton::signer::{TonWallet, TonWalletVersion};
 use primitives::chain_cosmos::CosmosChain;
@@ -74,22 +75,29 @@ pub fn ton_w5_address_from_private_key(private_key: &[u8]) -> Result<String, Acc
 }
 
 pub fn starknet_account_type(account: &Account) -> Option<StarknetAccountType> {
-    if account.chain != Chain::Starknet {
-        return None;
-    }
-    let public_key = StarknetAddress::try_parse(&format!("0x{}", account.extended_public_key.as_deref()?))?;
+    let public_key = starknet_public_key(account).ok()?;
     StarknetAccountType::for_address(public_key.felt(), &StarknetAddress::try_parse(&account.address)?)
 }
 
-pub fn starknet_wallet_accounts(account: &Account) -> Result<[Account; 4], AccountDerivationError> {
+pub fn starknet_contract_account(mut account: Account, contract: &StarknetContract) -> Result<Account, AccountDerivationError> {
+    let public_key = starknet_public_key(&account)?;
+    account.address = contract.address(public_key.felt());
+    Ok(account)
+}
+
+fn starknet_public_key(account: &Account) -> Result<StarknetAddress, AccountDerivationError> {
     if account.chain != Chain::Starknet {
         return Err(AccountDerivationError::unsupported_chain(account.chain));
     }
-    let public_key = account
+    account
         .extended_public_key
         .as_ref()
         .and_then(|key| StarknetAddress::try_parse(&format!("0x{key}")))
-        .ok_or_else(|| AccountDerivationError::invalid_input("missing or invalid Starknet account public key"))?;
+        .ok_or_else(|| AccountDerivationError::invalid_input("missing or invalid Starknet account public key"))
+}
+
+pub fn starknet_wallet_accounts(account: &Account) -> Result<[Account; 4], AccountDerivationError> {
+    let public_key = starknet_public_key(account)?;
     let address = StarknetAddress::try_parse(&account.address).ok_or_else(|| AccountDerivationError::invalid_input("invalid Starknet account address"))?;
     let addresses = StarknetAccountType::ALL.map(|kind| kind.address(public_key.felt()));
     if !addresses.contains(&address) {

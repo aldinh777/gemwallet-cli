@@ -1,6 +1,8 @@
 pub mod address;
 #[cfg(feature = "rpc")]
 pub mod client;
+#[cfg(feature = "signer")]
+pub mod contract;
 #[cfg(feature = "rpc")]
 pub mod mapper;
 #[cfg(any(feature = "rpc", feature = "signer"))]
