@@ -132,7 +132,7 @@ fn address_type_label(app: &App, chain: Chain, address: &str) -> Option<&'static
         return Some(if is_implicit_address(address) { "Legacy" } else { "Named" });
     }
     if chain == Chain::Starknet {
-        return app.starknet_account_labels.get(address).copied();
+        return app.starknet_account_types.get(address).map(|kind| kind.map_or("Custom", gem_derivation::StarknetAccountType::label));
     }
     None
 }
@@ -1037,7 +1037,8 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     let selected_idx = chain_index.min(holdings.len().saturating_sub(1));
     let selected_holding = holdings.get(selected_idx);
     let selected_starknet = selected_holding.filter(|holding| holding.asset.chain() == Chain::Starknet);
-    let can_manage_starknet = selected_starknet.is_some() && app.active_wallet.as_ref().is_some_and(|wallet| wallet.wallet_type != primitives::WalletType::View);
+    let unsupported_contract = selected_starknet.is_some_and(|holding| app.unsupported_starknet_contract(holding));
+    let can_manage_starknet = !unsupported_contract && selected_starknet.is_some() && app.active_wallet.as_ref().is_some_and(|wallet| wallet.wallet_type != primitives::WalletType::View);
     let supports_fetch_addresses = if selected_starknet.is_some() {
         can_manage_starknet
     } else {
@@ -1047,8 +1048,8 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     };
     let show_activate = can_manage_starknet && selected_starknet.is_some_and(|h| !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
 
-    let can_swap = selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address));
-    let mut actions = vec![("[s]", " Send", true), ("[w]", " Swap", can_swap), ("[y]", " Copy Address", true)];
+    let can_swap = !unsupported_contract && selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address));
+    let mut actions = vec![("[s]", " Send", !unsupported_contract), ("[w]", " Swap", can_swap), ("[y]", " Copy Address", true)];
     if show_activate {
         actions.push(("[A]", " Activate", true));
     }
@@ -1180,7 +1181,13 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         if let Some(url) = app.network.explorer_address_url(chain, &holding.address) {
             lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
         }
-        let detail_actions = if show_activate { "[s] Send   [y] Copy Address   [A] Activate" } else { "[s] Send   [y] Copy Address" };
+        let detail_actions = if unsupported_contract {
+            "[y] Copy Address   Signing and activation disabled"
+        } else if show_activate {
+            "[s] Send   [y] Copy Address   [A] Activate"
+        } else {
+            "[s] Send   [y] Copy Address"
+        };
         lines.push(shortcut_hints(detail_actions).style(Style::default().fg(SUCCESS)));
         lines.push(Line::from(""));
         for qr_line in app.receive_qr_lines() {
@@ -1747,7 +1754,7 @@ fn render_import_chain_picker(frame: &mut Frame, area: Rect, state: &OnboardingS
 }
 
 fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState) {
-    let box_area = centered_rect(90, 88, area);
+    let box_area = if state.custom_starknet() && area.height < 28 { area } else { centered_rect(90, 88, area) };
     frame.render_widget(Clear, box_area);
 
     let outer = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title(" Import Recovery Phrase ");
@@ -1767,13 +1774,22 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         }
         text.extend(addresses.lines().map(Line::from));
         text.push_line("");
-        text.push_line("Keep this path with your recovery information.");
+        if state.custom_starknet() {
+            text.push_line(Line::styled("Unknown contracts cannot sign or activate. Verify this address.", Style::default().fg(WARN)));
+            text.push_line("Keep the class hash, constructor JSON and path for recovery.");
+        } else {
+            text.push_line("Keep this path with your recovery information.");
+        }
         text.push_line(shortcut_hints("[Enter] Continue  [Esc] Edit path"));
         frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), inner);
         return;
     }
 
-    let meta_height = if state.multicoin { 4 } else { 5 + u16::from(state.mnemonic_scheme.is_some()) };
+    let meta_height = if state.multicoin {
+        4
+    } else {
+        5 + u16::from(state.mnemonic_scheme.is_some()) + 2 * u16::from(state.custom_starknet())
+    };
     let error_height = if state.error.is_some() { 2 } else { 0 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -1804,10 +1820,32 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         ]));
         if let Some(scheme) = state.mnemonic_scheme {
             meta_lines.push(Line::from(vec![
-                Span::styled(if is_bitcoin_address_chain(selected_chain) { " Address type: " } else { " Scheme      : " }, field_style(ImportMnemonicField::Scheme)),
+                Span::styled(
+                    if selected_chain == Chain::Starknet {
+                        " Contract    : "
+                    } else if is_bitcoin_address_chain(selected_chain) {
+                        " Address type: "
+                    } else {
+                        " Scheme      : "
+                    },
+                    field_style(ImportMnemonicField::Scheme),
+                ),
                 Span::raw(format!(" {}  ", scheme.label())),
                 Span::styled("[←/→]", Style::default().fg(ACCENT)),
             ]));
+        }
+        if state.custom_starknet() {
+            for (field, label, input, hint) in [
+                (ImportMnemonicField::ClassHash, " Class hash  : ", &state.class_hash, "0x…"),
+                (ImportMnemonicField::Constructor, " Constructor : ", &state.constructor, r#"JSON array, e.g. ["$pubkey"]"#),
+            ] {
+                let value = if input.is_empty() {
+                    Span::styled(format!(" {hint}"), Style::default().fg(MUTED))
+                } else {
+                    Span::raw(format!(" {}", shorten_mid(input, 6, usize::from(inner.width.saturating_sub(25)))))
+                };
+                meta_lines.push(Line::from(vec![Span::styled(label, field_style(field)), value]));
+            }
         }
         let path = if state.mnemonic_path.is_empty() {
             let hint = if state.mnemonic_account_path() == "substrate" {

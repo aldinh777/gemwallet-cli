@@ -69,6 +69,12 @@ Names follow the shared [Names](../PRODUCT.md#names) section.
 
 In CLI private-key import, focus Chain and press Enter or `/` to search by network name or ticker. Use the arrow keys to highlight a match and press Enter to select it. Esc returns to the form with the previous selection.
 
+### Starknet single-chain phrase import
+
+Use the left and right arrows on Contract to choose OpenZeppelin (default), Argent, Braavos, OKX, or Custom. Changing the contract preserves the derivation path. Verify the receiving address before continuing. Only the selected address is imported.
+
+For Custom, enter a nonzero class hash and a JSON array of constructor values, such as `[0, "$pubkey", "0x1"]`. Quote hexadecimal values and integers larger than 64 bits. Use `[]` for an empty constructor. The CLI uses the derived public key as the salt and substitutes it for each `"$pubkey"`. Keep the class hash, constructor and path for recovery. The CLI can display an unknown contract’s address and balance, but signing and activation are disabled unless the address matches a supported preset for the derived key.
+
 ## Derive a wallet from an existing wallet
 
 In the CLI, highlight a wallet backed by a Secret Phrase in Wallets and press `a`. Below **Import Singlechain Private Key**, the menu shows **Derive from** followed by the wallet’s name. With the wallet unlocked, selecting that option creates and selects a sibling wallet on the supported networks. First-run onboarding offers create and import.

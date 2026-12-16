@@ -1,10 +1,10 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gem_derivation::{
-    BitcoinAddressType, account_index_from_derivation_path, bitcoin_address_from_private_key_by_type, derive_account_from_private_key, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index,
-    derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_bitcoin_private_key_from_mnemonic_with_passphrase, derive_legacy_substrate_private_key_from_mnemonic_with_passphrase,
-    derive_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account, starknet_account_type, starknet_wallet_accounts, supports_legacy_substrate_derivation,
-    supports_sibling_account_derivation, ton_wallet_accounts,
+    BitcoinAddressType, StarknetContract, account_index_from_derivation_path, bitcoin_address_from_private_key_by_type, derive_account_from_private_key, derive_accounts_from_mnemonic_with_passphrase,
+    derive_accounts_from_mnemonic_with_passphrase_at_index, derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_bitcoin_private_key_from_mnemonic_with_passphrase,
+    derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account,
+    starknet_account_type, starknet_contract_account, starknet_wallet_accounts, supports_legacy_substrate_derivation, supports_sibling_account_derivation, ton_wallet_accounts,
 };
 use gem_keystore::{FileKeystore, Keystore, Mnemonic};
 use gem_near::address::is_implicit_address;
@@ -59,6 +59,7 @@ pub enum WalletImportKind {
         bip39_passphrase: Zeroizing<String>,
     },
     SinglePhrase {
+        contract: Option<StarknetContract>,
         words: Zeroizing<Vec<String>>,
         chain: Chain,
         path: String,
@@ -204,7 +205,13 @@ impl WalletService {
                 (id, WalletType::PrivateKey, Vec::new())
             }
             WalletImportKind::MulticoinPhrase { words, bip39_passphrase } => self.import_mnemonic_wallet(words, None, &bip39_passphrase, &password)?,
-            WalletImportKind::SinglePhrase { words, chain, path, bip39_passphrase } => self.import_mnemonic_wallet(words, Some((chain, &path)), &bip39_passphrase, &password)?,
+            WalletImportKind::SinglePhrase {
+                words,
+                chain,
+                path,
+                bip39_passphrase,
+                contract,
+            } => self.import_mnemonic_wallet(words, Some((chain, path.as_str(), contract.as_ref())), &bip39_passphrase, &password)?,
             WalletImportKind::PrivateKey { value, chain } => {
                 let stored = self
                     .keystore
@@ -252,7 +259,7 @@ impl WalletService {
         Ok(wallet)
     }
 
-    pub(crate) fn custom_path_accounts(phrase: &str, passphrase: &str, chain: Chain, path: &str) -> Result<Vec<Account>, String> {
+    pub(crate) fn custom_path_accounts(phrase: &str, passphrase: &str, chain: Chain, path: &str, contract: Option<&StarknetContract>) -> Result<Vec<Account>, String> {
         if path == "substrate" && chain.chain_type() == ChainType::Polkadot {
             let key = derive_private_key_from_mnemonic_with_passphrase(phrase, passphrase, chain).map_err(|error| error.to_string())?;
             let mut account = derive_account_from_private_key(&key, chain).map_err(|error| error.to_string())?;
@@ -260,21 +267,25 @@ impl WalletService {
             return Ok(vec![account]);
         }
         let account = gem_derivation::derive_account_from_mnemonic_path(phrase, passphrase, chain, path).map_err(|error| error.to_string())?;
+        if chain == Chain::Starknet {
+            let contract = contract.ok_or("Select a Starknet contract")?;
+            return starknet_contract_account(account, contract).map(|account| vec![account]).map_err(|error| error.to_string());
+        }
         if chain == Chain::Ton {
             ton_wallet_accounts(&account).map(Vec::from).map_err(|error| error.to_string())
         } else {
-            expand_starknet_accounts([account])
+            Ok(vec![account])
         }
     }
 
-    fn import_mnemonic_wallet(&self, words: Zeroizing<Vec<String>>, single: Option<(Chain, &str)>, bip39_passphrase: &Zeroizing<String>, password: &[u8]) -> Result<(WalletId, WalletType, Vec<Account>), String> {
+    fn import_mnemonic_wallet(&self, words: Zeroizing<Vec<String>>, single: Option<(Chain, &str, Option<&StarknetContract>)>, bip39_passphrase: &Zeroizing<String>, password: &[u8]) -> Result<(WalletId, WalletType, Vec<Account>), String> {
         let phrase = Zeroizing::new(words.join(" "));
         let (wallet_type, wallet_id_chain, derived_accounts) = match single {
-            Some((chain, path)) => {
-                let accounts = if path.is_empty() {
+            Some((chain, path, contract)) => {
+                let accounts = if path.is_empty() && chain != Chain::Starknet {
                     derive_accounts_with_bitcoin_variants(&phrase, bip39_passphrase, &[chain])?
                 } else {
-                    Self::custom_path_accounts(&phrase, bip39_passphrase, chain, path)?
+                    Self::custom_path_accounts(&phrase, bip39_passphrase, chain, path, contract)?
                 };
                 (WalletType::Single, chain, accounts)
             }
@@ -285,7 +296,7 @@ impl WalletService {
             .find(|account| account.chain == wallet_id_chain)
             .ok_or_else(|| "wallet id account derivation returned no account".to_string())?;
         let wallet_id = derive_wallet_id_from_account(wallet_id_account, wallet_type).map_err(|error| error.to_string())?;
-        if single.is_some_and(|(_, path)| !path.is_empty()) && self.store.wallets().iter().any(|wallet| wallet.id == wallet_id) {
+        if single.is_some_and(|(_, path, _)| !path.is_empty()) && self.store.wallets().iter().any(|wallet| wallet.id == wallet_id) {
             return Err("This address already has a Singlechain wallet".into());
         }
         let keystore_id = self.keystore.keystore_id(wallet_id.id());
@@ -1374,6 +1385,7 @@ mod tests {
             .import_wallet(
                 "Polkadot".to_string(),
                 WalletImportKind::SinglePhrase {
+                    contract: None,
                     path: String::new(),
                     words,
                     chain: Chain::Polkadot,
@@ -1407,6 +1419,7 @@ mod tests {
             .import_wallet(
                 "Custom".into(),
                 WalletImportKind::SinglePhrase {
+                    contract: None,
                     words,
                     chain,
                     path: path.into(),
@@ -1452,6 +1465,7 @@ mod tests {
             .import_wallet(
                 "Kusama".to_string(),
                 WalletImportKind::SinglePhrase {
+                    contract: None,
                     words,
                     chain,
                     path: String::new(),
@@ -1502,6 +1516,7 @@ mod tests {
             .import_wallet(
                 "BTC".to_string(),
                 WalletImportKind::SinglePhrase {
+                    contract: None,
                     path: String::new(),
                     words,
                     chain: Chain::Bitcoin,
