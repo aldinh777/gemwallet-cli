@@ -142,7 +142,7 @@ fn address_type_label(app: &App, chain: Chain, address: &str) -> Option<&'static
 
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     let wallet_text = if app.tab == Tab::Statistics {
-        format!("Active wallets ({})", app.wallets.len())
+        format!("{} · Wallets ({})  [g] Groups", app.store.current_group_name(), app.wallets.len())
     } else {
         app.active_wallet
             .as_ref()
@@ -1558,18 +1558,18 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
 fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     let management_shortcuts = format!("[K] Move Up  [J] Move Down  [c] Currency ({})", app.display_currency.symbol());
     let actions = if app.wallets.is_empty() {
-        vec![shortcut_hints("[i] Inactive  [a] Add Wallet  [p] Password")]
+        vec![shortcut_hints("[g] Groups  [a] Add Wallet  [p] Password")]
     } else {
         vec![
             shortcut_hints("[l/Enter] Switch  [e] Export  [a] Add Wallet  [r] Rename  [p] Password"),
             shortcut_hints(&management_shortcuts),
-            shortcut_hints("[i] Inactive  [z] Deactivate  [d] Delete"),
+            shortcut_hints("[g] Groups  [m] Move to group  [d] Delete"),
         ]
     };
-    let body = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title("Wallet Management")));
+    let body = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title(format!("Wallet Management · {}", app.store.current_group_name()))));
 
     if app.wallets.is_empty() {
-        frame.render_widget(Paragraph::new(shortcut_hints("No active wallets. Press [i] to reactivate a wallet.")).block(Block::bordered().title("Wallets")), body);
+        frame.render_widget(Paragraph::new(shortcut_hints("Empty group. Press [g] to switch or [a] to add a wallet.")).block(Block::bordered().title("Wallets")), body);
         return;
     }
     let active_id = app.active_wallet.as_ref().map(|w| &w.id);
@@ -2445,7 +2445,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from("h / Esc   Go back (Send -> Receive -> Portfolio -> Wallets; Nodes)"),
                 Line::from("Ctrl+U    Clear the focused input or seed word"),
                 Line::from("e         Export keys, sign or verify messages from Wallets"),
-                Line::from("z / i     Deactivate / View inactive wallets (Wallets)"),
+                Line::from("g / m     Wallet groups / Move wallet to group"),
                 Line::from("w         Swap (from Portfolio or Receive)"),
                 Line::from("r         Refresh balances"),
                 Line::from("/         Filter assets, nodes, or chains"),
@@ -3054,9 +3054,25 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             }
             frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Rename Wallet")), box_area);
         }
-        Modal::InactiveWallets { wallets, selected } => {
-            let items = wallets.iter().map(|wallet| ListItem::new(wallet.name.as_str())).collect();
-            render_picker_options(frame, box_area, "Inactive Wallets", items, *selected, "[↑/↓] Move  [l/Enter] Reactivate  [h/Esc] Back", "No inactive wallets");
+        Modal::WalletGroups { names, selected, wallet } => {
+            let current = app.store.current_group_name();
+            let items = names.iter().map(|name| ListItem::new(if *name == current { format!("{name} *") } else { name.clone() })).collect();
+            let title = wallet.as_ref().map_or_else(|| "Wallet Groups".to_string(), |w| format!("Move {} to group", w.name));
+            render_picker_options(frame, box_area, &title, items, *selected, "[Enter] Pick [n] New  [r] Rename  [d] Delete [Esc] Back", "");
+        }
+        Modal::GroupName { rename, wallet, name, error, .. } => {
+            let title = if *rename {
+                "Rename Group"
+            } else if wallet.is_some() {
+                "New Group · Move Wallet"
+            } else {
+                "New Group · Switch"
+            };
+            let mut lines = vec![Line::from(format!("Name  {name}_")), Line::from(""), shortcut_hints("[Enter] Save  [Esc] Cancel")];
+            if let Some(err) = error {
+                lines.push(Line::styled(err.as_str(), Style::default().fg(DANGER)));
+            }
+            frame.render_widget(Paragraph::new(lines).block(Block::bordered().title(title)), box_area);
         }
         Modal::ConfirmDeleteWallet { wallet } => {
             let lines = vec![
@@ -3571,7 +3587,7 @@ mod tests {
         assert!(wallets_text.lines().any(|row| row.contains("Address") && row.contains("Watched address") && row.contains("Singlechain")));
         assert!(wallets_text.contains("[a] Add Wallet"));
         assert!(wallets_text.contains("[K] Move Up"));
-        assert!(wallets_text.contains("[i] Inactive  [z] Deactivate  [d] Delete"));
+        assert!(wallets_text.contains("[g] Groups  [m] Move to group  [d] Delete"));
         assert!(wallets_text.contains("[e] Export") && !wallets_text.contains("[x] Actions"));
         app.handle_key(KeyEvent::from(KeyCode::Char('x')));
         assert!(app.modal.is_none());

@@ -40,6 +40,8 @@ pub struct LocalState {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     inactive_wallets: BTreeSet<String>,
     #[serde(default)]
+    wallet_groups: WalletGroups,
+    #[serde(default)]
     pub derived_wallets: HashMap<String, DerivedWalletOrigin>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     ton_wallet_ids: HashMap<String, u32>,
@@ -83,9 +85,91 @@ pub struct MoneroScanBalance {
     pub total: Option<u64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct WalletGroups {
+    names: Vec<String>,
+    selected: usize,
+    membership: HashMap<String, usize>,
+}
+
+impl Default for WalletGroups {
+    fn default() -> Self {
+        Self {
+            names: vec!["Main".into()],
+            selected: 0,
+            membership: HashMap::new(),
+        }
+    }
+}
+
+pub enum GroupChange<'a> {
+    Select(usize),
+    Create(&'a str),
+    Rename(usize, &'a str),
+    Delete(usize),
+}
+
+impl WalletGroups {
+    fn group_index(&self, id: &WalletId) -> usize {
+        self.membership.get(&id.id()).copied().unwrap_or_default()
+    }
+
+    fn contains(&self, id: &WalletId) -> bool {
+        self.group_index(id) == self.selected
+    }
+
+    fn delete_empty_group(&mut self, index: usize, wallets: &[Wallet]) -> Result<(), String> {
+        if index >= self.names.len() {
+            return Err("Unknown wallet group".into());
+        }
+        if wallets.iter().any(|wallet| self.group_index(&wallet.id) == index) {
+            return Err("Only empty groups can be deleted. Move the wallets first.".into());
+        }
+        if self.names.len() == 1 {
+            return Err("Keep at least one wallet group".into());
+        }
+        self.names.remove(index);
+        self.membership.retain(|_, group| *group != index);
+        for group in self.membership.values_mut() {
+            if *group > index {
+                *group -= 1;
+            }
+        }
+        if self.selected > index || self.selected == self.names.len() {
+            self.selected -= 1;
+        }
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.selected >= self.names.len() || self.membership.values().any(|&index| index >= self.names.len()) {
+            return Err("Unknown wallet group".into());
+        }
+        let mut seen = BTreeSet::new();
+        for name in &self.names {
+            if name.trim().is_empty() || name.chars().any(char::is_control) {
+                return Err("Enter a valid group name".into());
+            }
+            if !seen.insert(name.to_lowercase()) {
+                return Err("Group name already exists".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 impl LocalState {
+    fn insert_or_replace_wallet(&mut self, wallet: &Wallet) {
+        if let Some(existing) = self.wallets.iter_mut().find(|item| item.id == wallet.id) {
+            *existing = wallet.clone();
+        } else {
+            self.wallet_groups.membership.insert(wallet.id.id(), self.wallet_groups.selected);
+            self.wallets.push(wallet.clone());
+        }
+    }
+
     fn active_wallets(&self) -> impl Iterator<Item = &Wallet> {
-        self.wallets.iter().filter(|wallet| !self.inactive_wallets.contains(&wallet.id.id()))
+        self.wallets.iter().filter(|wallet| self.wallet_groups.contains(&wallet.id))
     }
 
     fn current_wallet(&self) -> Option<&Wallet> {
@@ -138,7 +222,15 @@ impl LocalStore {
             let parse_error = |error| format!("failed to parse {}: {error}", state_path.display());
             let mut value: Value = serde_json::from_slice(&bytes).map_err(parse_error)?;
             let archives: Vec<_> = RETIRED_CHAIN_ARCHIVES.iter().filter_map(|&(chain, prefix)| remove_retired_chain(&mut value, chain).then_some(prefix)).collect();
-            let state = if archives.is_empty() { serde_json::from_slice(&bytes) } else { serde_json::from_value(value) }.map_err(parse_error)?;
+            let mut state: LocalState = if archives.is_empty() { serde_json::from_slice(&bytes) } else { serde_json::from_value(value) }.map_err(parse_error)?;
+            if !state.inactive_wallets.is_empty() {
+                let group = state.wallet_groups.names.len();
+                state.wallet_groups.names.push("Inactive".into());
+                for key in std::mem::take(&mut state.inactive_wallets) {
+                    state.wallet_groups.membership.insert(key, group);
+                }
+            }
+            state.wallet_groups.validate()?;
             (state, (!archives.is_empty()).then_some((bytes, archives)))
         } else {
             (LocalState::default(), None)
@@ -386,26 +478,50 @@ impl LocalStore {
         self.lock_state().active_wallets().cloned().collect()
     }
 
-    pub fn inactive_wallets(&self) -> Vec<Wallet> {
+    pub fn wallet_groups(&self) -> (Vec<String>, usize) {
         let state = self.lock_state();
-        state.wallets.iter().filter(|wallet| state.inactive_wallets.contains(&wallet.id.id())).cloned().collect()
+        (state.wallet_groups.names.clone(), state.wallet_groups.selected)
+    }
+
+    pub fn current_group_name(&self) -> String {
+        let state = self.lock_state();
+        state.wallet_groups.names[state.wallet_groups.selected].clone()
     }
 
     pub fn current_wallet(&self) -> Option<Wallet> {
         self.lock_state().current_wallet().cloned()
     }
 
-    pub fn set_wallet_active(&self, wallet_id: &WalletId, active: bool) -> Result<(), String> {
+    pub fn change_wallet_group(&self, change: GroupChange<'_>, wallet: Option<&WalletId>) -> Result<(), String> {
         let mut state = self.lock_state();
-        if !state.wallets.iter().any(|wallet| &wallet.id == wallet_id) {
-            return Err("Wallet no longer exists".into());
-        }
         let mut updated = state.clone();
-        if active {
-            updated.inactive_wallets.remove(&wallet_id.id());
-        } else {
-            updated.inactive_wallets.insert(wallet_id.id());
+        let groups = &mut updated.wallet_groups;
+        let destination = match change {
+            GroupChange::Select(index) => Some(index),
+            GroupChange::Create(name) => {
+                groups.names.push(name.trim().to_string());
+                Some(groups.names.len() - 1)
+            }
+            GroupChange::Delete(index) => {
+                groups.delete_empty_group(index, &updated.wallets)?;
+                None
+            }
+            GroupChange::Rename(index, name) => {
+                *groups.names.get_mut(index).ok_or("Unknown wallet group")? = name.trim().to_string();
+                None
+            }
+        };
+        if let Some(index) = destination {
+            if let Some(id) = wallet {
+                if !state.active_wallets().any(|item| &item.id == id) {
+                    return Err("Wallet no longer in this group".into());
+                }
+                groups.membership.insert(id.id(), index);
+            } else {
+                groups.selected = index;
+            }
         }
+        updated.wallet_groups.validate()?;
         updated.current_wallet_id = updated.current_wallet().map(|wallet| wallet.id.clone());
         self.persist_locked(&updated)?;
         *state = updated;
@@ -485,7 +601,7 @@ impl LocalStore {
 
     pub fn move_wallet(&self, wallet_id: &WalletId, move_up: bool) -> Result<Option<usize>, String> {
         let mut state = self.lock_state();
-        let visible: Vec<_> = state.wallets.iter().enumerate().filter_map(|(index, wallet)| (!state.inactive_wallets.contains(&wallet.id.id())).then_some(index)).collect();
+        let visible: Vec<_> = state.wallets.iter().enumerate().filter_map(|(index, wallet)| state.wallet_groups.contains(&wallet.id).then_some(index)).collect();
         let position = visible.iter().position(|&index| &state.wallets[index].id == wallet_id).ok_or_else(|| format!("unknown wallet id: {wallet_id}"))?;
         let new_position = if move_up { position.checked_sub(1) } else { (position + 1 < visible.len()).then_some(position + 1) };
         let Some(new_position) = new_position else {
@@ -519,11 +635,7 @@ impl LocalStore {
         let mut state = self.lock_state();
         let key = wallet.id.id();
         let active_chains: std::collections::HashSet<Chain> = wallet.accounts.iter().map(|acc| acc.chain).collect();
-        if let Some(existing) = state.wallets.iter_mut().find(|item| item.id == wallet.id) {
-            *existing = wallet.clone();
-        } else {
-            state.wallets.push(wallet.clone());
-        }
+        state.insert_or_replace_wallet(&wallet);
         let assets = state.assets.entry(key).or_default();
         assets.retain(|asset| active_chains.contains(&asset.chain()));
         for account in &wallet.accounts {
@@ -539,7 +651,7 @@ impl LocalStore {
         let mut state = self.lock_state();
         state.wallets.retain(|wallet| &wallet.id != wallet_id);
         let key = wallet_id.id();
-        state.inactive_wallets.remove(&key);
+        state.wallet_groups.membership.remove(&key);
         state.derived_wallets.remove(&key);
         state.ton_wallet_ids.remove(&key);
         state.assets.remove(&key);
@@ -561,7 +673,7 @@ impl LocalStore {
         let mut state = self.lock_state();
         state.contacts.clear();
         state.wallets.clear();
-        state.inactive_wallets.clear();
+        state.wallet_groups = WalletGroups::default();
         state.derived_wallets.clear();
         state.ton_wallet_ids.clear();
         state.current_wallet_id = None;
@@ -918,18 +1030,14 @@ impl GemNodeStore for LocalStore {
 
 fn upsert_wallet_locked(state: &mut LocalState, wallet: &Wallet, default_assets: Vec<Asset>) {
     let key = wallet.id.id();
-    if let Some(existing) = state.wallets.iter_mut().find(|item| item.id == wallet.id) {
-        *existing = wallet.clone();
-    } else {
-        state.wallets.push(wallet.clone());
-    }
-    let assets = state.assets.entry(key.clone()).or_default();
+    state.insert_or_replace_wallet(wallet);
+    let assets = state.assets.entry(key).or_default();
     for asset in default_assets {
         if !assets.iter().any(|existing| existing.id == asset.id) {
             assets.push(asset);
         }
     }
-    if !state.inactive_wallets.contains(&key) {
+    if state.wallet_groups.contains(&wallet.id) {
         state.current_wallet_id = Some(wallet.id.clone());
     }
 }
@@ -1066,7 +1174,7 @@ mod tests {
     }
 
     #[test]
-    fn test_reordering_skips_inactive_wallets_and_deletion_keeps_them_hidden() {
+    fn test_wallet_groups_migrate_and_reorder_independently() {
         let dir = temp_dir("inactive_wallet_order");
         let store = LocalStore::open(Some(dir.clone())).unwrap();
         let ids = ["first", "hidden", "last"].map(|name| WalletId::Multicoin(name.into()));
@@ -1077,7 +1185,14 @@ mod tests {
             };
             store.upsert_wallet(wallet, vec![Asset::from_chain(Chain::Solana)]).unwrap();
         }
-        store.set_wallet_active(&ids[1], false).unwrap();
+        let path = &store.state_path;
+        let mut legacy: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        legacy.as_object_mut().unwrap().remove("walletGroups");
+        legacy["inactiveWallets"] = serde_json::json!([ids[1].id()]);
+        fs::write(path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let store = LocalStore::open(Some(dir.clone())).unwrap();
+        assert_eq!(store.wallet_groups(), (vec!["Main".into(), "Inactive".into()], 0));
+        assert!(store.change_wallet_group(GroupChange::Delete(0), None).is_err());
         assert_eq!(store.move_wallet(&ids[2], true).unwrap(), Some(0));
         assert_eq!(store.active_wallets()[0].id, ids[2]);
         assert_eq!(store.wallets()[1].id, ids[1]);
@@ -1086,9 +1201,31 @@ mod tests {
         store.delete_wallet(&ids[0]).unwrap();
         assert!(store.current_wallet().is_none());
         assert!(store.has_wallets());
-        assert_eq!(store.inactive_wallets()[0].id, ids[1]);
+        store.change_wallet_group(GroupChange::Select(1), None).unwrap();
+        assert_eq!(store.current_wallet().unwrap().id, ids[1]);
+        assert!(store.change_wallet_group(GroupChange::Create(" main "), None).is_err());
+        assert!(store.change_wallet_group(GroupChange::Create(" "), None).is_err());
+        store.change_wallet_group(GroupChange::Rename(1, " Savings "), None).unwrap();
+        assert_eq!(store.current_group_name(), "Savings");
+        store.change_wallet_group(GroupChange::Create("Work"), None).unwrap();
+        assert!(store.active_wallets().is_empty());
+        let added = Wallet {
+            id: ids[0].clone(),
+            ..Wallet::mock_with_accounts(vec![Account::mock(Chain::Solana, "added")])
+        };
+        store.upsert_wallet(added, vec![]).unwrap();
+        let store = LocalStore::open(Some(dir.clone())).unwrap();
+        assert_eq!(store.current_group_name(), "Work");
+        store.change_wallet_group(GroupChange::Delete(0), None).unwrap();
+        assert_eq!(store.wallet_groups(), (vec!["Savings".into(), "Work".into()], 1));
+        assert_eq!(store.active_wallets().len(), 1);
+        assert_eq!(store.current_wallet().unwrap().id, ids[0]);
+        store.delete_wallet(&ids[0]).unwrap();
+        store.change_wallet_group(GroupChange::Delete(1), None).unwrap();
+        assert_eq!(store.current_wallet().unwrap().id, ids[1]);
         store.clear_wallets().unwrap();
-        assert!(store.lock_state().inactive_wallets.is_empty());
+        assert!(store.change_wallet_group(GroupChange::Delete(0), None).is_err());
+        assert_eq!(store.wallet_groups(), (vec!["Main".into()], 0));
         fs::remove_dir_all(dir).unwrap();
     }
 

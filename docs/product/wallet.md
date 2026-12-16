@@ -49,7 +49,7 @@ Portfolio and Statistics use Gem API prices first. When a token has no usable US
 
 ## CLI statistics
 
-Press `4` to open Statistics. Balances and prices refresh on the first visit of the session and when returning after wallet addresses or enabled assets change. Press `r` to refresh manually. Statistics uses only active wallets, the addresses on their enabled networks and the contract tokens enabled in that wallet’s Portfolio. Shared addresses fetch the combined set of enabled contracts once per network. The summary shows the total USD value of priced balances and their 24-hour market PnL when market changes are available. It includes Hyperliquid Spot and Earn across local wallets, using Hyperliquid market prices and counting each spot balance once. The Hyperliquid DeFi group appears below Contract Tokens when there is a Spot or Earn balance and uses the same combined balance, price, and 24-hour change as Portfolio. The Native Assets and Contract Tokens tables show each asset’s combined balance, current price with its 24-hour percentage change, and USD value with its 24-hour dollar change. Combined balances include available, staked, frozen and locked amounts. Native ETH across networks shares one row and prefers the Ethereum price. Native HYPE across HyperCore and HyperEVM shares one row and prefers the HyperEVM price. The same address on the same network counts once in the combined balance.
+Press `4` to open Statistics. Balances and prices refresh on the first visit of the session and when returning after wallet addresses or enabled assets change. Press `r` to refresh manually. Press `g` to switch groups and refresh the totals. Statistics uses only wallets in the selected group, the addresses on their enabled networks and the contract tokens enabled in that wallet’s Portfolio. Shared addresses fetch the combined set of enabled contracts once per network. The summary shows the total USD value of priced balances and their 24-hour market PnL when market changes are available. It includes Hyperliquid Spot and Earn across wallets in that group, using Hyperliquid market prices and counting each spot balance once. The Hyperliquid DeFi group appears below Contract Tokens when there is a Spot or Earn balance and uses the same combined balance, price, and 24-hour change as Portfolio. The Native Assets and Contract Tokens tables show each asset’s combined balance, current price with its 24-hour percentage change, and USD value with its 24-hour dollar change. Combined balances include available, staked, frozen and locked amounts. Native ETH across networks shares one row and prefers the Ethereum price. Native HYPE across HyperCore and HyperEVM shares one row and prefers the HyperEVM price. The same address on the same network counts once in the combined balance.
 
 The summary’s **Accounts Tracked** count shows how many unique network addresses returned a native balance in the current refresh. A spinner stays beside the count until the refresh finishes, then shows a check mark or a cross if any updates were unavailable. Press `<` or `>` to cycle through value, price, 24-hour PnL percentage, and 24-hour PnL amount. The selected sort type is yellow. Press `s` to flip the direction arrow. Assets with a missing sort value appear last.
 
@@ -91,9 +91,13 @@ sequenceDiagram
 
 ## Wallets
 
-On the CLI Wallets tab, press `z` to deactivate the highlighted wallet. Press `i` to open Inactive Wallets, move with the arrow keys or `j` and `k`, and press Enter or `l` to reactivate the selection. Escape or `h` closes the popup. Inactive wallets keep their keys, settings, and list position across restarts. They are excluded from wallet selection, recipient pickers, and Statistics. The global password continues to cover every stored wallet.
+Each CLI wallet belongs to one named group. Existing wallets start in Main and previously inactive wallets start in Inactive. New wallets join the selected group. The selected group and wallet membership persist across restarts. The Wallets list, wallet recipient pickers and Statistics use the same selected group. The global password still covers all stored wallets.
 
-Deactivating the current wallet selects the first remaining active wallet. If every wallet is inactive, the Wallets tab still offers the inactive list. Reactivation makes the restored wallet current only when there is no current wallet.
+On Wallets or Statistics, press `g` to open the group list. Use the arrows or `j` and `k`, then Enter or `l` to switch. Press `n` to create and switch to a group or `r` to rename the highlighted group. Press Escape while creating or renaming a group to return to the list with the same group highlighted. Saving a rename also returns to the list. Both actions preserve a pending wallet move. Names must be nonempty and unique regardless of case. Escape or `h` closes the list.
+
+Press `d` in the group list to delete the highlighted group immediately. Only empty groups can be deleted, and at least one group must remain. Deleting the current group selects the next group or the previous one if it was last.
+
+On Wallets, press `m` to move the highlighted wallet to another group. Choose a destination or press `n` to create one. The source group stays selected. Moving the current wallet selects the first remaining wallet. An empty group still lets you switch groups or add a wallet.
 
 Switch between wallets, pin the ones used most, and manage a wallet: name, avatar, its Secret Phrase or Private Key, and delete.
 
@@ -176,4 +180,4 @@ Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.
 - Coin, staking, token and earn balances are separate requests, never merged into one, because one slow or failing request must not hold back the others.
 - An answer always belongs to the wallet it was requested for, never the wallet on screen.
 - Prices are kept in USD and converted once to the chosen currency, so every screen shows the same value.
-- While any wallet exists the app always has a selected wallet.
+- The app selects a wallet whenever the selected group contains one.

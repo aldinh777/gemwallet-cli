@@ -24,7 +24,7 @@ use crate::message::MessageFormat;
 use crate::network::{BalanceFetchUpdate, ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, WalletNetwork};
 use crate::qr::{osc52_sequence, render_qr_lines};
 use crate::statistics::{Statistics, StatisticsUpdate};
-use crate::storage::LocalStore;
+use crate::storage::{GroupChange, LocalStore};
 use crate::wallet_service::{MULTICOIN_IDENTITY_CHAIN, WalletImportKind, WalletService, can_export_account_key, is_bitcoin_address_chain, next_default_wallet_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1177,9 +1177,17 @@ pub enum Modal {
         name: String,
         error: Option<String>,
     },
-    InactiveWallets {
-        wallets: Vec<Wallet>,
+    WalletGroups {
+        names: Vec<String>,
         selected: usize,
+        wallet: Option<Wallet>,
+    },
+    GroupName {
+        rename: bool,
+        selected: usize,
+        wallet: Option<Wallet>,
+        name: String,
+        error: Option<String>,
     },
     ConfirmDeleteWallet {
         wallet: Wallet,
@@ -3318,7 +3326,7 @@ impl App {
                     url.push_str(sanitized.trim());
                     *error = None;
                 }
-                Modal::RenameWallet { name, error, .. } => {
+                Modal::RenameWallet { name, error, .. } | Modal::GroupName { name, error, .. } => {
                     name.push_str(&sanitized);
                     *error = None;
                 }
@@ -3475,7 +3483,9 @@ impl App {
                 Tab::Contacts => self.handle_contacts_key(key),
                 Tab::Debug => self.debug_log.handle_key(key.code),
                 Tab::Statistics => {
-                    if key.code == KeyCode::Char('r') {
+                    if key.code == KeyCode::Char('g') {
+                        self.open_wallet_groups(None);
+                    } else if key.code == KeyCode::Char('r') {
                         self.refresh_statistics();
                     } else {
                         self.statistics.handle_key(key, &self.wallets);
@@ -4556,16 +4566,23 @@ impl App {
         self.wallets_selected = self.active_wallet.as_ref().and_then(|active| self.wallets.iter().position(|wallet| wallet.id == active.id)).unwrap_or_default();
     }
 
-    fn set_wallet_active(&mut self, wallet: &Wallet, active: bool) {
-        let previous = self.active_wallet.as_ref().map(|current| current.id.clone());
-        if let Err(error) = self.store.set_wallet_active(&wallet.id, active) {
-            self.set_status(error, true);
-            return;
+    fn open_wallet_groups(&mut self, wallet: Option<Wallet>) {
+        let (names, selected) = self.store.wallet_groups();
+        self.modal = Some(Modal::WalletGroups { names, selected, wallet });
+    }
+
+    fn change_wallet_group(&mut self, change: GroupChange<'_>, wallet: Option<&Wallet>, name: &str) -> Result<(), String> {
+        self.store.change_wallet_group(change, wallet.map(|w| &w.id))?;
+        if let Some(wallet) = wallet {
+            self.set_status(format!("Moved {} to {}", wallet.name, name.trim()), false);
         }
+        let previous = self.active_wallet.as_ref().map(|current| current.id.clone());
         self.statistics.invalidate_wallets();
         self.reload_active_wallet_data();
         if self.active_wallet.as_ref().map(|current| &current.id) != previous.as_ref() {
-            self.open_wallets();
+            if self.tab == Tab::Wallets {
+                self.open_wallets();
+            }
             self.spawn_refresh_nodes();
             if self.wallet_service.is_unlocked() {
                 self.spawn_refresh_balances();
@@ -4573,12 +4590,10 @@ impl App {
                 self.spawn_refresh_prices();
             }
         }
-        if active {
-            self.wallets_selected = self.wallets.iter().position(|current| current.id == wallet.id).unwrap_or_default();
-            self.set_status(format!("Reactivated {}", wallet.name), false);
-        } else {
-            self.set_status(format!("Deactivated {} · [i] Inactive wallets", wallet.name), false);
+        if self.tab == Tab::Statistics {
+            self.refresh_statistics();
         }
+        Ok(())
     }
 
     fn handle_wallets_key(&mut self, key: KeyEvent) {
@@ -4622,17 +4637,8 @@ impl App {
                 onboarding.derivation_source = self.wallets.get(self.wallets_selected).filter(|wallet| matches!(wallet.id, WalletId::Single(..) | WalletId::Multicoin(_))).cloned();
                 self.onboarding = Some(onboarding);
             }
-            KeyCode::Char('z') if key.modifiers.is_empty() => {
-                if let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() {
-                    self.set_wallet_active(&wallet, false);
-                }
-            }
-            KeyCode::Char('i') => {
-                self.modal = Some(Modal::InactiveWallets {
-                    wallets: self.store.inactive_wallets(),
-                    selected: 0,
-                });
-            }
+            KeyCode::Char('g') => self.open_wallet_groups(None),
+            KeyCode::Char('m') if len > 0 => self.open_wallet_groups(self.wallets.get(self.wallets_selected).cloned()),
             KeyCode::Char('K') => self.move_selected_wallet(true),
             KeyCode::Char('J') => self.move_selected_wallet(false),
             KeyCode::Char('r') => {
@@ -5317,7 +5323,7 @@ impl App {
             && matches!(
                 &modal,
                 Modal::WalletExport { .. }
-                    | Modal::InactiveWallets { .. }
+                    | Modal::WalletGroups { .. }
                     | Modal::PickPrivateKey { .. }
                     | Modal::ExportSecretReveal { .. }
                     | Modal::PickMessageChain { .. }
@@ -6094,13 +6100,78 @@ impl App {
                 },
                 _ => {}
             },
-            Modal::InactiveWallets { wallets, selected } => match key.code {
+            Modal::WalletGroups { names, selected, wallet } => match key.code {
                 KeyCode::Esc => return,
-                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(wallets.len().saturating_sub(1)),
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(names.len() - 1),
                 KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+                KeyCode::Char('d') if key.modifiers.is_empty() => {
+                    let name = &names[*selected];
+                    let change = GroupChange::Delete(*selected);
+                    let result = if *name == self.store.current_group_name() {
+                        self.change_wallet_group(change, None, name)
+                    } else {
+                        self.store.change_wallet_group(change, None)
+                    };
+                    match result {
+                        Ok(()) => {
+                            self.set_status(format!("Deleted group '{name}'"), false);
+                            names.remove(*selected);
+                            *selected = (*selected).min(names.len() - 1);
+                        }
+                        Err(error) => self.set_status(error, true),
+                    }
+                }
+                KeyCode::Char('n' | 'r') => {
+                    let rename = key.code == KeyCode::Char('r');
+                    let name = if rename { names[*selected].clone() } else { String::new() };
+                    self.modal = Some(Modal::GroupName {
+                        selected: *selected,
+                        rename,
+                        wallet: wallet.take(),
+                        name,
+                        error: None,
+                    });
+                    return;
+                }
                 KeyCode::Enter => {
-                    if let Some(wallet) = wallets.get(*selected) {
-                        self.set_wallet_active(wallet, true);
+                    if names[*selected] != self.store.current_group_name()
+                        && let Err(error) = self.change_wallet_group(GroupChange::Select(*selected), wallet.as_ref(), &names[*selected])
+                    {
+                        self.set_status(error, true);
+                    }
+                    return;
+                }
+                _ => {}
+            },
+            Modal::GroupName { rename, selected, wallet, name, error } => match key.code {
+                _ if is_erase_key(key) => {
+                    backspace_string(name, key);
+                    *error = None;
+                }
+                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
+                    name.push(ch);
+                    *error = None;
+                }
+                KeyCode::Esc | KeyCode::Enter => {
+                    if key.code == KeyCode::Enter {
+                        let result = if *rename {
+                            self.store.change_wallet_group(GroupChange::Rename(*selected, name), None)
+                        } else {
+                            self.change_wallet_group(GroupChange::Create(name), wallet.as_ref(), name)
+                        };
+                        if let Err(err) = result {
+                            *error = Some(err);
+                            self.modal = Some(modal);
+                            return;
+                        }
+                    }
+                    if *rename || key.code == KeyCode::Esc {
+                        let (names, _) = self.store.wallet_groups();
+                        self.modal = Some(Modal::WalletGroups {
+                            names,
+                            selected: *selected,
+                            wallet: wallet.take(),
+                        });
                     }
                     return;
                 }
@@ -9983,9 +10054,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_inactive_wallets_leave_statistics_and_can_be_restored_after_restart() {
+    async fn test_wallet_groups_scope_statistics_and_persist_after_restart() {
         use ratatui::{Terminal, backend::TestBackend};
-        let (mut app, dir) = test_app("inactive_wallets");
+        let (mut app, dir) = test_app("wallet_groups");
         let create = |name: &str, chain| {
             app.wallet_service
                 .import_wallet(
@@ -10009,16 +10080,44 @@ mod tests {
         press(&mut app, '4');
         assert_eq!(app.statistics.account_tracking().1, 2);
         press(&mut app, '1');
-        press(&mut app, 'z');
+        press(&mut app, 'm');
+        press(&mut app, 'n');
+        app.handle_paste("Savings");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.active_wallet.as_ref().unwrap().id, first.id);
         assert_eq!(app.wallets.len(), 1);
         assert!(app.store.set_current_wallet_id(second.id.clone()).is_err());
         assert!(app.send_recipients(RecipientNetwork::Chain(Chain::Ethereum)).is_empty());
         press(&mut app, '4');
         assert_eq!(app.statistics.account_tracking().1, 1);
-        assert!(app.statistics.asset(&crate::statistics::StatisticsAssetId::Chain(Chain::Ethereum.as_asset_id())).is_none());
+        let ethereum = crate::statistics::StatisticsAssetId::Chain(Chain::Ethereum.as_asset_id());
+        let solana = crate::statistics::StatisticsAssetId::Chain(Chain::Solana.as_asset_id());
+        assert!(app.statistics.asset(&ethereum).is_none());
+        assert!(app.statistics.asset(&solana).is_some());
+        for key in ['g', 'j', 'l'] {
+            press(&mut app, key);
+        }
+        assert_eq!(app.tab, Tab::Statistics);
+        assert_eq!(app.statistics.account_tracking().1, 1);
+        assert!(app.statistics.asset(&ethereum).is_some());
+        assert!(app.statistics.asset(&solana).is_none());
+        for key in ['g', 'k', 'l'] {
+            press(&mut app, key);
+        }
+        assert!(app.statistics.asset(&ethereum).is_none());
+        assert!(app.statistics.asset(&solana).is_some());
         press(&mut app, '1');
-        press(&mut app, 'z');
+        press(&mut app, 'm');
+        press(&mut app, 'j');
+        press(&mut app, 'n');
+        app.handle_paste("Draft");
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(matches!(&app.modal, Some(Modal::WalletGroups { names, selected: 1, wallet: Some(wallet) }) if names.len() == 2 && wallet.id == first.id));
+        press(&mut app, 'r');
+        app.handle_paste(" canceled");
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(matches!(&app.modal, Some(Modal::WalletGroups { names, selected: 1, wallet: Some(wallet) }) if names[1] == "Savings" && wallet.id == first.id));
+        press(&mut app, 'l');
         assert!(app.active_wallet.is_none());
         assert!(app.statistics.rows().is_empty());
         drop(app);
@@ -10039,24 +10138,48 @@ mod tests {
         press(&mut app, 'a');
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         assert!(app.onboarding.is_none());
-        press(&mut app, 'i');
+        press(&mut app, 'g');
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let text: String = terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect();
-        assert!(text.contains("Inactive Wallets") && text.contains("First") && text.contains("Second") && text.contains("[l/Enter] Reactivate"));
+        assert!(text.contains("Wallet Groups") && text.contains("Main *") && text.contains("Savings"));
+        assert!(text.contains("[Enter] Pick [n] New  [r] Rename  [d] Delete [Esc] Back"));
+        press(&mut app, 'j');
+        press(&mut app, 'n');
+        app.handle_paste("Draft");
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(matches!(&app.modal, Some(Modal::WalletGroups { names, selected: 1, wallet: None }) if names.len() == 2));
+        press(&mut app, 'r');
+        app.handle_paste(" account");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(&app.modal, Some(Modal::WalletGroups { names, selected: 1, wallet: None }) if names[1] == "Savings account"));
         press(&mut app, 'h');
         assert!(app.wallets.is_empty() && app.modal.is_none());
-        press(&mut app, 'i');
+        press(&mut app, 'g');
         press(&mut app, 'j');
         press(&mut app, 'l');
-        assert_eq!(app.active_wallet.as_ref().unwrap().id, second.id);
-        press(&mut app, 'i');
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
-        assert_eq!(app.active_wallet.as_ref().unwrap().id, second.id);
-        assert_eq!(app.wallets[app.wallets_selected].id, first.id);
-        assert!(app.store.inactive_wallets().is_empty());
+        assert_eq!(app.active_wallet.as_ref().unwrap().id, first.id);
         press(&mut app, '4');
         assert_eq!(app.statistics.account_tracking().1, 2);
+        press(&mut app, 'g');
+        press(&mut app, 'k');
+        press(&mut app, 'l');
+        assert_eq!(app.tab, Tab::Statistics);
+        assert_eq!(app.statistics.account_tracking().1, 0);
+        assert!(app.statistics.rows().is_empty());
+        press(&mut app, 'g');
+        press(&mut app, 'j');
+        press(&mut app, 'd');
+        assert!(matches!(&app.modal, Some(Modal::WalletGroups { names, selected: 1, .. }) if names.len() == 2));
+        assert!(matches!(&app.status_message, Some((message, true)) if message.contains("empty")));
+        press(&mut app, 'k');
+        press(&mut app, 'd');
+        assert!(matches!(&app.modal, Some(Modal::WalletGroups { names, selected: 0, .. }) if names == &["Savings account"]));
+        assert_eq!(app.statistics.account_tracking().1, 2);
+        assert_eq!(app.active_wallet.as_ref().unwrap().id, first.id);
+        let reopened = LocalStore::open(Some(dir.clone())).unwrap();
+        assert_eq!(reopened.wallet_groups(), (vec!["Savings account".into()], 0));
+        assert_eq!(reopened.active_wallets().len(), 2);
         fs::remove_dir_all(dir).unwrap();
     }
 
