@@ -1,9 +1,42 @@
 use bip39::{Language, Mnemonic as Bip39Mnemonic};
+use gem_crypto::pbkdf::pbkdf2_hmac_sha512;
+use gem_hash::sha2::hmac_sha512;
 use zeroize::Zeroizing;
 
 use crate::KeystoreError;
 
 pub type MnemonicSeed = [u8; 64];
+
+pub struct TonMnemonic {
+    phrase: Zeroizing<String>,
+    entropy: Zeroizing<[u8; 64]>,
+}
+
+impl TonMnemonic {
+    const ITERATIONS: usize = 100_000;
+
+    pub fn parse(phrase: &str) -> Result<Self, KeystoreError> {
+        let words = Zeroizing::new(phrase.split_whitespace().map(str::to_ascii_lowercase).collect::<Vec<_>>());
+        if words.len() != 24 || !words.iter().all(|word| Language::English.find_word(word).is_some()) {
+            return Err(KeystoreError::invalid_input("TON Native phrase (expected 24 words)"));
+        }
+        let phrase = Zeroizing::new(words.join(" "));
+        let entropy = hmac_sha512(phrase.as_bytes(), b"");
+        let version = pbkdf2_hmac_sha512(entropy.as_slice(), b"TON seed version", Self::ITERATIONS / 256, 1)?;
+        if version[0] != 0 {
+            return Err(KeystoreError::invalid_input("TON Native seed version"));
+        }
+        Ok(Self { phrase, entropy })
+    }
+
+    pub fn private_key(&self) -> Result<Zeroizing<Vec<u8>>, KeystoreError> {
+        Ok(pbkdf2_hmac_sha512(self.entropy.as_slice(), b"TON default seed", Self::ITERATIONS, 32)?)
+    }
+
+    pub fn into_phrase(self) -> Zeroizing<String> {
+        self.phrase
+    }
+}
 
 pub struct Mnemonic;
 
@@ -90,6 +123,13 @@ mod tests {
     use super::*;
     use crate::recording_allocator::RecordingAllocator;
     use crate::testkit::ABANDON_PHRASE;
+
+    #[test]
+    fn test_ton_native_rejects_invalid_words_length_and_seed_version() {
+        for phrase in [ABANDON_PHRASE.to_owned(), ["invalidword"; 24].join(" "), ["abandon"; 24].join(" ")] {
+            assert!(TonMnemonic::parse(&phrase).is_err());
+        }
+    }
 
     #[test]
     fn test_phrase_words_are_wiped_before_free() {

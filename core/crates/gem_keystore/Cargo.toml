@@ -5,7 +5,7 @@ edition = { workspace = true }
 
 [features]
 default = ["mnemonic"]
-mnemonic = ["dep:bip39", "dep:gem_crypto", "gem_crypto/random", "dep:zeroize"]
+mnemonic = ["dep:bip39", "dep:gem_crypto", "gem_crypto/random", "gem_crypto/pbkdf", "dep:gem_hash", "dep:zeroize"]
 storage = ["mnemonic", "dep:aes-gcm", "dep:argon2", "dep:gem_encoding", "dep:serde", "dep:serde_json", "dep:strum", "dep:gem_uuid", "dep:zeroize"]
 v3 = ["storage", "dep:aes", "dep:ctr", "dep:scrypt", "dep:gem_hash"]
 

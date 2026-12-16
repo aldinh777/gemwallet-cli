@@ -6,6 +6,7 @@ use super::types::{KeystoreEntryError, StoredSecretMeta};
 
 pub trait Keystore {
     fn import_mnemonic(&self, phrase: &str, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError>;
+    fn import_ton_mnemonic(&self, phrase: &str, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError>;
     fn import_private_key(&self, private_key: &[u8], password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError>;
     fn decrypt_mnemonic(&self, keystore_id: &str, password: &[u8]) -> Result<Zeroizing<String>, KeystoreError>;
     fn decrypt_private_key(&self, keystore_id: &str, password: &[u8]) -> Result<Zeroizing<Vec<u8>>, KeystoreError>;

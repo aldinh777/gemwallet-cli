@@ -1,12 +1,27 @@
 use primitives::{Chain, WalletType, hex};
 
-use crate::{AccountDerivationError, TonWalletVersion, derive_wallet_id_from_account, ton_wallet_accounts, ton_wallet_version};
+use crate::{AccountDerivationError, TON_NATIVE_PATH, TonWalletVersion, derive_account_from_mnemonic_path, derive_wallet_id_from_account, ton_wallet_accounts, ton_wallet_version};
 
 use super::super::derivation::{
     account_index_from_derivation_path, derive_accounts_from_mnemonic, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index, derive_bitcoin_accounts_for_chain_with_passphrase_at_index,
     derive_private_key_from_mnemonic, derive_private_key_from_mnemonic_with_passphrase_for_account_path, supports_sibling_account_derivation,
 };
 use super::{PHRASE, TEST_PHRASE, bitcoin_family_v3_vectors, expected_derivation};
+
+#[test]
+fn test_ton_native_derivation() {
+    let mut words = ["abandon"; 24];
+    for index in [15, 16, 18, 19] {
+        words[index] = "ability";
+    }
+    let phrase = words.join(" ");
+    let account = derive_account_from_mnemonic_path(&phrase, "", Chain::Ton, TON_NATIVE_PATH).unwrap();
+    assert_eq!(account.extended_public_key.as_deref(), Some("2a3a95cb4565599ee9f1a052a65dc9748bf8835a85a74e0ce75031195d5e3b99"));
+    assert_eq!(account.derivation_path, TON_NATIVE_PATH);
+    assert!(derive_account_from_mnemonic_path(&phrase, "extra", Chain::Ton, TON_NATIVE_PATH).is_err());
+    assert!(derive_account_from_mnemonic_path(&phrase, "", Chain::Solana, TON_NATIVE_PATH).is_err());
+    assert!(derive_account_from_mnemonic_path(&phrase, "", Chain::Ton, "m/44'/607'/0'").is_err());
+}
 
 #[test]
 fn test_derive_accounts_from_mnemonic_selected_chains() {

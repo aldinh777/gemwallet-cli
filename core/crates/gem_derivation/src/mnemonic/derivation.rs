@@ -1,5 +1,5 @@
 use gem_bitcoin::BitcoinAddressType;
-use gem_keystore::{Mnemonic, MnemonicSeed};
+use gem_keystore::{Mnemonic, MnemonicSeed, TonMnemonic};
 use primitives::{Account, BitcoinChain, Chain};
 use zeroize::Zeroizing;
 
@@ -101,7 +101,12 @@ pub fn derive_private_key_from_mnemonic_with_passphrase_at_index(phrase: &str, p
     derive_private_key_by_chain_with_account_index(&seed, entropy.as_slice(), passphrase, chain, account_index).map(|derived| derived.private_key)
 }
 
+pub const TON_NATIVE_PATH: &str = "ton-native";
+
 pub fn validate_mnemonic_path(chain: Chain, path: &str) -> Result<(), AccountDerivationError> {
+    if chain == Chain::Ton && path == TON_NATIVE_PATH {
+        return Ok(());
+    }
     let scheme = derivation_scheme(chain)?;
     if path.len() > 128 || path.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(AccountDerivationError::invalid_input("use at most 128 bytes without whitespace"));
@@ -157,6 +162,12 @@ pub fn derive_private_key_from_mnemonic_with_passphrase_for_account_path(phrase:
 
 pub fn derive_private_key_from_mnemonic_path(phrase: &str, passphrase: &str, chain: Chain, derivation_path: &str) -> Result<Zeroizing<Vec<u8>>, AccountDerivationError> {
     validate_mnemonic_path(chain, derivation_path)?;
+    if chain == Chain::Ton && derivation_path == TON_NATIVE_PATH {
+        if !passphrase.is_empty() {
+            return Err(AccountDerivationError::invalid_input("TON Native does not use a BIP-39 passphrase"));
+        }
+        return Ok(TonMnemonic::parse(phrase)?.private_key()?);
+    }
     if chain.chain_type() == primitives::ChainType::Polkadot && derivation_path.starts_with('/') {
         return super::substrate::derive(Mnemonic::entropy(phrase)?.as_slice(), passphrase, derivation_path);
     }

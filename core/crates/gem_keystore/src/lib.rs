@@ -18,6 +18,6 @@ pub use error::KeystoreError;
 #[cfg(feature = "storage")]
 pub use id::KeystoreId;
 #[cfg(feature = "mnemonic")]
-pub use mnemonic::{Mnemonic, MnemonicSeed};
+pub use mnemonic::{Mnemonic, MnemonicSeed, TonMnemonic};
 #[cfg(feature = "storage")]
 pub use storage::{FileKeystore, Keystore, KeystoreEntryError, SecretKind, StoredSecretMeta};

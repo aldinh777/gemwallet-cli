@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::Write;
+use std::mem;
 use std::path::{Path, PathBuf};
 
 use zeroize::Zeroizing;
@@ -7,7 +8,7 @@ use zeroize::Zeroizing;
 #[cfg(feature = "v3")]
 use crate::v3::{ReaderV3, SecretV3};
 
-use crate::{KeystoreError, KeystoreId};
+use crate::{KeystoreError, KeystoreId, TonMnemonic};
 
 use super::{
     constants::{FILE_EXTENSION, WHOLE_FILE_CAP},
@@ -172,6 +173,12 @@ impl Keystore for FileKeystore {
     fn import_mnemonic(&self, phrase: &str, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {
         let _queue = queue::lock()?;
         self.import_mnemonic_unlocked(phrase, password, keystore_id)
+    }
+
+    fn import_ton_mnemonic(&self, phrase: &str, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {
+        let mut phrase = TonMnemonic::parse(phrase)?.into_phrase();
+        let _queue = queue::lock()?;
+        self.import_payload_unlocked(SecretPayload::Mnemonic { phrase: mem::take(&mut *phrase) }, password, keystore_id)
     }
 
     fn import_private_key(&self, private_key: &[u8], password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {
