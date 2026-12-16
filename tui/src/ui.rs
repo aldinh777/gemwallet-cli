@@ -1920,44 +1920,42 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
                 meta_lines.push(Line::from(vec![Span::styled(label, field_style(field)), value]));
             }
         }
-        if bip39 {
-            let path = if state.mnemonic_path.is_empty() {
-                let hint = if state.mnemonic_account_path() == "substrate" {
-                    "(substrate)  /soft or //hard"
-                } else {
-                    state.mnemonic_account_path()
-                };
-                Span::styled(format!(" {hint}"), Style::default().fg(MUTED))
+        let path = if state.mnemonic_path.is_empty() {
+            let hint = if !bip39 {
+                state.base_mnemonic_path()
+            } else if state.mnemonic_account_path() == "substrate" {
+                "(substrate)  /soft or //hard"
             } else {
-                let width = usize::from(inner.width.saturating_sub(17));
-                let start = state.mnemonic_path.len().saturating_sub(width);
-                Span::raw(format!("{}{}", if start > 0 { "…" } else { " " }, &state.mnemonic_path[start..]))
+                state.mnemonic_account_path()
             };
-            let mut path_line = Line::from(vec![Span::styled(" Path        : ", field_style(ImportMnemonicField::Path)), path]);
-            if state.validate_mnemonic_path().is_err() {
-                path_line.push_span(Span::styled("  Invalid path", Style::default().fg(DANGER)));
-            }
-            meta_lines.push(path_line);
+            Span::styled(format!(" {hint}"), Style::default().fg(MUTED))
+        } else {
+            let width = usize::from(inner.width.saturating_sub(17));
+            let start = state.mnemonic_path.len().saturating_sub(width);
+            Span::raw(format!("{}{}", if start > 0 { "…" } else { " " }, &state.mnemonic_path[start..]))
+        };
+        let label = if bip39 { field_style(ImportMnemonicField::Path) } else { Style::default().fg(MUTED) };
+        let mut path_line = Line::from(vec![Span::styled(" Path        : ", label), path]);
+        if !bip39 {
+            path_line = path_line.style(label);
         }
-    }
-    let selected = |color| Style::default().fg(Color::Black).bg(color).add_modifier(Modifier::BOLD);
-    if state.phrase_types().len() > 1 {
-        let mut line = Line::from(Span::styled(" Phrase Type : ", field_style(ImportMnemonicField::PhraseType)));
-        for kind in state.phrase_types() {
-            if state.phrase_type == PhraseType::TonNative && *kind == PhraseType::Bip39 {
-                continue;
-            }
-            let style = if *kind == state.phrase_type {
-                selected(if bip39 { Color::LightBlue } else { Color::LightMagenta })
-            } else {
-                Style::default()
-            };
-            line.push_span(Span::styled(format!("[{}]", kind.label()), style));
-            line.push_span(" ");
+        if bip39 && state.validate_mnemonic_path().is_err() {
+            path_line.push_span(Span::styled("  Invalid path", Style::default().fg(DANGER)));
         }
-        line.push_span(Span::styled("  [←/→]", Style::default().fg(ACCENT)));
-        meta_lines.push(line);
+        meta_lines.push(path_line);
     }
+    let selected = |color| Style::default().fg(color);
+    let types = state.phrase_types();
+    let mut type_line = Line::from(Span::styled(" Phrase Type : ", field_style(ImportMnemonicField::PhraseType)));
+    for kind in types {
+        let style = if *kind == state.phrase_type { selected(Color::LightBlue) } else { Style::default() };
+        type_line.push_span(Span::styled(format!("[{}]", kind.label()), style));
+        type_line.push_span(" ");
+    }
+    if types.len() > 1 {
+        type_line.push_span(Span::styled("  [←/→]", Style::default().fg(ACCENT)));
+    }
+    meta_lines.push(type_line);
     if bip39 {
         let mut line = Line::from(Span::styled(" Phrase Size : ", field_style(ImportMnemonicField::WordCount)));
         for size in OnboardingState::BIP39_SIZES {
@@ -4097,6 +4095,8 @@ mod tests {
         let text = buffer_text(terminal.backend().buffer());
         assert!(text.contains("Import Recovery Phrase"));
         assert!(text.contains("Wallet Name :  #1"));
+        let phrase_type = text.lines().find(|line| line.contains("Phrase Type")).unwrap();
+        assert!(phrase_type.contains("Phrase Type : [BIP-39]") && !phrase_type.contains("[←/→]"));
         assert!(text.contains("Recovery Words"));
         assert!(text.contains("1. *******"));
         assert!(!text.contains("1. abandon"));

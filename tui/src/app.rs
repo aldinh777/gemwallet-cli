@@ -559,7 +559,7 @@ impl OnboardingState {
         self.reset_mnemonic_path();
     }
 
-    fn base_mnemonic_path(&self) -> &'static str {
+    pub fn base_mnemonic_path(&self) -> &'static str {
         let KeyNetwork::Chain(chain) = self.mnemonic_network else { return MoneroDerivation::DEFAULT_PATH };
         match self.mnemonic_scheme {
             Some(MnemonicScheme::Bitcoin(kind)) => kind.derivation_path(),
@@ -9042,7 +9042,7 @@ mod tests {
             assert!(text.contains("[12 Words] [15 Words] [18 Words] [21 Words] [24 Words]"));
             assert!(text.contains(&format!("{count}. ")) && !text.contains(&format!("{}. ", count + 1)));
             assert!(text.contains(&address));
-            let selected = |color| cells.iter().filter(|cell| cell.bg == color).map(|cell| cell.symbol()).collect::<String>();
+            let selected = |color| cells.iter().filter(|cell| cell.fg == color && cell.bg == Color::Reset).map(|cell| cell.symbol()).collect::<String>();
             assert_eq!(selected(Color::LightBlue), "[BIP-39]");
             assert_eq!(selected(Color::Yellow), format!("[{count} Words]"));
             for _ in 0..count.div_ceil(4) {
@@ -9072,6 +9072,7 @@ mod tests {
             terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
             let form = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
             assert!(form.contains("Monero (monero)") && form.contains("[BIP-39]") && form.contains("[Polyseed]") && form.contains("[Monero Legacy]"));
+            let selector_position = form.find("Phrase Type").unwrap();
             assert!(form.contains(MoneroDerivation::DEFAULT_PATH) && form.contains("BIP-39 Passphrase"));
             let state = app.onboarding.as_ref().unwrap();
             assert_eq!(state.mnemonic_field, ImportMnemonicField::Path);
@@ -9117,7 +9118,17 @@ mod tests {
             terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
             let form = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
             assert!(form.contains("Monero seed") && form.contains(&format!("{}. ", phrase.split_whitespace().count())) && form.contains("Restore block height"));
-            assert_eq!(form.contains("Path"), kind == PhraseType::Bip39);
+            assert_eq!(form.find("Phrase Type"), Some(selector_position));
+            assert!(form.contains("Path") && form.contains(path));
+            let gray = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .filter(|cell| cell.fg == ratatui::style::Color::DarkGray)
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert_eq!(gray.contains("Path") && gray.contains(path), kind != PhraseType::Bip39);
             assert!(!form.contains("honked") && !form.contains("test-only"));
             keys(&mut app, &[KeyCode::Enter]);
             assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Height);
@@ -9166,7 +9177,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_ton_native_preview_import_and_sign_after_reopening() {
-        use ratatui::{Terminal, backend::TestBackend};
+        use ratatui::{Terminal, backend::TestBackend, style::Color};
         let (mut app, dir) = test_app("ton_native");
         let keys = |app: &mut App, keys: &[KeyCode]| {
             for key in keys {
@@ -9204,8 +9215,17 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let text = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
-        assert!(text.contains("[TON Native]") && !text.contains("Phrase Size") && !text.contains("[BIP-39]") && text.contains("24. ") && text.contains(&address));
-        assert!(!text.contains("Path") && !text.contains("Passphrase"));
+        assert!(text.contains("[BIP-39] [TON Native]") && !text.contains("Phrase Size") && text.contains("24. ") && text.contains(&address));
+        let selected = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .filter(|cell| cell.fg == Color::LightBlue && cell.bg == Color::Reset)
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert_eq!(selected, "[TON Native]");
+        assert!(text.contains("Path") && text.contains(gem_derivation::default_derivation_path(Chain::Ton)) && !text.contains("Passphrase"));
         keys(&mut app, &[KeyCode::Enter, KeyCode::Enter]);
         app.handle_paste("lockpw123");
         keys(&mut app, &[KeyCode::Down]);
@@ -9546,6 +9566,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let empty = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(empty.contains("Phrase Type : [BIP-39]"));
         assert!(empty.contains("╭ Derived address ") && empty.contains("Waiting for valid import details"));
         app.handle_paste(&phrase);
         app.on_tick();
