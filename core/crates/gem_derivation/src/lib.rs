@@ -9,7 +9,7 @@ pub use gem_bitcoin::BitcoinAddressType;
 pub use gem_starknet::StarknetAccountType;
 pub use gem_starknet::contract::StarknetContract;
 pub use gem_ton::signer::TonWalletVersion;
-pub use mnemonic::monero::{derive_monero_address_from_mnemonic, derive_monero_private_keys, monero_scanner_from_mnemonic};
+pub use mnemonic::monero::{MoneroDerivation, derive_monero_address_from_mnemonic, derive_monero_private_keys, monero_scanner_from_mnemonic};
 pub use mnemonic::{
     TON_NATIVE_PATH, account_index_from_derivation_path, derive_account_from_mnemonic_path, derive_accounts_from_mnemonic, derive_accounts_from_mnemonic_with_passphrase, derive_accounts_from_mnemonic_with_passphrase_at_index,
     derive_bitcoin_account_from_mnemonic_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_bitcoin_accounts_from_mnemonic_with_passphrase,

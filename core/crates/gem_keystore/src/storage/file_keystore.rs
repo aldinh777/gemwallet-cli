@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 #[cfg(feature = "v3")]
 use crate::v3::{ReaderV3, SecretV3};
 
-use crate::{KeystoreError, KeystoreId, TonMnemonic};
+use crate::{KeystoreError, KeystoreId, MoneroMnemonic, TonMnemonic};
 
 use super::{
     constants::{FILE_EXTENSION, WHOLE_FILE_CAP},
@@ -173,6 +173,12 @@ impl Keystore for FileKeystore {
     fn import_mnemonic(&self, phrase: &str, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {
         let _queue = queue::lock()?;
         self.import_mnemonic_unlocked(phrase, password, keystore_id)
+    }
+
+    fn import_monero_mnemonic(&self, phrase: &str, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {
+        let mut phrase = MoneroMnemonic::parse(phrase)?.into_phrase();
+        let _queue = queue::lock()?;
+        self.import_payload_unlocked(SecretPayload::Mnemonic { phrase: mem::take(&mut *phrase) }, password, keystore_id)
     }
 
     fn import_ton_mnemonic(&self, phrase: &str, password: &[u8], keystore_id: Option<String>) -> Result<StoredSecretMeta, KeystoreError> {

@@ -3,6 +3,8 @@ mod error;
 mod id;
 #[cfg(feature = "mnemonic")]
 mod mnemonic;
+#[cfg(feature = "mnemonic")]
+mod monero;
 #[cfg(all(test, feature = "mnemonic"))]
 mod recording_allocator;
 #[cfg(feature = "storage")]
@@ -19,5 +21,7 @@ pub use error::KeystoreError;
 pub use id::KeystoreId;
 #[cfg(feature = "mnemonic")]
 pub use mnemonic::{Mnemonic, MnemonicSeed, TonMnemonic};
+#[cfg(feature = "mnemonic")]
+pub use monero::MoneroMnemonic;
 #[cfg(feature = "storage")]
 pub use storage::{FileKeystore, Keystore, KeystoreEntryError, SecretKind, StoredSecretMeta};

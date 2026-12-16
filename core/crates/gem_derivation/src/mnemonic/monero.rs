@@ -1,10 +1,49 @@
-use gem_keystore::Mnemonic;
+use gem_keystore::{Mnemonic, MoneroMnemonic};
 use gem_monero::{BlockScanner, SubaddressIndex};
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::AccountDerivationError;
 
-use super::bip32::derive_secp256k1_private_key;
+use super::{bip32::derive_secp256k1_private_key, path::parse_derivation_path};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MoneroDerivation {
+    Bip39(String),
+    Polyseed,
+    Legacy,
+}
+
+impl MoneroDerivation {
+    pub const DEFAULT_PATH: &'static str = "m/44'/128'/0'/0/0";
+
+    pub fn validate_path(path: &str) -> Result<(), AccountDerivationError> {
+        if path.len() > 128 || path.contains('+') || parse_derivation_path(path).is_none_or(|parts| parts.is_empty()) {
+            return Err(AccountDerivationError::invalid_input("expected m/ followed by numeric path components"));
+        }
+        Ok(())
+    }
+
+    pub fn derive_key(&self, phrase: &str, passphrase: &str) -> Result<Zeroizing<[u8; 32]>, AccountDerivationError> {
+        match self {
+            Self::Bip39(path) => {
+                Self::validate_path(path)?;
+                let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
+                let private_key = derive_secp256k1_private_key(&seed, path)?;
+                let bytes = private_key.as_slice().try_into().map_err(|_| AccountDerivationError::InvalidPrivateKey)?;
+                Ok(Zeroizing::new(bytes))
+            }
+            Self::Polyseed | Self::Legacy => {
+                let count = if *self == Self::Polyseed { 16 } else { 25 };
+                if !passphrase.is_empty() || phrase.split_whitespace().count() != count {
+                    return Err(AccountDerivationError::invalid_input(format!("expected {count} Monero words without a BIP-39 passphrase")));
+                }
+                Ok(MoneroMnemonic::parse(phrase)?.into_key())
+            }
+        }
+    }
+}
 
 pub fn derive_monero_address_from_mnemonic(phrase: &str, passphrase: &str, account_index: u32) -> Result<String, AccountDerivationError> {
     let private_key = derive_bip32_key(phrase, passphrase, account_index)?;
@@ -22,11 +61,7 @@ pub fn derive_monero_private_keys(phrase: &str, passphrase: &str, account_index:
 }
 
 fn derive_bip32_key(phrase: &str, passphrase: &str, account_index: u32) -> Result<Zeroizing<[u8; 32]>, AccountDerivationError> {
-    let seed = Mnemonic::seed_with_passphrase(phrase, passphrase)?;
-    let path = format!("m/44'/128'/{account_index}'/0/0");
-    let private_key = derive_secp256k1_private_key(&seed, &path)?;
-    let bytes = private_key.as_slice().try_into().map_err(|_| AccountDerivationError::InvalidPrivateKey)?;
-    Ok(Zeroizing::new(bytes))
+    MoneroDerivation::Bip39(format!("m/44'/128'/{account_index}'/0/0")).derive_key(phrase, passphrase)
 }
 
 #[cfg(test)]

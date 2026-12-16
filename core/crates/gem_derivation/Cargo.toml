@@ -29,9 +29,9 @@ bitcoin = { workspace = true }
 primitives = { path = "../primitives" }
 signer = { path = "../signer" }
 schnorrkel = { workspace = true }
+serde = { workspace = true }
 substrate-bip39 = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-serde = { workspace = true }
 serde_json = { workspace = true }
