@@ -1053,7 +1053,7 @@ fn expand_bitcoin_address_types(phrase: &str, bip39_passphrase: &str, derived: V
 pub fn next_default_wallet_name(wallets: &[Wallet]) -> String {
     let mut n = wallets.len() + 1;
     loop {
-        let candidate = format!("Wallet{n}");
+        let candidate = format!("#{n}");
         if !wallets.iter().any(|wallet| wallet.name == candidate) {
             return candidate;
         }
@@ -1146,7 +1146,7 @@ mod tests {
 
         // Second wallet created while unlocked needs no password argument
         let second = service.create_wallet(String::new(), service.generate_mnemonic(12).unwrap(), Zeroizing::new(String::new()), None).unwrap();
-        assert_eq!(second.name, "Wallet2");
+        assert_eq!(second.name, "#2");
 
         // Change global lock password updates all wallets atomically
         let new_pass = Zeroizing::new("new-global-pass".to_string());
@@ -1300,8 +1300,8 @@ mod tests {
         let w1 = service.create_wallet(String::new(), service.generate_mnemonic(12).unwrap(), Zeroizing::new(String::new()), Some(lock_pw)).unwrap();
         let w2 = service.create_wallet(String::new(), service.generate_mnemonic(12).unwrap(), Zeroizing::new(String::new()), None).unwrap();
 
-        assert_eq!(w1.name, "Wallet1");
-        assert_eq!(w2.name, "Wallet2");
+        assert_eq!(w1.name, "#1");
+        assert_eq!(w2.name, "#2");
 
         let _ = fs::remove_dir_all(dir);
     }

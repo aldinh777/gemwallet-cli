@@ -2,6 +2,8 @@
 
 Getting a wallet into the app: create a new one, or import one with a Secret Phrase, a private key or an address.
 
+New and imported wallets default to `#1`, `#2`, and so on. Numbering starts at the current wallet count plus one and skips names already in use.
+
 ## Create wallet
 
 ```mermaid
@@ -12,7 +14,7 @@ flowchart LR
 1. The user accepts the terms and reads the security reminder.
 2. The user sees a new 12-word Secret Phrase in two numbered columns and can copy it.
 3. The user verifies it on the "Confirm" screen by tapping the words back in order, shuffled inside groups of four.
-4. The wallet is created, named "Wallet #N", selected, and the wallet screen opens.
+4. The app creates the wallet, selects it, and opens the wallet screen.
 
 | When | Expected | Why |
 |---|---|---|

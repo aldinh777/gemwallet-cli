@@ -339,14 +339,20 @@ pub struct OnboardingState {
 
 impl Default for OnboardingState {
     fn default() -> Self {
+        Self::for_wallets(&[], OnboardingMode::Menu)
+    }
+}
+
+impl OnboardingState {
+    pub fn for_wallets(wallets: &[Wallet], mode: OnboardingMode) -> Self {
         Self {
-            mode: OnboardingMode::Menu,
+            mode,
             pending_action: None,
             menu_index: 0,
             derivation_source: None,
             word_count_24: false,
             generated_words: None,
-            name: "Wallet1".to_string(),
+            name: next_default_wallet_name(wallets),
             multicoin: true,
             mnemonic_path: String::new(),
             mnemonic_scheme: None,
@@ -369,16 +375,6 @@ impl Default for OnboardingState {
             lock_field: LockPasswordField::Password,
             scan: None,
             error: None,
-        }
-    }
-}
-
-impl OnboardingState {
-    pub fn for_wallets(wallets: &[Wallet], mode: OnboardingMode) -> Self {
-        Self {
-            mode,
-            name: next_default_wallet_name(wallets),
-            ..Default::default()
         }
     }
 
@@ -7996,7 +7992,7 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Wallets);
         app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
-        assert_eq!(app.onboarding.as_ref().unwrap().name, "Wallet2");
+        assert_eq!(app.onboarding.as_ref().unwrap().name, "#2");
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));

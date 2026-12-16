@@ -3929,6 +3929,7 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let text = buffer_text(terminal.backend().buffer());
         assert!(text.contains("Import Recovery Phrase"));
+        assert!(text.contains("Wallet Name :  #1"));
         assert!(text.contains("Recovery Words"));
         assert!(text.contains("1. *******"));
         assert!(!text.contains("1. abandon"));
