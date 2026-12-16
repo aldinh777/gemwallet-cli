@@ -188,6 +188,7 @@ pub enum ImportMnemonicField {
     ContractCode,
     ContractData,
     Path,
+    PhraseType,
     WordCount,
     PhraseGrid,
     Bip39Passphrase,
@@ -332,6 +333,8 @@ pub struct OnboardingState {
     pub menu_index: usize,
     pub derivation_source: Option<Wallet>,
     pub word_count_24: bool,
+    pub ton_native: bool,
+    import_size_index: usize,
     pub generated_words: Option<Zeroizing<Vec<String>>>,
     pub name: String,
     pub multicoin: bool,
@@ -376,6 +379,8 @@ impl OnboardingState {
             menu_index: 0,
             derivation_source: None,
             word_count_24: false,
+            ton_native: false,
+            import_size_index: 0,
             generated_words: None,
             name: next_default_wallet_name(wallets),
             multicoin: true,
@@ -495,6 +500,7 @@ impl OnboardingState {
     }
 
     fn select_mnemonic_chain(&mut self, index: usize) {
+        self.set_ton_native(false);
         self.chain_index = index;
         self.contract_code.clear();
         self.contract_data.clear();
@@ -525,6 +531,9 @@ impl OnboardingState {
     }
 
     pub fn mnemonic_account_path(&self) -> &str {
+        if self.ton_native {
+            return gem_derivation::TON_NATIVE_PATH;
+        }
         if !self.mnemonic_path.is_empty() {
             return &self.mnemonic_path;
         }
@@ -535,7 +544,7 @@ impl OnboardingState {
     }
 
     pub fn validate_mnemonic_path(&self) -> Result<(), String> {
-        if self.path_input_invalid {
+        if self.path_input_invalid && !self.ton_native {
             return Err("Invalid path input. Use Ctrl+U to clear.".into());
         }
         let path = self.mnemonic_account_path();
@@ -578,8 +587,25 @@ impl OnboardingState {
         }
     }
 
+    pub const BIP39_SIZES: [usize; 5] = [12, 15, 18, 21, 24];
+
+    fn set_ton_native(&mut self, native: bool) {
+        if native && !self.bip39_passphrase.is_empty() {
+            self.error = Some("Clear the BIP-39 passphrase before choosing TON Native".into());
+            return;
+        }
+        self.ton_native = native;
+        self.phrase_cell = self.phrase_cell.min(self.active_word_count() - 1);
+    }
+
+    fn cycle_phrase_size(&mut self, backwards: bool) {
+        let count = Self::BIP39_SIZES.len();
+        self.import_size_index = (self.import_size_index + if backwards { count - 1 } else { 1 }) % count;
+        self.phrase_cell = self.phrase_cell.min(self.active_word_count() - 1);
+    }
+
     pub fn active_word_count(&self) -> usize {
-        if self.word_count_24 { 24 } else { 12 }
+        if self.ton_native { 24 } else { Self::BIP39_SIZES[self.import_size_index] }
     }
 
     pub fn grid_columns(&self) -> usize {
@@ -615,7 +641,7 @@ impl OnboardingState {
         };
         let contract = self.wallet_contract()?;
         let phrase = self.joined_phrase();
-        if !Mnemonic::is_valid(&phrase) {
+        if !self.ton_native && !Mnemonic::is_valid(&phrase) {
             return Err("Invalid recovery phrase word or checksum".into());
         }
         WalletService::custom_path_account(&phrase, &self.bip39_passphrase, chain, path, contract.as_ref()).map(|account| account.address)
@@ -641,8 +667,18 @@ impl OnboardingState {
             self.phrase_words[self.phrase_cell].push_str(&words[0].to_ascii_lowercase());
             return;
         }
-        if words.len() > 12 {
-            self.word_count_24 = true;
+        if words.len() >= 12 {
+            let size = Self::BIP39_SIZES.iter().position(|&size| size == words.len());
+            let Some(index) = size.filter(|_| !self.ton_native || words.len() == 24) else {
+                let message = if self.ton_native { "Paste exactly 24 words for TON Native" } else { "Paste 12, 15, 18, 21 or 24 words for BIP-39" };
+                self.address_preview = Some(Err(message.into()));
+                self.error = Some(message.into());
+                return;
+            };
+            self.import_size_index = index;
+            for word in &mut self.phrase_words[words.len()..] {
+                *word = Zeroizing::default();
+            }
         }
         let max_count = self.active_word_count();
         let start = if words.len() >= 12 { 0 } else { self.phrase_cell };
@@ -660,6 +696,7 @@ impl OnboardingState {
 
     pub fn clear_secrets(&mut self) {
         self.pending_action = None;
+        self.ton_native = false;
         self.generated_words = None;
         for word in &mut self.phrase_words {
             *word = Zeroizing::new(String::new());
@@ -3100,9 +3137,9 @@ impl App {
                     ImportMnemonicField::ContractCode => state.contract_code.push_str(text.trim()),
                     ImportMnemonicField::ContractData => state.contract_data.push_str(&text.replace(['\r', '\n', '\t'], " ")),
                     ImportMnemonicField::Path => state.append_mnemonic_path(text.trim()),
-                    ImportMnemonicField::PhraseGrid => state.paste_into_grid(&sanitized),
+                    ImportMnemonicField::PhraseGrid => state.paste_into_grid(text),
                     ImportMnemonicField::Bip39Passphrase => state.bip39_passphrase.push_str(&sanitized),
-                    ImportMnemonicField::Kind | ImportMnemonicField::Chain | ImportMnemonicField::Scheme | ImportMnemonicField::WordCount => {}
+                    ImportMnemonicField::Kind | ImportMnemonicField::Chain | ImportMnemonicField::Scheme | ImportMnemonicField::PhraseType | ImportMnemonicField::WordCount => {}
                 },
                 OnboardingMode::ImportPrivateKey => match state.key_field {
                     ImportKeyField::Name => state.name.push_str(&sanitized),
@@ -4714,6 +4751,7 @@ impl App {
                     }
                     1 => {
                         state.mode = OnboardingMode::ImportMnemonic;
+                        state.import_size_index = if state.word_count_24 { OnboardingState::BIP39_SIZES.len() - 1 } else { 0 };
                         if !state.multicoin {
                             state.select_mnemonic_chain(state.chain_index);
                         }
@@ -4788,7 +4826,7 @@ impl App {
             OnboardingMode::ImportMnemonic if state.reviewing_address && key.code != KeyCode::Enter => {
                 if key.code == KeyCode::Esc {
                     state.reviewing_address = false;
-                    state.mnemonic_field = if state.multicoin { ImportMnemonicField::PhraseGrid } else { ImportMnemonicField::Path };
+                    state.mnemonic_field = if state.multicoin || state.ton_native { ImportMnemonicField::PhraseGrid } else { ImportMnemonicField::Path };
                 }
             }
             OnboardingMode::ImportMnemonic => match key.code {
@@ -4800,15 +4838,16 @@ impl App {
                     state.mode = OnboardingMode::Menu;
                 }
                 KeyCode::Down if state.mnemonic_field != ImportMnemonicField::PhraseGrid => {
-                    state.mnemonic_field = next_mnemonic_field(state.mnemonic_field, state.multicoin, state.mnemonic_scheme);
+                    state.mnemonic_field = next_mnemonic_field(&state);
                 }
                 KeyCode::Up if state.mnemonic_field != ImportMnemonicField::PhraseGrid => {
-                    state.mnemonic_field = prev_mnemonic_field(state.mnemonic_field, state.multicoin, state.mnemonic_scheme);
+                    state.mnemonic_field = prev_mnemonic_field(&state);
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Kind => {
                     state.multicoin = !state.multicoin;
                     if state.multicoin {
                         state.mnemonic_scheme = None;
+                        state.set_ton_native(false);
                         state.clear_mnemonic_path();
                     } else {
                         state.select_mnemonic_chain(state.chain_index);
@@ -4832,9 +4871,11 @@ impl App {
                     }
                     state.error = None;
                 }
+                KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::PhraseType => {
+                    state.set_ton_native(!state.ton_native);
+                }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::WordCount => {
-                    state.word_count_24 = !state.word_count_24;
-                    state.phrase_cell = state.phrase_cell.min(state.active_word_count().saturating_sub(1));
+                    state.cycle_phrase_size(key.code == KeyCode::Left);
                 }
                 KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::PhraseGrid => {
                     let max_idx = state.active_word_count().saturating_sub(1);
@@ -4854,10 +4895,11 @@ impl App {
                 }
                 KeyCode::Down if state.mnemonic_field == ImportMnemonicField::PhraseGrid => {
                     let cols = state.grid_columns();
-                    if state.phrase_cell + cols < state.active_word_count() {
-                        state.phrase_cell += cols;
+                    let last = state.active_word_count() - 1;
+                    if state.phrase_cell / cols < last / cols {
+                        state.phrase_cell = (state.phrase_cell + cols).min(last);
                     } else {
-                        state.mnemonic_field = ImportMnemonicField::Bip39Passphrase;
+                        state.mnemonic_field = next_mnemonic_field(&state);
                     }
                 }
                 KeyCode::Up if state.mnemonic_field == ImportMnemonicField::PhraseGrid => {
@@ -4865,7 +4907,7 @@ impl App {
                     if state.phrase_cell >= cols {
                         state.phrase_cell -= cols;
                     } else {
-                        state.mnemonic_field = ImportMnemonicField::WordCount;
+                        state.mnemonic_field = prev_mnemonic_field(&state);
                     }
                 }
                 _ if is_erase_key(key) => match state.mnemonic_field {
@@ -6386,11 +6428,12 @@ fn take_onboarding_lock_password(req: LockPasswordRequirement, passphrase: &mut 
     }
 }
 
-fn next_mnemonic_field(field: ImportMnemonicField, multicoin: bool, scheme: Option<MnemonicScheme>) -> ImportMnemonicField {
-    match field {
+fn next_mnemonic_field(state: &OnboardingState) -> ImportMnemonicField {
+    let scheme = state.mnemonic_scheme;
+    match state.mnemonic_field {
         ImportMnemonicField::Name => ImportMnemonicField::Kind,
         ImportMnemonicField::Kind => {
-            if multicoin {
+            if state.multicoin {
                 ImportMnemonicField::WordCount
             } else {
                 ImportMnemonicField::Chain
@@ -6398,20 +6441,36 @@ fn next_mnemonic_field(field: ImportMnemonicField, multicoin: bool, scheme: Opti
         }
         ImportMnemonicField::Chain if scheme.is_some() => ImportMnemonicField::Scheme,
         ImportMnemonicField::Scheme if matches!(scheme, Some(MnemonicScheme::Ton(Some(_)))) => ImportMnemonicField::TonWalletId,
+        ImportMnemonicField::TonWalletId | ImportMnemonicField::ContractData if state.ton_native => ImportMnemonicField::PhraseType,
         ImportMnemonicField::TonWalletId => ImportMnemonicField::Path,
         ImportMnemonicField::Scheme if scheme.is_some_and(MnemonicScheme::custom_contract) => ImportMnemonicField::ContractCode,
         ImportMnemonicField::ContractCode => ImportMnemonicField::ContractData,
         ImportMnemonicField::Chain | ImportMnemonicField::Scheme | ImportMnemonicField::ContractData => ImportMnemonicField::Path,
-        ImportMnemonicField::Path => ImportMnemonicField::WordCount,
+        ImportMnemonicField::Path if matches!(scheme, Some(MnemonicScheme::Ton(_))) => ImportMnemonicField::PhraseType,
+        ImportMnemonicField::PhraseType if state.ton_native => ImportMnemonicField::PhraseGrid,
+        ImportMnemonicField::Path | ImportMnemonicField::PhraseType => ImportMnemonicField::WordCount,
         ImportMnemonicField::WordCount => ImportMnemonicField::PhraseGrid,
+        ImportMnemonicField::PhraseGrid if state.ton_native => ImportMnemonicField::Name,
         ImportMnemonicField::PhraseGrid => ImportMnemonicField::Bip39Passphrase,
         ImportMnemonicField::Bip39Passphrase => ImportMnemonicField::Name,
     }
 }
 
-fn prev_mnemonic_field(field: ImportMnemonicField, multicoin: bool, scheme: Option<MnemonicScheme>) -> ImportMnemonicField {
-    match field {
+fn prev_mnemonic_field(state: &OnboardingState) -> ImportMnemonicField {
+    let scheme = state.mnemonic_scheme;
+    match state.mnemonic_field {
+        ImportMnemonicField::Name if state.ton_native => ImportMnemonicField::PhraseGrid,
         ImportMnemonicField::Name => ImportMnemonicField::Bip39Passphrase,
+        ImportMnemonicField::PhraseGrid if state.ton_native => ImportMnemonicField::PhraseType,
+        ImportMnemonicField::WordCount if matches!(scheme, Some(MnemonicScheme::Ton(_))) => ImportMnemonicField::PhraseType,
+        ImportMnemonicField::PhraseType if !state.ton_native => ImportMnemonicField::Path,
+        ImportMnemonicField::PhraseType => {
+            if state.custom_contract() {
+                ImportMnemonicField::ContractData
+            } else {
+                ImportMnemonicField::TonWalletId
+            }
+        }
         ImportMnemonicField::Kind => ImportMnemonicField::Name,
         ImportMnemonicField::Chain => ImportMnemonicField::Kind,
         ImportMnemonicField::Path if matches!(scheme, Some(MnemonicScheme::Ton(Some(_)))) => ImportMnemonicField::TonWalletId,
@@ -6422,7 +6481,7 @@ fn prev_mnemonic_field(field: ImportMnemonicField, multicoin: bool, scheme: Opti
         ImportMnemonicField::Path if scheme.is_some() => ImportMnemonicField::Scheme,
         ImportMnemonicField::Path | ImportMnemonicField::Scheme => ImportMnemonicField::Chain,
         ImportMnemonicField::WordCount => {
-            if multicoin {
+            if state.multicoin {
                 ImportMnemonicField::Kind
             } else {
                 ImportMnemonicField::Path
@@ -8816,6 +8875,124 @@ mod tests {
         });
         assert_eq!(app.store.current_wallet().unwrap().accounts, vec![funded]);
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_ton_bip39_phrase_size_selection_and_preview() {
+        use ratatui::{Terminal, backend::TestBackend, style::Color};
+        let (mut app, dir) = test_app("ton_sizes");
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let state = app.onboarding.as_mut().unwrap();
+        state.mode = OnboardingMode::ImportMnemonic;
+        state.multicoin = false;
+        state.select_mnemonic_chain(Chain::all().iter().position(|chain| *chain == Chain::Ton).unwrap());
+        state.mnemonic_field = ImportMnemonicField::Path;
+        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Left, KeyCode::Right] {
+            app.handle_key(KeyEvent::from(code));
+        }
+        for count in [12, 15, 18, 21, 24] {
+            let state = app.onboarding.as_ref().unwrap();
+            assert_eq!(state.mnemonic_field, ImportMnemonicField::WordCount);
+            assert_eq!(state.active_word_count(), count);
+            assert!(state.preview_address().is_none());
+            app.handle_key(KeyEvent::from(KeyCode::Down));
+            let phrase = Zeroizing::new(app.wallet_service.generate_mnemonic(count).unwrap().join(" "));
+            app.handle_paste(&phrase);
+            app.on_tick();
+            let state = app.onboarding.as_ref().unwrap();
+            let address = state.preview_address().unwrap().to_owned();
+            assert_eq!(state.phrase_cell, count - 1);
+            terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+            let cells = &terminal.backend().buffer().content;
+            let text = cells.iter().map(|cell| cell.symbol()).collect::<String>();
+            assert!(text.contains("[BIP-39] [TON Native]"));
+            assert!(text.contains("[12 Words] [15 Words] [18 Words] [21 Words] [24 Words]"));
+            assert!(text.contains(&format!("{count}. ")) && !text.contains(&format!("{}. ", count + 1)));
+            assert!(text.contains(&address));
+            let selected = |color| cells.iter().filter(|cell| cell.bg == color).map(|cell| cell.symbol()).collect::<String>();
+            assert_eq!(selected(Color::LightBlue), "[BIP-39]");
+            assert_eq!(selected(Color::Yellow), format!("[{count} Words]"));
+            for _ in 0..count.div_ceil(4) {
+                app.handle_key(KeyEvent::from(KeyCode::Up));
+            }
+            app.handle_key(KeyEvent::from(KeyCode::Right));
+        }
+        assert_eq!(app.onboarding.as_ref().unwrap().active_word_count(), 12);
+        drop(app);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_ton_native_preview_import_and_sign_after_reopening() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = test_app("ton_native");
+        let keys = |app: &mut App, keys: &[KeyCode]| {
+            for key in keys {
+                app.handle_key(KeyEvent::from(*key));
+            }
+        };
+        keys(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Up, KeyCode::Up, KeyCode::Right, KeyCode::Down, KeyCode::Enter]);
+        app.handle_paste("ton");
+        keys(&mut app, &[KeyCode::Enter, KeyCode::Right, KeyCode::Down]);
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        app.handle_paste("42");
+        keys(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Left, KeyCode::Up]);
+        let state = app.onboarding.as_ref().unwrap();
+        assert_eq!(state.mnemonic_field, ImportMnemonicField::TonWalletId);
+        assert_eq!(state.ton_version(), Some(TonWalletVersion::W5));
+        keys(&mut app, &[KeyCode::Down, KeyCode::Left]);
+        let state = app.onboarding.as_ref().unwrap();
+        assert!(!state.ton_native && state.active_word_count() == 12);
+        assert_eq!(state.mnemonic_account_path(), gem_derivation::default_derivation_path(Chain::Ton));
+        keys(&mut app, &[KeyCode::Right, KeyCode::Down]);
+        app.handle_paste(&["abandon"; 25].join(" "));
+        assert_eq!(app.onboarding.as_ref().unwrap().filled_word_count(), 0);
+        let mut words = ["abandon"; 24];
+        app.handle_paste(&words.join(" "));
+        app.on_tick();
+        assert!(app.onboarding.as_ref().unwrap().preview_address().is_none());
+        for index in [15, 16, 18, 19] {
+            words[index] = "ability";
+        }
+        let phrase = Zeroizing::new(words.join(" "));
+        app.handle_paste(&words.join("\n"));
+        app.on_tick();
+        let address = app.onboarding.as_ref().unwrap().preview_address().unwrap().to_owned();
+        assert!(!app.store.has_wallets());
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let text = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(text.contains("[TON Native]") && !text.contains("Phrase Size") && !text.contains("[BIP-39]") && text.contains("24. ") && text.contains(&address));
+        assert!(!text.contains("Path") && !text.contains("Passphrase"));
+        keys(&mut app, &[KeyCode::Enter, KeyCode::Enter]);
+        app.handle_paste("lockpw123");
+        keys(&mut app, &[KeyCode::Down]);
+        app.handle_paste("lockpw123");
+        keys(&mut app, &[KeyCode::Enter]);
+        assert!(app.onboarding.is_none());
+        drop(app);
+
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let wallet = store.current_wallet().unwrap();
+        assert_eq!(wallet.id, WalletId::Single(Chain::Ton, address.clone()));
+        assert_eq!(store.ton_wallet_id(&wallet.id, &address), Some(42));
+        let account = wallet.account(Chain::Ton).unwrap();
+        assert_eq!(account.derivation_path, gem_derivation::TON_NATIVE_PATH);
+        assert_eq!(gem_derivation::ton_wallet_version(account, Some(42)), Some(TonWalletVersion::W5));
+        let service = WalletService::new(store).unwrap();
+        service.unlock(Zeroizing::new("lockpw123".into())).unwrap();
+        let exported = service.export_secret(&wallet, Zeroizing::new("lockpw123".into())).unwrap();
+        assert!(exported.secret == phrase && exported.bip39_passphrase.is_none());
+        let input = primitives::SignerInput::mock_with_input_type(
+            TransactionInputType::Transfer { asset: Asset::from_chain(Chain::Ton) },
+            wallet.id.address(),
+            "UQCUm8ivArnrArRJxOEdWU9L79QzyMa2ZZZ7YKn52__z0N1Q",
+            "10000",
+            primitives::TransactionLoadMetadata::mock_ton(0, 1_760_000_000),
+        );
+        assert_eq!(service.sign_transaction(&wallet, Chain::Ton, input).unwrap().len(), 1);
+        drop(service);
         let _ = fs::remove_dir_all(dir);
     }
 

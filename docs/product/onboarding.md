@@ -79,11 +79,13 @@ For Custom, enter a nonzero class hash and a JSON array of constructor values, s
 
 ### TON single-chain phrase import
 
+Use the left and right arrows on Phrase Type to switch between BIP-39 and TON Native. For BIP-39, use the same arrows on Phrase Size to select 12, 15, 18, 21 or 24 words. TON Native always uses 24 words and hides Phrase Size. Choose the format used by the original wallet. Word count alone cannot identify it. TON Native checks the TON seed version and derives the key directly, so the path and BIP-39 passphrase fields disappear. Only TON Native phrases without a separate mnemonic password are supported. The wallet lock password still protects the stored phrase.
+
 Use the left and right arrows on Contract to choose V4R2 (default), W5, or Custom. Changing the contract keeps the derivation path. Verify the receiving address before continuing. Only this address is imported. For V4R2 and W5, Fetch Addresses can add the other version later.
 
-For V4R2 and W5, Wallet ID starts at the mainnet default for the selected version (`698983191` for V4R2 and `2147483409` for W5). Press Ctrl+U to clear it and enter the full unsigned 32-bit ID in decimal or with a `0x` prefix. W5 expects the complete wallet ID, including the network context. Changing the ID changes the address. Keep the version, wallet ID and derivation path for recovery.
+For V4R2 and W5, Wallet ID starts at the mainnet default for the selected version (`698983191` for V4R2 and `2147483409` for W5). Press Ctrl+U to clear it and enter the full unsigned 32-bit ID in decimal or with a `0x` prefix. W5 expects the complete wallet ID, including the network context. Changing the ID changes the address. Keep the version, wallet ID, phrase type and any BIP-39 derivation path for recovery.
 
-For Custom, paste the contract code and initial data as two separate single-root base64 BOCs. The CLI builds the workchain 0 address from those cells without inserting a public key. The phrase alone cannot recreate the address or prove control of the contract. Keep both BOCs and the derivation path for recovery. Signing is available only when the address matches V4R2 or W5 for the derived key.
+For Custom, paste the contract code and initial data as two separate single-root base64 BOCs. The CLI builds the workchain 0 address from those cells without inserting a public key. The phrase alone cannot recreate the address or prove control of the contract. Keep both BOCs, the phrase type and any BIP-39 derivation path for recovery. Signing is available only when the address matches V4R2 or W5 for the derived key.
 
 ## Derive a wallet from an existing wallet
 

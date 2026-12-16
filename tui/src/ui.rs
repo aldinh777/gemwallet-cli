@@ -1801,7 +1801,11 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
             text.push_line(Line::styled("Verify the Ethereum address for this multichain wallet", Style::default().fg(ACCENT)));
         } else {
             text.push_line(Line::styled(format!("Verify the receiving address for {}", ChainAsset::from_chain(selected_chain).network_name), Style::default().fg(ACCENT)));
-            text.push_line(format!("Path  {}", if state.mnemonic_account_path() == "substrate" { "(substrate)" } else { state.mnemonic_account_path() }));
+            if state.ton_native {
+                text.push_line("TON Native · 24 words");
+            } else {
+                text.push_line(format!("Path  {}", if state.mnemonic_account_path() == "substrate" { "(substrate)" } else { state.mnemonic_account_path() }));
+            }
         }
         text.push_line("");
         if let Some(scheme) = state.mnemonic_scheme {
@@ -1821,12 +1825,20 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         } else if state.custom_contract() && selected_chain == Chain::Ton {
             text.push_line(Line::styled("Code and data determine this address. Verify it carefully.", Style::default().fg(WARN)));
             text.push_line("The phrase may not control it. Unknown contracts cannot sign.");
-            text.push_line("Keep both BOCs and the path for recovery.");
+            text.push_line(if state.ton_native {
+                "Keep both BOCs and the TON Native phrase for recovery."
+            } else {
+                "Keep both BOCs and the path for recovery."
+            });
         } else if state.custom_contract() {
             text.push_line(Line::styled("Unknown contracts cannot sign or activate. Verify this address.", Style::default().fg(WARN)));
             text.push_line("Keep the class hash, constructor JSON and path for recovery.");
         } else if state.ton_version().is_some() {
-            text.push_line("Keep the wallet ID, version and path for recovery.");
+            text.push_line(if state.ton_native {
+                "Keep the wallet ID, version and TON Native phrase for recovery."
+            } else {
+                "Keep the wallet ID, version and path for recovery."
+            });
         } else {
             text.push_line("Keep this path with your recovery information.");
         }
@@ -1834,21 +1846,6 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), instructions);
         return;
     }
-
-    let meta_height = if state.multicoin {
-        4
-    } else {
-        5 + u16::from(state.mnemonic_scheme.is_some()) + u16::from(state.ton_version().is_some()) + 2 * u16::from(state.custom_contract())
-    };
-    let error_height = if state.error.is_some() { 1 } else { 0 };
-    let [meta, grid, passphrase, address_area, footer] = Layout::vertical([
-        Constraint::Length(meta_height),
-        Constraint::Min(5),
-        Constraint::Length(1),
-        Constraint::Length(preview_height),
-        Constraint::Length(1 + error_height),
-    ])
-    .areas(inner);
 
     let field_style = |f: ImportMnemonicField| {
         if state.mnemonic_field == f {
@@ -1909,38 +1906,75 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
                 meta_lines.push(Line::from(vec![Span::styled(label, field_style(field)), value]));
             }
         }
-        let path = if state.mnemonic_path.is_empty() {
-            let hint = if state.mnemonic_account_path() == "substrate" {
-                "(substrate)  /soft or //hard"
+        if !state.ton_native {
+            let path = if state.mnemonic_path.is_empty() {
+                let hint = if state.mnemonic_account_path() == "substrate" {
+                    "(substrate)  /soft or //hard"
+                } else {
+                    state.mnemonic_account_path()
+                };
+                Span::styled(format!(" {hint}"), Style::default().fg(MUTED))
             } else {
-                state.mnemonic_account_path()
+                let width = usize::from(inner.width.saturating_sub(17));
+                let start = state.mnemonic_path.len().saturating_sub(width);
+                Span::raw(format!("{}{}", if start > 0 { "…" } else { " " }, &state.mnemonic_path[start..]))
             };
-            Span::styled(format!(" {hint}"), Style::default().fg(MUTED))
-        } else {
-            let width = usize::from(inner.width.saturating_sub(17));
-            let start = state.mnemonic_path.len().saturating_sub(width);
-            Span::raw(format!("{}{}", if start > 0 { "…" } else { " " }, &state.mnemonic_path[start..]))
-        };
-        let mut path_line = Line::from(vec![Span::styled(" Path        : ", field_style(ImportMnemonicField::Path)), path]);
-        if state.validate_mnemonic_path().is_err() {
-            path_line.push_span(Span::styled("  Invalid path", Style::default().fg(DANGER)));
+            let mut path_line = Line::from(vec![Span::styled(" Path        : ", field_style(ImportMnemonicField::Path)), path]);
+            if state.validate_mnemonic_path().is_err() {
+                path_line.push_span(Span::styled("  Invalid path", Style::default().fg(DANGER)));
+            }
+            meta_lines.push(path_line);
         }
-        meta_lines.push(path_line);
     }
-    meta_lines.push(Line::from(vec![
-        Span::styled(" Phrase Size : ", field_style(ImportMnemonicField::WordCount)),
-        Span::raw(if state.word_count_24 { " [24 words]  (12 words)" } else { " [12 words]  (24 words)" }),
-    ]));
+    let selected = |color| Style::default().fg(Color::Black).bg(color).add_modifier(Modifier::BOLD);
+    if !state.multicoin && selected_chain == Chain::Ton {
+        let mut line = Line::from(Span::styled(" Phrase Type : ", field_style(ImportMnemonicField::PhraseType)));
+        if state.ton_native {
+            line.push_span(Span::styled("[TON Native]", selected(Color::LightMagenta)));
+        } else {
+            line.push_span(Span::styled("[BIP-39]", selected(Color::LightBlue)));
+            line.push_span(" [TON Native]");
+        }
+        line.push_span(Span::styled("  [←/→]", Style::default().fg(ACCENT)));
+        meta_lines.push(line);
+    }
+    if !state.ton_native {
+        let mut line = Line::from(Span::styled(" Phrase Size : ", field_style(ImportMnemonicField::WordCount)));
+        for size in OnboardingState::BIP39_SIZES {
+            let style = if size == state.active_word_count() { selected(Color::Yellow) } else { Style::default() };
+            line.push_span(Span::styled(format!("[{size} Words]"), style));
+            line.push_span(" ");
+        }
+        line.push_span(Span::styled("[←/→]", Style::default().fg(ACCENT)));
+        meta_lines.push(line);
+    }
+    let error_height = if state.error.is_some() { 1 } else { 0 };
+    let [meta, grid, passphrase, address_area, footer] = Layout::vertical([
+        Constraint::Length(meta_lines.len() as u16),
+        Constraint::Min(5),
+        Constraint::Length(u16::from(!state.ton_native)),
+        Constraint::Length(preview_height),
+        Constraint::Length(1 + error_height),
+    ])
+    .areas(inner);
+
     frame.render_widget(Paragraph::new(meta_lines), meta);
 
     let active_count = state.active_word_count();
     let cols = state.grid_columns();
-    let rows_count = active_count / cols;
+    let rows_count = active_count.div_ceil(cols);
     let filled = state.filled_word_count();
     let valid_words = state.valid_word_count();
-    let phrase_ok = filled == active_count && Mnemonic::is_valid(state.joined_phrase().as_str());
+    let phrase_ok = if state.ton_native {
+        state.preview_address().is_some()
+    } else {
+        filled == active_count && Mnemonic::is_valid(state.joined_phrase().as_str())
+    };
 
-    let grid_title = if phrase_ok {
+    let grid_title = if state.ton_native {
+        let status = if phrase_ok { "TON Native verified" } else { "TON Native" };
+        format!(" Recovery Words ({filled}/24 filled · {valid_words} valid words · {status}) ")
+    } else if phrase_ok {
         format!(" Recovery Words ({valid_words}/{active_count} valid · Checksum OK) ")
     } else {
         format!(" Recovery Words ({filled}/{active_count} filled · {valid_words} valid BIP-39) ")
@@ -1956,8 +1990,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     let mut table_rows = Vec::with_capacity(rows_count);
     for r in 0..rows_count {
         let mut cells = Vec::with_capacity(cols);
-        for c in 0..cols {
-            let idx = r * cols + c;
+        for idx in r * cols..((r + 1) * cols).min(active_count) {
             let raw = state.phrase_words[idx].trim();
             let is_focused = state.mnemonic_field == ImportMnemonicField::PhraseGrid && idx == state.phrase_cell;
             let word_display = if raw.is_empty() { "________".to_string() } else { "*".repeat(raw.chars().count()) };
@@ -1992,12 +2025,14 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         .column_spacing(1);
     frame.render_widget(table, grid);
 
-    let bip39_display = if state.bip39_passphrase.is_empty() {
-        " <optional 25th word; leave blank if none>".to_string()
-    } else {
-        format!(" {}", "*".repeat(state.bip39_passphrase.len()))
-    };
-    frame.render_widget(Line::from(vec![Span::styled(" BIP-39 Passphrase : ", field_style(ImportMnemonicField::Bip39Passphrase)), Span::raw(bip39_display)]), passphrase);
+    if !state.ton_native {
+        let bip39_display = if state.bip39_passphrase.is_empty() {
+            " <optional; leave blank if none>".to_string()
+        } else {
+            format!(" {}", "*".repeat(state.bip39_passphrase.len()))
+        };
+        frame.render_widget(Line::from(vec![Span::styled(" BIP-39 Passphrase : ", field_style(ImportMnemonicField::Bip39Passphrase)), Span::raw(bip39_display)]), passphrase);
+    }
     frame.render_widget(panel, address_area);
     let mut footer_lines = vec![shortcut_hints("[Space] Next cell  [Arrows] Move  [Enter] Review  [Esc] Back").style(Style::default().fg(MUTED))];
     if let Some(error) = &state.error {

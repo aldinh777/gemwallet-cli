@@ -309,7 +309,12 @@ impl WalletService {
         }
         let keystore_id = self.keystore.keystore_id(wallet_id.id());
 
-        self.raw_keystore.import_mnemonic(&phrase, password, Some(keystore_id.clone())).map_err(|error| error.to_string())?;
+        if single.is_some_and(|(chain, path, _)| chain == Chain::Ton && path == gem_derivation::TON_NATIVE_PATH) {
+            self.raw_keystore.import_ton_mnemonic(&phrase, password, Some(keystore_id.clone()))
+        } else {
+            self.raw_keystore.import_mnemonic(&phrase, password, Some(keystore_id.clone()))
+        }
+        .map_err(|error| error.to_string())?;
         if !bip39_passphrase.is_empty()
             && let Err(error) = self.bip39_keystore.import_private_key(bip39_passphrase.as_bytes(), password, Some(keystore_id.clone()))
         {
