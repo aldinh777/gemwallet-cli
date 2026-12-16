@@ -36,6 +36,7 @@ impl WalletConnectCAIP2 {
             | ChainType::HyperCore
             | ChainType::Kaspa
             | ChainType::Starknet
+            | ChainType::Monero
             | ChainType::InternetComputer => None,
         }
     }
@@ -72,6 +73,7 @@ impl WalletConnectCAIP2 {
             | ChainType::HyperCore
             | ChainType::Kaspa
             | ChainType::Starknet
+            | ChainType::Monero
             | ChainType::InternetComputer => None,
         }
     }

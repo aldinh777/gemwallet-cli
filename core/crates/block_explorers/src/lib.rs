@@ -44,6 +44,21 @@ pub trait BlockExplorer: Send + Sync {
     }
 }
 
+pub const MONERO_EXPLORER_URL: &str = "https://explorer.monero.com/";
+
+struct MoneroExplorer;
+impl BlockExplorer for MoneroExplorer {
+    fn name(&self) -> String {
+        "Monero.com".into()
+    }
+    fn get_tx_url(&self, hash: &str) -> String {
+        format!("{MONERO_EXPLORER_URL}tx/{hash}")
+    }
+    fn get_address_url(&self, _: &str) -> String {
+        MONERO_EXPLORER_URL.into()
+    }
+}
+
 pub fn get_block_explorer(chain: Chain, name: &str) -> Box<dyn BlockExplorer> {
     let mut explorers = get_block_explorers(chain);
     let index = explorers.iter().position(|explorer| explorer.name() == name).unwrap_or_default();
@@ -135,6 +150,7 @@ pub fn get_block_explorers(chain: Chain) -> Vec<Box<dyn BlockExplorer>> {
             nft_path: None,
             validator_path: None,
         })],
+        Chain::Monero => vec![Box::new(MoneroExplorer)],
         Chain::InternetComputer => vec![Explorer::boxed(Metadata {
             name: "Internet Computer Dashboard",
             base_url: "https://dashboard.internetcomputer.org",
@@ -192,6 +208,12 @@ pub fn swap_explorer(provider: SwapProvider, chain: Chain) -> Option<Box<dyn Blo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_monero_explorer_keeps_address_local() {
+        let explorer = get_block_explorer(Chain::Monero, "");
+        assert_eq!(explorer.get_address_url("local-address"), MONERO_EXPLORER_URL);
+    }
 
     #[test]
     fn test_get_block_explorer() {

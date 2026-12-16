@@ -70,6 +70,8 @@ impl Node {
     }
 }
 
+pub const DEFAULT_MONERO_NODE_URL: &str = "https://xmr-node.cakewallet.com:18081";
+
 pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
     match chain {
         Chain::Bitcoin | Chain::Litecoin | Chain::BitcoinCash => vec![],
@@ -155,6 +157,7 @@ pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
         Chain::Axelar => vec![Node::new("https://axelar-rest.publicnode.com", NodePriority::High), Node::new("https://lcd-axelar.keplr.app", NodePriority::High)],
         Chain::Kaspa => vec![Node::new("https://api.kaspa.org", NodePriority::High)],
         Chain::Starknet => vec![Node::new("https://starknet-rpc.publicnode.com", NodePriority::High), Node::new("https://starknet.api.onfinality.io/public", NodePriority::High)],
+        Chain::Monero => vec![Node::new(DEFAULT_MONERO_NODE_URL, NodePriority::High)],
         Chain::InternetComputer => vec![Node::new("https://rosetta-api.internetcomputer.org", NodePriority::High)],
     }
 }

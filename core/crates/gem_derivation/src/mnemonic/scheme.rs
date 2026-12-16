@@ -45,6 +45,7 @@ pub(super) fn derivation_scheme(chain: Chain) -> Result<DerivationScheme, Accoun
         | Chain::Axelar
         | Chain::Kaspa
         | Chain::Starknet
+        | Chain::Monero
         | Chain::InternetComputer
         | Chain::BitcoinCash
         | Chain::Thorchain

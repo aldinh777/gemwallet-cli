@@ -67,6 +67,7 @@ pub enum Chain {
     Kaspa,
     Starknet,
     InternetComputer,
+    Monero,
 }
 
 impl fmt::Debug for Chain {
@@ -173,6 +174,14 @@ impl Chain {
 
     pub fn has_native_asset(&self) -> bool {
         self.rank() != NO_NATIVE_ASSET_RANK
+    }
+
+    pub fn requires_local_scan(&self) -> bool {
+        matches!(self, Self::Monero)
+    }
+
+    pub fn address_based() -> Vec<Self> {
+        Self::iter().filter(|chain| !chain.requires_local_scan()).collect()
     }
 
     pub fn all() -> Vec<Self> {

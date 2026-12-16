@@ -74,7 +74,7 @@ impl GemWalletImportError {
             Self::InvalidSecretPhraseWords { words } => GemErrorText::InvalidSecretPhraseWords { words: words.clone() },
             Self::InvalidPrivateKey => GemErrorText::InvalidPrivateKey,
             Self::InvalidAddress => GemErrorText::InvalidAddress,
-            Self::MissingChain => GemErrorText::Unknown,
+            Self::MissingChain | Self::LocalScanRequired => GemErrorText::Unknown,
         }
     }
 }

@@ -24,6 +24,7 @@ Review cadence: weekly, and immediately when a referenced Core mapping changes.
 | Bitcoin | Bitcoin | ✅ | ➖ | 🏗️ | ✅ | ➖ | ➖ | ➖ |
 | Bitcoin Cash | Bitcoin | ✅ | ➖ | ➖ | ✅ | ➖ | ➖ | ➖ |
 | Litecoin | Bitcoin | ✅ | ➖ | ➖ | ✅ | ➖ | ➖ | ➖ |
+| Monero | Monero | Local scan | ➖ | ➖ | ➖ | ➖ | ➖ | ➖ |
 | Ethereum | EVM | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | BNB Chain | EVM | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Solana | Solana | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -106,6 +107,7 @@ Core's session-wide method list, consumed by both platform approval paths and by
 | Bitcoin | 🏗️ | `bip122` | ❌ (0/4 published methods) |
 | Bitcoin Cash | ➖ | ➖ | ➖ |
 | Litecoin | ➖ | ➖ | ➖ |
+| Monero | ➖ | ➖ | ➖ |
 | Ethereum | ✅ | `eip155` | [EVM (8)](../core/crates/gem_wallet_connect/src/request_handler/ethereum.rs) |
 | BNB Chain | ✅ | `eip155` | [EVM (8)](../core/crates/gem_wallet_connect/src/request_handler/ethereum.rs) |
 | Solana | ✅ | `solana` | [Solana (4)](../core/crates/gem_wallet_connect/src/request_handler/solana.rs) |
@@ -190,6 +192,7 @@ In the CLI, Portfolio’s Find tokens action uses Blockscout for Ethereum, Binpl
 | Bitcoin | [Node](../core/crates/gem_bitcoin/src/rpc/client.rs) |
 | Bitcoin Cash | [Node](../core/crates/gem_bitcoin/src/rpc/client.rs) |
 | Litecoin | [Node](../core/crates/gem_bitcoin/src/rpc/client.rs) |
+| Monero | [Local block scanner](../core/crates/gem_monero/src/rpc.rs) |
 | Ethereum | [Etherscan](../core/crates/gem_evm/src/rpc/etherscan.rs), [Ankr](../core/crates/gem_evm/src/rpc/ankr.rs), [Blockscout](../core/crates/gem_evm/src/rpc/blockscout.rs) |
 | BNB Chain | [Ankr](../core/crates/gem_evm/src/rpc/ankr.rs) |
 | Solana | [Node](../core/crates/gem_solana/src/rpc/client.rs) |

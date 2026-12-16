@@ -1,3 +1,4 @@
+pub use crate::validate_recipient;
 use std::{
     collections::HashMap,
     ops::{Bound, RangeBounds},
@@ -8,7 +9,6 @@ use gem_encoding::{decode_hex, encode_hex};
 use gem_jsonrpc::types::JsonRpcRequest;
 use monero_wallet::{
     OutputWithDecoys,
-    address::{AddressType, MoneroAddress, Network},
     ed25519::{CompressedPoint, Point},
     interface::{EvaluateUnlocked, FeeRate, InterfaceError, ProvidesBlockchainMeta, ProvidesUnvalidatedDecoys, TransactionsError},
     ringct::RctType,
@@ -129,18 +129,6 @@ impl std::fmt::Debug for SignedTransfer {
     }
 }
 
-pub fn validate_recipient(recipient: &str) -> bool {
-    parse_recipient(recipient).is_ok()
-}
-
-fn parse_recipient(recipient: &str) -> Result<MoneroAddress, TransferError> {
-    let address = MoneroAddress::from_str(Network::Mainnet, recipient).map_err(|_| TransferError::Recipient)?;
-    if matches!(address.kind(), AddressType::Featured { .. }) || [address.spend(), address.view()].into_iter().any(|point| !point.into().is_torsion_free() || point.compress() == CompressedPoint::IDENTITY) {
-        return Err(TransferError::Recipient);
-    }
-    Ok(address)
-}
-
 #[derive(Clone, Copy)]
 pub enum TransferAmount {
     Exact(u64),
@@ -148,7 +136,7 @@ pub enum TransferAmount {
 }
 
 pub async fn prepare_transfer(client: &impl Client, mut scanner: BlockScanner, scan: &ScanState, recipient: String, amount: TransferAmount) -> Result<PreparedTransfer, TransferError> {
-    let address = parse_recipient(&recipient)?;
+    let address = crate::parse_recipient(&recipient).ok_or(TransferError::Recipient)?;
     let minimum = match amount {
         TransferAmount::Exact(0) => return Err(TransferError::Amount),
         TransferAmount::Exact(amount) => amount,
@@ -392,6 +380,7 @@ mod tests {
     };
 
     use super::*;
+    use monero_wallet::address::Network;
 
     #[tokio::test]
     async fn prepares_signs_and_relays_the_same_monero_transfer() {

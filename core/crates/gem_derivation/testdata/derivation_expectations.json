@@ -55,5 +55,6 @@
   "axelar": { "address": "axelar19rl4cm2hmr8afy4kldpxz3fka4jguq0acwm455", "path": "m/44'/118'/0'/0/0" },
   "kaspa": { "address": "kaspa:qqd6e65yefepe9wk0m9vuxdufxd80sphy67gwwd0vdaumzdt4tc9s3qt0lqeh", "path": "m/44'/111111'/0'/0/0" },
   "starknet": { "address": "0x0125ed61bca4741c31b567501fdf0527ffbfc7965b7271a8be78a9ad0042d6df", "path": "m/44'/9004'/0'/0/0" },
+  "monero": { "address": "43SMrTtLZsyZL81653f6b3BWpU5u6XZ2SRdAaM1MxLCGDcTq6mKi9D11ZgN2hbmCdS9j66xu8Wz3J9wgiwkYssLnEK44756", "path": "m/44'/128'/0'/0/0" },
   "internetcomputer": { "address": "f24b889e8efba3d8008512e5f928af25be0fea33c9a44e161649f12912907cbd", "path": "m/44'/223'/0'/0/0" }
 }

@@ -56,6 +56,7 @@ pub fn max_amount_spends_all_but_fee(chain: Chain) -> bool {
         | ChainType::HyperCore
         | ChainType::Kaspa
         | ChainType::Starknet
+        | ChainType::Monero
         | ChainType::InternetComputer => false,
     }
 }

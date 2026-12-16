@@ -35,6 +35,7 @@ gem_hash = { path = "../crates/gem_hash" }
 gem_jsonrpc = { path = "../crates/gem_jsonrpc", features = ["client"] }
 gem_client = { path = "../crates/gem_client" }
 gem_hypercore = { path = "../crates/gem_hypercore", features = ["signer"] }
+gem_monero = { path = "../crates/gem_monero", features = ["rpc"] }
 gem_icp = { path = "../crates/gem_icp", features = ["rpc", "signer"] }
 gem_kaspa = { path = "../crates/gem_kaspa", features = ["rpc", "signer"] }
 gem_starknet = { path = "../crates/gem_starknet", features = ["rpc", "signer"] }

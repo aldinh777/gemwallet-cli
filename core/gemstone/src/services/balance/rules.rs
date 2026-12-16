@@ -101,6 +101,7 @@ pub fn kind_balances<E>(kind: BalanceKind, balances: Result<Vec<AssetBalance>, E
 pub fn balance_requests(accounts: &[Account], asset_ids: &[AssetId]) -> Vec<BalanceRequest> {
     accounts
         .iter()
+        .filter(|account| !account.chain.requires_local_scan())
         .filter_map(|account| {
             let chain = account.chain;
             let chain_asset_ids: Vec<&AssetId> = asset_ids.iter().filter(|asset_id| asset_id.chain == chain).collect();

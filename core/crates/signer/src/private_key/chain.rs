@@ -14,6 +14,7 @@ fn encodings_for_chain(chain: &Chain) -> &'static [KeyEncoding] {
         };
     }
     match chain.chain_type() {
+        ChainType::Monero => &[],
         ChainType::Cardano => &[KeyEncoding::Cardano],
         ChainType::Solana => &[KeyEncoding::Base58, KeyEncoding::Hex],
         ChainType::Stellar => &[KeyEncoding::StellarStrKey, KeyEncoding::Hex],
@@ -178,6 +179,7 @@ mod tests {
 
     #[test]
     fn test_supports_private_key_import() {
-        assert!(Chain::all().iter().all(supports_private_key_import));
+        assert!(Chain::address_based().iter().all(supports_private_key_import));
+        assert!(!supports_private_key_import(&Chain::Monero));
     }
 }

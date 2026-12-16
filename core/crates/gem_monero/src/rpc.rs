@@ -1,3 +1,5 @@
+mod provider;
+pub use provider::MoneroClient;
 mod bulk;
 pub mod transfer;
 

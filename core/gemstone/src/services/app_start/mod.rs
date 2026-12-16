@@ -61,7 +61,7 @@ impl GemAppStartService {
     pub async fn setup_wallets(&self) -> Vec<GemAppStartFailure> {
         let mut failures = Vec::new();
         record(&mut failures, GemAppStartStep::SetupWalletAssets, self.assets.ensure_default_assets()).await;
-        match self.wallet.setup_chains_outcome(Chain::all()).await {
+        match self.wallet.setup_chains_outcome(Chain::address_based()).await {
             Ok(outcome) => {
                 for (wallet_id, error) in outcome.failures {
                     failures.push(GemAppStartFailure::new(GemAppStartStep::SetupChains, format!("wallet {}: {error}", wallet_id.id())));

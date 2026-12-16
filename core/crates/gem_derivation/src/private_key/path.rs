@@ -54,6 +54,7 @@ pub fn default_derivation_path(chain: Chain) -> &'static str {
         Chain::Cardano => "m/1852'/1815'/0'/0/0",
         Chain::Kaspa => "m/44'/111111'/0'/0/0",
         Chain::Starknet => "m/44'/9004'/0'/0/0",
+        Chain::Monero => crate::MoneroDerivation::DEFAULT_PATH,
         Chain::InternetComputer => "m/44'/223'/0'/0/0",
     }
 }

@@ -30,6 +30,7 @@ everstake = { path = "../everstake", features = ["rpc"] }
 gem_monad = { path = "../gem_monad", features = ["rpc"] }
 gem_bsc = { path = "../gem_bsc", features = ["rpc"] }
 gem_hypercore = { path = "../gem_hypercore" }
+gem_monero = { path = "../gem_monero", features = ["rpc"] }
 gem_icp = { path = "../gem_icp", features = ["rpc"] }
 gem_kaspa = { path = "../gem_kaspa", features = ["rpc"] }
 gem_near = { path = "../gem_near", features = ["rpc"] }

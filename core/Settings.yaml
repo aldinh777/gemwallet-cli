@@ -339,6 +339,8 @@ chains:
     url: https://api.kaspa.org
   starknet:
     url: https://starknet-rpc.publicnode.com
+  monero:
+    url: https://xmr-node.cakewallet.com:18081
   internetcomputer:
     url: https://rosetta-api.internetcomputer.org
 

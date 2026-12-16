@@ -23,6 +23,9 @@ use primitives::swap::{ApprovalData, SwapData, SwapQuoteDataType};
 use primitives::{Asset, BitcoinChain, Chain, ChainSigner, ChainType, SignerError, SignerInput, TransactionInputType, TransactionLoadInput, TransactionType, TransferDataOutputType};
 use zeroize::Zeroizing;
 
+struct LocalScanSigner;
+impl ChainSigner for LocalScanSigner {}
+
 pub struct ChainTransactionSigner {
     chain: Chain,
     signer: Box<dyn ChainSigner>,
@@ -50,6 +53,7 @@ impl ChainTransactionSigner {
             ChainType::Cardano => Box::new(CardanoChainSigner),
             ChainType::Kaspa => Box::new(KaspaChainSigner),
             ChainType::Starknet => Box::new(StarknetChainSigner),
+            ChainType::Monero => Box::new(LocalScanSigner),
             ChainType::InternetComputer => Box::new(IcpChainSigner),
             ChainType::Bitcoin => match chain {
                 Chain::Zcash => Box::new(ZcashChainSigner),

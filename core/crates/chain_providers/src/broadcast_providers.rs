@@ -14,7 +14,7 @@ pub struct BroadcastProviders {
 impl BroadcastProviders {
     pub fn from_chains(chains: impl IntoIterator<Item = Chain>) -> Self {
         Self {
-            providers: chains.into_iter().map(|chain| (chain, new_provider(chain))).collect(),
+            providers: chains.into_iter().filter_map(|chain| new_provider(chain).map(|provider| (chain, provider))).collect(),
         }
     }
 
@@ -33,8 +33,9 @@ impl BroadcastProviders {
     }
 }
 
-fn new_provider(chain: Chain) -> Box<dyn BroadcastProvider> {
-    match chain.chain_type() {
+fn new_provider(chain: Chain) -> Option<Box<dyn BroadcastProvider>> {
+    Some(match chain.chain_type() {
+        ChainType::Monero => return None,
         ChainType::Bitcoin => Box::new(gem_bitcoin::provider::BroadcastProvider),
         ChainType::Ethereum => Box::new(gem_evm::provider::BroadcastProvider),
         ChainType::Solana => Box::new(gem_solana::provider::BroadcastProvider),
@@ -53,5 +54,5 @@ fn new_provider(chain: Chain) -> Box<dyn BroadcastProvider> {
         ChainType::Kaspa => Box::new(gem_kaspa::provider::BroadcastProvider),
         ChainType::Starknet => Box::new(gem_starknet::provider::BroadcastProvider),
         ChainType::InternetComputer => Box::new(gem_icp::provider::BroadcastProvider),
-    }
+    })
 }

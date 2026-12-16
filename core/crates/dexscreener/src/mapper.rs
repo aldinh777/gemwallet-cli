@@ -50,6 +50,7 @@ pub fn chain_id(chain: Chain) -> Option<&'static str> {
         | Chain::Injective
         | Chain::Axelar
         | Chain::Kaspa
+        | Chain::Monero
         | Chain::InternetComputer
         | Chain::Stellar
         | Chain::Algorand

@@ -4,6 +4,9 @@ version = { workspace = true }
 edition = { workspace = true }
 
 [dependencies]
+async-trait = { workspace = true, optional = true }
+chain_traits = { path = "../chain_traits", optional = true }
+primitives = { path = "../primitives", optional = true }
 curve25519-dalek = { workspace = true, features = ["zeroize"] }
 futures = { workspace = true, optional = true }
 gem_client = { path = "../gem_client", optional = true }
@@ -19,7 +22,7 @@ thiserror = "2"
 zeroize = { workspace = true }
 
 [features]
-rpc = ["dep:futures", "dep:gem_client", "dep:gem_jsonrpc", "dep:monero-epee", "dep:rand_core", "dep:serde_json"]
+rpc = ["dep:async-trait", "dep:chain_traits", "dep:primitives", "dep:futures", "dep:gem_client", "dep:gem_jsonrpc", "dep:monero-epee", "dep:rand_core", "dep:serde_json"]
 chain_integration_tests = ["rpc"]
 
 [dev-dependencies]

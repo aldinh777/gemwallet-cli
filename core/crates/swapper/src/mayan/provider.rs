@@ -94,6 +94,7 @@ where
             | ChainType::HyperCore
             | ChainType::Kaspa
             | ChainType::Starknet
+            | ChainType::Monero
             | ChainType::InternetComputer => false,
         }
     }
@@ -198,6 +199,7 @@ where
                 | ChainType::HyperCore
                 | ChainType::Kaspa
                 | ChainType::Starknet
+                | ChainType::Monero
                 | ChainType::InternetComputer,
                 _,
             ) => Err(SwapperError::NotSupportedChain),

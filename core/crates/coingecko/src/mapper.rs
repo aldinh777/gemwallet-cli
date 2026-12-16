@@ -120,6 +120,7 @@ pub fn get_coingecko_market_id_for_chain(chain: Chain) -> Option<&'static str> {
         Chain::Axelar => "axelar",
         Chain::Kaspa => "kaspa",
         Chain::Starknet => "starknet",
+        Chain::Monero => "monero",
         Chain::InternetComputer => "internet-computer",
     };
     Some(id)

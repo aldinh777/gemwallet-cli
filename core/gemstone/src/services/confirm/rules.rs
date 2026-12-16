@@ -574,6 +574,7 @@ pub(super) fn broadcast_delay_milliseconds(chain: Chain) -> u64 {
         | ChainType::Cardano
         | ChainType::Kaspa
         | ChainType::Starknet
+        | ChainType::Monero
         | ChainType::InternetComputer => 500,
     }
 }

@@ -30,6 +30,7 @@ pub fn chain_transaction_timeout(chain: Chain) -> Duration {
         | ChainType::HyperCore
         | ChainType::Kaspa
         | ChainType::Starknet
+        | ChainType::Monero
         | ChainType::InternetComputer => (block_time * 600).max(MIN_TRANSACTION_TIMEOUT),
     }
 }

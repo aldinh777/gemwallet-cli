@@ -11,9 +11,25 @@ pub use scan::{BlockScanError, BlockScanner, ScannedBlock, ScannedOutput};
 use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, scalar::Scalar};
 use gem_encoding::encode_base58;
 use gem_hash::keccak::keccak256;
+use monero_wallet::{
+    address::{AddressType, MoneroAddress, Network},
+    ed25519::CompressedPoint,
+};
 use zeroize::Zeroizing;
 
 const MAINNET_STANDARD_ADDRESS_PREFIX: u8 = 18;
+
+pub fn validate_recipient(recipient: &str) -> bool {
+    parse_recipient(recipient).is_some()
+}
+
+fn parse_recipient(recipient: &str) -> Option<MoneroAddress> {
+    let address = MoneroAddress::from_str(Network::Mainnet, recipient).ok()?;
+    if matches!(address.kind(), AddressType::Featured { .. }) || [address.spend(), address.view()].into_iter().any(|point| !point.into().is_torsion_free() || point.compress() == CompressedPoint::IDENTITY) {
+        return None;
+    }
+    Some(address)
+}
 
 fn wallet_scalars(private_key: &[u8; 32]) -> Option<(Zeroizing<Scalar>, Zeroizing<Scalar>)> {
     let spend_key = Zeroizing::new(Scalar::from_bytes_mod_order(*private_key));

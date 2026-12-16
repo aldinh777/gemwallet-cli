@@ -40,7 +40,7 @@ pub(super) fn address_from_public_key(public_key: &[u8], chain: Chain) -> Result
             let public_key = gem_starknet::address::parse_felt(&format!("0x{}", hex::encode(public_key))).map_err(AccountDerivationError::invalid_input)?;
             Ok(StarknetAccountType::OpenZeppelin.address(public_key).encode())
         }
-        ChainType::Bitcoin | ChainType::Cardano => Err(AccountDerivationError::unsupported_chain(chain)),
+        ChainType::Bitcoin | ChainType::Cardano | ChainType::Monero => Err(AccountDerivationError::unsupported_chain(chain)),
     }
 }
 
@@ -130,6 +130,7 @@ pub fn starknet_wallet_accounts(account: &Account) -> Result<[Account; 4], Accou
 
 pub(super) fn address_from_private_key(private_key: &[u8], chain: Chain) -> Result<String, AccountDerivationError> {
     match chain.chain_type() {
+        ChainType::Monero => gem_monero::mainnet_address_from_bip32_key(private_key.try_into().map_err(|_| AccountDerivationError::InvalidPrivateKey)?).ok_or(AccountDerivationError::InvalidPrivateKey),
         ChainType::Bitcoin => bitcoin_address_from_private_key(private_key, chain),
         ChainType::Cardano => crate::cardano::address_from_extended_private_key(private_key),
         _ => Err(AccountDerivationError::unsupported_chain(chain)),
@@ -151,7 +152,7 @@ pub(super) fn public_key_from_private_key(private_key: &[u8], chain: Chain) -> R
         }
         ChainType::Starknet => gem_starknet::address::stark_public_key(private_key).map_err(AccountDerivationError::invalid_input)?.to_bytes_be().to_vec(),
         // Bitcoin (account stores an xpub) and Cardano (extended key with separate payment/stake keys) have no single reusable public key.
-        ChainType::Bitcoin | ChainType::Cardano => return Ok(None),
+        ChainType::Bitcoin | ChainType::Cardano | ChainType::Monero => return Ok(None),
     };
     Ok(Some(public_key))
 }

@@ -345,6 +345,7 @@ pub struct Chains {
     pub axelar: Chain,
     pub kaspa: Chain,
     pub starknet: Chain,
+    pub monero: Chain,
     pub internetcomputer: Chain,
 }
 

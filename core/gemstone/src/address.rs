@@ -24,6 +24,7 @@ pub fn validate_address(address: &str, chain: Chain) -> bool {
         ChainType::Cardano => gem_cardano::validate_address(address),
         ChainType::Kaspa => gem_kaspa::KaspaAddress::is_valid(address),
         ChainType::Starknet => gem_starknet::StarknetAddress::is_valid(address),
+        ChainType::Monero => gem_monero::validate_recipient(address),
         ChainType::InternetComputer => gem_icp::IcpAddress::is_valid(address),
     }
 }

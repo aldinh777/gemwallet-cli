@@ -66,6 +66,7 @@ pub fn price_feed_id_for_chain(chain: Chain) -> Option<&'static str> {
         | Chain::Axelar
         | Chain::Kaspa
         | Chain::Starknet
+        | Chain::Monero
         | Chain::InternetComputer
         | Chain::Kusama
         | Chain::Bittensor => return None,

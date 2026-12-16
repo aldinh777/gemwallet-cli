@@ -38,7 +38,7 @@ impl Wallet {
 
     pub fn address_chains(&self) -> Vec<AddressChains> {
         let mut chains_by_address: BTreeMap<&str, BTreeSet<Chain>> = BTreeMap::new();
-        for account in &self.accounts {
+        for account in self.accounts.iter().filter(|account| !account.chain.requires_local_scan()) {
             chains_by_address.entry(account.address.as_str()).or_default().insert(account.chain);
         }
         chains_by_address.into_iter().map(|(address, chains)| AddressChains::new(address.to_string(), chains.into_iter().collect())).collect()

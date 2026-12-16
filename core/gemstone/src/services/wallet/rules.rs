@@ -26,6 +26,8 @@ use crate::signer::decode_private_key;
 impl GemWalletImportType {
     pub fn validated(self) -> Result<Self, GemWalletImportError> {
         match self {
+            Self::MulticoinPhrase { ref chains, .. } if chains.iter().any(Chain::requires_local_scan) => Err(GemWalletImportError::LocalScanRequired),
+            Self::SinglePhrase { chain, .. } | Self::Address { chain, .. } | Self::PrivateKey { chain, .. } if chain.requires_local_scan() => Err(GemWalletImportError::LocalScanRequired),
             Self::MulticoinPhrase { words, chains } => Ok(Self::MulticoinPhrase { words: validated_words(words)?, chains }),
             Self::SinglePhrase { words, chain } => Ok(Self::SinglePhrase { words: validated_words(words)?, chain }),
             Self::PrivateKey { value, chain } => {
@@ -68,6 +70,7 @@ pub fn import_screen(chain: Option<Chain>) -> GemWalletImportScreen {
 fn import_kinds(chain: Option<Chain>) -> Vec<GemWalletImportKind> {
     match chain {
         None => vec![GemWalletImportKind::Phrase],
+        Some(chain) if chain.requires_local_scan() => vec![],
         Some(chain) => [
             Some(GemWalletImportKind::Phrase),
             signer::supports_private_key_import(&chain).then_some(GemWalletImportKind::PrivateKey),
@@ -82,7 +85,11 @@ fn import_kinds(chain: Option<Chain>) -> Vec<GemWalletImportKind> {
 pub fn import_request(kind: GemWalletImportKind, chain: Option<Chain>, input: &str, name_record: Option<&NameRecord>) -> Result<GemWalletImportType, GemWalletImportError> {
     let words = || input.split_whitespace().map(str::to_string).collect();
     match (kind, chain) {
-        (GemWalletImportKind::Phrase, None) => Ok(GemWalletImportType::MulticoinPhrase { words: words(), chains: Chain::all() }),
+        (_, Some(chain)) if chain.requires_local_scan() => Err(GemWalletImportError::LocalScanRequired),
+        (GemWalletImportKind::Phrase, None) => Ok(GemWalletImportType::MulticoinPhrase {
+            words: words(),
+            chains: Chain::address_based(),
+        }),
         (GemWalletImportKind::Phrase, Some(chain)) => Ok(GemWalletImportType::SinglePhrase { words: words(), chain }),
         (GemWalletImportKind::PrivateKey, Some(chain)) => Ok(GemWalletImportType::PrivateKey { value: input.trim().to_string(), chain }),
         (GemWalletImportKind::Address, Some(chain)) => Ok(GemWalletImportType::Address {
@@ -135,7 +142,7 @@ pub fn private_key_chains(wallet: &Wallet) -> Vec<Chain> {
 
 pub fn private_key_accounts(wallet: &Wallet) -> Vec<GemPrivateKeyAccount> {
     let chains = private_key_chains(wallet);
-    Chain::all()
+    Chain::address_based()
         .into_iter()
         .filter(|chain| chains.contains(chain))
         .filter_map(|chain| wallet.account(chain))
@@ -148,7 +155,7 @@ pub fn private_key_accounts(wallet: &Wallet) -> Vec<GemPrivateKeyAccount> {
 
 pub fn private_key_scope(wallet: &Wallet, chain: Chain) -> GemPrivateKeyScope {
     let path = default_derivation_path(chain);
-    let family: Vec<Chain> = Chain::all().into_iter().filter(|other| default_derivation_path(*other) == path).collect();
+    let family: Vec<Chain> = Chain::address_based().into_iter().filter(|other| default_derivation_path(*other) == path).collect();
     let siblings: Vec<Chain> = family.iter().copied().filter(|other| *other != chain && wallet.account(*other).is_some()).collect();
     if siblings.is_empty() {
         return GemPrivateKeyScope::OneChain;
@@ -326,7 +333,7 @@ pub fn next_wallet_index(wallets: &[Wallet]) -> i32 {
 }
 
 fn missing_chains(wallet: &Wallet, chains: &[Chain]) -> Vec<Chain> {
-    chains.iter().copied().filter(|chain| wallet.account(*chain).is_none()).collect()
+    chains.iter().copied().filter(|chain| !chain.requires_local_scan() && wallet.account(*chain).is_none()).collect()
 }
 
 pub fn wallets_missing_chains(wallets: Vec<Wallet>, chains: &[Chain]) -> Vec<(Wallet, Vec<Chain>)> {
@@ -427,6 +434,14 @@ mod tests {
     }
 
     #[test]
+    fn test_monero_requires_local_import() {
+        assert!(import_kinds(Some(Chain::Monero)).is_empty());
+        for kind in [GemWalletImportKind::Phrase, GemWalletImportKind::PrivateKey, GemWalletImportKind::Address] {
+            assert_eq!(import_request(kind, Some(Chain::Monero), "", None).unwrap_err(), GemWalletImportError::LocalScanRequired);
+        }
+    }
+
+    #[test]
     fn test_the_import_screen_names_the_network_and_offers_one_kind_for_multicoin() {
         let multicoin = import_screen(None);
         let ethereum = import_screen(Some(Chain::Ethereum));
@@ -486,7 +501,7 @@ mod tests {
         let phrase = " alpha  bravo\tcharlie ";
         assert!(matches!(
             import_request(GemWalletImportKind::Phrase, None, phrase, None),
-            Ok(GemWalletImportType::MulticoinPhrase { words, chains }) if words == ["alpha", "bravo", "charlie"] && chains == Chain::all()
+            Ok(GemWalletImportType::MulticoinPhrase { words, chains }) if words == ["alpha", "bravo", "charlie"] && chains == Chain::address_based()
         ));
         assert!(matches!(
             import_request(GemWalletImportKind::Phrase, Some(Chain::Solana), phrase, None),

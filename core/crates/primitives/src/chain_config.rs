@@ -1372,6 +1372,24 @@ static CHAIN_CONFIGS: LazyLock<Vec<ChainConfig>> = LazyLock::new(|| {
             evm: None,
             stake: None,
         },
+        ChainConfig {
+            chain: Chain::Monero,
+            network_id: "mainnet",
+            denom: None,
+            slip44: 128,
+            chain_type: ChainType::Monero,
+            default_asset_type: None,
+            account_activation_fee: None,
+            token_activation_fee: None,
+            minimum_account_balance: None,
+            block_time: 120_000,
+            rank: 36,
+            is_swap_supported: false,
+            is_nft_supported: false,
+            is_utxo: false,
+            evm: None,
+            stake: None,
+        },
     ]
 });
 

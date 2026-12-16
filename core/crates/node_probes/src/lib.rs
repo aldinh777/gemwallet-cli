@@ -68,6 +68,7 @@ fn wallet_probe(chain: Chain) -> WalletProbe {
         Chain::Axelar => ("axelar1cvh8mpz04az0x7vht6h6ekksg8wd650r2a00n4", None),
         Chain::Kaspa => ("kaspa:qqt9pdktna9dzf8u2rz6jnqvpcda8nxpreaxnspq0m5hnumsmvqnu6nxxclec", None),
         Chain::Starknet => ("0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d", None),
+        Chain::Monero => ("43SMrTtLZsyZL81653f6b3BWpU5u6XZ2SRdAaM1MxLCGDcTq6mKi9D11ZgN2hbmCdS9j66xu8Wz3J9wgiwkYssLnEK44756", None),
         Chain::InternetComputer => ("1a230b1734a5a64feba98d21979a3d9384c92e27e6bba1fdd29c6028003764c3", None),
     };
 

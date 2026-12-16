@@ -244,6 +244,10 @@ chains:
       - url: https://starknet-rpc.publicnode.com
       - url: https://starknet.api.onfinality.io/public
 
+  - chain: monero
+    urls:
+      - url: https://xmr-node.cakewallet.com:18081
+
   # Internet Computer
   - chain: internetcomputer
     urls:

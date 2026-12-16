@@ -81,6 +81,7 @@ impl ChainAsset {
             Chain::Axelar => ChainAsset::new(chain, "Axelar", "AXL", 6),
             Chain::Kaspa => ChainAsset::new(chain, "Kaspa", "KAS", 8),
             Chain::Starknet => ChainAsset::new(chain, "Starknet", "STRK", 18),
+            Chain::Monero => ChainAsset::new(chain, "Monero", "XMR", 12),
             Chain::InternetComputer => ChainAsset::new(chain, "Internet Computer", "ICP", 8),
         }
     }

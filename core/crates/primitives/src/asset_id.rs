@@ -137,6 +137,7 @@ impl AssetId {
             | ChainType::Cardano
             | ChainType::Kaspa
             | ChainType::Starknet
+            | ChainType::Monero
             | ChainType::InternetComputer => self.token_id.clone(),
         }
     }

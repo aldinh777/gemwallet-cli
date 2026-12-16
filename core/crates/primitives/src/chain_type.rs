@@ -23,4 +23,5 @@ pub enum ChainType {
     Kaspa,
     Starknet,
     InternetComputer,
+    Monero,
 }

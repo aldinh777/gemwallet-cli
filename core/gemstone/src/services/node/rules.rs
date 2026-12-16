@@ -79,6 +79,9 @@ fn config_node(node: node_config::Node) -> Node {
 }
 
 pub fn default_nodes(chain: Chain) -> Vec<Node> {
+    if chain.requires_local_scan() {
+        return node_config::get_nodes_for_chain(chain).into_iter().map(config_node).collect();
+    }
     NodeRegion::all()
         .into_iter()
         .map(|region| region_node(chain, region))

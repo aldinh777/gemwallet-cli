@@ -18,7 +18,7 @@ where
     T: ChainBalances + ChainBlockTransactions + ChainProvider + ChainState + ChainTransaction + ?Sized,
 {
     let recorder = record_node_state(state, status, status_latency, None, NodeCheckRecorder::default(), "chain_id", "latest_block_number").await;
-    if recorder.has_failed() {
+    if recorder.has_failed() || state.get_chain().requires_local_scan() {
         return recorder.finish();
     }
     let probe = request.wallet();

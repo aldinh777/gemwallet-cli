@@ -16,6 +16,7 @@ use gem_jsonrpc::grpc::AlienGrpcTransport;
 use gem_kaspa::KaspaClient;
 use gem_mantle::MantleFeeCalculator;
 use gem_monad::MonadStakingClient;
+use gem_monero::rpc::MoneroClient;
 use gem_near::rpc::{NearClient, NearProvider};
 use gem_optimism::OptimismGasOracle;
 use gem_polkadot::rpc::{BittensorProvider, PolkadotClient, PolkadotProvider};
@@ -72,6 +73,7 @@ impl ChainClientFactory {
             ChainType::Cardano => Ok(Arc::new(CardanoClient::new(alien_client))),
             ChainType::Kaspa => Ok(Arc::new(KaspaClient::new(alien_client))),
             ChainType::Starknet => Ok(Arc::new(StarknetClient::new(JsonRpcClient::new(alien_client)))),
+            ChainType::Monero => Ok(Arc::new(MoneroClient(alien_client))),
             ChainType::InternetComputer => Ok(Arc::new(IcpClient::new(alien_client, new_alien_client("https://ic0.app".to_string(), self.alien.clone())))),
             ChainType::Stellar => Ok(Arc::new(StellarClient::new(alien_client))),
             ChainType::Sui => Ok(Arc::new(SuiProvider::new_rpc_only(SuiClient::new_with_transport(

@@ -69,6 +69,7 @@ pub fn format_token_id(chain: Chain, token_id: String) -> Option<String> {
         | Chain::Injective
         | Chain::Axelar
         | Chain::Kaspa
+        | Chain::Monero
         | Chain::InternetComputer
         | Chain::Polkadot
         | Chain::Kusama

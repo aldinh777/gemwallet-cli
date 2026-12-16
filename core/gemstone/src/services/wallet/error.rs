@@ -6,6 +6,7 @@ pub enum GemWalletImportError {
     InvalidSecretPhraseWords { words: Vec<String> },
     InvalidPrivateKey,
     InvalidAddress,
+    LocalScanRequired,
     MissingChain,
 }
 
@@ -16,6 +17,7 @@ impl std::fmt::Display for GemWalletImportError {
             Self::InvalidSecretPhraseWords { .. } => write!(f, "invalid secret phrase words"),
             Self::InvalidPrivateKey => write!(f, "invalid private key"),
             Self::InvalidAddress => write!(f, "invalid address"),
+            Self::LocalScanRequired => write!(f, "use the local scanner to import this wallet"),
             Self::MissingChain => write!(f, "import requires a chain"),
         }
     }

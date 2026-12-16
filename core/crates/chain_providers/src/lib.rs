@@ -20,6 +20,7 @@ use gem_icp::IcpClient;
 use gem_jsonrpc::client::JsonRpcClient;
 use gem_kaspa::KaspaClient;
 use gem_monad::MonadStakingClient;
+use gem_monero::rpc::MoneroClient;
 use gem_near::rpc::{NearClient, NearIndexer, NearProvider};
 use gem_polkadot::rpc::{BittensorProvider, PolkadotClient, PolkadotIndexer, PolkadotProvider};
 use gem_reqwest::ReqwestGrpcTransport;
@@ -164,6 +165,7 @@ impl ProviderFactory {
             ChainType::HyperCore => Box::new(HyperCoreClient::new(gem_client)),
             ChainType::Kaspa => Box::new(KaspaClient::new(gem_client)),
             ChainType::Starknet => Box::new(StarknetClient::new(JsonRpcClient::new(gem_client))),
+            ChainType::Monero => Box::new(MoneroClient(gem_client)),
             ChainType::InternetComputer => {
                 let ic0_client = gem_client.clone().with_base_url("https://ic0.app".to_string());
                 Box::new(IcpClient::new(gem_client, ic0_client))
@@ -229,6 +231,7 @@ impl ProviderFactory {
             Chain::Axelar => &settings.chains.axelar,
             Chain::Kaspa => &settings.chains.kaspa,
             Chain::Starknet => &settings.chains.starknet,
+            Chain::Monero => &settings.chains.monero,
             Chain::InternetComputer => &settings.chains.internetcomputer,
         }
     }

@@ -38,6 +38,7 @@ pub fn requires_public_key(chain: Chain) -> bool {
         | ChainType::HyperCore
         | ChainType::Kaspa
         | ChainType::Starknet
+        | ChainType::Monero
         | ChainType::InternetComputer => false,
     }
 }
