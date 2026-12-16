@@ -11,6 +11,7 @@ pub enum WalletId {
     Single(Chain, String),
     PrivateKey(Chain, String),
     MoneroPrivateKey(String),
+    MoneroPhrase(String),
     View(Chain, String),
 }
 
@@ -28,7 +29,7 @@ impl WalletId {
     pub fn wallet_type(&self) -> WalletType {
         match self {
             WalletId::Multicoin(_) => WalletType::Multicoin,
-            WalletId::Single(_, _) => WalletType::Single,
+            WalletId::Single(_, _) | WalletId::MoneroPhrase(_) => WalletType::Single,
             WalletId::PrivateKey(_, _) | WalletId::MoneroPrivateKey(_) => WalletType::PrivateKey,
             WalletId::View(_, _) => WalletType::View,
         }
@@ -36,13 +37,13 @@ impl WalletId {
 
     pub fn address(&self) -> &str {
         match self {
-            WalletId::MoneroPrivateKey(address) | WalletId::Multicoin(address) | WalletId::Single(_, address) | WalletId::PrivateKey(_, address) | WalletId::View(_, address) => address,
+            WalletId::MoneroPrivateKey(address) | WalletId::MoneroPhrase(address) | WalletId::Multicoin(address) | WalletId::Single(_, address) | WalletId::PrivateKey(_, address) | WalletId::View(_, address) => address,
         }
     }
 
     pub fn chain(&self) -> Option<Chain> {
         match self {
-            WalletId::Multicoin(_) | WalletId::MoneroPrivateKey(_) => None,
+            WalletId::Multicoin(_) | WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_) => None,
             WalletId::Single(chain, _) | WalletId::PrivateKey(chain, _) | WalletId::View(chain, _) => Some(*chain),
         }
     }
@@ -51,7 +52,7 @@ impl WalletId {
 impl fmt::Display for WalletId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            WalletId::MoneroPrivateKey(address) => write!(f, "{}{CHAIN_SEPARATOR}monero{CHAIN_SEPARATOR}{address}", WalletType::PrivateKey.as_ref()),
+            WalletId::MoneroPrivateKey(address) | WalletId::MoneroPhrase(address) => write!(f, "{}{CHAIN_SEPARATOR}monero{CHAIN_SEPARATOR}{address}", self.wallet_type().as_ref()),
             WalletId::Multicoin(address) => write!(f, "{}{CHAIN_SEPARATOR}{}", WalletType::Multicoin.as_ref(), address),
             WalletId::Single(chain, address) | WalletId::PrivateKey(chain, address) | WalletId::View(chain, address) => {
                 write!(f, "{}{CHAIN_SEPARATOR}{}{CHAIN_SEPARATOR}{}", self.wallet_type().as_ref(), chain.as_ref(), address)
@@ -75,6 +76,9 @@ impl FromStr for WalletId {
                 let (chain_str, address) = rest
                     .split_once(CHAIN_SEPARATOR)
                     .ok_or_else(|| format!("invalid wallet identifier format for {}: expected 3 parts, got: {s}", wallet_type.as_ref()))?;
+                if wallet_type == WalletType::Single && chain_str == "monero" && !address.is_empty() {
+                    return Ok(WalletId::MoneroPhrase(address.to_owned()));
+                }
                 if wallet_type == WalletType::PrivateKey && chain_str == "monero" && !address.is_empty() {
                     return Ok(WalletId::MoneroPrivateKey(address.to_owned()));
                 }
@@ -112,6 +116,9 @@ mod tests {
         let monero = WalletId::MoneroPrivateKey("address".into());
         assert_eq!(monero.id(), "privateKey_monero_address");
         assert_eq!(WalletId::from_id(&monero.id()), Some(monero));
+        let phrase = WalletId::MoneroPhrase("address".into());
+        assert_eq!(phrase.id(), "single_monero_address");
+        assert_eq!(WalletId::from_id(&phrase.id()), Some(phrase));
         assert_eq!(WalletId::from_id("invalid"), None);
     }
 

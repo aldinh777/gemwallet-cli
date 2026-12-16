@@ -220,7 +220,7 @@ impl GemKeystore {
             WalletId::Multicoin(_) => (WalletType::Multicoin, Chain::Ethereum),
             WalletId::Single(chain, _) => (WalletType::Single, *chain),
             WalletId::PrivateKey(chain, _) => (WalletType::PrivateKey, *chain),
-            WalletId::MoneroPrivateKey(_) => return Err(GemstoneError::from("Monero key wallets have no v3 keystore")),
+            WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_) => return Err(GemstoneError::from("Monero wallets have no v3 keystore")),
             WalletId::View(_, _) => return Err(GemstoneError::from("view wallets have no keystore secret")),
         };
         let kind_matches_type = match kind {

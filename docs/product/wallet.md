@@ -140,7 +140,7 @@ Bitcoin Cash, Litecoin, Dogecoin, Dash and transparent Zcash accounts also use c
 
 Cardano base addresses require both [CIP-0005](https://cips.cardano.org/cip/CIP-0005) extended keys. Enter the payment key (`addr_xsk1…`) and stake key (`stake_xsk1…`) in separate fields.
 
-Select Monero (XMR) to import a standard deterministic mainnet wallet using its private spend key, private view key and restore block height. Both keys must be 64 hexadecimal characters. The CLI checks that the view key matches the spend key before saving the spend key in the encrypted keystore. Choose a block at or before the first payment. A later block can miss earlier payments. The restore height is checked against the node at scan time. Press `R` on Receive to rescan. Statistics counts each Monero address once using the latest scan, and a pending transfer blocks new sends from the same address across wallets.
+Select Monero (monero) to import a standard deterministic mainnet wallet using its private spend key, private view key and restore block height. Both keys must be 64 hexadecimal characters. The CLI checks that the view key matches the spend key before saving the spend key in the encrypted keystore. Choose a block at or before the first payment. A later block can miss earlier payments. The restore height is checked against the node at scan time. Press `R` on Receive to rescan. Statistics counts each Monero address once using the latest scan, and a pending transfer blocks new sends from the same address across wallets.
 
 ### CLI wallet actions
 

@@ -86,6 +86,8 @@ The encrypted payload is exactly one of:
 
 v4 does not store wallet names, app wallet ids, account lists, addresses, public keys, derivation paths, xpubs, or WalletCore `activeAccounts`.
 
+Single-chain Monero phrase wallets use `single_monero_<address>` and store the validated phrase in an encrypted mnemonic record. The optional BIP-39 passphrase uses the existing separate encrypted store. The wallet metadata keeps the derivation type and any BIP-39 path independently of scan checkpoints. The wallet verifies the derived address before using the keys. Existing `privateKey_monero_<address>` records continue to hold only the spend key.
+
 Single-chain TON Native import validates 24 English words against the TON seed version before storing the phrase as a mnemonic. The account records the derivation mode as `ton-native` in its derivation path field. Signing uses that mode to derive the Ed25519 key directly from the TON seed. BIP-39 import retains its own checksum validation.
 
 ## Account Public Keys

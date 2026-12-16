@@ -67,7 +67,9 @@ Gem Wallet Core asks eligible providers for quotes. Review the estimated and min
 
 ## Monero Preview
 
-To restore a Monero wallet from keys, choose **Import Singlechain Private Key**, select **Monero (XMR)**, then enter the private spend key, private view key and restore block height. Use a height at or before the first payment. The importer accepts deterministic mainnet pairs with two 64-character hexadecimal keys.
+To restore a Monero seed, choose **Import Recovery Phrase**, switch Mode to **Singlechain**, and select **Monero (monero)**. Use the arrows on **Phrase Type** to choose BIP-39, Polyseed (16 words), or Monero Legacy (25 words). For BIP-39, match the original wallet’s derivation path and optional passphrase. Enter a restore block height at or before the first payment and verify the receiving address. The wallet encrypts the phrase and supports seed and private key export.
+
+To restore a Monero wallet from keys, choose **Import Singlechain Private Key**, select **Monero (monero)**, then enter the private spend key, private view key and restore block height. Use a height at or before the first payment. The importer accepts deterministic mainnet pairs with two 64-character hexadecimal keys.
 
 Unlock and select an existing BIP39 Multichain wallet. Open Portfolio, press `a` for Add Chain, and check Monero. After the mainnet node check, enter a restore block height or a UTC date in `YYYY-MM-DD` format. Use a restore point at or before your first XMR payment.
 

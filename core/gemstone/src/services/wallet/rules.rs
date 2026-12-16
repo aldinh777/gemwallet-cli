@@ -234,7 +234,7 @@ pub fn row(wallet: &WalletListItem) -> GemWalletRow {
         delete_prompt: GemLocalizedText::DeleteConfirmation { name: wallet.name.clone() },
     };
     match &wallet.id {
-        WalletId::MoneroPrivateKey(address) => common(
+        WalletId::MoneroPrivateKey(address) | WalletId::MoneroPhrase(address) => common(
             GemWalletSubtitle::Address {
                 value: format_address(address, None, AddressFormatStyle::Medium),
             },

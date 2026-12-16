@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use gem_derivation::{BitcoinAddressType, StarknetAccountType, StarknetContract, TonWalletVersion, WalletContract, supports_legacy_substrate_derivation, ton_wallet_version};
-use gem_keystore::Mnemonic;
+use gem_derivation::{BitcoinAddressType, MoneroDerivation, StarknetAccountType, StarknetContract, TonWalletVersion, WalletContract, supports_legacy_substrate_derivation, ton_wallet_version};
+use gem_keystore::{Mnemonic, MoneroMnemonic};
 use gem_monero::rpc::transfer::{self as monero_transfer, PreparedTransfer as PreparedMoneroTransfer, SignedTransfer as SignedMoneroTransfer};
 use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
@@ -191,6 +191,7 @@ pub enum ImportMnemonicField {
     PhraseType,
     WordCount,
     PhraseGrid,
+    Height,
     Bip39Passphrase,
 }
 
@@ -261,7 +262,7 @@ impl KeyNetwork {
     pub fn label(self) -> String {
         match self {
             Self::Chain(chain) => format!("{} ({chain})", ChainAsset::from_chain(chain).network_name),
-            Self::Monero => "Monero (XMR)".into(),
+            Self::Monero => "Monero (monero)".into(),
         }
     }
 
@@ -327,13 +328,32 @@ impl WalletChainScanState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhraseType {
+    Bip39,
+    TonNative,
+    Polyseed,
+    MoneroLegacy,
+}
+
+impl PhraseType {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Bip39 => "BIP-39",
+            Self::TonNative => "TON Native",
+            Self::Polyseed => "Polyseed",
+            Self::MoneroLegacy => "Monero Legacy",
+        }
+    }
+}
+
 pub struct OnboardingState {
     pub mode: OnboardingMode,
     pub pending_action: Option<PendingOnboardingAction>,
     pub menu_index: usize,
     pub derivation_source: Option<Wallet>,
     pub word_count_24: bool,
-    pub ton_native: bool,
+    pub phrase_type: PhraseType,
     import_size_index: usize,
     pub generated_words: Option<Zeroizing<Vec<String>>>,
     pub name: String,
@@ -346,7 +366,7 @@ pub struct OnboardingState {
     address_preview: Option<Result<String, String>>,
     pub reviewing_address: bool,
     path_input_invalid: bool,
-    pub chain_index: usize,
+    pub mnemonic_network: KeyNetwork,
     pub chain_search: String,
     pub chain_search_index: usize,
     pub phrase_words: Vec<Zeroizing<String>>,
@@ -379,7 +399,7 @@ impl OnboardingState {
             menu_index: 0,
             derivation_source: None,
             word_count_24: false,
-            ton_native: false,
+            phrase_type: PhraseType::Bip39,
             import_size_index: 0,
             generated_words: None,
             name: next_default_wallet_name(wallets),
@@ -392,10 +412,10 @@ impl OnboardingState {
             address_preview: None,
             reviewing_address: false,
             path_input_invalid: false,
-            chain_index: 0,
+            mnemonic_network: KeyNetwork::Chain(Chain::Bitcoin),
             chain_search: String::new(),
             chain_search_index: 0,
-            phrase_words: (0..24).map(|_| Zeroizing::new(String::new())).collect(),
+            phrase_words: (0..25).map(|_| Zeroizing::new(String::new())).collect(),
             phrase_cell: 0,
             key_input: Zeroizing::default(),
             second_key: Zeroizing::default(),
@@ -415,7 +435,7 @@ impl OnboardingState {
     pub fn matching_import_chains(&self) -> impl Iterator<Item = KeyNetwork> + '_ {
         Self::key_networks().filter(|network| match network {
             KeyNetwork::Chain(chain) => chain_matches_query(*chain, &self.chain_search),
-            KeyNetwork::Monero => self.mode == OnboardingMode::PickPrivateKeyChain && monero_matches(&self.chain_search),
+            KeyNetwork::Monero => monero_matches(&self.chain_search),
         })
     }
 
@@ -442,16 +462,27 @@ impl OnboardingState {
         self.key_field = fields[(index + if forward { 1 } else { fields.len() - 1 }) % fields.len()];
     }
 
+    fn append_height(&mut self, input: &str) {
+        let input = input.trim();
+        if input.bytes().all(|byte| byte.is_ascii_digit()) && self.restore_height.len() + input.len() <= 10 {
+            self.restore_height.push_str(input);
+            self.error = None;
+        } else {
+            self.error = Some("Enter a numeric restore block height".into());
+        }
+    }
+
+    fn monero_height(&self) -> Result<usize, &'static str> {
+        self.restore_height.parse::<u32>().map(|height| height as usize).map_err(|_| "Enter a valid Monero restore block height")
+    }
+
     fn key_import(&self) -> Result<WalletImportKind, &'static str> {
         match self.key_network {
-            KeyNetwork::Monero => {
-                let height = self.restore_height.parse::<u32>().map_err(|_| "Enter a valid Monero restore block height")?;
-                Ok(WalletImportKind::Monero {
-                    spend: self.key_input.clone(),
-                    view: self.second_key.clone(),
-                    height: height as usize,
-                })
-            }
+            KeyNetwork::Monero => Ok(WalletImportKind::Monero {
+                height: self.monero_height()?,
+                spend: self.key_input.clone(),
+                view: self.second_key.clone(),
+            }),
             KeyNetwork::Chain(chain) => {
                 let value = if chain == Chain::Cardano {
                     if self.key_input.contains(':') || self.second_key.contains(':') {
@@ -499,12 +530,24 @@ impl OnboardingState {
         }
     }
 
-    fn select_mnemonic_chain(&mut self, index: usize) {
-        self.set_ton_native(false);
-        self.chain_index = index;
+    pub fn monero_phrase(&self) -> bool {
+        !self.multicoin && self.mnemonic_network == KeyNetwork::Monero
+    }
+
+    fn select_mnemonic_chain(&mut self, network: KeyNetwork) {
+        if self.mnemonic_network != network && (self.monero_phrase() || network == KeyNetwork::Monero) {
+            self.clear_secrets();
+        }
+        self.mnemonic_network = network;
+        self.set_phrase_type(PhraseType::Bip39);
         self.contract_code.clear();
         self.contract_data.clear();
-        self.mnemonic_scheme = match Chain::all()[index] {
+        let KeyNetwork::Chain(chain) = network else {
+            self.mnemonic_scheme = None;
+            self.reset_mnemonic_path();
+            return;
+        };
+        self.mnemonic_scheme = match chain {
             chain if is_bitcoin_address_chain(chain) => Some(MnemonicScheme::Bitcoin(BitcoinAddressType::P2wpkh)),
             Chain::Ton => Some(MnemonicScheme::Ton(Some(TonWalletVersion::V4R2))),
             Chain::Starknet => Some(MnemonicScheme::Starknet(Some(StarknetAccountType::OpenZeppelin))),
@@ -517,11 +560,12 @@ impl OnboardingState {
     }
 
     fn base_mnemonic_path(&self) -> &'static str {
+        let KeyNetwork::Chain(chain) = self.mnemonic_network else { return MoneroDerivation::DEFAULT_PATH };
         match self.mnemonic_scheme {
             Some(MnemonicScheme::Bitcoin(kind)) => kind.derivation_path(),
             Some(MnemonicScheme::Sr25519) => "",
-            None if Chain::all()[self.chain_index] == Chain::Bittensor => "",
-            _ => gem_derivation::default_derivation_path(Chain::all()[self.chain_index]),
+            None if chain == Chain::Bittensor => "",
+            _ => gem_derivation::default_derivation_path(chain),
         }
     }
 
@@ -531,7 +575,7 @@ impl OnboardingState {
     }
 
     pub fn mnemonic_account_path(&self) -> &str {
-        if self.ton_native {
+        if self.phrase_type == PhraseType::TonNative {
             return gem_derivation::TON_NATIVE_PATH;
         }
         if !self.mnemonic_path.is_empty() {
@@ -544,10 +588,16 @@ impl OnboardingState {
     }
 
     pub fn validate_mnemonic_path(&self) -> Result<(), String> {
-        if self.path_input_invalid && !self.ton_native {
+        if self.phrase_type != PhraseType::Bip39 {
+            return Ok(());
+        }
+        if self.path_input_invalid {
             return Err("Invalid path input. Use Ctrl+U to clear.".into());
         }
         let path = self.mnemonic_account_path();
+        let KeyNetwork::Chain(chain) = self.mnemonic_network else {
+            return MoneroDerivation::validate_path(path).map_err(|error| error.to_string());
+        };
         if path == "substrate" {
             return Ok(());
         }
@@ -556,7 +606,7 @@ impl OnboardingState {
             Some(MnemonicScheme::Sr25519) if !path.starts_with('/') => return Err("Sr25519 needs /soft or //hard junctions".into()),
             _ => {}
         }
-        gem_derivation::validate_mnemonic_path(Chain::all()[self.chain_index], path).map_err(|error| error.to_string())
+        gem_derivation::validate_mnemonic_path(chain, path).map_err(|error| error.to_string())
     }
 
     fn clear_mnemonic_path(&mut self) {
@@ -589,12 +639,28 @@ impl OnboardingState {
 
     pub const BIP39_SIZES: [usize; 5] = [12, 15, 18, 21, 24];
 
-    fn set_ton_native(&mut self, native: bool) {
-        if native && !self.bip39_passphrase.is_empty() {
-            self.error = Some("Clear the BIP-39 passphrase before choosing TON Native".into());
+    pub fn phrase_types(&self) -> &'static [PhraseType] {
+        if self.monero_phrase() {
+            &[PhraseType::Bip39, PhraseType::Polyseed, PhraseType::MoneroLegacy]
+        } else if !self.multicoin && self.mnemonic_network == KeyNetwork::Chain(Chain::Ton) {
+            &[PhraseType::Bip39, PhraseType::TonNative]
+        } else {
+            &[PhraseType::Bip39]
+        }
+    }
+
+    fn set_phrase_type(&mut self, kind: PhraseType) {
+        if kind != PhraseType::Bip39 && !self.bip39_passphrase.is_empty() {
+            self.error = Some(format!("Clear the BIP-39 passphrase before choosing {}", kind.label()));
             return;
         }
-        self.ton_native = native;
+        if self.monero_phrase() && self.phrase_type != kind {
+            for word in &mut self.phrase_words {
+                *word = Zeroizing::default();
+            }
+            self.phrase_cell = 0;
+        }
+        self.phrase_type = kind;
         self.phrase_cell = self.phrase_cell.min(self.active_word_count() - 1);
     }
 
@@ -605,7 +671,12 @@ impl OnboardingState {
     }
 
     pub fn active_word_count(&self) -> usize {
-        if self.ton_native { 24 } else { Self::BIP39_SIZES[self.import_size_index] }
+        match self.phrase_type {
+            PhraseType::Bip39 => Self::BIP39_SIZES[self.import_size_index],
+            PhraseType::TonNative => 24,
+            PhraseType::Polyseed => 16,
+            PhraseType::MoneroLegacy => 25,
+        }
     }
 
     pub fn grid_columns(&self) -> usize {
@@ -620,8 +691,16 @@ impl OnboardingState {
         self.phrase_words.iter().take(self.active_word_count()).filter(|word| !word.trim().is_empty()).count()
     }
 
+    pub fn valid_word(&self, word: &str) -> bool {
+        match self.phrase_type {
+            PhraseType::MoneroLegacy => MoneroMnemonic::is_legacy_word(word),
+            PhraseType::Polyseed => MoneroMnemonic::is_polyseed_word(word),
+            PhraseType::Bip39 | PhraseType::TonNative => Mnemonic::is_valid_word(word),
+        }
+    }
+
     pub fn valid_word_count(&self) -> usize {
-        self.phrase_words.iter().take(self.active_word_count()).filter(|word| !word.trim().is_empty() && Mnemonic::is_valid_word(word.trim())).count()
+        self.phrase_words.iter().take(self.active_word_count()).filter(|word| !word.trim().is_empty() && self.valid_word(word.trim())).count()
     }
 
     pub fn joined_phrase(&self) -> Zeroizing<String> {
@@ -632,16 +711,53 @@ impl OnboardingState {
         self.address_preview.as_ref()?.as_deref().ok()
     }
 
+    fn mnemonic_import(&self) -> Result<WalletImportKind, String> {
+        if self.multicoin {
+            return Ok(WalletImportKind::MulticoinPhrase {
+                words: Zeroizing::new(self.active_phrase_words()),
+                bip39_passphrase: self.bip39_passphrase.clone(),
+            });
+        }
+        match self.mnemonic_network {
+            KeyNetwork::Monero => Ok(WalletImportKind::MoneroPhrase {
+                derivation: self.monero_derivation()?,
+                phrase: self.joined_phrase(),
+                bip39_passphrase: self.bip39_passphrase.clone(),
+                height: self.monero_height()?,
+            }),
+            KeyNetwork::Chain(chain) => Ok(WalletImportKind::SinglePhrase {
+                contract: self.wallet_contract()?,
+                words: Zeroizing::new(self.active_phrase_words()),
+                chain,
+                path: self.mnemonic_account_path().to_owned(),
+                bip39_passphrase: self.bip39_passphrase.clone(),
+            }),
+        }
+    }
+
+    fn monero_derivation(&self) -> Result<MoneroDerivation, String> {
+        match self.phrase_type {
+            PhraseType::Bip39 => Ok(MoneroDerivation::Bip39(self.mnemonic_account_path().to_owned())),
+            PhraseType::Polyseed => Ok(MoneroDerivation::Polyseed),
+            PhraseType::MoneroLegacy => Ok(MoneroDerivation::Legacy),
+            PhraseType::TonNative => Err("Invalid Monero phrase type".into()),
+        }
+    }
+
     fn derive_preview(&self) -> Result<String, String> {
         let (chain, path) = if self.multicoin {
             (MULTICOIN_IDENTITY_CHAIN, gem_derivation::default_derivation_path(MULTICOIN_IDENTITY_CHAIN))
+        } else if let KeyNetwork::Chain(chain) = self.mnemonic_network {
+            self.validate_mnemonic_path()?;
+            (chain, self.mnemonic_account_path())
         } else {
             self.validate_mnemonic_path()?;
-            (Chain::all()[self.chain_index], self.mnemonic_account_path())
+            let key = self.monero_derivation()?.derive_key(&self.joined_phrase(), &self.bip39_passphrase).map_err(|error| error.to_string())?;
+            return gem_monero::mainnet_address_from_bip32_key(&key).ok_or_else(|| "Invalid Monero key".into());
         };
         let contract = self.wallet_contract()?;
         let phrase = self.joined_phrase();
-        if !self.ton_native && !Mnemonic::is_valid(&phrase) {
+        if self.phrase_type == PhraseType::Bip39 && !Mnemonic::is_valid(&phrase) {
             return Err("Invalid recovery phrase word or checksum".into());
         }
         WalletService::custom_path_account(&phrase, &self.bip39_passphrase, chain, path, contract.as_ref()).map(|account| account.address)
@@ -667,10 +783,17 @@ impl OnboardingState {
             self.phrase_words[self.phrase_cell].push_str(&words[0].to_ascii_lowercase());
             return;
         }
-        if words.len() >= 12 {
-            let size = Self::BIP39_SIZES.iter().position(|&size| size == words.len());
-            let Some(index) = size.filter(|_| !self.ton_native || words.len() == 24) else {
-                let message = if self.ton_native { "Paste exactly 24 words for TON Native" } else { "Paste 12, 15, 18, 21 or 24 words for BIP-39" };
+        if self.phrase_type != PhraseType::Bip39 {
+            let count = self.active_word_count();
+            if (words.len() >= 12 && words.len() != count) || (words.len() < 12 && self.phrase_cell + words.len() > count) {
+                let message = format!("Paste exactly {count} words for {}", self.phrase_type.label());
+                self.address_preview = Some(Err(message.clone()));
+                self.error = Some(message);
+                return;
+            }
+        } else if words.len() >= 12 {
+            let Some(index) = Self::BIP39_SIZES.iter().position(|&size| size == words.len()) else {
+                let message = "Paste 12, 15, 18, 21 or 24 words for BIP-39";
                 self.address_preview = Some(Err(message.into()));
                 self.error = Some(message.into());
                 return;
@@ -696,7 +819,7 @@ impl OnboardingState {
 
     pub fn clear_secrets(&mut self) {
         self.pending_action = None;
-        self.ton_native = false;
+        self.phrase_type = PhraseType::Bip39;
         self.generated_words = None;
         for word in &mut self.phrase_words {
             *word = Zeroizing::new(String::new());
@@ -841,6 +964,7 @@ impl WalletAction {
     pub fn options(wallet: &Wallet) -> &'static [Self] {
         match wallet.wallet_type {
             WalletType::View => &[Self::Verify],
+            WalletType::Single if matches!(wallet.id, WalletId::MoneroPhrase(_)) => &[Self::Seed, Self::PrivateKey, Self::Verify],
             WalletType::PrivateKey if matches!(wallet.id, WalletId::MoneroPrivateKey(_)) => &[Self::PrivateKey, Self::Verify],
             WalletType::PrivateKey => &[Self::PrivateKey, Self::Sign, Self::Verify],
             WalletType::Single | WalletType::Multicoin => &[Self::Seed, Self::PrivateKey, Self::Sign, Self::Verify],
@@ -862,7 +986,7 @@ pub fn exportable_accounts(wallet: &Wallet) -> impl Iterator<Item = &Account> {
 }
 
 pub fn private_key_options<'a>(wallet: &'a Wallet, store: &LocalStore) -> impl Iterator<Item = WalletSecret> + use<'a> {
-    let monero = if matches!(wallet.id, WalletId::Multicoin(_) | WalletId::MoneroPrivateKey(_)) {
+    let monero = if matches!(wallet.id, WalletId::Multicoin(_) | WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_)) {
         store.enabled_monero_address(&wallet.id).map(|address| WalletSecret::MoneroKeys { address })
     } else {
         None
@@ -2101,7 +2225,7 @@ impl App {
     }
 
     pub fn monero_only(&self) -> bool {
-        self.active_wallet.as_ref().is_some_and(|wallet| matches!(wallet.id, WalletId::MoneroPrivateKey(_)))
+        self.active_wallet.as_ref().is_some_and(|wallet| matches!(wallet.id, WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_)))
     }
 
     pub fn monero_enabled(&self) -> bool {
@@ -2116,7 +2240,7 @@ impl App {
     }
 
     fn toggle_monero(&mut self, wallet: Wallet) -> bool {
-        if matches!(wallet.id, WalletId::MoneroPrivateKey(_)) {
+        if matches!(wallet.id, WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_)) {
             self.set_status("Monero is the only network in this wallet", true);
             return false;
         }
@@ -3114,7 +3238,7 @@ impl App {
 
         let pw_req = self.lock_password_requirement();
         if let Some(state) = &mut self.onboarding {
-            if state.mode == OnboardingMode::ImportMnemonic && !state.reviewing_address && state.mnemonic_field != ImportMnemonicField::Name {
+            if state.mode == OnboardingMode::ImportMnemonic && !state.reviewing_address && !matches!(state.mnemonic_field, ImportMnemonicField::Name | ImportMnemonicField::Height) {
                 state.invalidate_preview();
             }
             match state.mode {
@@ -3123,6 +3247,7 @@ impl App {
                 }
                 OnboardingMode::ImportMnemonic if state.reviewing_address => return,
                 OnboardingMode::ImportMnemonic => match state.mnemonic_field {
+                    ImportMnemonicField::Height => state.append_height(text),
                     ImportMnemonicField::Name => state.name.push_str(&sanitized),
                     ImportMnemonicField::TonWalletId => state.ton_wallet_id.push_str(text.trim()),
                     ImportMnemonicField::ContractCode | ImportMnemonicField::ContractData if state.mnemonic_scheme == Some(MnemonicScheme::Ton(None)) => {
@@ -3145,15 +3270,7 @@ impl App {
                     ImportKeyField::Name => state.name.push_str(&sanitized),
                     ImportKeyField::PrivateKey => state.key_input.push_str(sanitized.trim()),
                     ImportKeyField::SecondKey => state.second_key.push_str(sanitized.trim()),
-                    ImportKeyField::Height => {
-                        let input = sanitized.trim();
-                        if input.bytes().all(|byte| byte.is_ascii_digit()) && state.restore_height.len() + input.len() <= 10 {
-                            state.restore_height.push_str(input);
-                            state.error = None;
-                        } else {
-                            state.error = Some("Enter a numeric restore block height".into());
-                        }
-                    }
+                    ImportKeyField::Height => state.append_height(text),
                     ImportKeyField::Chain => {}
                 },
                 OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => {
@@ -4498,7 +4615,7 @@ impl App {
             }
             KeyCode::Char('a') => {
                 let mut onboarding = OnboardingState::for_wallets(&self.store.wallets(), OnboardingMode::Menu);
-                onboarding.derivation_source = self.wallets.get(self.wallets_selected).filter(|wallet| matches!(wallet.wallet_type, WalletType::Single | WalletType::Multicoin)).cloned();
+                onboarding.derivation_source = self.wallets.get(self.wallets_selected).filter(|wallet| matches!(wallet.id, WalletId::Single(..) | WalletId::Multicoin(_))).cloned();
                 self.onboarding = Some(onboarding);
             }
             KeyCode::Char('z') if key.modifiers.is_empty() => {
@@ -4628,25 +4745,11 @@ impl App {
                 }
             }
             PendingOnboardingAction::ImportMnemonic => {
-                let words = Zeroizing::new(state.active_phrase_words());
-                let bip39_passphrase = state.bip39_passphrase.clone();
-                let import = if state.multicoin {
-                    WalletImportKind::MulticoinPhrase { words, bip39_passphrase }
-                } else {
-                    let chain = Chain::all()[state.chain_index];
-                    let contract = match state.wallet_contract() {
-                        Ok(contract) => contract,
-                        Err(error) => {
-                            state.error = Some(error);
-                            return false;
-                        }
-                    };
-                    WalletImportKind::SinglePhrase {
-                        contract,
-                        words,
-                        chain,
-                        path: state.mnemonic_account_path().to_owned(),
-                        bip39_passphrase,
+                let import = match state.mnemonic_import() {
+                    Ok(import) => import,
+                    Err(error) => {
+                        state.error = Some(error);
+                        return false;
                     }
                 };
                 match self.wallet_service.import_wallet(state.name.clone(), import, lock_pw) {
@@ -4722,7 +4825,7 @@ impl App {
         let menu_len = 3 + usize::from(state.derivation_source.is_some());
         if state.mode == OnboardingMode::ImportMnemonic
             && !state.reviewing_address
-            && state.mnemonic_field != ImportMnemonicField::Name
+            && !matches!(state.mnemonic_field, ImportMnemonicField::Name | ImportMnemonicField::Height)
             && (matches!(key.code, KeyCode::Char(_)) || is_erase_key(key) || matches!(key.code, KeyCode::Left | KeyCode::Right) && state.mnemonic_field != ImportMnemonicField::PhraseGrid)
         {
             state.invalidate_preview();
@@ -4753,7 +4856,7 @@ impl App {
                         state.mode = OnboardingMode::ImportMnemonic;
                         state.import_size_index = if state.word_count_24 { OnboardingState::BIP39_SIZES.len() - 1 } else { 0 };
                         if !state.multicoin {
-                            state.select_mnemonic_chain(state.chain_index);
+                            state.select_mnemonic_chain(state.mnemonic_network);
                         }
                         state.mnemonic_field = ImportMnemonicField::PhraseGrid;
                         state.phrase_cell = 0;
@@ -4826,7 +4929,11 @@ impl App {
             OnboardingMode::ImportMnemonic if state.reviewing_address && key.code != KeyCode::Enter => {
                 if key.code == KeyCode::Esc {
                     state.reviewing_address = false;
-                    state.mnemonic_field = if state.multicoin || state.ton_native { ImportMnemonicField::PhraseGrid } else { ImportMnemonicField::Path };
+                    state.mnemonic_field = if state.multicoin || state.phrase_type != PhraseType::Bip39 {
+                        ImportMnemonicField::PhraseGrid
+                    } else {
+                        ImportMnemonicField::Path
+                    };
                 }
             }
             OnboardingMode::ImportMnemonic => match key.code {
@@ -4844,24 +4951,28 @@ impl App {
                     state.mnemonic_field = prev_mnemonic_field(&state);
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Kind => {
+                    if state.mnemonic_network == KeyNetwork::Monero {
+                        state.clear_secrets();
+                    }
                     state.multicoin = !state.multicoin;
                     if state.multicoin {
                         state.mnemonic_scheme = None;
-                        state.set_ton_native(false);
+                        state.set_phrase_type(PhraseType::Bip39);
                         state.clear_mnemonic_path();
                     } else {
-                        state.select_mnemonic_chain(state.chain_index);
+                        state.select_mnemonic_chain(state.mnemonic_network);
                     }
                 }
                 KeyCode::Enter | KeyCode::Char('/') if state.mnemonic_field == ImportMnemonicField::Chain => {
                     state.chain_search.clear();
-                    state.chain_search_index = state.chain_index;
+                    state.chain_search_index = OnboardingState::key_networks().position(|network| network == state.mnemonic_network).unwrap_or_default();
                     state.mode = OnboardingMode::PickMnemonicChain;
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Chain => {
-                    let count = Chain::all().len();
-                    let step = if key.code == KeyCode::Left { count - 1 } else { 1 };
-                    state.select_mnemonic_chain((state.chain_index + step) % count);
+                    let networks = OnboardingState::key_networks().collect::<Vec<_>>();
+                    let index = networks.iter().position(|network| *network == state.mnemonic_network).unwrap_or_default();
+                    let step = if key.code == KeyCode::Left { networks.len() - 1 } else { 1 };
+                    state.select_mnemonic_chain(networks[(index + step) % networks.len()]);
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Scheme => {
                     state.mnemonic_scheme = state.mnemonic_scheme.map(|scheme| scheme.cycle(key.code == KeyCode::Left));
@@ -4872,7 +4983,10 @@ impl App {
                     state.error = None;
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::PhraseType => {
-                    state.set_ton_native(!state.ton_native);
+                    let types = state.phrase_types();
+                    let index = types.iter().position(|kind| *kind == state.phrase_type).unwrap_or_default();
+                    let step = if key.code == KeyCode::Left { types.len() - 1 } else { 1 };
+                    state.set_phrase_type(types[(index + step) % types.len()]);
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::WordCount => {
                     state.cycle_phrase_size(key.code == KeyCode::Left);
@@ -4911,6 +5025,10 @@ impl App {
                     }
                 }
                 _ if is_erase_key(key) => match state.mnemonic_field {
+                    ImportMnemonicField::Height => {
+                        backspace_string(&mut state.restore_height, key);
+                        state.error = None;
+                    }
                     ImportMnemonicField::TonWalletId => {
                         backspace_string(&mut state.ton_wallet_id, key);
                         state.error = None;
@@ -4939,6 +5057,7 @@ impl App {
                     _ => {}
                 },
                 KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => match state.mnemonic_field {
+                    ImportMnemonicField::Height if ch.is_ascii_digit() => state.append_height(ch.encode_utf8(&mut [0; 4])),
                     ImportMnemonicField::TonWalletId => state.ton_wallet_id.push(ch),
                     ImportMnemonicField::ContractCode => state.contract_code.push(ch),
                     ImportMnemonicField::ContractData => state.contract_data.push(ch),
@@ -4974,6 +5093,11 @@ impl App {
                         state.refresh_preview();
                         if let Some(Err(error)) = &state.address_preview {
                             state.error = Some(error.clone());
+                        } else if state.monero_phrase()
+                            && let Err(error) = state.monero_height()
+                        {
+                            state.mnemonic_field = ImportMnemonicField::Height;
+                            state.error = Some(error.into());
                         } else if !state.reviewing_address {
                             state.reviewing_address = true;
                             state.error = None;
@@ -5029,7 +5153,7 @@ impl App {
                     ImportKeyField::Name => state.name.push(ch),
                     ImportKeyField::PrivateKey => state.key_input.push(ch),
                     ImportKeyField::SecondKey => state.second_key.push(ch),
-                    ImportKeyField::Height if ch.is_ascii_digit() && state.restore_height.len() < 10 => state.restore_height.push(ch),
+                    ImportKeyField::Height if ch.is_ascii_digit() => state.append_height(ch.encode_utf8(&mut [0; 4])),
                     ImportKeyField::Height | ImportKeyField::Chain => {}
                 },
                 KeyCode::Enter => {
@@ -5039,9 +5163,11 @@ impl App {
                     } else if state.key_network.fields().contains(&ImportKeyField::SecondKey) && state.second_key.trim().is_empty() {
                         state.key_field = ImportKeyField::SecondKey;
                         state.error = None;
-                    } else if state.key_network == KeyNetwork::Monero && state.restore_height.parse::<u32>().is_err() {
+                    } else if state.key_network == KeyNetwork::Monero
+                        && let Err(error) = state.monero_height()
+                    {
                         state.key_field = ImportKeyField::Height;
-                        state.error = Some("Enter a valid Monero restore block height".into());
+                        state.error = Some(error.into());
                     } else if pw_req == LockPasswordRequirement::AlreadyUnlocked {
                         let stay = self.submit_onboarding(&mut state, PendingOnboardingAction::ImportPrivateKey, None);
                         if !stay && state.error.is_none() {
@@ -5079,13 +5205,11 @@ impl App {
                 KeyCode::Enter => {
                     let selected = state.matching_import_chains().nth(state.chain_search_index);
                     if state.mode == OnboardingMode::PickMnemonicChain {
-                        if let Some(KeyNetwork::Chain(chain)) = selected
-                            && let Some(index) = Chain::all().iter().position(|candidate| *candidate == chain)
-                        {
-                            if index != state.chain_index {
-                                state.select_mnemonic_chain(index);
+                        if let Some(network) = selected {
+                            if network != state.mnemonic_network {
+                                state.select_mnemonic_chain(network);
                             }
-                            state.mnemonic_field = if state.mnemonic_scheme.is_some() { ImportMnemonicField::Scheme } else { ImportMnemonicField::Path };
+                            state.mnemonic_field = next_mnemonic_field(&state);
                             state.mode = OnboardingMode::ImportMnemonic;
                         }
                     } else if let Some(network) = selected {
@@ -6439,18 +6563,22 @@ fn next_mnemonic_field(state: &OnboardingState) -> ImportMnemonicField {
                 ImportMnemonicField::Chain
             }
         }
+        ImportMnemonicField::Chain if state.monero_phrase() && state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::PhraseType,
+        ImportMnemonicField::PhraseGrid if state.monero_phrase() && state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::Height,
+        ImportMnemonicField::Bip39Passphrase if state.monero_phrase() => ImportMnemonicField::Height,
+        ImportMnemonicField::Height => ImportMnemonicField::Name,
         ImportMnemonicField::Chain if scheme.is_some() => ImportMnemonicField::Scheme,
         ImportMnemonicField::Scheme if matches!(scheme, Some(MnemonicScheme::Ton(Some(_)))) => ImportMnemonicField::TonWalletId,
-        ImportMnemonicField::TonWalletId | ImportMnemonicField::ContractData if state.ton_native => ImportMnemonicField::PhraseType,
+        ImportMnemonicField::TonWalletId | ImportMnemonicField::ContractData if state.phrase_type == PhraseType::TonNative => ImportMnemonicField::PhraseType,
         ImportMnemonicField::TonWalletId => ImportMnemonicField::Path,
         ImportMnemonicField::Scheme if scheme.is_some_and(MnemonicScheme::custom_contract) => ImportMnemonicField::ContractCode,
         ImportMnemonicField::ContractCode => ImportMnemonicField::ContractData,
         ImportMnemonicField::Chain | ImportMnemonicField::Scheme | ImportMnemonicField::ContractData => ImportMnemonicField::Path,
-        ImportMnemonicField::Path if matches!(scheme, Some(MnemonicScheme::Ton(_))) => ImportMnemonicField::PhraseType,
-        ImportMnemonicField::PhraseType if state.ton_native => ImportMnemonicField::PhraseGrid,
+        ImportMnemonicField::Path if state.phrase_types().len() > 1 => ImportMnemonicField::PhraseType,
+        ImportMnemonicField::PhraseType if state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::PhraseGrid,
         ImportMnemonicField::Path | ImportMnemonicField::PhraseType => ImportMnemonicField::WordCount,
         ImportMnemonicField::WordCount => ImportMnemonicField::PhraseGrid,
-        ImportMnemonicField::PhraseGrid if state.ton_native => ImportMnemonicField::Name,
+        ImportMnemonicField::PhraseGrid if state.phrase_type == PhraseType::TonNative => ImportMnemonicField::Name,
         ImportMnemonicField::PhraseGrid => ImportMnemonicField::Bip39Passphrase,
         ImportMnemonicField::Bip39Passphrase => ImportMnemonicField::Name,
     }
@@ -6459,11 +6587,15 @@ fn next_mnemonic_field(state: &OnboardingState) -> ImportMnemonicField {
 fn prev_mnemonic_field(state: &OnboardingState) -> ImportMnemonicField {
     let scheme = state.mnemonic_scheme;
     match state.mnemonic_field {
-        ImportMnemonicField::Name if state.ton_native => ImportMnemonicField::PhraseGrid,
+        ImportMnemonicField::Name if state.monero_phrase() => ImportMnemonicField::Height,
+        ImportMnemonicField::Height if state.phrase_type == PhraseType::Bip39 => ImportMnemonicField::Bip39Passphrase,
+        ImportMnemonicField::Height => ImportMnemonicField::PhraseGrid,
+        ImportMnemonicField::PhraseType if state.monero_phrase() && state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::Chain,
+        ImportMnemonicField::Name if state.phrase_type == PhraseType::TonNative => ImportMnemonicField::PhraseGrid,
         ImportMnemonicField::Name => ImportMnemonicField::Bip39Passphrase,
-        ImportMnemonicField::PhraseGrid if state.ton_native => ImportMnemonicField::PhraseType,
-        ImportMnemonicField::WordCount if matches!(scheme, Some(MnemonicScheme::Ton(_))) => ImportMnemonicField::PhraseType,
-        ImportMnemonicField::PhraseType if !state.ton_native => ImportMnemonicField::Path,
+        ImportMnemonicField::PhraseGrid if state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::PhraseType,
+        ImportMnemonicField::WordCount if state.phrase_types().len() > 1 => ImportMnemonicField::PhraseType,
+        ImportMnemonicField::PhraseType if state.phrase_type == PhraseType::Bip39 => ImportMnemonicField::Path,
         ImportMnemonicField::PhraseType => {
             if state.custom_contract() {
                 ImportMnemonicField::ContractData
@@ -7742,7 +7874,7 @@ mod tests {
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 48)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
-        assert!(rendered.find("[x]").unwrap() < rendered.find("[ ] Monero (XMR)").unwrap());
+        assert!(rendered.find("[x]").unwrap() < rendered.find("[ ] Monero (monero)").unwrap());
         let chains = app.manage_chains_list("");
         assert_eq!(chains[app.monero_chain_index("", &chains).unwrap() - 1], Chain::Zcash);
         app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
@@ -8886,7 +9018,7 @@ mod tests {
         let state = app.onboarding.as_mut().unwrap();
         state.mode = OnboardingMode::ImportMnemonic;
         state.multicoin = false;
-        state.select_mnemonic_chain(Chain::all().iter().position(|chain| *chain == Chain::Ton).unwrap());
+        state.select_mnemonic_chain(KeyNetwork::Chain(Chain::Ton));
         state.mnemonic_field = ImportMnemonicField::Path;
         for code in [KeyCode::Down, KeyCode::Down, KeyCode::Left, KeyCode::Right] {
             app.handle_key(KeyEvent::from(code));
@@ -8924,6 +9056,115 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_monero_phrase_import_and_reopen() {
+        use ratatui::{Terminal, backend::TestBackend};
+        for kind in [PhraseType::MoneroLegacy, PhraseType::Polyseed, PhraseType::Bip39] {
+            let (mut app, dir) = test_app("monero_phrase");
+            let keys = |app: &mut App, codes: &[KeyCode]| {
+                for code in codes {
+                    app.handle_key(KeyEvent::from(*code));
+                }
+            };
+            keys(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Up, KeyCode::Up, KeyCode::Right, KeyCode::Down, KeyCode::Enter]);
+            app.handle_paste("xmr");
+            keys(&mut app, &[KeyCode::Enter]);
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+            let form = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+            assert!(form.contains("Monero (monero)") && form.contains("[BIP-39]") && form.contains("[Polyseed]") && form.contains("[Monero Legacy]"));
+            assert!(form.contains(MoneroDerivation::DEFAULT_PATH) && form.contains("BIP-39 Passphrase"));
+            let state = app.onboarding.as_ref().unwrap();
+            assert_eq!(state.mnemonic_field, ImportMnemonicField::Path);
+            let path = "m/44'/128'/1'/0/0";
+            app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+            app.handle_paste(path);
+            keys(&mut app, &[KeyCode::Down]);
+            let (phrase, derivation) = match kind {
+                PhraseType::MoneroLegacy => {
+                    keys(&mut app, &[KeyCode::Left, KeyCode::Down]);
+                    let words = Zeroizing::new("honked camp dash\n".repeat(8));
+                    app.handle_paste(&words);
+                    assert_eq!(app.onboarding.as_ref().unwrap().filled_word_count(), 0);
+                    app.handle_paste(&format!("{}camp", words.as_str()));
+                    keys(&mut app, &[KeyCode::Enter]);
+                    let state = app.onboarding.as_ref().unwrap();
+                    assert!(state.error.is_some() && state.preview_address().is_none() && !state.reviewing_address);
+                    (Zeroizing::new(format!("{}dash", words.as_str())), MoneroDerivation::Legacy)
+                }
+                PhraseType::Polyseed => {
+                    keys(&mut app, &[KeyCode::Right, KeyCode::Down]);
+                    (Zeroizing::new(format!("unknown {}about", "able ".repeat(14))), MoneroDerivation::Polyseed)
+                }
+                PhraseType::Bip39 => {
+                    keys(&mut app, &[KeyCode::Right, KeyCode::Left, KeyCode::Down, KeyCode::Down]);
+                    (Zeroizing::new(app.wallet_service.generate_mnemonic(12).unwrap().join(" ")), MoneroDerivation::Bip39(path.into()))
+                }
+                PhraseType::TonNative => unreachable!(),
+            };
+            let state = app.onboarding.as_ref().unwrap();
+            assert_eq!(state.phrase_type, kind);
+            assert_eq!(state.mnemonic_field, ImportMnemonicField::PhraseGrid);
+            assert_eq!(state.active_word_count(), phrase.split_whitespace().count());
+            app.handle_paste(&phrase);
+            if kind == PhraseType::Bip39 {
+                keys(&mut app, &[KeyCode::Down]);
+                assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Bip39Passphrase);
+                app.handle_paste("test-only");
+            }
+            app.on_tick();
+            let address = app.onboarding.as_ref().unwrap().preview_address().unwrap().to_owned();
+            assert_eq!(address.len(), 95);
+            terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+            let form = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+            assert!(form.contains("Monero seed") && form.contains(&format!("{}. ", phrase.split_whitespace().count())) && form.contains("Restore block height"));
+            assert_eq!(form.contains("Path"), kind == PhraseType::Bip39);
+            assert!(!form.contains("honked") && !form.contains("test-only"));
+            keys(&mut app, &[KeyCode::Enter]);
+            assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Height);
+            app.handle_paste("4294967296");
+            keys(&mut app, &[KeyCode::Enter]);
+            assert!(!app.onboarding.as_ref().unwrap().reviewing_address);
+            app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+            app.handle_paste("321");
+            keys(&mut app, &[KeyCode::Enter]);
+            assert!(app.onboarding.as_ref().unwrap().reviewing_address && !app.store.has_wallets());
+            terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+            let review = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+            assert!(review.contains("Restore block height 321") && review.contains(kind.label()));
+            assert!(review.contains(&address[..40]) && review.contains(&address[76..]));
+            keys(&mut app, &[KeyCode::Enter]);
+            app.handle_paste("lockpw123");
+            keys(&mut app, &[KeyCode::Down]);
+            app.handle_paste("lockpw123");
+            keys(&mut app, &[KeyCode::Enter]);
+            assert!(app.onboarding.is_none());
+            drop(app);
+            let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+            let wallet = store.current_wallet().unwrap();
+            assert_eq!(wallet.id, WalletId::MoneroPhrase(address.clone()));
+            assert_eq!(store.monero_wallet(&wallet.id).unwrap().scan.next_height().unwrap(), 321);
+            assert_eq!(store.monero_derivation(&wallet.id), Some(derivation));
+            assert_eq!(wallet.wallet_type, WalletType::Single);
+            assert_eq!(private_key_options(&wallet, &store).count(), 1);
+            let service = WalletService::new(store).unwrap();
+            assert!(service.monero_account(&wallet).is_err());
+            service.unlock(Zeroizing::new("lockpw123".into())).unwrap();
+            assert_eq!(service.monero_account(&wallet).unwrap().0, address);
+            assert!(service.export_secret(&wallet, Zeroizing::new("incorrect".into())).is_err());
+            let exported = service.export_secret(&wallet, Zeroizing::new("lockpw123".into())).unwrap();
+            assert!(exported.secret.split_whitespace().eq(phrase.split_whitespace()));
+            if kind == PhraseType::Bip39 {
+                assert!(exported.bip39_passphrase.as_deref().is_some_and(|value| value == "test-only"));
+                assert_eq!(address, gem_derivation::derive_monero_address_from_mnemonic(&phrase, "test-only", 1).unwrap());
+            } else {
+                assert!(exported.bip39_passphrase.is_none());
+            }
+            assert!(service.export_monero_keys(&wallet, &address, Zeroizing::new("lockpw123".into())).is_ok());
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[tokio::test]
     async fn test_ton_native_preview_import_and_sign_after_reopening() {
         use ratatui::{Terminal, backend::TestBackend};
         let (mut app, dir) = test_app("ton_native");
@@ -8943,7 +9184,7 @@ mod tests {
         assert_eq!(state.ton_version(), Some(TonWalletVersion::W5));
         keys(&mut app, &[KeyCode::Down, KeyCode::Left]);
         let state = app.onboarding.as_ref().unwrap();
-        assert!(!state.ton_native && state.active_word_count() == 12);
+        assert!(state.phrase_type == PhraseType::Bip39 && state.active_word_count() == 12);
         assert_eq!(state.mnemonic_account_path(), gem_derivation::default_derivation_path(Chain::Ton));
         keys(&mut app, &[KeyCode::Right, KeyCode::Down]);
         app.handle_paste(&["abandon"; 25].join(" "));
@@ -9247,8 +9488,8 @@ mod tests {
         app.onboarding.as_mut().unwrap().mnemonic_field = ImportMnemonicField::Kind;
         keys(&mut app, &[KeyCode::Right, KeyCode::Down, KeyCode::Enter]);
         app.handle_paste("monero");
-        assert_eq!(app.onboarding.as_ref().unwrap().matching_import_chains().count(), 0);
-        keys(&mut app, &[KeyCode::Enter, KeyCode::Esc]);
+        assert_eq!(app.onboarding.as_ref().unwrap().matching_import_chains().count(), 1);
+        keys(&mut app, &[KeyCode::Esc]);
         assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Chain);
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         for (chain, query, default) in [(Chain::Polkadot, "DOT", MnemonicScheme::Ed25519), (Chain::Kusama, "kusama", MnemonicScheme::Sr25519)] {
@@ -9258,7 +9499,7 @@ mod tests {
             let state = app.onboarding.as_ref().unwrap();
             assert_eq!(state.mnemonic_field, ImportMnemonicField::Scheme);
             assert_eq!(state.mnemonic_scheme, Some(default));
-            assert_eq!(Chain::all()[state.chain_index], chain);
+            assert_eq!(state.mnemonic_network, KeyNetwork::Chain(chain));
             let accounts = gem_derivation::derive_accounts_from_mnemonic_with_passphrase(&phrase, "", vec![chain]).unwrap();
             for _ in 0..2 {
                 let state = app.onboarding.as_ref().unwrap();
@@ -9300,7 +9541,7 @@ mod tests {
         let state = app.onboarding.as_mut().unwrap();
         state.mode = OnboardingMode::ImportMnemonic;
         state.multicoin = false;
-        state.select_mnemonic_chain(Chain::all().iter().position(|c| *c == Chain::Cardano).unwrap());
+        state.select_mnemonic_chain(KeyNetwork::Chain(Chain::Cardano));
         state.mnemonic_field = ImportMnemonicField::PhraseGrid;
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();

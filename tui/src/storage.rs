@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
-use gem_derivation::account_index_from_derivation_path;
+use gem_derivation::{MoneroDerivation, account_index_from_derivation_path};
 use gemstone::services::assets::GemAssetFilter;
 use gemstone::services::error::GemServiceError;
 use gemstone::services::node::GemNodeStore;
@@ -43,6 +43,8 @@ pub struct LocalState {
     pub derived_wallets: HashMap<String, DerivedWalletOrigin>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     ton_wallet_ids: HashMap<String, u32>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    monero_derivations: HashMap<String, MoneroDerivation>,
     #[serde(default)]
     pub current_wallet_id: Option<WalletId>,
     #[serde(default)]
@@ -442,16 +444,24 @@ impl LocalStore {
         Ok(())
     }
 
-    pub fn insert_monero_wallet(&self, wallet: &Wallet, height: usize) -> Result<(), String> {
-        let WalletId::MoneroPrivateKey(address) = &wallet.id else {
-            return Err("Expected a Monero key wallet".into());
+    pub fn monero_derivation(&self, id: &WalletId) -> Option<MoneroDerivation> {
+        self.lock_state().monero_derivations.get(&id.id()).cloned()
+    }
+
+    pub fn insert_monero_wallet(&self, wallet: &Wallet, height: usize, derivation: Option<MoneroDerivation>) -> Result<(), String> {
+        let address = match (&wallet.id, &derivation) {
+            (WalletId::MoneroPrivateKey(address), None) | (WalletId::MoneroPhrase(address), Some(_)) => address,
+            _ => return Err("Invalid Monero wallet derivation".into()),
         };
         let mut state = self.lock_state();
         if state.wallets.iter().any(|item| item.id == wallet.id) {
-            return Err("This Monero key wallet already exists".into());
+            return Err("This Monero wallet already exists".into());
         }
         let mut updated = state.clone();
         upsert_wallet_locked(&mut updated, wallet, Vec::new());
+        if let Some(derivation) = derivation {
+            updated.monero_derivations.insert(wallet.id.id(), derivation);
+        }
         updated.monero.insert(
             wallet.id.id(),
             MoneroWalletState {
@@ -537,6 +547,7 @@ impl LocalStore {
         state.balances.remove(&key);
         state.account_balances.remove(&key);
         state.transactions.remove(&key);
+        state.monero_derivations.remove(&key);
         state.monero.remove(&key);
         state.pending_monero.remove(&key);
         if state.current_wallet_id.as_ref() == Some(wallet_id) {
@@ -559,6 +570,7 @@ impl LocalStore {
         state.balances.clear();
         state.account_balances.clear();
         state.transactions.clear();
+        state.monero_derivations.clear();
         state.monero.clear();
         state.pending_monero.clear();
         self.persist_locked(&state)?;
@@ -974,7 +986,7 @@ fn remove_retired_chain(state: &mut Value, chain: &str) -> bool {
         });
     }
 
-    for field in ["assets", "balances", "accountBalances", "transactions", "derivedWallets", "monero", "pendingMonero"] {
+    for field in ["assets", "balances", "accountBalances", "transactions", "derivedWallets", "moneroDerivations", "monero", "pendingMonero"] {
         let Some(entries) = state.get_mut(field).and_then(Value::as_object_mut) else { continue };
         let count = entries.len();
         entries.retain(|key, entry| !retired_wallet(key) && (field != "derivedWallets" || !entry["sourceWalletId"].as_str().is_some_and(retired_wallet)));

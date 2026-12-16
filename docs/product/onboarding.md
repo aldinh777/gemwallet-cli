@@ -71,6 +71,14 @@ In CLI private-key import, focus Chain and press Enter or `/` to search by netwo
 
 The address box stays visible throughout phrase entry. The CLI previews the receiving address locally once the phrase passes its checksum and the derivation settings are valid. Editing the phrase, BIP-39 passphrase, network, path or contract clears the previous address. Multichain import previews the Ethereum address used to identify the wallet. Press Enter to review the address, then Enter to continue or Esc to edit. Previewing never saves the wallet or starts a network scan.
 
+### Monero single-chain phrase import
+
+Choose Singlechain and search for Monero or XMR. Use the left and right arrows on Phrase Type to choose BIP-39 (default), Polyseed (16 English words), or Monero Legacy (25 English words including the checksum). For Polyseed, enter each full word or at least its first four letters. Export shows the full words. Changing the Monero phrase type clears the word grid. Encrypted Polyseeds, custom Polyseed features and legacy seed offsets are unsupported.
+
+BIP-39 supports 12, 15, 18, 21 or 24 words, an optional BIP-39 passphrase and an editable derivation path. The default is `m/44'/128'/0'/0/0`, matching the first Monero account in a multichain wallet. Polyseed and Monero Legacy derive directly and hide the path, phrase size and BIP-39 passphrase. The wallet lock password protects the stored phrase for all three types.
+
+Enter a restore block height at or before the first payment. A later height can miss earlier payments. Verify the receiving address before continuing. Export Seed Phrase shows the original words and recovery settings after password verification. Export Private Key shows the spend and view keys.
+
 ### Starknet single-chain phrase import
 
 Use the left and right arrows on Contract to choose OpenZeppelin (default), Argent, Braavos, OKX, or Custom. Changing the contract preserves the derivation path. Verify the receiving address before continuing. Only the selected address is imported.

@@ -14,9 +14,9 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
-    App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, KeyNetwork, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, Modal, MoneroSendState,
-    NodeChain, NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret, asset_24h_pnl_usd, asset_usd_value,
-    enabled_chain_set, monero_portfolio_index, monero_usd_value, portfolio_totals, private_key_options, signing_accounts,
+    App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, KeyNetwork, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, MnemonicScheme, Modal,
+    MoneroSendState, NodeChain, NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret,
+    asset_24h_pnl_usd, asset_usd_value, enabled_chain_set, monero_portfolio_index, monero_usd_value, portfolio_totals, private_key_options, signing_accounts,
 };
 use crate::contacts::{ContactEditor, ContactField, RecipientNetwork, contact_addresses};
 use crate::debug_log::{DebugLog, LogLevel};
@@ -90,7 +90,7 @@ fn unique_wallet_chain_count(wallet: &primitives::Wallet) -> usize {
     for account in &wallet.accounts {
         chains.insert(account.chain);
     }
-    chains.len() + usize::from(matches!(wallet.id, WalletId::MoneroPrivateKey(_)))
+    chains.len() + usize::from(matches!(wallet.id, WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_)))
 }
 
 fn bitcoin_address_type_for_account(wallet: Option<&primitives::Wallet>, chain: Chain, address: &str) -> Option<BitcoinAddressType> {
@@ -1601,14 +1601,14 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
                     format!("{source_name} (account {})", origin.account_index)
                 })
                 .unwrap_or_else(|| match &wallet.id {
-                    WalletId::Multicoin(_) | WalletId::Single(_, _) => "Seed Phrase".to_string(),
+                    WalletId::Multicoin(_) | WalletId::Single(_, _) | WalletId::MoneroPhrase(_) => "Seed Phrase".to_string(),
                     WalletId::MoneroPrivateKey(_) => "Monero Private Keys".into(),
                     WalletId::PrivateKey(chain, _) => format!("{} Private Key", ChainAsset::from_chain(*chain).network_name),
                     WalletId::View(_, _) => "Address".to_string(),
                 });
             let type_label = match &wallet.id {
                 WalletId::Multicoin(_) => "Multichain",
-                WalletId::MoneroPrivateKey(_) | WalletId::Single(_, _) | WalletId::PrivateKey(_, _) | WalletId::View(_, _) => "Singlechain",
+                WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_) | WalletId::Single(_, _) | WalletId::PrivateKey(_, _) | WalletId::View(_, _) => "Singlechain",
             };
             Row::new(vec![Cell::from(wallet_label), Cell::from(derived_label), Cell::from(type_label), Cell::from(unique_wallet_chain_count(wallet).to_string())]).style(style)
         })
@@ -1652,7 +1652,7 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
             let words_label = if state.word_count_24 { "24 words" } else { "12 words" };
             let items = [
                 format!("Create New Multichain Wallet ({words_label})   [press w to toggle 12/24]"),
-                "Import Recovery Phrase (12/24 words)".to_string(),
+                "Import Recovery Phrase".to_string(),
                 "Import Singlechain Private Key".to_string(),
             ];
             let derive = state.derivation_source.as_ref().map(|wallet| format!("Derive from {}", wallet.name));
@@ -1776,11 +1776,13 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     let inner = outer.inner(box_area);
     frame.render_widget(outer, box_area);
 
-    let selected_chain = Chain::all()[state.chain_index];
+    let network = state.mnemonic_network;
+    let monero = state.monero_phrase();
+    let bip39 = state.phrase_type == PhraseType::Bip39;
     let address = state.preview_address();
     let label = if state.multicoin {
         " Ethereum address · Multichain "
-    } else if state.custom_contract() && selected_chain == Chain::Ton {
+    } else if state.custom_contract() && network == KeyNetwork::Chain(Chain::Ton) {
         " Contract address from code and data · Verify ownership "
     } else {
         " Derived address "
@@ -1800,8 +1802,13 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         if state.multicoin {
             text.push_line(Line::styled("Verify the Ethereum address for this multichain wallet", Style::default().fg(ACCENT)));
         } else {
-            text.push_line(Line::styled(format!("Verify the receiving address for {}", ChainAsset::from_chain(selected_chain).network_name), Style::default().fg(ACCENT)));
-            if state.ton_native {
+            text.push_line(Line::styled(format!("Verify the receiving address for {}", network.label()), Style::default().fg(ACCENT)));
+            if monero {
+                text.push_line(format!("{} · {} words · Restore block height {}", state.phrase_type.label(), state.active_word_count(), state.restore_height));
+                if bip39 {
+                    text.push_line(format!("Path  {}", state.mnemonic_account_path()));
+                }
+            } else if state.phrase_type == PhraseType::TonNative {
                 text.push_line("TON Native · 24 words");
             } else {
                 text.push_line(format!("Path  {}", if state.mnemonic_account_path() == "substrate" { "(substrate)" } else { state.mnemonic_account_path() }));
@@ -1822,10 +1829,17 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         text.push_line("");
         if state.multicoin {
             text.push_line("Other networks use their own receiving addresses.");
-        } else if state.custom_contract() && selected_chain == Chain::Ton {
+        } else if monero {
+            text.push_line("Choose a block at or before the first payment to avoid missing funds.");
+            text.push_line(if bip39 {
+                "Keep your phrase, path and any BIP-39 passphrase for recovery."
+            } else {
+                "Keep your original seed phrase for recovery."
+            });
+        } else if state.custom_contract() && network == KeyNetwork::Chain(Chain::Ton) {
             text.push_line(Line::styled("Code and data determine this address. Verify it carefully.", Style::default().fg(WARN)));
             text.push_line("The phrase may not control it. Unknown contracts cannot sign.");
-            text.push_line(if state.ton_native {
+            text.push_line(if state.phrase_type == PhraseType::TonNative {
                 "Keep both BOCs and the TON Native phrase for recovery."
             } else {
                 "Keep both BOCs and the path for recovery."
@@ -1834,7 +1848,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
             text.push_line(Line::styled("Unknown contracts cannot sign or activate. Verify this address.", Style::default().fg(WARN)));
             text.push_line("Keep the class hash, constructor JSON and path for recovery.");
         } else if state.ton_version().is_some() {
-            text.push_line(if state.ton_native {
+            text.push_line(if state.phrase_type == PhraseType::TonNative {
                 "Keep the wallet ID, version and TON Native phrase for recovery."
             } else {
                 "Keep the wallet ID, version and path for recovery."
@@ -1865,15 +1879,15 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     if !state.multicoin {
         meta_lines.push(Line::from(vec![
             Span::styled(" Chain       : ", field_style(ImportMnemonicField::Chain)),
-            Span::raw(format!(" {} ({selected_chain})  ", ChainAsset::from_chain(selected_chain).network_name)),
+            Span::raw(format!(" {}  ", network.label())),
             Span::styled("[Enter or /] Search", Style::default().fg(ACCENT)),
         ]));
         if let Some(scheme) = state.mnemonic_scheme {
             meta_lines.push(Line::from(vec![
                 Span::styled(
-                    if matches!(selected_chain, Chain::Starknet | Chain::Ton) {
+                    if matches!(network, KeyNetwork::Chain(Chain::Starknet | Chain::Ton)) {
                         " Contract    : "
-                    } else if is_bitcoin_address_chain(selected_chain) {
+                    } else if matches!(scheme, MnemonicScheme::Bitcoin(_)) {
                         " Address type: "
                     } else {
                         " Scheme      : "
@@ -1892,7 +1906,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
             ]));
         }
         if state.custom_contract() {
-            let fields = if selected_chain == Chain::Ton {
+            let fields = if network == KeyNetwork::Chain(Chain::Ton) {
                 [(" Code BOC    : ", "Base64 contract code"), (" Data BOC    : ", "Base64 initial data")]
             } else {
                 [(" Class hash  : ", "0x…"), (" Constructor : ", r#"JSON array, e.g. ["$pubkey"]"#)]
@@ -1906,7 +1920,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
                 meta_lines.push(Line::from(vec![Span::styled(label, field_style(field)), value]));
             }
         }
-        if !state.ton_native {
+        if bip39 {
             let path = if state.mnemonic_path.is_empty() {
                 let hint = if state.mnemonic_account_path() == "substrate" {
                     "(substrate)  /soft or //hard"
@@ -1927,18 +1941,24 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         }
     }
     let selected = |color| Style::default().fg(Color::Black).bg(color).add_modifier(Modifier::BOLD);
-    if !state.multicoin && selected_chain == Chain::Ton {
+    if state.phrase_types().len() > 1 {
         let mut line = Line::from(Span::styled(" Phrase Type : ", field_style(ImportMnemonicField::PhraseType)));
-        if state.ton_native {
-            line.push_span(Span::styled("[TON Native]", selected(Color::LightMagenta)));
-        } else {
-            line.push_span(Span::styled("[BIP-39]", selected(Color::LightBlue)));
-            line.push_span(" [TON Native]");
+        for kind in state.phrase_types() {
+            if state.phrase_type == PhraseType::TonNative && *kind == PhraseType::Bip39 {
+                continue;
+            }
+            let style = if *kind == state.phrase_type {
+                selected(if bip39 { Color::LightBlue } else { Color::LightMagenta })
+            } else {
+                Style::default()
+            };
+            line.push_span(Span::styled(format!("[{}]", kind.label()), style));
+            line.push_span(" ");
         }
         line.push_span(Span::styled("  [←/→]", Style::default().fg(ACCENT)));
         meta_lines.push(line);
     }
-    if !state.ton_native {
+    if bip39 {
         let mut line = Line::from(Span::styled(" Phrase Size : ", field_style(ImportMnemonicField::WordCount)));
         for size in OnboardingState::BIP39_SIZES {
             let style = if size == state.active_word_count() { selected(Color::Yellow) } else { Style::default() };
@@ -1949,10 +1969,11 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         meta_lines.push(line);
     }
     let error_height = if state.error.is_some() { 1 } else { 0 };
-    let [meta, grid, passphrase, address_area, footer] = Layout::vertical([
+    let [meta, grid, passphrase, restore, address_area, footer] = Layout::vertical([
         Constraint::Length(meta_lines.len() as u16),
         Constraint::Min(5),
-        Constraint::Length(u16::from(!state.ton_native)),
+        Constraint::Length(u16::from(bip39)),
+        Constraint::Length(u16::from(monero)),
         Constraint::Length(preview_height),
         Constraint::Length(1 + error_height),
     ])
@@ -1965,13 +1986,16 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     let rows_count = active_count.div_ceil(cols);
     let filled = state.filled_word_count();
     let valid_words = state.valid_word_count();
-    let phrase_ok = if state.ton_native {
+    let phrase_ok = if monero || !bip39 {
         state.preview_address().is_some()
     } else {
         filled == active_count && Mnemonic::is_valid(state.joined_phrase().as_str())
     };
 
-    let grid_title = if state.ton_native {
+    let grid_title = if monero {
+        let status = if phrase_ok { "Checksum OK" } else { state.phrase_type.label() };
+        format!(" Monero seed ({filled}/{active_count} filled · {valid_words} valid words · {status}) ")
+    } else if state.phrase_type == PhraseType::TonNative {
         let status = if phrase_ok { "TON Native verified" } else { "TON Native" };
         format!(" Recovery Words ({filled}/24 filled · {valid_words} valid words · {status}) ")
     } else if phrase_ok {
@@ -1996,7 +2020,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
             let word_display = if raw.is_empty() { "________".to_string() } else { "*".repeat(raw.chars().count()) };
             let badge = if raw.is_empty() {
                 " "
-            } else if Mnemonic::is_valid_word(raw) {
+            } else if state.valid_word(raw) {
                 "✓"
             } else {
                 "!"
@@ -2005,7 +2029,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
                 Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
             } else if raw.is_empty() {
                 Style::default().fg(MUTED)
-            } else if Mnemonic::is_valid_word(raw) {
+            } else if state.valid_word(raw) {
                 Style::default().fg(SUCCESS)
             } else {
                 Style::default().fg(DANGER)
@@ -2025,7 +2049,11 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         .column_spacing(1);
     frame.render_widget(table, grid);
 
-    if !state.ton_native {
+    if monero {
+        let height = if state.restore_height.is_empty() { "At or before first payment" } else { &state.restore_height };
+        frame.render_widget(Line::from(vec![Span::styled(" Restore block height : ", field_style(ImportMnemonicField::Height)), Span::raw(height)]), restore);
+    }
+    if bip39 {
         let bip39_display = if state.bip39_passphrase.is_empty() {
             " <optional; leave blank if none>".to_string()
         } else {
@@ -2049,7 +2077,7 @@ fn render_lock_password(frame: &mut Frame, area: Rect, state: &OnboardingState, 
         Some(PendingOnboardingAction::CreateWallet) => format!("Create Multichain Wallet ({})", state.name),
         Some(PendingOnboardingAction::ImportMnemonic) if state.multicoin => format!("Import Multichain Wallet ({})", state.name),
         Some(PendingOnboardingAction::ImportMnemonic) => {
-            let chain = Chain::all()[state.chain_index];
+            let chain = state.mnemonic_network.label();
             format!("Import Singlechain Wallet ({} · {})", state.name, chain)
         }
         Some(PendingOnboardingAction::ImportPrivateKey) => format!("Import Private Key ({} · {})", state.name, state.key_network.label()),
@@ -2949,6 +2977,13 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let [body, button, footer] = Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(1)]).areas(inner);
             let seed = matches!(kind, WalletSecret::SeedPhrase);
             if seed {
+                if let Some(derivation) = app.store.monero_derivation(&wallet.id) {
+                    lines.push(Line::from(match derivation {
+                        gem_derivation::MoneroDerivation::Bip39(path) => format!("Monero · BIP-39 · {path}"),
+                        gem_derivation::MoneroDerivation::Polyseed => "Monero · Polyseed".into(),
+                        gem_derivation::MoneroDerivation::Legacy => "Monero · Legacy".into(),
+                    }));
+                }
                 lines.extend(secret.lines().map(Line::from));
                 if let Some(bip39) = bip39_passphrase {
                     lines.push(Line::from(""));
@@ -3126,7 +3161,7 @@ fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filte
         } else {
             Style::default()
         };
-        items.insert(index, ListItem::new(format!(" {check} Monero (XMR)")).style(style));
+        items.insert(index, ListItem::new(format!(" {check} {}", KeyNetwork::Monero.label())).style(style));
     }
     render_stateful_list(frame, chunks[1], List::new(items).block(Block::default().borders(Borders::ALL)), selected, chain_len, scroll_state);
 }

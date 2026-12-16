@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gem_derivation::{
-    BitcoinAddressType, WalletContract, account_index_from_derivation_path, bitcoin_address_from_private_key_by_type, derive_account_from_private_key, derive_accounts_from_mnemonic_with_passphrase,
+    BitcoinAddressType, MoneroDerivation, WalletContract, account_index_from_derivation_path, bitcoin_address_from_private_key_by_type, derive_account_from_private_key, derive_accounts_from_mnemonic_with_passphrase,
     derive_accounts_from_mnemonic_with_passphrase_at_index, derive_bitcoin_accounts_for_chain_with_passphrase, derive_bitcoin_accounts_for_chain_with_passphrase_at_index, derive_bitcoin_private_key_from_mnemonic_with_passphrase,
     derive_legacy_substrate_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase, derive_private_key_from_mnemonic_with_passphrase_for_account_path, derive_wallet_id_from_account,
     starknet_account_type, starknet_wallet_accounts, supports_legacy_substrate_derivation, supports_sibling_account_derivation, ton_wallet_accounts,
@@ -70,6 +70,12 @@ pub enum WalletImportKind {
     PrivateKey {
         value: Zeroizing<String>,
         chain: Chain,
+    },
+    MoneroPhrase {
+        phrase: Zeroizing<String>,
+        bip39_passphrase: Zeroizing<String>,
+        derivation: MoneroDerivation,
+        height: usize,
     },
     Monero {
         spend: Zeroizing<String>,
@@ -199,6 +205,33 @@ impl WalletService {
         };
         let mut monero = None;
         let (wallet_id, wallet_type, accounts) = match import {
+            WalletImportKind::MoneroPhrase {
+                phrase,
+                bip39_passphrase,
+                derivation,
+                height,
+            } => {
+                let key = derivation.derive_key(&phrase, &bip39_passphrase).map_err(|error| error.to_string())?;
+                let address = gem_monero::mainnet_address_from_bip32_key(&key).ok_or("Invalid Monero key")?;
+                let id = WalletId::MoneroPhrase(address);
+                if existing_wallets.iter().any(|wallet| wallet.id == id) {
+                    return Err("This Monero phrase wallet already exists".into());
+                }
+                let keystore_id = self.keystore.keystore_id(id.id());
+                if self.bip39_keystore.get_meta(&keystore_id).map_err(|error| error.to_string())?.is_some() {
+                    return Err("A BIP-39 passphrase already exists for this wallet".into());
+                }
+                let meta = match &derivation {
+                    MoneroDerivation::Bip39(_) => self.raw_keystore.import_mnemonic(&phrase, &password, Some(keystore_id)),
+                    MoneroDerivation::Legacy | MoneroDerivation::Polyseed => self.raw_keystore.import_monero_mnemonic(&phrase, &password, Some(keystore_id)),
+                }
+                .map_err(|error| error.to_string())?;
+                if !meta.created {
+                    return Err("A keystore already exists for this Monero wallet".into());
+                }
+                monero = Some((meta, height, Some(derivation), bip39_passphrase));
+                (id, WalletType::Single, Vec::new())
+            }
             WalletImportKind::Monero { spend, view, height } => {
                 let keys = gem_monero::PrivateKeys::from_hex(&spend, &view).ok_or("Enter matching 64-digit hexadecimal Monero spend and view keys")?;
                 let address = gem_monero::mainnet_address_from_bip32_key(&keys.spend).ok_or("Invalid Monero key")?;
@@ -211,7 +244,7 @@ impl WalletService {
                 if !meta.created {
                     self.imported_monero_key(&id, &password)?;
                 }
-                monero = Some((meta, height));
+                monero = Some((meta, height, None, Zeroizing::default()));
                 (id, WalletType::PrivateKey, Vec::new())
             }
             WalletImportKind::MulticoinPhrase { words, bip39_passphrase } => self.import_mnemonic_wallet(words, None, &bip39_passphrase, &password)?,
@@ -254,8 +287,18 @@ impl WalletService {
             source,
         };
 
-        if let Some((meta, height)) = monero {
-            if let Err(error) = self.store.insert_monero_wallet(&wallet, height) {
+        if let Some((meta, height, derivation, passphrase)) = monero {
+            if !passphrase.is_empty() {
+                let result = self.bip39_keystore.import_private_key(passphrase.as_bytes(), &password, Some(meta.keystore_id.clone()));
+                if !result.as_ref().is_ok_and(|saved| saved.created) {
+                    self.raw_keystore.delete(&meta.keystore_id).map_err(|error| error.to_string())?;
+                    return Err(result.err().map_or_else(|| "BIP-39 passphrase already exists".into(), |error| error.to_string()));
+                }
+            }
+            if let Err(error) = self.store.insert_monero_wallet(&wallet, height, derivation) {
+                if !passphrase.is_empty() {
+                    self.bip39_keystore.delete(&meta.keystore_id).map_err(|cleanup| format!("{error}. Could not remove incomplete passphrase: {cleanup}"))?;
+                }
                 if meta.created {
                     self.raw_keystore.delete(&meta.keystore_id).map_err(|cleanup| format!("{error}. Could not remove incomplete Monero wallet: {cleanup}"))?;
                 }
@@ -335,8 +378,20 @@ impl WalletService {
     }
 
     fn imported_monero_key(&self, id: &WalletId, password: &[u8]) -> Result<Zeroizing<[u8; 32]>, String> {
-        let bytes = self.raw_keystore.decrypt_private_key(&self.keystore.keystore_id(id.id()), password).map_err(|error| error.to_string())?;
-        let spend = Zeroizing::new(bytes.as_slice().try_into().map_err(|_| "Invalid Monero key length")?);
+        let keystore_id = self.keystore.keystore_id(id.id());
+        let spend = match id {
+            WalletId::MoneroPrivateKey(_) => {
+                let bytes = self.raw_keystore.decrypt_private_key(&keystore_id, password).map_err(|error| error.to_string())?;
+                Zeroizing::new(bytes.as_slice().try_into().map_err(|_| "Invalid Monero key length")?)
+            }
+            WalletId::MoneroPhrase(_) => {
+                let derivation = self.store.monero_derivation(id).ok_or("Missing Monero derivation")?;
+                let phrase = self.raw_keystore.decrypt_mnemonic(&keystore_id, password).map_err(|error| error.to_string())?;
+                let passphrase = self.load_bip39_passphrase(&keystore_id, password)?.unwrap_or_default();
+                derivation.derive_key(&phrase, &passphrase).map_err(|error| error.to_string())?
+            }
+            _ => return Err("Expected a single-chain Monero wallet".into()),
+        };
         if gem_monero::mainnet_address_from_bip32_key(&spend).as_deref() != Some(id.address()) {
             return Err("Monero key does not match this wallet".into());
         }
@@ -345,7 +400,7 @@ impl WalletService {
 
     pub fn monero_account(&self, wallet: &Wallet) -> Result<(String, gem_monero::BlockScanner), String> {
         let password = self.current_passphrase().ok_or("Unlock your wallet to use Monero")?;
-        if let WalletId::MoneroPrivateKey(address) = &wallet.id {
+        if let WalletId::MoneroPrivateKey(address) | WalletId::MoneroPhrase(address) = &wallet.id {
             let spend = self.imported_monero_key(&wallet.id, &password)?;
             let scanner = gem_monero::BlockScanner::from_bip32_key(&spend, []).map_err(|_| "Invalid Monero keys")?;
             return Ok((address.clone(), scanner));
@@ -757,12 +812,9 @@ impl WalletService {
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
         match wallet.wallet_type {
             WalletType::Multicoin | WalletType::Single => {
-                let words = self.keystore.export_recovery_phrase(keystore_id.clone(), password.to_vec()).map_err(|error| error.to_string())?;
+                let secret = self.raw_keystore.decrypt_mnemonic(&keystore_id, &password).map_err(|error| error.to_string())?;
                 let bip39_passphrase = self.load_bip39_passphrase(&keystore_id, &password)?;
-                Ok(ExportedSecret {
-                    secret: Zeroizing::new(words.join(" ")),
-                    bip39_passphrase,
-                })
+                Ok(ExportedSecret { secret, bip39_passphrase })
             }
             WalletType::PrivateKey => {
                 let chain = wallet.id.chain().ok_or("Missing private-key wallet chain")?;
@@ -796,7 +848,7 @@ impl WalletService {
         }
         let password = self.verify_passphrase(&wallet, lock_password)?;
         let keys = match &wallet.id {
-            WalletId::MoneroPrivateKey(_) => {
+            WalletId::MoneroPrivateKey(_) | WalletId::MoneroPhrase(_) => {
                 let spend = self.imported_monero_key(&wallet.id, &password)?;
                 gem_monero::private_keys_for_address(&spend, address).ok_or("Could not verify the selected Monero account keys")?
             }
