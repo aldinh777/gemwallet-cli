@@ -1,8 +1,11 @@
 mod english;
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use bip39::Language;
 use crc32fast::Hasher;
 use curve25519_dalek::scalar::Scalar;
+use gem_crypto::random;
 use pbkdf2::pbkdf2_hmac;
 use sha2::Sha256;
 use zeroize::Zeroizing;
@@ -17,6 +20,45 @@ pub struct MoneroMnemonic {
 }
 
 impl MoneroMnemonic {
+    pub fn generate_legacy() -> Result<Zeroizing<Vec<String>>, KeystoreError> {
+        let entropy = Zeroizing::new(random::bytes::<64>()?);
+        let spend = Zeroizing::new(Scalar::from_bytes_mod_order_wide(&entropy));
+        if *spend == Scalar::ZERO {
+            return Err(KeystoreError::invalid_input("Monero spend key"));
+        }
+        let base = WORDS.len() as u64;
+        let mut words = Zeroizing::new(Vec::with_capacity(25));
+        let mut checksum = Hasher::new();
+        for bytes in spend.as_bytes().as_chunks::<4>().0 {
+            let value = u64::from(u32::from_le_bytes(*bytes));
+            let a = value % base;
+            let b = (value / base + a) % base;
+            let c = (value / base / base + b) % base;
+            for index in [a, b, c] {
+                let word = WORDS[index as usize];
+                checksum.update(&word.as_bytes()[..3]);
+                words.push(word.to_owned());
+            }
+        }
+        let check = words[checksum.finalize() as usize % words.len()].clone();
+        words.push(check);
+        Ok(words)
+    }
+
+    pub fn generate_polyseed() -> Result<Zeroizing<Vec<String>>, KeystoreError> {
+        const EPOCH: u64 = 1_635_768_000;
+        const MONTH: u64 = 2_629_746;
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| KeystoreError::invalid_input("system time"))?;
+        let birthday = (time.as_secs().saturating_sub(EPOCH) / MONTH) & 0x3ff;
+        let entropy = Zeroizing::new(random::bytes::<30>()?);
+        let mut indices = Zeroizing::new([0u16; 16]);
+        for (i, bytes) in entropy.as_chunks::<2>().0.iter().enumerate() {
+            indices[i + 1] = ((u16::from_le_bytes(*bytes) & 0x3ff) << 1) | ((birthday >> (14 - i)) & 1) as u16;
+        }
+        indices[0] = polyseed_checksum(&indices);
+        Ok(Zeroizing::new(indices.iter().map(|index| Language::English.word_list()[usize::from(*index)].to_owned()).collect()))
+    }
+
     pub fn is_legacy_word(word: &str) -> bool {
         WORDS.binary_search(&word).is_ok()
     }
@@ -54,17 +96,20 @@ fn polyseed_word(word: &str) -> Option<u16> {
     english.find_word(full)
 }
 
+fn polyseed_checksum(words: &[u16; 16]) -> u16 {
+    // Evaluate at x = 2 in GF(2048), reducing by x^11 + x^2 + 1.
+    words.iter().rev().fold(0u16, |sum, word| {
+        let doubled = (sum << 1) ^ if sum & 0x400 != 0 { 0x805 } else { 0 };
+        doubled ^ word
+    })
+}
+
 fn polyseed(phrase: &str) -> Result<MoneroMnemonic, KeystoreError> {
     let mut words = Zeroizing::new([0u16; 16]);
     for (index, word) in words.iter_mut().zip(phrase.split_whitespace()) {
         *index = polyseed_word(word).ok_or_else(|| KeystoreError::invalid_input("Polyseed word"))?;
     }
-    // Evaluate at x = 2 in GF(2048), reducing by x^11 + x^2 + 1.
-    let checksum = words.iter().rev().fold(0u16, |sum, word| {
-        let doubled = (sum << 1) ^ if sum & 0x400 != 0 { 0x805 } else { 0 };
-        doubled ^ word
-    });
-    if checksum != 0 {
+    if polyseed_checksum(&words) != 0 {
         return Err(KeystoreError::invalid_input("Polyseed checksum"));
     }
 
@@ -124,6 +169,17 @@ mod tests {
     use gem_hash::sha2::sha256;
 
     use super::*;
+
+    #[test]
+    fn test_generate_monero_phrases() {
+        for (words, count) in [(MoneroMnemonic::generate_legacy().unwrap(), 25), (MoneroMnemonic::generate_polyseed().unwrap(), 16)] {
+            assert_eq!(words.len(), count);
+            let phrase = Zeroizing::new(words.join(" "));
+            let parsed = MoneroMnemonic::parse(&phrase).unwrap();
+            assert!(parsed.phrase == phrase);
+            assert!(*parsed.key != [0; 32]);
+        }
+    }
 
     #[test]
     fn test_polyseed() {

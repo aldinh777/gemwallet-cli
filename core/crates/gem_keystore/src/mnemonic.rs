@@ -1,5 +1,6 @@
 use bip39::{Language, Mnemonic as Bip39Mnemonic};
 use gem_crypto::pbkdf::pbkdf2_hmac_sha512;
+use gem_crypto::random;
 use gem_hash::sha2::hmac_sha512;
 use zeroize::Zeroizing;
 
@@ -15,17 +16,38 @@ pub struct TonMnemonic {
 impl TonMnemonic {
     const ITERATIONS: usize = 100_000;
 
+    pub fn generate() -> Result<Zeroizing<Vec<String>>, KeystoreError> {
+        let dictionary = Language::English.word_list();
+        loop {
+            let entropy = Zeroizing::new(random::bytes::<48>()?);
+            let words = Zeroizing::new(
+                entropy
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| dictionary[usize::from(u16::from_le_bytes(*pair)) % dictionary.len()].to_owned())
+                    .collect::<Vec<_>>(),
+            );
+            let phrase = Zeroizing::new(words.join(" "));
+            if Self::basic_seed(&phrase)?.is_some() {
+                return Ok(words);
+            }
+        }
+    }
+
+    fn basic_seed(phrase: &str) -> Result<Option<Zeroizing<[u8; 64]>>, KeystoreError> {
+        let entropy = hmac_sha512(phrase.as_bytes(), b"");
+        let version = pbkdf2_hmac_sha512(entropy.as_slice(), b"TON seed version", Self::ITERATIONS / 256, 1)?;
+        Ok((version[0] == 0).then_some(entropy))
+    }
+
     pub fn parse(phrase: &str) -> Result<Self, KeystoreError> {
         let words = Zeroizing::new(phrase.split_whitespace().map(str::to_ascii_lowercase).collect::<Vec<_>>());
         if words.len() != 24 || !words.iter().all(|word| Language::English.find_word(word).is_some()) {
             return Err(KeystoreError::invalid_input("TON Native phrase (expected 24 words)"));
         }
         let phrase = Zeroizing::new(words.join(" "));
-        let entropy = hmac_sha512(phrase.as_bytes(), b"");
-        let version = pbkdf2_hmac_sha512(entropy.as_slice(), b"TON seed version", Self::ITERATIONS / 256, 1)?;
-        if version[0] != 0 {
-            return Err(KeystoreError::invalid_input("TON Native seed version"));
-        }
+        let entropy = Self::basic_seed(&phrase)?.ok_or_else(|| KeystoreError::invalid_input("TON Native seed version"))?;
         Ok(Self { phrase, entropy })
     }
 
@@ -46,7 +68,7 @@ impl Mnemonic {
 
     pub fn generate(word_count: usize) -> Result<Zeroizing<Vec<String>>, KeystoreError> {
         let entropy_len = entropy_len_for_word_count(word_count)?;
-        let entropy = Zeroizing::new(gem_crypto::random::bytes::<32>()?);
+        let entropy = Zeroizing::new(random::bytes::<32>()?);
         let mnemonic = Bip39Mnemonic::from_entropy_in(Language::English, &entropy[..entropy_len]).map_err(|_| KeystoreError::invalid_input("mnemonic"))?;
         Ok(Zeroizing::new(mnemonic.words().map(ToString::to_string).collect()))
     }
@@ -123,6 +145,14 @@ mod tests {
     use super::*;
     use crate::recording_allocator::RecordingAllocator;
     use crate::testkit::ABANDON_PHRASE;
+
+    #[test]
+    fn test_generate_native_phrase() {
+        let words = TonMnemonic::generate().unwrap();
+        assert_eq!(words.len(), 24);
+        let phrase = Zeroizing::new(words.join(" "));
+        assert!(TonMnemonic::parse(&phrase).unwrap().into_phrase() == phrase);
+    }
 
     #[test]
     fn test_ton_native_rejects_invalid_words_length_and_seed_version() {
