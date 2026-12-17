@@ -16,7 +16,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Gauge, List, Lis
 use crate::app::{
     App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, MnemonicScheme, Modal, MoneroSendState,
     NodeFocus, NodeGroup, OnboardingChoice, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret, asset_usd_value,
-    enabled_chain_set, market_pnl_24h, market_totals, monero_portfolio_index, monero_usd_value, network_label, private_key_options, signing_accounts,
+    enabled_chain_set, market_pnl_24h, market_totals, monero_portfolio_index, monero_usd_value, network_label, private_key_options, signing_accounts, total_asset_quantity,
 };
 use crate::contacts::{ContactEditor, ContactField, contact_addresses};
 use crate::debug_log::{DebugLog, LogLevel};
@@ -909,8 +909,8 @@ fn portfolio_table(compact: bool, rate: &DisplayRate, rows: Vec<Row<'static>>, t
     .block(Block::default().borders(Borders::ALL).title(title))
 }
 
-fn format_portfolio_unit_balance(balance: Option<&AssetBalance>, decimals: u32) -> String {
-    format_unit_amount(balance.map(|b| &b.balance.available), decimals)
+fn format_receive_total(balance: Option<&AssetBalance>, decimals: u32) -> String {
+    format_unit_amount(balance.map(total_asset_quantity).as_ref(), decimals)
 }
 
 fn format_unit_amount(raw: Option<&num_bigint::BigUint>, decimals: u32) -> String {
@@ -1177,6 +1177,50 @@ fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Address, Balance & QR")), details);
 }
 
+fn receive_balance_row(label: Span<'static>, amount: Span<'static>, value: Span<'static>, width: u16) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let mut line = Line::from(label);
+    let width = usize::from(width);
+    if line.width() + amount.width() > width {
+        lines.push(line);
+        line = Line::raw("  ");
+    }
+    line.push_span(amount);
+    if line.width() + value.width() > width {
+        lines.push(line);
+        line = Line::raw("  ");
+    }
+    line.push_span(value);
+    lines.push(line);
+    lines
+}
+
+fn receive_breakdown(balance: &AssetBalance, asset: &Asset, price: Option<&Price>, rate: &DisplayRate, hidden: bool, width: u16) -> Vec<Line<'static>> {
+    let balance = &balance.balance;
+    let components = [("Staked", &balance.staked), ("Frozen", &balance.frozen), ("Locked", &balance.locked)];
+    let mut restricted = components.into_iter().filter(|(_, amount)| **amount != num_bigint::BigUint::ZERO).peekable();
+    if restricted.peek().is_none() {
+        return Vec::new();
+    }
+    let mut rows = std::iter::once(("Available", &balance.available)).chain(restricted).peekable();
+    let mut lines = Vec::new();
+    while let Some((label, amount)) = rows.next() {
+        let branch = if rows.peek().is_some() { "├─" } else { "╰─" };
+        let units = balance_text(hidden, || BigNumberFormatter::plain_value(amount, asset.decimals).unwrap_or_else(|_| "-".into()));
+        let value = balance_text(hidden, || {
+            let Some(price) = price.filter(|p| p.price.is_finite() && p.price > 0.0) else { return "-".into() };
+            BigNumberFormatter::value_as_f64(amount, asset.decimals).map_or_else(|_| "-".into(), |qty| rate.balance(qty * price.price))
+        });
+        lines.extend(receive_balance_row(
+            Span::styled(format!("{branch} {label:<9} : "), Style::default().fg(Color::LightBlue)),
+            Span::raw(format!("{units} {}", asset.symbol)),
+            Span::raw(format!(" | {value}")),
+            width,
+        ));
+    }
+    lines
+}
+
 fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, chain_index: usize) {
     let display = app.display_rate();
     let hidden = app.balances_hidden;
@@ -1248,7 +1292,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             let key = holding.asset.id.to_string();
             let balance = app.holding_balance(&holding.asset, &holding.address);
             let price = app.prices.get(&key).or_else(|| app.group_representative_price(symbol));
-            let unit_text = balance_text(hidden, || format_portfolio_unit_balance(balance, holding.asset.decimals));
+            let unit_text = balance_text(hidden, || format_receive_total(balance, holding.asset.decimals));
             let usd_text = balance_text(hidden, || asset_usd_value(&holding.asset, balance, price).map(|v| rate.balance(v)).unwrap_or_else(|| "-".to_string()));
             let holding_status = app.holding_fetch_status(holding);
             let selected = idx == selected_idx;
@@ -1284,7 +1328,9 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         let key = asset.id.to_string();
         let balance = app.holding_balance(asset, &holding.address);
         let price = app.prices.get(&key).or_else(|| app.group_representative_price(symbol));
-        let unit_text = balance_text(hidden, || app.format_balance_for(asset, &holding.address));
+        let unit_text = balance_text(hidden, || balance.and_then(|b| BigNumberFormatter::plain_value(total_asset_quantity(b), asset.decimals).ok()).unwrap_or_else(|| "-".into()));
+        let width = chunks[1].width.saturating_sub(2);
+        let breakdown = balance.map(|b| receive_breakdown(b, asset, price, rate, hidden, width)).unwrap_or_default();
         let usd_text = balance_text(hidden, || asset_usd_value(asset, balance, price).map(|v| rate.balance(v)).unwrap_or_else(|| "-".to_string()));
         let balance_status = app.holding_balance_status(asset, &holding.address);
         let price_status = app.asset_price_status(&asset.id);
@@ -1295,19 +1341,28 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             None => format!("Receive {} on {network_name} ({chain})", asset.symbol),
         };
         lines.push(Line::from(Span::styled(header, Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))));
-        lines.push(Line::from(""));
+        if breakdown.is_empty() {
+            lines.push(Line::from(""));
+        }
 
-        let mut price_spans = vec![Span::styled("Price   : ", Style::default().fg(MUTED))];
+        let label_width = if breakdown.is_empty() { 7 } else { 12 };
+        let mut price_spans = vec![Span::styled(format!("{:<label_width$} : ", "Price"), Style::default().fg(MUTED))];
         price_spans.extend(format_price_spans(rate, price));
         append_detail_fetch_status(&mut price_spans, &price_status, app.spinner_tick);
         lines.push(Line::from(price_spans));
 
-        let mut balance_spans = vec![
-            Span::styled("Balance : ", Style::default().fg(MUTED)),
-            Span::styled(format!("{unit_text} {}  |  {usd_text}", asset.symbol), Style::default().add_modifier(Modifier::BOLD)),
-        ];
-        append_detail_fetch_status(&mut balance_spans, &balance_status, app.spinner_tick);
-        lines.push(Line::from(balance_spans));
+        let bold = Style::default().add_modifier(Modifier::BOLD);
+        let mut total = receive_balance_row(
+            Span::styled(format!("{:<label_width$} : ", "Balance"), Style::default().fg(MUTED)),
+            Span::styled(format!("{unit_text} {}", asset.symbol), bold),
+            Span::styled(format!(" | {usd_text}"), bold),
+            width,
+        );
+        if let Some(line) = total.last_mut() {
+            append_detail_fetch_status(&mut line.spans, &balance_status, app.spinner_tick);
+        }
+        lines.extend(total);
+        lines.extend(breakdown);
         lines.push(Line::from(vec![
             Span::styled("Address : ", Style::default().fg(MUTED)),
             Span::styled(holding.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
@@ -4100,14 +4155,54 @@ mod tests {
         assert!(receive_text.contains("Receive ETH on Arbitrum"));
         // Left chain list remains trimmed to 4 decimals while right balance pane shows full unit precision
         assert!(receive_text.contains("Arbitrum  0.5 ETH"));
-        assert!(receive_text.contains("0.500000123456789012 ETH  |  $1,000.00"));
+        assert!(receive_text.contains("0.500000123456789012 ETH | $1,000.00"));
         assert!(!receive_text.contains("[H]"));
+
+        let holding = app.receive_selected_holding().unwrap();
+        let mut balance = app.holding_balance(&holding.asset, &holding.address).unwrap().clone();
+        balance.balance.staked = 250_000_000_000_000_000u128.into();
+        let breakdown = receive_breakdown(&balance, &holding.asset, app.prices.get(&holding.asset.id.to_string()), &app.display_rate(), false, 90);
+        assert_eq!(breakdown.len(), 2);
+        assert_eq!(breakdown[1].to_string(), "╰─ Staked    : 0.25 ETH | $500.00");
+        balance.balance.frozen = 125_000_000_000_000_000u128.into();
+        balance.balance.locked = 25_000_000_000_000_000u128.into();
+        app.account_balances.entry(holding.address.clone()).or_default().insert(holding.asset.id.to_string(), balance);
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let full = buffer_text(terminal.backend().buffer());
+        for expected in [
+            "Arbitrum  0.9 ETH ($1,800.00)",
+            "Balance      : 0.900000123456789012 ETH | $1,800.00",
+            "├─ Available : 0.500000123456789012 ETH | $1,000.00",
+            "├─ Staked    : 0.25 ETH | $500.00",
+            "├─ Frozen    : 0.125 ETH | $250.00",
+            "╰─ Locked    : 0.025 ETH | $50.00",
+        ] {
+            assert!(full.contains(expected), "missing {expected}");
+        }
+        let mut narrow = Terminal::new(TestBackend::new(40, 32)).unwrap();
+        narrow.draw(|frame| render(frame, &mut app)).unwrap();
+        let compact = buffer_text(narrow.backend().buffer());
+        for expected in [
+            "0.900000123456789012 ETH",
+            "├─ Available :",
+            "0.500000123456789012 ETH | $1,000.00",
+            "├─ Staked    : 0.25",
+            "├─ Frozen    : 0.125",
+            "╰─ Locked    : 0.025",
+            "Address : ",
+        ] {
+            assert!(compact.contains(expected), "missing {expected}");
+        }
+        assert_eq!(app.format_send_balance(&holding.asset), "0.500000123456789012");
         app.handle_key(KeyCode::Char('V').into());
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let masked = buffer_text(terminal.backend().buffer());
-        assert!(masked.contains("Arbitrum  **** ETH") && masked.contains("**** ETH  |  ****"));
+        assert!(masked.contains("Arbitrum  **** ETH") && masked.contains("**** ETH | ****"));
         assert!(masked.contains("[V] Show") && masked.contains("Address : "));
-        assert!(!masked.contains("0.5 ETH") && !masked.contains("0.500000123456789012") && !masked.contains("$1,000.00"));
+        assert!(masked.contains("├─ Available : **** ETH | ****") && masked.contains("├─ Staked    : **** ETH | ****") && masked.contains("├─ Frozen    : **** ETH | ****") && masked.contains("╰─ Locked    : **** ETH | ****"));
+        for amount in ["0.9 ETH", "0.900000123456789012", "0.500000123456789012", "0.25", "0.125", "0.025", "$1,800.00"] {
+            assert!(!masked.contains(amount), "unmasked {amount}");
+        }
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -4498,11 +4593,11 @@ mod tests {
     #[test]
     fn test_portfolio_balance_and_usd_truncation_thresholds() {
         let id = Chain::Ethereum.as_asset_id();
-        assert_eq!(format_portfolio_unit_balance(None, 18), "-");
-        assert_eq!(format_portfolio_unit_balance(Some(&AssetBalance::new(id.clone(), 0u32.into())), 18), "0");
-        assert_eq!(format_portfolio_unit_balance(Some(&AssetBalance::new(id.clone(), 99_999_999_999_999u128.into())), 18), "<0.0001");
-        assert_eq!(format_portfolio_unit_balance(Some(&AssetBalance::new(id.clone(), 100_000_000_000_000u128.into())), 18), "0.0001");
-        assert_eq!(format_portfolio_unit_balance(Some(&AssetBalance::new(id, 1_234_567_890_000_000_000_000u128.into())), 18), "1,234.5678");
+        assert_eq!(format_receive_total(None, 18), "-");
+        assert_eq!(format_receive_total(Some(&AssetBalance::new(id.clone(), 0u32.into())), 18), "0");
+        assert_eq!(format_receive_total(Some(&AssetBalance::new(id.clone(), 99_999_999_999_999u128.into())), 18), "<0.0001");
+        assert_eq!(format_receive_total(Some(&AssetBalance::new(id.clone(), 100_000_000_000_000u128.into())), 18), "0.0001");
+        assert_eq!(format_receive_total(Some(&AssetBalance::new(id, 1_234_567_890_000_000_000_000u128.into())), 18), "1,234.5678");
 
         assert_eq!(format_usd_balance(0.0), "$0.00");
         assert_eq!(format_usd_balance(0.0099), "<$0.01");

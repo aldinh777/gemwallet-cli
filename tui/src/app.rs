@@ -2707,13 +2707,6 @@ impl App {
         self.assets.get(self.send.asset_index)
     }
 
-    pub fn format_balance_for(&self, asset: &Asset, address: &str) -> String {
-        let Some(balance) = self.holding_balance(asset, address) else {
-            return "-".to_string();
-        };
-        BigNumberFormatter::plain_value(&balance.balance.available, asset.decimals).unwrap_or_else(|_| "0".to_string())
-    }
-
     pub fn send_balance(&self, asset: &Asset) -> Option<&num_bigint::BigUint> {
         let address = if self.send.from_address.is_empty() {
             &self.active_wallet.as_ref()?.account(asset.chain())?.address
