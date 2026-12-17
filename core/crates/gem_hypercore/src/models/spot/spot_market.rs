@@ -33,8 +33,25 @@ pub struct SpotAssetContext {
 #[derive(Debug, Clone, Deserialize)]
 pub struct SpotMetaAndAssetContexts(pub SpotMeta, pub Vec<SpotAssetContext>);
 
+#[derive(Clone, Debug)]
+pub struct SpotPriceLeg {
+    pub market: String,
+    pub inverted: bool,
+}
+
+#[derive(Debug)]
+pub struct SpotQuote {
+    pub current: f64,
+    pub previous: Option<f64>,
+    pub path: Vec<SpotPriceLeg>,
+}
+
 impl SpotMetaAndAssetContexts {
     pub fn usdc_prices(&self) -> HashMap<i32, (f64, Option<f64>)> {
+        self.usdc_quotes().into_iter().map(|(index, quote)| (index, (quote.current, quote.previous))).collect()
+    }
+
+    pub fn usdc_quotes(&self) -> HashMap<i32, SpotQuote> {
         let contexts: HashMap<_, _> = self.1.iter().map(|context| (context.coin.as_str(), context)).collect();
         let mut markets = HashMap::<_, Vec<_>>::new();
         for market in &self.0.universe {
@@ -45,22 +62,36 @@ impl SpotMetaAndAssetContexts {
                 continue;
             }
             let previous = (context.prev_day_px.is_finite() && context.prev_day_px > 0.0).then_some(context.prev_day_px);
-            markets.entry(*quote).or_default().push((*base, current, previous));
-            markets.entry(*base).or_default().push((*quote, current.recip(), previous.map(f64::recip)));
+            markets.entry(*quote).or_default().push((*base, current, previous, &market.name, false));
+            markets.entry(*base).or_default().push((*quote, current.recip(), previous.map(f64::recip), &market.name, true));
         }
 
-        let mut prices = HashMap::from([(0, (1.0, Some(1.0)))]);
+        let mut prices = HashMap::from([(
+            0,
+            SpotQuote {
+                current: 1.0,
+                previous: Some(1.0),
+                path: Vec::new(),
+            },
+        )]);
         let mut pending = VecDeque::from([0]);
         while let Some(token) = pending.pop_front() {
-            let (current, previous) = prices[&token];
-            for &(other, exchange_rate, previous_rate) in markets.get(&token).into_iter().flatten() {
+            let SpotQuote { current, previous, path } = &prices[&token];
+            let (current, previous, path) = (*current, *previous, path.clone());
+            for &(other, exchange_rate, previous_rate, name, inverted) in markets.get(&token).into_iter().flatten() {
                 let price = current * exchange_rate;
                 if let Entry::Vacant(entry) = prices.entry(other)
                     && price.is_finite()
                     && price > 0.0
                 {
                     let previous_price = previous.zip(previous_rate).map(|(price, rate)| price * rate).filter(|price| price.is_finite() && *price > 0.0);
-                    entry.insert((price, previous_price));
+                    let mut legs = path.clone();
+                    legs.push(SpotPriceLeg { market: name.clone(), inverted });
+                    entry.insert(SpotQuote {
+                        current: price,
+                        previous: previous_price,
+                        path: legs,
+                    });
                     pending.push_back(other);
                 }
             }
@@ -135,5 +166,8 @@ mod tests {
         assert_eq!(prices[&197], (49_000.0, Some(48_000.0)));
         assert_eq!(prices[&360], (25.0, Some(20.0)));
         assert!(!prices.contains_key(&42));
+        let quotes = markets.usdc_quotes();
+        assert_eq!(quotes[&197].path[0].market, "@142");
+        assert_eq!(quotes[&360].path.iter().map(|leg| leg.market.as_str()).collect::<Vec<_>>(), ["@107", "@232"]);
     }
 }

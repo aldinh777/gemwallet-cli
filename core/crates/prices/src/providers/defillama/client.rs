@@ -19,6 +19,11 @@ impl<C: Client> DefiLlamaClient<C> {
         Ok(self.client.get::<PricesResponse>(&path).await?)
     }
 
+    pub async fn get_historical_prices(&self, coins: &[String], timestamp: i64) -> Result<PricesResponse, Box<dyn Error + Send + Sync>> {
+        let path = format!("/prices/historical/{timestamp}/{}", coins.join(","));
+        Ok(self.client.get::<PricesResponse>(&path).await?)
+    }
+
     pub async fn get_daily_changes(&self, coins: &[String]) -> Result<PriceChanges, Box<dyn Error + Send + Sync>> {
         let path = format!("/percentage/{}?period=1d", coins.join(","));
         Ok(self.client.get::<PriceChanges>(&path).await?)
