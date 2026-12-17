@@ -129,3 +129,9 @@ Scan these from another device with a test wallet; do not submit the transaction
 | **Light on dark**<br><img src="../data/payments/bitcoin-address-only-inverted.png" width="180" alt="Inverted Bitcoin address QR code"><br>`bitcoin:bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4`<br>WalletConnect and dark-mode screenshots draw the code this way; open the amount screen. | |
 
 </details>
+
+## CLI submission and recovery
+
+Standard transfers and Starknet activation recheck the fee and available balance after confirmation. Esc cancels a pending check. Changes to the amount or fee require another review. A matching pending transfer blocks a duplicate.
+
+Before broadcasting a transfer or swap, the CLI saves a warning for that wallet. It records returned transaction hashes before clearing the warning. After restart it resumes status checks for known pending transfers, activations and swaps on the active wallet. An unknown outcome blocks further standard transfers and swaps until the user verifies the sender’s history and types `CHECKED` in the `U` dialog. Clearing a warning cannot reverse a transaction. Monero retains its own signed transfer recovery flow.

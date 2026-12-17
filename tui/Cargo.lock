@@ -2551,6 +2551,7 @@ dependencies = [
  "prices",
  "primitives",
  "qrcode",
+ "rand 0.9.5",
  "ratatui",
  "secp256k1 0.29.1",
  "serde",

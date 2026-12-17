@@ -1,4 +1,5 @@
 mod app;
+mod backup;
 mod clipboard;
 mod contacts;
 mod debug_log;
@@ -6,6 +7,7 @@ mod display_currency;
 mod message;
 mod network;
 mod qr;
+mod rekey;
 mod statistics;
 mod storage;
 mod swap;
@@ -66,28 +68,44 @@ impl Drop for TerminalGuard {
     }
 }
 
-fn parse_data_dir_arg() -> Result<Option<PathBuf>, String> {
-    let mut args = std::env::args().skip(1);
+struct Options {
+    data_dir: Option<PathBuf>,
+    backup: Option<(PathBuf, bool)>,
+}
+
+fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let mut backup = None;
     let mut data_dir = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--data-dir" => {
-                let value = args.next().ok_or_else(|| "--data-dir requires a path".to_string())?;
+            "-b" | "--backup" | "-r" | "--restore" => {
+                if backup.is_some() {
+                    return Err("Choose one backup operation".into());
+                }
+                let path = args.next().ok_or_else(|| format!("{arg} requires a file"))?;
+                backup = Some((PathBuf::from(path), matches!(arg.as_str(), "-r" | "--restore")));
+            }
+            "-d" | "--data-dir" => {
+                let value = args.next().ok_or_else(|| format!("{arg} requires a path"))?;
                 data_dir = Some(PathBuf::from(value));
             }
             "--help" | "-h" => {
-                println!("Gem Wallet TUI\n\nUsage: {} [--data-dir <PATH>]", env!("CARGO_BIN_NAME"));
+                println!(
+                    "Gem Wallet TUI\n\nUsage: {} [--data-dir PATH] [--backup FILE | --restore FILE]\n\n\
+                     Options:\n  -d, --data-dir PATH  Use this wallet directory\n  -b, --backup FILE    Create an encrypted backup\n  -r, --restore FILE   Restore an encrypted backup\n  -h, --help           Show help",
+                    env!("CARGO_BIN_NAME")
+                );
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
-    Ok(data_dir)
+    Ok(Options { data_dir, backup })
 }
 
 #[tokio::main]
 async fn main() {
-    let data_dir = match parse_data_dir_arg() {
+    let Options { data_dir, backup } = match parse_options(std::env::args().skip(1)) {
         Ok(dir) => dir,
         Err(error) => {
             eprintln!("error: {error}");
@@ -95,7 +113,15 @@ async fn main() {
         }
     };
 
-    let store = match LocalStore::open(data_dir) {
+    if let Some((file, import)) = backup {
+        if let Err(error) = backup::run(data_dir, &file, import) {
+            eprintln!("error: {error}");
+            std::process::exit(1);
+        }
+        println!("{}", if import { "Wallet archive restored" } else { "Encrypted backup created" });
+        return;
+    }
+    let store = match LocalStore::open_exclusive(data_dir) {
         Ok(store) => Arc::new(store),
         Err(error) => {
             eprintln!("failed to initialize local store: {error}");
@@ -132,11 +158,15 @@ async fn main() {
 
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let mut app = App::new(store, wallet_service, network, event_tx);
+    if let Ok(value) = std::env::var("GEMWALLET_REFRESH_SECONDS") {
+        app.refresh_seconds = value.parse::<u32>().ok().filter(|n| *n >= 30).unwrap_or(0);
+    }
     let mut reader = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
 
     let mut mouse_capture = false;
     loop {
+        app.lock_if_remembered_unlock_expired();
         let wants_mouse = matches!(app.tab, Tab::Statistics | Tab::Debug) || matches!(&app.modal, Some(app::Modal::ExportSecretReveal { .. }));
         if wants_mouse != mouse_capture {
             let result = if wants_mouse { execute!(io::stdout(), EnableMouseCapture) } else { execute!(io::stdout(), DisableMouseCapture) };
@@ -171,11 +201,27 @@ async fn main() {
                 }
             }
             Some(bg) = event_rx.recv() => {
+                app.lock_if_remembered_unlock_expired();
                 app.handle_background(bg);
             }
             _ = tick.tick() => {
                 app.on_tick();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn short_and_long_wallet_options() {
+        for (dir, operation, restore) in [("-d", "-b", false), ("--data-dir", "-r", true), ("-d", "--restore", true), ("--data-dir", "--backup", false)] {
+            let options = parse_options([operation, "wallet.gwb", dir, "wallets"].into_iter().map(String::from)).unwrap();
+            assert_eq!(options.data_dir, Some(PathBuf::from("wallets")));
+            assert_eq!(options.backup, Some((PathBuf::from("wallet.gwb"), restore)));
+        }
+        assert!(parse_options(["-b", "one", "--restore", "two"].into_iter().map(String::from)).is_err());
     }
 }

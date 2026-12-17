@@ -230,7 +230,24 @@ impl WalletNetwork {
         if prepared.expired(Instant::now()) {
             return Err("The quote expired before signing. Review a fresh quote.".into());
         }
-        let mut input = prepared.input;
+        let previous = prepared.input;
+        if self.store.uncertain_send(&previous.wallet.id).is_some() {
+            return Err("Previous broadcast unresolved. Press U to review.".into());
+        }
+        let checked = self
+            .load_swap(
+                &previous.wallet,
+                previous.confirm.input.from.clone(),
+                previous.confirm.input.transfer.clone(),
+                previous.swap_quote.clone().ok_or("Missing swap quote")?,
+                prepared.quoted_at,
+                prepared.recipient.clone(),
+            )
+            .await?;
+        let mut input = checked.input;
+        if input.value != previous.value || input.network_fee != previous.network_fee || !super::same_fee(&input.confirm.fee, &previous.confirm.fee) {
+            return Err("Swap amount or fee changed. Review a new quote.".into());
+        }
         let chain = input.confirm.input.transfer.input_asset().chain();
         let quote = input.swap_quote.as_ref().ok_or("Missing swap quote")?;
         let assets = swap_assets(&input.confirm.input.transfer).map_err(|error| error.to_string())?;
@@ -294,8 +311,16 @@ impl WalletNetwork {
                     Err(format!("Partial broadcast. Submitted {}. The quote expired before the remaining transaction.", hashes.join(", ")))
                 };
             }
+            self.store.mark_send(
+                &input.wallet.id,
+                Some(format!(
+                    "{:?} · {} {} (base units) from {} to {}",
+                    transaction.transaction_type, input.value, assets.0.id, input.confirm.input.from.address, destination
+                )),
+            )?;
             let hash = match provider.transaction_broadcast(transaction.data.clone(), input.broadcast_options()).await {
-                Ok(hash) => hash,
+                Ok(hash) if !hash.trim().is_empty() => hash,
+                Ok(_) => return Err("No transaction hash returned. Check before retrying.".into()),
                 Err(error) if hashes.is_empty() => return Err(format!("Swap broadcast failed: {error}")),
                 Err(error) => return Err(format!("Partial broadcast. Submitted {}. Remaining transaction failed: {error}", hashes.join(", "))),
             };
@@ -307,27 +332,40 @@ impl WalletNetwork {
             self.store
                 .upsert_transactions(&input.wallet.id, records)
                 .map_err(|error| format!("Submitted {}. Could not save swap details: {error}", hashes.join(", ")))?;
+            self.store.mark_send(&input.wallet.id, None)?;
         }
         Ok(hashes)
     }
 
-    pub(crate) async fn refresh_swaps(&self, wallet: Wallet) -> Result<bool, String> {
-        let pending = self.store.wallet_transactions(&wallet.id).into_iter().filter(|tx| tx.transaction_type == TransactionType::Swap && !tx.state.is_completed());
+    pub(crate) async fn refresh_pending_transactions(&self, wallet: Wallet) -> Result<Vec<String>, String> {
+        let pending = self.store.pending_transactions(&wallet.id);
         let mut updates = stream::iter(pending)
-            .map(|tx| async move { self.gateway.get_transaction_update(tx.clone()).await.map_err(|error| error.to_string()).and_then(|update| apply_swap_update(tx, update)) })
+            .map(|tx| async move { self.gateway.get_transaction_update(tx.clone()).await.map_err(|error| error.to_string()).and_then(|update| apply_transaction_update(tx, update)) })
             .buffer_unordered(4);
-        let mut changed = false;
+        let mut completed = Vec::new();
         let mut first_error = None;
         while let Some(result) = updates.next().await {
             match result {
-                Ok(Some((original, updated))) => changed |= self.store.replace_tracked_swap(&wallet.id, &original, updated)?,
+                Ok(Some((original, updated))) => {
+                    let notification = updated.state.is_completed().then(|| format!("{} · {} · {:?}", wallet.name, updated.id.chain, updated.state));
+                    if self.store.replace_tracked_transaction(&wallet.id, &original, updated)?
+                        && let Some(message) = notification
+                    {
+                        completed.push(message);
+                    }
+                }
                 Ok(None) => {}
                 Err(error) => {
                     first_error.get_or_insert(error);
                 }
             }
         }
-        first_error.map_or(Ok(changed), Err)
+        if completed.is_empty()
+            && let Some(error) = first_error
+        {
+            return Err(error);
+        }
+        Ok(completed)
     }
 }
 
@@ -341,7 +379,7 @@ fn quote_matches_wallet(quote: &SwapperQuote, assets: &(Asset, Asset), sender: &
         && quote.to_value > BigUint::ZERO
 }
 
-fn apply_swap_update(original: Transaction, update: TransactionUpdate) -> Result<Option<(Transaction, Transaction)>, String> {
+fn apply_transaction_update(original: Transaction, update: TransactionUpdate) -> Result<Option<(Transaction, Transaction)>, String> {
     let mapped = state_update(update.state, &update.changes, &original).map_err(|error| error.to_string())?;
     let mut updated = original.clone();
     updated.state = mapped.state;
@@ -385,6 +423,23 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_send_status_preserves_reviewed_fields() {
+        for state in [TransactionState::Confirmed, TransactionState::Failed, TransactionState::Reverted] {
+            let original = Transaction {
+                state: TransactionState::Pending,
+                transaction_type: TransactionType::Transfer,
+                ..Transaction::mock()
+            };
+            let update = TransactionUpdate::new(state, Vec::new());
+            let (old, saved) = apply_transaction_update(original, update).unwrap().unwrap();
+            assert_eq!(saved.state, state);
+            assert_eq!(saved.value, old.value);
+            assert_eq!(saved.to, old.to);
+            assert_eq!(saved.id, old.id);
+        }
+    }
+
+    #[test]
     fn test_cross_chain_swap_update_keeps_the_deposit_memo_and_records_the_settled_amount() {
         let from = Chain::Ethereum.as_asset_id();
         let to = Chain::Solana.as_asset_id();
@@ -396,7 +451,7 @@ mod tests {
         };
         let metadata = TransactionSwapMetadata::new(from, 10u32.into(), to, 4u32.into(), SwapProvider::NearIntents);
         let update = TransactionUpdate::new(TransactionState::Confirmed, vec![TransactionChange::Metadata(TransactionMetadata::Swap(metadata.clone()))]);
-        let (_, saved) = apply_swap_update(original, update).unwrap().unwrap();
+        let (_, saved) = apply_transaction_update(original, update).unwrap().unwrap();
         assert_eq!(saved.state, TransactionState::Confirmed);
         assert_eq!(saved.memo.as_deref(), Some("37"));
         assert_eq!(saved.swap_metadata(), Some(metadata));

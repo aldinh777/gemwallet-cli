@@ -187,3 +187,17 @@ Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.
 - An answer always belongs to the wallet it was requested for, never the wallet on screen.
 - Prices are kept in USD. Each screen uses the same benchmark quote for its prices, balances and 24-hour market PnL.
 - The app selects a wallet whenever the selected group contains one.
+
+## CLI session and data protection
+
+One running CLI holds the data directory until exit. Changes to saved wallet state are published to the app after the write succeeds. A password change prepares and verifies encrypted copies of the wallet keys and optional passphrases. A restart discards unfinished preparation or completes a committed replacement before opening the wallets. Reset checks both keystores first and reports unreadable entries or failed deletions.
+
+Press `V` on a main page to mask asset quantities, converted values, totals and personal gains or losses with `****`. Navigation and background updates continue. Press `V` again to reveal balances. The setting resets when the app exits.
+
+Asset names, market prices, addresses, transaction history, payment amounts and fees remain visible. Choosing Max can reveal the available amount in the payment form.
+
+Press `?` for page shortcuts and `Ctrl+F` to find local wallets, addresses, assets, contacts and saved transactions. Narrow terminals show a three-column portfolio and stack the address details below the network list.
+
+Use `gw --backup FILE` to create an encrypted snapshot of local wallet state and both keystores. Restore with `gw --restore FILE --data-dir NEW_DIRECTORY` and the password used at backup time. The CLI authenticates the archive and checks the keys before publishing the restored directory. It refuses to replace existing directories or backup files.
+
+A refresh can report an increase relative to an earlier available balance. The CLI warns about unrefreshed data, failed requests and balances or prices five minutes old. To refresh periodically while the portfolio overview is visible, set `GEMWALLET_REFRESH_SECONDS` to at least 30.

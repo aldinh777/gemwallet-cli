@@ -41,7 +41,35 @@ Choose **Create Wallet** during setup or press `a` in Wallets to open the menu. 
 
 **Phrase Type** lists the formats supported by the selected network. For BIP-39, **Phrase Size** offers 12, 15, 18, 21 or 24 words.
 
-Press Enter to generate a fresh phrase. Back up the words in order and record the network and phrase type. Keep any optional BIP-39 passphrase separately. For Monero, record the restore height too. The default of 0 scans from the beginning, which can take a long time.
+Press Enter to generate a fresh phrase. Back up the words in order and record the network and phrase type. Enter the three requested words from your written copy before saving. Press Esc during verification to see the phrase again. Keep any optional BIP-39 passphrase separately. For Monero, record the restore height too. The default of 0 scans from the beginning, which can take a long time.
+
+Choose **Watch Public Address** to monitor a public address without storing signing keys. Choose the network and paste the address. Networks that need local scanning keys cannot use this option.
+
+## Protect and restore your wallets
+
+Only one CLI process can open a data directory at a time. For SSH, reattach to the running tmux session or use a separate `--data-dir` for testing.
+
+You can use `-d` for `--data-dir`, `-b` for `--backup` and `-r` for `--restore`.
+
+Close the running wallet before backing it up. Use a new filename for each backup and a new directory for each restore.
+
+```sh
+gw --backup wallet.gwb
+gw --restore wallet.gwb --data-dir ./restored
+gw --data-dir ./restored
+```
+
+The terminal prompts for the wallet password. Watch-only installations ask you to choose a backup password. Archives include encrypted keys, optional passphrases, account paths, contacts, wallet settings and transaction state. They are limited to 128 MiB. Protect the archive and keep the password you used at backup time. Changing the wallet password later leaves older archives unchanged. Keep an offline phrase backup too. Verify restored addresses and recent activity before sending.
+
+## Terminal shortcuts and activity
+
+- Press `?` on a main page for its shortcuts. On Send, focus Priority or Submit first.
+- Press `Ctrl+F` on a main page to search local wallets, addresses, assets, contacts and saved transactions. Use the arrows to read a match.
+- Press `V` on a main page to mask balances, totals and personal gains or losses. Press it again to show them. Addresses, market prices and transaction amounts stay visible. Use `L` to lock signing.
+- Press `r` on Portfolio to refresh. To refresh automatically while browsing the overview, set `GEMWALLET_REFRESH_SECONDS` to 30 or more. Automatic balance refresh is off by default. Refreshing queries the configured providers for wallet addresses.
+- An increase in a previously observed available balance shows a notice. A balance change alone does not establish the source of funds. Portfolio marks balances and prices that may be stale after five minutes, before a successful refresh or after a fetch failure.
+
+Pending transfers and swaps with known hashes resume status checks while their wallet is active. If a broadcast times out, the network may already have accepted the transaction. Press `U` from that wallet's overview to inspect the warning. Verify the sender's activity independently before typing `CHECKED` to permit another submission. Esc keeps the warning. The CLI never automatically resends an uncertain payment.
 
 ## Single-chain recovery
 

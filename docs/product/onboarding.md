@@ -6,7 +6,7 @@ New and imported wallets default to `#1`, `#2`, and so on. Numbering starts at t
 
 ## CLI setup navigation
 
-The menu lists **Create Wallet**, **Import Recovery Phrase** and **Import Singlechain Private Key** in that order. Derive from appears last when available.
+The menu lists **Create Wallet**, **Import Recovery Phrase**, **Import Singlechain Private Key** and **Watch Public Address** in that order. Derive from appears last when available.
 
 Escape goes back one screen. From a chain picker it returns to the form without changing the selection. From the password screen it returns to the preceding backup, passphrase, address review or private-key screen. Leaving address review restores the same editing field. Leaving a creation or import form clears its draft and returns to the menu with the same option highlighted. From the menu, Escape returns to Wallets if a wallet exists. On first run the menu stays open. After saving, Escape dismisses the scan screen and keeps the saved wallet.
 
@@ -42,7 +42,11 @@ Choose **Create Wallet** at first run or from the Wallets menu opened with `a`. 
 
 Back up the words in order, the network and the phrase type. BIP-39 offers a separate optional passphrase after the backup step. For Monero, record the restore height. The default of 0 scans from the beginning. Use a height at or before the first payment to avoid missing funds.
 
-Press Enter outside the chain selector to generate a fresh phrase. Escape from the backup screen discards the generated phrase and returns to the form with the settings intact. Confirming the backup and completing any required password steps creates and selects the new wallet. The global wallet password protects the phrase.
+Press Enter outside the chain selector to generate a fresh phrase. Escape from the backup screen discards the generated phrase and returns to the form with the settings intact. The CLI asks for three distinct, randomly selected word positions before it can save. Esc during this check returns to the same phrase. Completing the check and any required password steps creates and selects the new wallet. The global wallet password protects the phrase.
+
+### Watch a public address
+
+Choose a network and enter a valid public address. The CLI stores a watch-only wallet with no key. Networks requiring local scanning keys are excluded. Watch-only wallets can display balances and addresses. Signing, activation, key export and address derivation are unavailable. Creating the first signing wallet still requires a new lock password.
 
 ## Import wallet
 
@@ -122,7 +126,7 @@ For Custom, paste the contract code and initial data as two separate single-root
 
 ## Derive a wallet from an existing wallet
 
-In the CLI, highlight a wallet backed by a Secret Phrase in Wallets and press `a`. Below **Import Singlechain Private Key**, the menu shows **Derive from** followed by the wallet’s name. With the wallet unlocked, selecting that option creates and selects a sibling wallet on the supported networks. First-run onboarding offers create and import.
+In the CLI, highlight a wallet backed by a Secret Phrase in Wallets and press `a`. Below **Watch Public Address**, the menu shows **Derive from** followed by the wallet’s name. With the wallet unlocked, selecting that option creates and selects a sibling wallet on the supported networks. First-run onboarding offers create and import.
 
 The initial balance scan checks every network that supports sibling derivation for a multicoin sibling. It adds funded accounts to the sibling’s existing networks. A single-chain sibling scans its own network.
 

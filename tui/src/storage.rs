@@ -59,6 +59,8 @@ pub struct LocalState {
     pub account_balances: HashMap<String, HashMap<String, HashMap<String, AssetBalance>>>,
     #[serde(default)]
     pub transactions: HashMap<String, Vec<Transaction>>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    uncertain_sends: HashMap<String, String>,
     #[serde(default)]
     pub preferences: HashMap<String, String>,
     #[serde(default)]
@@ -200,6 +202,7 @@ pub struct DerivedWalletOrigin {
 
 #[derive(Debug)]
 pub struct LocalStore {
+    _lease: Option<File>,
     data_dir: PathBuf,
     keystore_dir: PathBuf,
     bip39_keystore_dir: PathBuf,
@@ -208,7 +211,20 @@ pub struct LocalStore {
 }
 
 impl LocalStore {
+    pub fn open_exclusive(data_dir: Option<PathBuf>) -> Result<Self, String> {
+        let dir = resolve_data_dir(data_dir);
+        ensure_private_dir(&dir)?;
+        let lease = File::options().create(true).truncate(false).read(true).write(true).open(dir.join(".gw.lock")).map_err(|e| e.to_string())?;
+        lease.try_lock().map_err(|e| format!("Cannot lock {}. Close any other gw using this directory ({e})", dir.display()))?;
+        Self::load(Some(dir), Some(lease))
+    }
+
+    #[cfg(test)]
     pub fn open(data_dir: Option<PathBuf>) -> Result<Self, String> {
+        Self::load(data_dir, None)
+    }
+
+    fn load(data_dir: Option<PathBuf>, lease: Option<File>) -> Result<Self, String> {
         let data_dir = resolve_data_dir(data_dir);
         ensure_private_dir(&data_dir)?;
         let keystore_dir = data_dir.join(KEYSTORE_DIR_NAME);
@@ -237,6 +253,7 @@ impl LocalStore {
         };
 
         let store = Self {
+            _lease: lease,
             data_dir,
             keystore_dir,
             bip39_keystore_dir,
@@ -335,6 +352,16 @@ impl LocalStore {
             return Err(error);
         }
         Ok(pins)
+    }
+
+    fn commit(&self, current: &mut LocalState, updated: LocalState) -> Result<(), String> {
+        self.persist_locked(&updated)?;
+        *current = updated;
+        Ok(())
+    }
+
+    pub fn has_keys(&self) -> bool {
+        self.lock_state().wallets.iter().any(|w| w.wallet_type != primitives::WalletType::View)
     }
 
     fn persist_locked(&self, state: &LocalState) -> Result<(), String> {
@@ -529,18 +556,20 @@ impl LocalStore {
     }
 
     pub fn set_current_wallet_id(&self, wallet_id: WalletId) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         if !state.active_wallets().any(|wallet| wallet.id == wallet_id) {
             return Err(format!("unknown wallet id: {wallet_id}"));
         }
         state.current_wallet_id = Some(wallet_id);
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
     }
 
     pub fn upsert_wallet(&self, wallet: Wallet, default_assets: Vec<Asset>) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         upsert_wallet_locked(&mut state, &wallet, default_assets);
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
     }
 
     pub fn ton_wallet_id(&self, wallet: &WalletId, address: &str) -> Option<u32> {
@@ -592,15 +621,17 @@ impl LocalStore {
     }
 
     pub fn upsert_derived_wallet(&self, wallet: Wallet, default_assets: Vec<Asset>, origin: DerivedWalletOrigin) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         let key = wallet.id.id();
         upsert_wallet_locked(&mut state, &wallet, default_assets);
         state.derived_wallets.insert(key, origin);
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
     }
 
     pub fn move_wallet(&self, wallet_id: &WalletId, move_up: bool) -> Result<Option<usize>, String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         let visible: Vec<_> = state.wallets.iter().enumerate().filter_map(|(index, wallet)| state.wallet_groups.contains(&wallet.id).then_some(index)).collect();
         let position = visible.iter().position(|&index| &state.wallets[index].id == wallet_id).ok_or_else(|| format!("unknown wallet id: {wallet_id}"))?;
         let new_position = if move_up { position.checked_sub(1) } else { (position + 1 < visible.len()).then_some(position + 1) };
@@ -612,7 +643,7 @@ impl LocalStore {
         for (index, wallet) in state.wallets.iter_mut().enumerate() {
             wallet.index = index as i32;
         }
-        self.persist_locked(&state)?;
+        self.commit(&mut current, state)?;
         Ok(Some(new_position))
     }
 
@@ -621,18 +652,20 @@ impl LocalStore {
         if trimmed.is_empty() {
             return Err("Wallet name cannot be empty".to_string());
         }
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         let Some(wallet) = state.wallets.iter_mut().find(|item| &item.id == wallet_id) else {
             return Err(format!("unknown wallet id: {wallet_id}"));
         };
         wallet.name = trimmed.to_string();
         let updated = wallet.clone();
-        self.persist_locked(&state)?;
+        self.commit(&mut current, state)?;
         Ok(updated)
     }
 
     pub fn replace_wallet_accounts(&self, wallet: Wallet) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         let key = wallet.id.id();
         let active_chains: std::collections::HashSet<Chain> = wallet.accounts.iter().map(|acc| acc.chain).collect();
         state.insert_or_replace_wallet(&wallet);
@@ -644,11 +677,12 @@ impl LocalStore {
                 assets.push(native);
             }
         }
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
     }
 
     pub fn delete_wallet(&self, wallet_id: &WalletId) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         state.wallets.retain(|wallet| &wallet.id != wallet_id);
         let key = wallet_id.id();
         state.wallet_groups.membership.remove(&key);
@@ -659,6 +693,7 @@ impl LocalStore {
         state.balances.remove(&key);
         state.account_balances.remove(&key);
         state.transactions.remove(&key);
+        state.uncertain_sends.remove(&key);
         state.monero_derivations.remove(&key);
         state.monero.remove(&key);
         state.pending_monero.remove(&key);
@@ -666,11 +701,12 @@ impl LocalStore {
             let next = state.active_wallets().next().map(|wallet| wallet.id.clone());
             state.current_wallet_id = next;
         }
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
     }
 
     pub fn clear_wallets(&self) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         state.contacts.clear();
         state.wallets.clear();
         state.wallet_groups = WalletGroups::default();
@@ -682,10 +718,11 @@ impl LocalStore {
         state.balances.clear();
         state.account_balances.clear();
         state.transactions.clear();
+        state.uncertain_sends.clear();
         state.monero_derivations.clear();
         state.monero.clear();
         state.pending_monero.clear();
-        self.persist_locked(&state)?;
+        self.commit(&mut current, state)?;
 
         for entry in fs::read_dir(&self.data_dir).map_err(|error| format!("failed to list wallet data: {error}"))? {
             let entry = entry.map_err(|error| format!("failed to read wallet data entry: {error}"))?;
@@ -735,7 +772,8 @@ impl LocalStore {
     }
 
     pub fn remove_asset(&self, wallet_id: &WalletId, asset_id: &AssetId) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         let key = wallet_id.id();
         let id_str = asset_id.to_string();
         if let Some(assets) = state.assets.get_mut(&key) {
@@ -749,11 +787,12 @@ impl LocalStore {
                 map.remove(&id_str);
             }
         }
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
     }
 
     pub fn remove_chain_assets(&self, wallet_id: &WalletId, chain: Chain) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         let key = wallet_id.id();
         let mut removed_ids = Vec::new();
         if let Some(assets) = state.assets.get_mut(&key) {
@@ -777,11 +816,12 @@ impl LocalStore {
                 }
             }
         }
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
     }
 
     pub fn remove_address_balances(&self, wallet_id: &WalletId, address: &str) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         let key = wallet_id.id();
         let removed_assets: Vec<AssetId> = state
             .account_balances
@@ -790,7 +830,7 @@ impl LocalStore {
             .map(|entries| entries.into_values().map(|b| b.asset_id).collect())
             .unwrap_or_default();
         Self::recompute_aggregate_balances(&mut state, &key, &removed_assets);
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
     }
 
     pub fn wallet_balances(&self, wallet_id: &WalletId) -> HashMap<String, AssetBalance> {
@@ -803,16 +843,18 @@ impl LocalStore {
 
     #[cfg(test)]
     pub fn save_balances(&self, wallet_id: &WalletId, updates: Vec<AssetBalance>) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         let entry = state.balances.entry(wallet_id.id()).or_default();
         for balance in updates {
             entry.insert(balance.asset_id.to_string(), balance);
         }
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
     }
 
     pub fn save_account_balances(&self, wallet_id: &WalletId, updates: Vec<(String, AssetBalance)>) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         let key = wallet_id.id();
         let mut touched_assets = Vec::new();
         {
@@ -825,7 +867,7 @@ impl LocalStore {
             }
         }
         Self::recompute_aggregate_balances(&mut state, &key, &touched_assets);
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
     }
 
     fn recompute_aggregate_balances(state: &mut LocalState, wallet_key: &str, asset_ids: &[AssetId]) {
@@ -861,9 +903,36 @@ impl LocalStore {
         if updates.is_empty() {
             return Ok(());
         }
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         state.prices.extend(updates);
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
+    }
+
+    pub fn uncertain_send(&self, wallet: &WalletId) -> Option<String> {
+        self.lock_state().uncertain_sends.get(&wallet.id()).cloned()
+    }
+
+    pub fn mark_send(&self, wallet: &WalletId, details: Option<String>) -> Result<(), String> {
+        let mut current = self.lock_state();
+        let mut state = current.clone();
+        if let Some(details) = details {
+            if state.uncertain_sends.insert(wallet.id(), details).is_some() {
+                return Err("Previous broadcast unresolved. Press U to review.".into());
+            }
+        } else {
+            state.uncertain_sends.remove(&wallet.id());
+        }
+        self.commit(&mut current, state)?;
+        #[cfg(unix)]
+        File::open(&self.data_dir).and_then(|dir| dir.sync_all()).map_err(|e| format!("Could not sync broadcast status: {e}"))?;
+        Ok(())
+    }
+
+    pub fn pending_transactions(&self, wallet: &WalletId) -> impl Iterator<Item = Transaction> + use<> {
+        self.wallet_transactions(wallet)
+            .into_iter()
+            .filter(|tx| matches!(tx.transaction_type, TransactionType::Swap | TransactionType::Transfer | TransactionType::AssetActivation) && !tx.state.is_completed())
     }
 
     pub fn wallet_transactions(&self, wallet_id: &WalletId) -> Vec<Transaction> {
@@ -873,7 +942,8 @@ impl LocalStore {
     }
 
     pub fn upsert_transactions(&self, wallet_id: &WalletId, incoming: Vec<Transaction>) -> Result<(), String> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         let entry = state.transactions.entry(wallet_id.id()).or_default();
         for tx in incoming {
             if let Some(existing) = entry.iter_mut().find(|item| item.id == tx.id) {
@@ -885,12 +955,12 @@ impl LocalStore {
             }
         }
         entry.sort_by_key(|tx| std::cmp::Reverse(tx.created_at));
-        self.persist_locked(&state)
+        self.commit(&mut current, state)
     }
 }
 
 impl LocalStore {
-    pub(crate) fn replace_tracked_swap(&self, wallet_id: &WalletId, original: &Transaction, update: Transaction) -> Result<bool, String> {
+    pub(crate) fn replace_tracked_transaction(&self, wallet_id: &WalletId, original: &Transaction, update: Transaction) -> Result<bool, String> {
         let mut state = self.lock_state();
         let Some(entries) = state.transactions.get_mut(&wallet_id.id()) else { return Ok(false) };
         let Some(index) = entries.iter().position(|transaction| transaction == original) else { return Ok(false) };
@@ -968,21 +1038,24 @@ impl GemPreferencesStore for LocalStore {
     }
 
     fn set(&self, key: String, value: String) -> Result<(), GemServiceError> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         state.preferences.insert(key, value);
-        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+        self.commit(&mut current, state).map_err(|msg| GemServiceError::Store { msg })
     }
 
     fn remove(&self, key: String) -> Result<(), GemServiceError> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         state.preferences.remove(&key);
-        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+        self.commit(&mut current, state).map_err(|msg| GemServiceError::Store { msg })
     }
 
     fn clear(&self) -> Result<(), GemServiceError> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         state.preferences.clear();
-        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+        self.commit(&mut current, state).map_err(|msg| GemServiceError::Store { msg })
     }
 }
 
@@ -992,15 +1065,17 @@ impl GemSecureStore for LocalStore {
     }
 
     fn set(&self, key: String, value: String) -> Result<(), GemServiceError> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         state.preferences.insert(format!("secure:{key}"), value);
-        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+        self.commit(&mut current, state).map_err(|msg| GemServiceError::Store { msg })
     }
 
     fn remove(&self, key: String) -> Result<(), GemServiceError> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         state.preferences.remove(&format!("secure:{key}"));
-        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+        self.commit(&mut current, state).map_err(|msg| GemServiceError::Store { msg })
     }
 }
 
@@ -1011,20 +1086,22 @@ impl GemNodeStore for LocalStore {
     }
 
     async fn add_node(&self, chain: Chain, node: Node) -> Result<(), GemServiceError> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         let nodes = state.custom_nodes.entry(chain.as_ref().to_string()).or_default();
         if !nodes.iter().any(|existing| existing.url == node.url) {
             nodes.push(node);
         }
-        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+        self.commit(&mut current, state).map_err(|msg| GemServiceError::Store { msg })
     }
 
     async fn delete_node(&self, chain: Chain, url: String) -> Result<(), GemServiceError> {
-        let mut state = self.lock_state();
+        let mut current = self.lock_state();
+        let mut state = current.clone();
         if let Some(nodes) = state.custom_nodes.get_mut(chain.as_ref()) {
             nodes.retain(|node| node.url != url);
         }
-        self.persist_locked(&state).map_err(|msg| GemServiceError::Store { msg })
+        self.commit(&mut current, state).map_err(|msg| GemServiceError::Store { msg })
     }
 }
 
@@ -1171,6 +1248,52 @@ mod tests {
     fn temp_dir(name: &str) -> PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("gemwallet_tui_test_{name}_{nanos}"))
+    }
+
+    #[test]
+    fn pending_transfer_survives_restart_and_only_completes_once() {
+        let dir = temp_dir("pending");
+        let store = LocalStore::open_exclusive(Some(dir.clone())).unwrap();
+        let wallet = Wallet::mock_with_accounts(vec![Account::mock(Chain::Solana, "address")]);
+        store.upsert_wallet(wallet.clone(), vec![]).unwrap();
+        let tx = Transaction {
+            state: primitives::TransactionState::Pending,
+            transaction_type: TransactionType::Transfer,
+            ..Transaction::mock()
+        };
+        store.upsert_transactions(&wallet.id, vec![tx]).unwrap();
+        drop(store);
+        let store = LocalStore::open_exclusive(Some(dir.clone())).unwrap();
+        let pending = store.pending_transactions(&wallet.id).next().unwrap();
+        let done = Transaction {
+            state: primitives::TransactionState::Confirmed,
+            ..pending.clone()
+        };
+        assert!(store.replace_tracked_transaction(&wallet.id, &pending, done.clone()).unwrap());
+        assert!(!store.replace_tracked_transaction(&wallet.id, &pending, done).unwrap());
+        assert!(store.pending_transactions(&wallet.id).next().is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn exclusive_store_releases_lease_on_close() {
+        let dir = temp_dir("lease");
+        let store = LocalStore::open_exclusive(Some(dir.clone())).unwrap();
+        assert!(LocalStore::open_exclusive(Some(dir.join("."))).is_err());
+        drop(store);
+        LocalStore::open_exclusive(Some(dir.clone())).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_state_write_preserves_wallet_list() {
+        let dir = temp_dir("failed_write");
+        let store = LocalStore::open(Some(dir.clone())).unwrap();
+        fs::create_dir(dir.join("state.json.tmp")).unwrap();
+        let wallet = Wallet::mock_with_accounts(vec![Account::mock(Chain::Solana, "address")]);
+        assert!(store.upsert_wallet(wallet, vec![]).is_err());
+        assert!(!store.has_wallets());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

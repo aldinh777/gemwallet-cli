@@ -118,7 +118,23 @@ pub struct PreparedTransfer {
     pub load_data: TransactionLoadData,
 }
 
+fn same_fee(a: &primitives::TransactionFee, b: &primitives::TransactionFee) -> bool {
+    a.fee == b.fee && a.fee_asset == b.fee_asset && a.gas_price_type == b.gas_price_type && a.gas_limit == b.gas_limit && a.options == b.options
+}
+
 impl PreparedTransfer {
+    pub fn matches_review(&self, other: &Self) -> bool {
+        self.chain == other.chain
+            && self.asset.id == other.asset.id
+            && self.from_address == other.from_address
+            && self.to_address == other.to_address
+            && self.value == other.value
+            && self.memo == other.memo
+            && self.load_input.is_max_value == other.load_input.is_max_value
+            && std::mem::discriminant(&self.load_input.input_type) == std::mem::discriminant(&other.load_input.input_type)
+            && same_fee(&self.load_data.fee, &other.load_data.fee)
+    }
+
     pub fn signer_input(&self) -> SignerInput {
         SignerInput::new(self.load_input.clone(), self.load_data.fee.clone())
     }
@@ -1096,13 +1112,40 @@ impl WalletNetwork {
         })
     }
 
-    pub async fn broadcast_transactions(&self, chain: Chain, payloads: Vec<String>) -> Result<Vec<String>, String> {
-        let provider = self.provider(chain)?;
+    pub async fn recheck_transfer(&self, wallet: &Wallet, review: &PreparedTransfer) -> Result<PreparedTransfer, String> {
+        match review.load_input.input_type {
+            TransactionInputType::Account { .. } => self.prepare_starknet_activation(wallet, Some(&review.from_address), review.fee_priority).await,
+            TransactionInputType::Transfer { .. } => {
+                self.prepare_transfer(
+                    wallet,
+                    review.asset.clone(),
+                    Some(&review.from_address),
+                    &review.to_address,
+                    review.value.clone(),
+                    review.memo.clone(),
+                    review.load_input.is_max_value,
+                    review.fee_priority,
+                )
+                .await
+            }
+            _ => Err("Unsupported transfer type".into()),
+        }
+    }
+
+    pub async fn broadcast_transactions(&self, wallet: &primitives::WalletId, prepared: &PreparedTransfer, payloads: Vec<String>) -> Result<Vec<String>, String> {
+        let provider = self.provider(prepared.chain)?;
         let mut hashes = Vec::with_capacity(payloads.len());
         for payload in payloads {
             let hash = provider.transaction_broadcast(payload, BroadcastOptions::default()).await.map_err(|error| format!("broadcast failed: {error}"))?;
+            if hash.trim().is_empty() {
+                return Err("No transaction hash returned".into());
+            }
+            self.store
+                .upsert_transactions(wallet, vec![self.build_local_transaction(prepared, hash.clone())])
+                .map_err(|e| format!("Submitted {hash}. Cannot save: {e}"))?;
             hashes.push(hash);
         }
+        self.store.mark_send(wallet, None)?;
         Ok(hashes)
     }
 

@@ -14,7 +14,7 @@ use gemstone::services::swap::session::{GemSwapProviderAnswer, GemSwapQuotePhase
 use gemstone::services::swap::{GemSwapQuoteProviders, GemSwapQuoteSummary, swap_quote_summary};
 use num_bigint::BigUint;
 use number_formatter::BigNumberFormatter;
-use primitives::{Asset, AssetId, ChainAsset, TransactionType, Wallet, WalletType};
+use primitives::{Asset, AssetId, ChainAsset, Wallet, WalletType};
 
 use crate::app::{App, BackgroundEvent, ChainHolding, Modal, PortfolioGroup};
 
@@ -138,7 +138,7 @@ pub(crate) enum SwapEvent {
     Answer(GemSwapRequest, Box<GemSwapProviderAnswer>),
     Prepared(Result<Box<PreparedSwap>, String>),
     Submitted(Result<Vec<String>, String>),
-    Status(Result<bool, String>),
+    Status(Result<Vec<String>, String>),
 }
 
 fn number_format() -> GemNumberFormat {
@@ -523,7 +523,12 @@ impl SwapForm {
                 lines.push(row(
                     SwapField::Amount,
                     "Amount",
-                    format!("{}  (available {} {})", self.amount, amount_text(self.available(app), self.pay().decimals), self.pay().symbol),
+                    format!(
+                        "{}  (available {} {})",
+                        self.amount,
+                        crate::ui::balance_text(app.balances_hidden, || amount_text(self.available(app), self.pay().decimals)),
+                        self.pay().symbol
+                    ),
                 ));
                 lines.push(row(SwapField::Receive, "Receive asset", asset_label(self.receive())));
                 let slippage = if self.slippage.is_empty() { "Auto".into() } else { format!("{}%", self.slippage) };
@@ -911,16 +916,12 @@ impl App {
         let now = Instant::now();
         if now >= self.swap_poll_after && !self.swap_poll_running {
             self.swap_poll_after = now + STATUS_REFRESH;
-            if let Some(wallet) = self
-                .active_wallet
-                .clone()
-                .filter(|wallet| self.store.wallet_transactions(&wallet.id).iter().any(|tx| tx.transaction_type == TransactionType::Swap && !tx.state.is_completed()))
-            {
+            if let Some(wallet) = self.active_wallet.clone().filter(|wallet| self.store.pending_transactions(&wallet.id).next().is_some()) {
                 self.swap_poll_running = true;
                 let network = self.network.clone();
                 let events = self.event_tx.clone();
                 tokio::spawn(async move {
-                    let result = network.refresh_swaps(wallet).await;
+                    let result = network.refresh_pending_transactions(wallet).await;
                     let _ = events.send(BackgroundEvent::Swap(0, SwapEvent::Status(result)));
                 });
             }
@@ -952,16 +953,17 @@ impl App {
             SwapEvent::Status(result) => {
                 self.swap_poll_running = false;
                 match result {
-                    Ok(true) => {
+                    Ok(messages) if !messages.is_empty() => {
+                        self.notify_activity(messages.join(" · "));
                         self.reload_active_wallet_data();
                         if self.wallet_service.is_unlocked() {
                             self.spawn_refresh_balances();
                         }
                     }
-                    Ok(false) => {}
+                    Ok(_) => {}
                     Err(error) => {
                         self.reload_active_wallet_data();
-                        self.set_status(format!("Could not refresh swap status: {error}"), true);
+                        self.set_status(format!("Could not refresh transaction status: {error}"), true);
                     }
                 }
                 return;

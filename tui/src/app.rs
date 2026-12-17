@@ -17,7 +17,7 @@ use gemstone::services::chain::rules::chain_matches_query;
 use gemstone::services::node::rules::node_url;
 use gemstone::services::preferences::GemPreferencesStore;
 use number_formatter::BigNumberFormatter;
-use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, ChainType, FeePriority, Price, Transaction, TransactionInputType, Wallet, WalletId, WalletSource, WalletType};
+use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, ChainType, FeePriority, Price, TransactionInputType, Wallet, WalletId, WalletSource, WalletType};
 use ratatui::widgets::{ListState, TableState};
 use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
@@ -133,6 +133,7 @@ pub enum OnboardingMode {
     PickCreateChain,
     CreateWallet,
     CreateShowPhrase,
+    VerifyBackup,
     CreateConfirmPassphrase,
     ImportMnemonic,
     ImportPrivateKey,
@@ -327,6 +328,7 @@ pub enum OnboardingChoice<'a> {
     CreateWallet,
     ImportMnemonic,
     ImportPrivateKey,
+    WatchAddress,
     Derive(&'a Wallet),
 }
 
@@ -337,6 +339,9 @@ pub struct OnboardingState {
     pub phrase_type: PhraseType,
     phrase_size_index: usize,
     pub ton_generation: Option<oneshot::Receiver<Result<Zeroizing<Vec<String>>, gem_keystore::KeystoreError>>>,
+    pub watch_only: bool,
+    pub backup_positions: Vec<usize>,
+    pub backup_answer: Zeroizing<String>,
     pub generated_words: Option<Zeroizing<Vec<String>>>,
     pub name: String,
     pub multicoin: bool,
@@ -382,6 +387,9 @@ impl OnboardingState {
             phrase_type: PhraseType::Bip39,
             phrase_size_index: 0,
             ton_generation: None,
+            watch_only: false,
+            backup_positions: Vec::new(),
+            backup_answer: Zeroizing::default(),
             generated_words: None,
             name: next_default_wallet_name(wallets),
             multicoin: true,
@@ -414,7 +422,7 @@ impl OnboardingState {
     }
 
     pub fn menu_choices(&self) -> impl Iterator<Item = OnboardingChoice<'_>> {
-        [OnboardingChoice::CreateWallet, OnboardingChoice::ImportMnemonic, OnboardingChoice::ImportPrivateKey]
+        [OnboardingChoice::CreateWallet, OnboardingChoice::ImportMnemonic, OnboardingChoice::ImportPrivateKey, OnboardingChoice::WatchAddress]
             .into_iter()
             .chain(self.derivation_source.as_ref().map(OnboardingChoice::Derive))
     }
@@ -443,6 +451,11 @@ impl OnboardingState {
             OnboardingMode::CreateShowPhrase => {
                 self.generated_words = None;
                 OnboardingMode::CreateWallet
+            }
+            OnboardingMode::VerifyBackup => {
+                self.backup_answer = Zeroizing::default();
+                self.backup_positions.clear();
+                OnboardingMode::CreateShowPhrase
             }
             OnboardingMode::CreateConfirmPassphrase => {
                 self.bip39_passphrase = Zeroizing::default();
@@ -536,7 +549,11 @@ impl OnboardingState {
     }
 
     fn move_key_field(&mut self, forward: bool) {
-        let fields = key_fields(self.key_network);
+        let fields = if self.watch_only {
+            &[ImportKeyField::Name, ImportKeyField::Chain, ImportKeyField::PrivateKey][..]
+        } else {
+            key_fields(self.key_network)
+        };
         let index = fields.iter().position(|field| *field == self.key_field).unwrap_or_default();
         self.key_field = fields[(index + if forward { 1 } else { fields.len() - 1 }) % fields.len()];
     }
@@ -946,6 +963,8 @@ impl OnboardingState {
 
     pub fn clear_secrets(&mut self) {
         self.ton_generation = None;
+        self.backup_answer = Zeroizing::default();
+        self.backup_positions.clear();
         self.phrase_type = PhraseType::Bip39;
         self.generated_words = None;
         for word in &mut self.phrase_words {
@@ -1183,6 +1202,17 @@ pub enum Modal {
     },
     Swap(Box<crate::swap::SwapForm>),
     Help,
+    CheckingSend(u64),
+    ResolveSend {
+        wallet: WalletId,
+        details: String,
+        confirmation: String,
+    },
+    Search {
+        entries: Vec<String>,
+        query: String,
+        selected: usize,
+    },
     PickRecipient {
         network: Chain,
         choices: Vec<RecipientChoice>,
@@ -1432,6 +1462,7 @@ pub enum BackgroundEvent {
         result: Result<Vec<Account>, String>,
     },
     TransferPrepared(Result<PreparedTransfer, String>),
+    Rechecked(u64, WalletId, Box<PreparedTransfer>, Result<PreparedTransfer, String>),
     TransferBroadcast {
         wallet_id: WalletId,
         prepared: PreparedTransfer,
@@ -1482,6 +1513,14 @@ pub struct UiScrollState {
 }
 
 pub struct App {
+    check_id: u64,
+    broadcasting: bool,
+    pub activity: Option<(String, Instant)>,
+    pub last_balance: Option<Instant>,
+    pub last_price: Option<Instant>,
+    pub balances_hidden: bool,
+    pub refresh_seconds: u32,
+    last_refresh: Instant,
     pub display_currency: DisplayCurrency,
     pub fiat_rates: Vec<FiatQuote>,
     pub fiat_rates_pending: bool,
@@ -1970,12 +2009,20 @@ impl App {
 
         if !store.has_wallets() {
             onboarding = Some(OnboardingState::default());
-        } else if !wallet_service.is_unlocked() {
+        } else if store.has_keys() && !wallet_service.is_unlocked() {
             modal = Some(Modal::unlock(None, None));
         }
 
         let starknet_account_types = starknet_account_types(active_wallet.as_ref());
         let mut app = Self {
+            check_id: 0,
+            broadcasting: false,
+            activity: None,
+            last_balance: None,
+            last_price: None,
+            balances_hidden: false,
+            refresh_seconds: 0,
+            last_refresh: Instant::now(),
             display_currency: DisplayCurrency::load(&store),
             fiat_rates: Vec::new(),
             fiat_rates_pending: false,
@@ -2063,6 +2110,9 @@ impl App {
         if self.active_wallet.as_ref().map(|w| &w.id) != prev_wallet_id.as_ref() {
             self.portfolio_screen = PortfolioScreen::Overview;
             self.opened_portfolio_group = None;
+            self.last_price = None;
+            self.last_balance = None;
+            self.activity = None;
             self.balance_statuses.clear();
             self.pending_staking_balances.clear();
             self.price_statuses.clear();
@@ -2174,6 +2224,9 @@ impl App {
     }
 
     fn apply_price_outcome(&mut self, outcome: &PriceFetchOutcome) {
+        if !outcome.prices.is_empty() {
+            self.last_price = Some(Instant::now());
+        }
         self.last_price_errors = outcome.errors.clone();
         for key in self.active_price_keys() {
             if let Some(err) = outcome.errors.get(&key) {
@@ -2193,6 +2246,9 @@ impl App {
         let Some(wallet) = &self.active_wallet else {
             return;
         };
+        if errors.is_empty() && !balances.is_empty() {
+            self.last_balance = Some(Instant::now());
+        }
         for asset in &self.assets {
             let asset_key = asset.id.to_string();
             let chain_name = asset.chain().to_string();
@@ -2215,9 +2271,9 @@ impl App {
         }
     }
 
-    fn save_spendable_balance_updates(&self, wallet_id: &WalletId, mut updates: Vec<(String, AssetBalance)>) {
+    fn save_spendable_balance_updates(&mut self, wallet_id: &WalletId, mut updates: Vec<(String, AssetBalance)>) -> bool {
         if updates.is_empty() {
-            return;
+            return true;
         }
         let cached = self.store.wallet_account_balances(wallet_id);
         let legacy = self.store.wallet_balances(wallet_id);
@@ -2240,7 +2296,20 @@ impl App {
                 merge_staking_fields(&mut balance.balance, previous.balance.clone());
             }
         }
-        let _ = self.store.save_account_balances(wallet_id, updates);
+        let increase = updates.iter().find_map(|(addr, b)| {
+            let previous = cached.get(addr)?.get(&b.asset_id.to_string())?;
+            (b.balance.available > previous.balance.available).then(|| format!("{} available balance increased", b.asset_id))
+        });
+        if let Err(e) = self.store.save_account_balances(wallet_id, updates) {
+            self.last_balance = None;
+            self.set_status(e, true);
+            return false;
+        } else if let Some(message) = increase
+            && self.active_wallet.as_ref().is_some_and(|w| w.id == *wallet_id)
+        {
+            self.notify_activity(message);
+        }
+        true
     }
 
     pub fn holding_balance(&self, asset: &Asset, address: &str) -> Option<&AssetBalance> {
@@ -2762,10 +2831,17 @@ impl App {
         });
     }
 
-    pub fn on_tick(&mut self) {
+    pub fn lock_if_remembered_unlock_expired(&mut self) -> bool {
         if self.wallet_service.expired() {
             self.onboarding = None;
             self.lock_wallet();
+            return true;
+        }
+        false
+    }
+
+    pub fn on_tick(&mut self) {
+        if self.lock_if_remembered_unlock_expired() {
             return;
         }
         if let Some(state) = &mut self.onboarding {
@@ -2787,8 +2863,23 @@ impl App {
             }
         }
         self.spinner_tick = self.spinner_tick.wrapping_add(1);
+        if self.refresh_seconds > 0
+            && self.last_refresh.elapsed().as_secs() >= u64::from(self.refresh_seconds)
+            && self.tab == Tab::Portfolio
+            && self.portfolio_screen == PortfolioScreen::Overview
+            && self.modal.is_none()
+            && self.onboarding.is_none()
+            && self.busy_label.is_none()
+            && (self.wallet_service.is_unlocked() || !self.store.has_keys())
+        {
+            self.spawn_refresh_balances_inner(false);
+        }
         self.tick_swaps();
         self.start_monero_scan();
+    }
+
+    pub(crate) fn notify_activity(&mut self, message: String) {
+        self.activity = Some((message, Instant::now()));
     }
 
     pub fn set_status(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -2947,8 +3038,11 @@ impl App {
             }
             BackgroundEvent::StatisticsLoaded { refresh_id, update } => self.statistics.update(refresh_id, update, &mut self.debug_log),
             BackgroundEvent::BalanceFetchProgress { wallet_id, refresh_id, updates } => {
+                if refresh_id != 0 && refresh_id != self.balance_refresh_id {
+                    return;
+                }
                 let mut updated_balances = Vec::new();
-                let is_active = self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) && (refresh_id == 0 || refresh_id == self.balance_refresh_id);
+                let is_active = self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id);
                 for update in updates {
                     let key = (update.asset_id.to_string(), update.address.clone());
                     match update.result {
@@ -2984,22 +3078,28 @@ impl App {
                 prices,
                 errors,
             } => {
-                let is_current_refresh = refresh_id == 0 || refresh_id == self.balance_refresh_id;
-                if is_current_refresh {
-                    self.busy_label = None;
+                if refresh_id != 0 && refresh_id != self.balance_refresh_id {
+                    return;
                 }
+                self.busy_label = None;
                 if !discovered_accounts.is_empty()
                     && let Some(wallet) = self.store.active_wallets().into_iter().find(|w| w.id == wallet_id)
+                    && let Err(error) = self.wallet_service.add_accounts(&wallet, discovered_accounts)
                 {
-                    let _ = self.wallet_service.add_accounts(&wallet, discovered_accounts);
+                    self.set_status(error, true);
+                    return;
                 }
-                self.save_spendable_balance_updates(&wallet_id, balances.clone());
+                if !self.save_spendable_balance_updates(&wallet_id, balances.clone()) {
+                    return;
+                }
                 let has_inline_prices = !prices.is_empty();
-                if has_inline_prices {
-                    let _ = self.store.save_prices(prices.clone());
+                if has_inline_prices && let Err(error) = self.store.save_prices(prices.clone()) {
+                    self.last_price = None;
+                    self.set_status(error, true);
+                    return;
                 }
                 self.reload_active_wallet_data();
-                if self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) && is_current_refresh {
+                if self.active_wallet.as_ref().is_some_and(|w| w.id == wallet_id) {
                     self.reconcile_balance_statuses(&balances, &errors);
                     if has_inline_prices {
                         self.apply_price_outcome(&PriceFetchOutcome { prices, errors: HashMap::new() });
@@ -3049,7 +3149,11 @@ impl App {
                             (address, balance)
                         })
                         .collect();
-                    let _ = self.store.save_account_balances(&wallet_id, balances);
+                    if let Err(error) = self.store.save_account_balances(&wallet_id, balances) {
+                        self.last_balance = None;
+                        self.set_status(error, true);
+                        return;
+                    }
                     if is_active {
                         self.reload_active_wallet_data();
                     }
@@ -3117,8 +3221,14 @@ impl App {
                     Ok(Some(updated_wallet)) => {
                         let kept_accounts: HashSet<(Chain, &str)> = updated_wallet.accounts.iter().map(|acc| (acc.chain, acc.address.as_str())).collect();
                         let filtered_balances: Vec<(String, AssetBalance)> = balances.into_iter().filter(|(addr, bal)| kept_accounts.contains(&(bal.asset_id.chain, addr.as_str()))).collect();
-                        self.save_spendable_balance_updates(&wallet_id, filtered_balances.clone());
-                        let _ = self.store.save_prices(prices.clone());
+                        if !self.save_spendable_balance_updates(&wallet_id, filtered_balances.clone()) {
+                            return;
+                        }
+                        if let Err(error) = self.store.save_prices(prices.clone()) {
+                            self.last_price = None;
+                            self.set_status(error, true);
+                            return;
+                        }
                         self.reload_active_wallet_data();
                         if !is_active {
                             return;
@@ -3154,11 +3264,17 @@ impl App {
                 }
             }
             BackgroundEvent::PricesLoaded { wallet_id, refresh_id, outcome } => {
+                if refresh_id != 0 && refresh_id != self.price_refresh_id {
+                    return;
+                }
+                if let Err(error) = self.store.save_prices(outcome.prices.clone()) {
+                    self.last_price = None;
+                    self.set_status(error, true);
+                    return;
+                }
                 self.statistics.update_monero_price(outcome.prices.get(MONERO_PRICE_KEY).cloned());
-                let _ = self.store.save_prices(outcome.prices.clone());
                 let matches_wallet = wallet_id.is_none() || wallet_id.as_ref() == self.active_wallet.as_ref().map(|w| &w.id);
-                let is_current_refresh = refresh_id == 0 || refresh_id == self.price_refresh_id;
-                if matches_wallet && is_current_refresh {
+                if matches_wallet {
                     self.prices = self.store.prices();
                     self.apply_price_outcome(&outcome);
                     self.debug_log.record_prices("Portfolio", &outcome.errors);
@@ -3237,10 +3353,31 @@ impl App {
                     }
                 }
             }
+            BackgroundEvent::Rechecked(id, wallet, review, result) => {
+                if !matches!(self.modal,Some(Modal::CheckingSend(active)) if active==id) {
+                    return;
+                }
+                self.modal = None;
+                if self.active_wallet.as_ref().is_none_or(|w| w.id != wallet) || !self.wallet_service.is_unlocked() {
+                    self.set_status("Wallet changed or locked. Review again", true);
+                    return;
+                }
+                match result {
+                    Err(e) => self.set_status(e, true),
+                    Ok(fresh) if review.matches_review(&fresh) => self.sign_and_broadcast(fresh),
+                    Ok(fresh) => {
+                        self.modal = Some(Modal::ConfirmSend { prepared: Box::new(fresh) });
+                        self.set_status("Amount or fee changed. Review again", true);
+                    }
+                }
+            }
             BackgroundEvent::TransferPrepared(result) => {
                 self.busy_label = None;
                 if self.tab == Tab::Contacts || matches!(self.modal, Some(Modal::PickRecipient { .. } | Modal::SaveToContact { .. } | Modal::ContactEditor(_) | Modal::RemoveContactAddress { .. })) {
                     self.set_status("Transfer review canceled while editing the recipient", false);
+                    return;
+                }
+                if self.modal.is_some() || self.onboarding.is_some() {
                     return;
                 }
                 match result {
@@ -3251,11 +3388,14 @@ impl App {
                 }
             }
             BackgroundEvent::TransferBroadcast { wallet_id, prepared, result } => {
+                self.broadcasting = false;
                 self.busy_label = None;
+                if self.active_wallet.as_ref().is_none_or(|w| w.id != wallet_id) || self.onboarding.is_some() || (self.modal.is_some() && !matches!(self.modal, Some(Modal::ConfirmSend { .. }))) {
+                    self.notify_activity(if result.is_ok() { "Transaction submitted".into() } else { "Broadcast unresolved. Check the sending wallet".into() });
+                    return;
+                }
                 match result {
                     Ok(hashes) => {
-                        let txs: Vec<Transaction> = hashes.iter().map(|hash| self.network.build_local_transaction(&prepared, hash.clone())).collect();
-                        let _ = self.store.upsert_transactions(&wallet_id, txs);
                         let is_activation = matches!(prepared.load_input.input_type, TransactionInputType::Account { .. });
                         if prepared.chain == Chain::Starknet {
                             self.starknet_status.insert(prepared.from_address.clone(), Ok(true));
@@ -3344,7 +3484,7 @@ impl App {
     }
 
     pub fn lock_password_requirement(&self) -> LockPasswordRequirement {
-        if !self.store.has_wallets() {
+        if !self.store.has_keys() {
             LockPasswordRequirement::CreateNew
         } else if self.wallet_service.is_unlocked() {
             LockPasswordRequirement::AlreadyUnlocked
@@ -3354,6 +3494,14 @@ impl App {
     }
 
     pub fn handle_paste(&mut self, text: &str) {
+        if self.lock_if_remembered_unlock_expired() {
+            return;
+        }
+        if let Some(Modal::Search { query, selected, .. }) = &mut self.modal {
+            query.extend(text.chars().filter(|c| !c.is_control()));
+            *selected = 0;
+            return;
+        }
         if self.paste_swap_amount(text) {
             return;
         }
@@ -3392,6 +3540,9 @@ impl App {
                 state.invalidate_preview();
             }
             match state.mode {
+                OnboardingMode::VerifyBackup => {
+                    state.backup_answer = Zeroizing::new(sanitized.trim().to_lowercase());
+                }
                 OnboardingMode::CreateConfirmPassphrase => {
                     state.bip39_passphrase.push_str(&sanitized);
                 }
@@ -3528,7 +3679,30 @@ impl App {
         }
     }
 
+    fn open_search(&mut self) {
+        let mut entries = Vec::new();
+        for w in self.store.wallets() {
+            entries.push(format!("Wallet · {} · {:?}", w.name, w.wallet_type));
+            for account in &w.accounts {
+                entries.push(format!("Address · {} · {} · {}", w.name, account.chain, account.address));
+            }
+            for asset in self.store.wallet_assets(&w.id) {
+                entries.push(format!("Asset · {} · {} · {} · {}", asset.symbol, asset.name, w.name, asset.id));
+            }
+            for tx in self.store.wallet_transactions(&w.id) {
+                entries.push(format!("Transaction · {:?} · {} · {} · {} → {}", tx.state, w.name, tx.id, tx.from, tx.to));
+            }
+        }
+        for (contact, address) in contact_addresses(&self.store.contacts()) {
+            entries.push(format!("Contact · {} · {} · {}", contact.contact.name, address.chain, address.address));
+        }
+        self.modal = Some(Modal::Search { entries, query: String::new(), selected: 0 });
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) {
+        if self.lock_if_remembered_unlock_expired() {
+            return;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             if self.swap_submitting {
                 self.set_status("Wait while the swap is being submitted", true);
@@ -3570,6 +3744,10 @@ impl App {
         }
 
         // Send view text fields capture typing directly before global hotkeys
+        if self.is_in_send_view() && key.code == KeyCode::Char('?') && (matches!(self.send.focused, SendField::Priority | SendField::Submit) || key.modifiers.contains(KeyModifiers::CONTROL)) {
+            self.modal = Some(Modal::Help);
+            return;
+        }
         if self.is_in_send_view() && self.handle_send_key(key) {
             return;
         }
@@ -3583,8 +3761,23 @@ impl App {
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Char('c') if matches!(self.tab, Tab::Wallets | Tab::Statistics) || (self.tab == Tab::Portfolio && self.portfolio_screen == PortfolioScreen::Overview) => self.open_display_currency(),
             KeyCode::Char('?') => self.modal = Some(Modal::Help),
+            KeyCode::Char('V') => self.balances_hidden = !self.balances_hidden,
+            KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::CONTROL) => self.open_search(),
+            KeyCode::Char('U') => {
+                if let Some(w) = &self.active_wallet
+                    && let Some(details) = self.store.uncertain_send(&w.id)
+                {
+                    self.modal = Some(Modal::ResolveSend {
+                        wallet: w.id.clone(),
+                        details,
+                        confirmation: String::new(),
+                    });
+                } else {
+                    self.set_status("No unresolved broadcast for this wallet", false);
+                }
+            }
             KeyCode::Char('u') if key.modifiers.is_empty() => {
-                if !self.wallet_service.is_unlocked() {
+                if self.store.has_keys() && !self.wallet_service.is_unlocked() {
                     self.modal = Some(Modal::unlock(None, None));
                 }
             }
@@ -3745,6 +3938,10 @@ impl App {
     }
 
     fn lock_wallet(&mut self) {
+        if !self.store.has_keys() {
+            self.set_status("No signing wallet to lock", false);
+            return;
+        }
         self.stop_monero();
         let forgotten = self.wallet_service.lock();
         self.modal = Some(Modal::unlock(None, None));
@@ -4132,6 +4329,10 @@ impl App {
             return;
         }
         let current_index = chain_index.min(count - 1);
+        if self.active_wallet.as_ref().is_some_and(|w| w.wallet_type == WalletType::View) && matches!(key.code, KeyCode::Char('s' | 'w' | 'A' | 'f')) {
+            self.set_status("Watch-only wallet. Signing and derivation are unavailable.", true);
+            return;
+        }
 
         if matches!(key.code, KeyCode::Char('s' | 'A' | 'f' | 'w')) && self.unsupported_contract(&holdings[current_index]) {
             let message = if holdings[current_index].asset.chain() == Chain::Ton {
@@ -4760,7 +4961,7 @@ impl App {
                         self.portfolio_screen = PortfolioScreen::Overview;
                         self.reload_active_wallet_data();
                         self.spawn_refresh_nodes();
-                        if !self.wallet_service.is_unlocked() {
+                        if self.store.has_keys() && !self.wallet_service.is_unlocked() {
                             self.modal = Some(Modal::unlock(None, None));
                         } else {
                             self.spawn_refresh_balances();
@@ -4789,7 +4990,7 @@ impl App {
                 }
             }
             KeyCode::Char('p') => {
-                if self.store.has_wallets() {
+                if self.store.has_keys() {
                     self.modal = Some(Modal::ChangeLockPassword {
                         current: Zeroizing::new(String::new()),
                         new_password: Zeroizing::new(String::new()),
@@ -5005,6 +5206,11 @@ impl App {
                             }
                             Some(OnboardingChoice::ImportMnemonic) => state.mode = OnboardingMode::ImportMnemonic,
                             Some(OnboardingChoice::ImportPrivateKey) => state.mode = OnboardingMode::ImportPrivateKey,
+                            Some(OnboardingChoice::WatchAddress) => {
+                                state.mode = OnboardingMode::ImportPrivateKey;
+                                state.watch_only = true;
+                                state.key_field = ImportKeyField::Chain;
+                            }
                             Some(OnboardingChoice::Derive(source)) => match self.derive_sibling_wallet(source) {
                                 Ok(Some(scan)) => {
                                     state.clear_secrets();
@@ -5026,10 +5232,33 @@ impl App {
                 }
             }
             OnboardingMode::CreateWallet if state.ton_generation.is_some() => {}
-            OnboardingMode::CreateShowPhrase | OnboardingMode::CreateConfirmPassphrase => {
-                let showing = state.mode == OnboardingMode::CreateShowPhrase;
+            OnboardingMode::CreateShowPhrase => {
+                if matches!(key.code, KeyCode::Enter | KeyCode::Char(' ')) {
+                    state.backup_positions = rand::seq::index::sample(&mut rand::rng(), state.active_word_count(), 3).into_vec();
+                    state.mode = OnboardingMode::VerifyBackup;
+                    state.error = None;
+                }
+            }
+            OnboardingMode::VerifyBackup | OnboardingMode::CreateConfirmPassphrase => {
+                let verifying = state.mode == OnboardingMode::VerifyBackup;
+                if verifying && key.code == KeyCode::Enter {
+                    let answer = std::mem::take(&mut state.backup_answer);
+                    let expected = state.backup_positions.last().and_then(|index| state.generated_words.as_ref()?.get(*index));
+                    if !expected.is_some_and(|word| word == answer.as_str()) {
+                        state.error = Some("Word does not match. Check your backup or press Esc.".into());
+                        self.onboarding = Some(state);
+                        return;
+                    }
+                    state.error = None;
+                    state.backup_positions.pop();
+                    if !state.backup_positions.is_empty() {
+                        self.onboarding = Some(state);
+                        return;
+                    }
+                }
+                let input = if verifying { &mut state.backup_answer } else { &mut state.bip39_passphrase };
                 match key.code {
-                    KeyCode::Enter | KeyCode::Char(' ') if showing && state.phrase_type == PhraseType::Bip39 => {
+                    KeyCode::Enter if verifying && state.phrase_type == PhraseType::Bip39 => {
                         state.mode = OnboardingMode::CreateConfirmPassphrase;
                         state.error = None;
                     }
@@ -5043,8 +5272,8 @@ impl App {
                             state.prompt_lock_password(PendingOnboardingAction::CreateWallet);
                         }
                     }
-                    _ if !showing && is_erase_key(key) => backspace_secret(&mut state.bip39_passphrase, key),
-                    KeyCode::Char(ch) if !showing && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) => state.bip39_passphrase.push(ch),
+                    _ if is_erase_key(key) => backspace_secret(input, key),
+                    KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => input.push(if verifying { ch.to_ascii_lowercase() } else { ch }),
                     _ => {}
                 }
             }
@@ -5250,6 +5479,13 @@ impl App {
                     ImportKeyField::Height if ch.is_ascii_digit() => state.append_height(ch.encode_utf8(&mut [0; 4])),
                     ImportKeyField::Height | ImportKeyField::Chain => {}
                 },
+                KeyCode::Enter if state.watch_only => match self.wallet_service.watch_address(&state.name, state.key_network, state.key_input.trim()) {
+                    Ok(wallet) => {
+                        self.finish_onboarding_success(&mut state, format!("Watching {}", wallet.name));
+                        return;
+                    }
+                    Err(error) => state.error = Some(error),
+                },
                 KeyCode::Enter => {
                     if state.key_input.trim().is_empty() {
                         state.key_field = ImportKeyField::PrivateKey;
@@ -5422,6 +5658,38 @@ impl App {
                         }
                         return;
                     }
+                }
+                _ => {}
+            },
+            Modal::CheckingSend(_) => {
+                if key.code == KeyCode::Esc {
+                    return;
+                }
+            }
+            Modal::ResolveSend { wallet, confirmation, .. } => match key.code {
+                KeyCode::Esc => return,
+                KeyCode::Enter if confirmation == "CHECKED" && !self.broadcasting && !self.swap_submitting => {
+                    match self.store.mark_send(wallet, None) {
+                        Ok(()) => self.set_status("Cleared uncertain broadcast after manual check", false),
+                        Err(e) => self.set_status(e, true),
+                    }
+                    return;
+                }
+                _ if is_erase_key(key) => backspace_string(confirmation, key),
+                KeyCode::Char(ch) if confirmation.len() < 7 => confirmation.push(ch),
+                _ => {}
+            },
+            Modal::Search { entries, query, selected } => match key.code {
+                KeyCode::Esc => return,
+                KeyCode::Up => *selected = selected.saturating_sub(1),
+                KeyCode::Down => *selected = (*selected + 1).min(entries.iter().filter(|s| s.to_lowercase().contains(&query.to_lowercase())).count().saturating_sub(1)),
+                _ if is_erase_key(key) => {
+                    backspace_string(query, key);
+                    *selected = 0;
+                }
+                KeyCode::Char(ch) => {
+                    query.push(ch);
+                    *selected = 0;
                 }
                 _ => {}
             },
@@ -5624,7 +5892,7 @@ impl App {
                         Ok(()) => {
                             self.set_status("Wallet unlocked", false);
                             match pending_action.take() {
-                                Some(UnlockAction::Send(prepared)) => self.sign_and_broadcast(*prepared),
+                                Some(UnlockAction::Send(prepared)) => self.recheck_send(*prepared),
                                 Some(UnlockAction::SignMessage { wallet, account }) => {
                                     self.modal = Some(Modal::SignMessage {
                                         wallet: *wallet,
@@ -5652,7 +5920,7 @@ impl App {
                 KeyCode::Enter | KeyCode::Char('y') => {
                     let prepared = prepared.clone();
                     if self.wallet_service.is_unlocked() {
-                        self.sign_and_broadcast(*prepared);
+                        self.recheck_send(*prepared);
                         return;
                     }
                     self.modal = Some(Modal::unlock(Some("Unlock wallet to sign transaction".to_string()), Some(UnlockAction::Send(prepared))));
@@ -6317,7 +6585,13 @@ impl App {
                                 self.set_status("Global lock password updated across all wallets", false);
                                 return;
                             }
-                            Err(err) => *error = Some(err),
+                            Err(err) => {
+                                if self.store.data_dir().join(".rekey.pending").try_exists().unwrap_or(true) {
+                                    self.wallet_service.lock();
+                                    self.should_quit = true;
+                                }
+                                *error = Some(err);
+                            }
                         }
                     }
                 }
@@ -6405,6 +6679,36 @@ impl App {
         group.holdings.iter().find_map(|holding| chains.iter().position(|chain| *chain == holding.asset.chain()))
     }
 
+    fn recheck_send(&mut self, prepared: PreparedTransfer) {
+        let Some(wallet) = self.active_wallet.clone() else { return };
+        if wallet.wallet_type == WalletType::View || !wallet.accounts.iter().any(|a| a.chain == prepared.chain && a.address == prepared.from_address) {
+            self.set_status("The selected wallet cannot sign for this sender", true);
+            return;
+        }
+        if self.broadcasting || self.swap_submitting || self.store.uncertain_send(&wallet.id).is_some() {
+            self.set_status("Broadcast unresolved. Press U from the portfolio to review.", true);
+            return;
+        }
+        if self
+            .store
+            .wallet_transactions(&wallet.id)
+            .iter()
+            .any(|tx| !tx.state.is_completed() && tx.asset_id == prepared.asset.id && tx.from == prepared.from_address && tx.to == prepared.to_address && tx.value == prepared.value && tx.memo == prepared.memo)
+        {
+            self.set_status("Matching transaction is still pending", true);
+            return;
+        }
+        self.check_id = self.check_id.wrapping_add(1);
+        let id = self.check_id;
+        self.modal = Some(Modal::CheckingSend(id));
+        let network = self.network.clone();
+        let tx = self.event_tx.clone();
+        tokio::spawn(async move {
+            let result = network.recheck_transfer(&wallet, &prepared).await;
+            let _ = tx.send(BackgroundEvent::Rechecked(id, wallet.id, Box::new(prepared), result));
+        });
+    }
+
     fn sign_and_broadcast(&mut self, prepared: PreparedTransfer) {
         let Some(wallet) = self.active_wallet.clone() else {
             self.set_status("No active wallet", true);
@@ -6421,10 +6725,24 @@ impl App {
         let network = self.network.clone();
         let tx = self.event_tx.clone();
         let wallet_id = wallet.id;
+        if payloads.is_empty() {
+            self.set_status("Signer returned no transactions", true);
+            return;
+        }
+        let amount = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| format!("{} base units", prepared.value));
+        let details = format!("{amount} {} ({}) from {} to {}", prepared.asset.symbol, prepared.asset.id, prepared.from_address, prepared.to_address);
+        if let Err(e) = self.store.mark_send(&wallet_id, Some(details)) {
+            self.set_status(e, true);
+            return;
+        }
+        self.broadcasting = true;
         self.busy_label = Some(format!("Broadcasting {} transaction...", prepared.chain));
 
         tokio::spawn(async move {
-            let result = network.broadcast_transactions(prepared.chain, payloads).await;
+            let result = network
+                .broadcast_transactions(&wallet_id, &prepared, payloads)
+                .await
+                .map_err(|e| format!("Unresolved broadcast. Check before retrying (U). {e}"));
             let _ = tx.send(BackgroundEvent::TransferBroadcast { wallet_id, prepared, result });
         });
     }
@@ -6504,6 +6822,7 @@ impl App {
     }
 
     fn spawn_refresh_balances_inner(&mut self, discover_near: bool) {
+        self.last_refresh = Instant::now();
         let Some(wallet) = self.active_wallet.clone() else {
             return;
         };
@@ -7473,6 +7792,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn watch_search_masked_balances_and_small_screen() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = test_app("watch");
+        let address = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
+        for code in [KeyCode::Up, KeyCode::Enter, KeyCode::Enter] {
+            app.handle_key(code.into());
+        }
+        app.handle_paste("ethereum");
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_paste(address);
+        app.handle_key(KeyCode::Enter.into());
+        assert!(app.onboarding.is_none());
+        let wallet = app.active_wallet.clone().unwrap();
+        assert_eq!(wallet.wallet_type, WalletType::View);
+        assert_eq!(app.lock_password_requirement(), LockPasswordRequirement::CreateNew);
+        assert!(!app.store.has_keys());
+        assert!(app.wallet_service.watch_address("duplicate", Chain::Ethereum, address).is_err());
+        assert!(app.wallet_service.watch_address("bad", Chain::Ethereum, "invalid").is_err());
+        let mut terminal = Terminal::new(TestBackend::new(40, 24)).unwrap();
+        let render = |app: &mut App, t: &mut Terminal<TestBackend>| {
+            t.draw(|frame| crate::ui::render(frame, app)).unwrap();
+            t.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>()
+        };
+        let compact = render(&mut app, &mut terminal);
+        assert!(compact.contains("WATCH ONLY") && compact.contains("ETH") && compact.contains("may be stale"));
+        app.handle_key(KeyCode::Char('V').into());
+        let masked = render(&mut app, &mut terminal);
+        assert!(masked.contains("****") && masked.contains("ETH"));
+        app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+        app.handle_paste("9858");
+        assert!(render(&mut app, &mut terminal).contains("Address"));
+        app.handle_key(KeyCode::Esc.into());
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_key(KeyCode::Char('s').into());
+        assert!(!app.is_in_send_view());
+        let first = AssetBalance::new(AssetId::from_chain(Chain::Ethereum), 1u32.into());
+        let second = AssetBalance::new(AssetId::from_chain(Chain::Ethereum), 2u32.into());
+        app.save_spendable_balance_updates(&wallet.id, vec![(address.into(), first)]);
+        assert!(app.activity.is_none());
+        app.save_spendable_balance_updates(&wallet.id, vec![(address.into(), second)]);
+        assert!(app.activity.is_some());
+        app.store.mark_send(&wallet.id, Some("test transfer".into())).unwrap();
+        let reopened = LocalStore::open(Some(dir.clone())).unwrap();
+        assert!(reopened.mark_send(&wallet.id, Some("duplicate".into())).is_err());
+        assert_eq!(reopened.uncertain_send(&wallet.id).as_deref(), Some("test transfer"));
+        app.handle_key(KeyCode::Esc.into());
+        app.handle_key(KeyCode::Char('U').into());
+        app.handle_key(KeyCode::Enter.into());
+        assert!(app.store.uncertain_send(&wallet.id).is_some());
+        for ch in "CHECKED".chars() {
+            app.handle_key(KeyCode::Char(ch).into());
+        }
+        app.handle_key(KeyCode::Enter.into());
+        assert!(app.store.uncertain_send(&wallet.id).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn recovery_matches_known_addresses() {
+        let (app, dir) = test_app("recovery_vectors");
+        let mut state = OnboardingState::for_wallets(&[], OnboardingMode::ImportMnemonic);
+        state.paste_into_grid(primitives::testkit::ABANDON_PHRASE);
+        let password = Zeroizing::new("test-only".to_string());
+        let wallet = app.wallet_service.import_wallet("vector".into(), state.mnemonic_import().unwrap(), Some(password)).unwrap();
+        assert_eq!(wallet.account(Chain::Ethereum).unwrap().address, "0x9858EfFD232B4033E47d90003D41EC34EcaEda94");
+        assert_eq!(wallet.account(Chain::Solana).unwrap().address, "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn wallet_export_shows_both_monero_private_keys() {
         let (mut app, dir) = test_app("wallet_monero_export");
         let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -7719,7 +8108,7 @@ mod tests {
     #[tokio::test]
     async fn test_back_from_key_import_clears_both_fields_and_height() {
         let (mut app, dir) = test_app("key_import_back");
-        for code in [KeyCode::Up, KeyCode::Enter, KeyCode::Down, KeyCode::Char('/')] {
+        for code in [KeyCode::Up, KeyCode::Up, KeyCode::Enter, KeyCode::Down, KeyCode::Char('/')] {
             app.handle_key(code.into());
         }
         app.handle_paste("xmr");
@@ -8546,6 +8935,19 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    fn verify_backup(app: &mut App) {
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::VerifyBackup);
+        app.handle_key(KeyCode::Enter.into());
+        assert!(app.onboarding.as_ref().unwrap().error.is_some());
+        for _ in 0..3 {
+            let state = app.onboarding.as_ref().unwrap();
+            let position = *state.backup_positions.last().unwrap();
+            let word = Zeroizing::new(state.generated_words.as_ref().unwrap()[position].clone());
+            app.handle_paste(&word);
+            app.handle_key(KeyCode::Enter.into());
+        }
+    }
+
     #[tokio::test]
     async fn test_escape_retraces_creation_without_saving() {
         use OnboardingMode::*;
@@ -8563,6 +8965,7 @@ mod tests {
             }
             app.handle_key(enter);
             app.handle_key(enter);
+            verify_backup(&mut app);
             if !single {
                 app.handle_paste("draft");
                 app.handle_key(enter);
@@ -8621,6 +9024,7 @@ mod tests {
         assert_eq!(app.store.wallets().len(), 1);
         app.handle_key(enter);
         app.handle_key(enter);
+        verify_backup(&mut app);
         assert!(app.onboarding.is_none());
         assert_eq!(app.store.wallets().len(), 2);
         let created = app.active_wallet.as_ref().unwrap();
@@ -8685,6 +9089,7 @@ mod tests {
             let phrase = Zeroizing::new(words.join(" "));
             assert!(!app.store.has_wallets());
             app.handle_key(enter);
+            verify_backup(&mut app);
             if kind == PhraseType::Bip39 {
                 assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::CreateConfirmPassphrase);
                 app.handle_paste("test-only");
@@ -8736,6 +9141,7 @@ mod tests {
         assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::CreateShowPhrase);
 
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        verify_backup(&mut app);
         assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::CreateConfirmPassphrase);
         app.handle_paste("my-25th-word");
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -8813,6 +9219,7 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        verify_backup(&mut app);
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::ScanningChains);
         app.handle_key(KeyEvent::from(KeyCode::Enter));
@@ -10708,6 +11115,17 @@ mod tests {
         assert_eq!(app.group_fetch_status(groups.iter().find(|g| g.symbol == "SOL").unwrap()), FetchStatus::Pending);
         assert_eq!(app.group_fetch_status(groups.iter().find(|g| g.symbol == "ETH").unwrap()), FetchStatus::Pending);
 
+        let before = app.store.wallet_account_balances(&wallet.id);
+        app.handle_background(BackgroundEvent::BalanceFetchProgress {
+            wallet_id: wallet.id.clone(),
+            refresh_id: app.balance_refresh_id + 99,
+            updates: vec![BalanceFetchUpdate {
+                address: btc_addr.clone(),
+                asset_id: btc_asset.id.clone(),
+                result: Ok(Some(AssetBalance::new(btc_asset.id.clone(), 123u32.into()))),
+            }],
+        });
+        assert!(app.store.wallet_account_balances(&wallet.id) == before);
         // Stale refresh_id must be ignored
         app.handle_background(BackgroundEvent::BalanceFetchProgress {
             wallet_id: wallet.id.clone(),
@@ -11138,6 +11556,16 @@ mod tests {
         app.handle_background(BackgroundEvent::TransferPrepared(Ok(prepared.clone())));
         assert!(matches!(app.modal, Some(Modal::ConfirmSend { .. })));
 
+        let mut changed = prepared.clone();
+        changed.load_data.fee.fee += 1;
+        assert!(!prepared.matches_review(&changed));
+        app.modal = Some(Modal::CheckingSend(1));
+        app.handle_background(BackgroundEvent::Rechecked(1, wallet.id.clone(), Box::new(prepared.clone()), Ok(changed)));
+        assert!(matches!(app.modal, Some(Modal::ConfirmSend { .. })));
+        assert!(app.store.uncertain_send(&wallet.id).is_none());
+        app.store.upsert_transactions(&wallet.id, vec![app.network.build_local_transaction(&prepared, "0xdeadbeef".to_string())]).unwrap();
+        app.recheck_send(prepared.clone());
+        assert!(app.status_message.as_ref().unwrap().0.contains("pending"));
         app.handle_background(BackgroundEvent::TransferBroadcast {
             wallet_id: wallet.id,
             prepared,

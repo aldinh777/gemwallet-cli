@@ -125,6 +125,7 @@ pub struct WalletService {
 
 impl WalletService {
     pub fn new(store: Arc<LocalStore>) -> Result<Self, String> {
+        crate::rekey::recover(&store)?;
         let keystore_dir = store.keystore_dir().to_path_buf();
         let keystore = GemKeystore::new(keystore_dir.to_string_lossy().to_string()).map_err(|error| format!("failed to open keystore: {error}"))?;
         let raw_keystore = FileKeystore::open(keystore_dir).map_err(|error| format!("failed to open raw keystore: {error}"))?;
@@ -137,7 +138,7 @@ impl WalletService {
             session: Mutex::new(None),
         };
         #[cfg(target_os = "linux")]
-        if service.store.has_wallets()
+        if service.store.has_keys()
             && let Some(key) = UnlockKey::find(service.store.keystore_dir())
             && let Some(password) = key.password()
             && service.check_password(&password).is_ok()
@@ -188,7 +189,7 @@ impl WalletService {
     pub fn remember_unlock(&self, passphrase: Zeroizing<String>) -> Result<(), String> {
         let password = Zeroizing::new(passphrase.as_bytes().to_vec());
         self.check_password(&password)?;
-        if !self.store.has_wallets() {
+        if !self.store.has_keys() {
             return Err("No wallet to unlock".into());
         }
         let key = UnlockKey::remember(self.store.keystore_dir(), &password).ok_or("Keyring unavailable. Uncheck the box.")?;
@@ -200,7 +201,7 @@ impl WalletService {
         if password.is_empty() {
             return Err("lock password cannot be empty".to_string());
         }
-        if let Some(wallet) = self.store.current_wallet().or_else(|| self.store.wallets().into_iter().next()) {
+        if let Some(wallet) = self.store.wallets().into_iter().find(|w| w.wallet_type != WalletType::View) {
             let keystore_id = self.keystore.keystore_id(wallet.id.id());
             if !self.keystore.opens_with(keystore_id, password.to_vec()) {
                 return Err("invalid lock password".to_string());
@@ -229,6 +230,36 @@ impl WalletService {
         Mnemonic::generate(word_count)
     }
 
+    pub fn watch_address(&self, name: &str, chain: Chain, address: &str) -> Result<Wallet, String> {
+        if chain.requires_local_scan() {
+            return Err("This chain requires scanning keys".into());
+        }
+        let address = gemstone::address::parse_address(address, chain).ok_or("Invalid public address for this network")?;
+        let wallets = self.store.wallets();
+        let id = WalletId::View(chain, address.clone());
+        if wallets.iter().any(|w| w.id == id) {
+            return Err("Already watching this address".into());
+        }
+        let wallet = Wallet {
+            id,
+            external_id: None,
+            name: if name.trim().is_empty() { next_default_wallet_name(&wallets) } else { name.trim().into() },
+            index: wallets.len() as i32,
+            wallet_type: WalletType::View,
+            accounts: vec![Account {
+                chain,
+                address,
+                derivation_path: String::new(),
+                extended_public_key: None,
+            }],
+            is_pinned: false,
+            image_url: None,
+            source: WalletSource::Import,
+        };
+        self.store.upsert_wallet(wallet.clone(), vec![Asset::from_chain(chain)])?;
+        Ok(wallet)
+    }
+
     pub fn create_wallet(&self, name: String, words: Zeroizing<Vec<String>>, bip39_passphrase: Zeroizing<String>, lock_password: Option<Zeroizing<String>>) -> Result<Wallet, String> {
         self.save_wallet(name, WalletImportKind::MulticoinPhrase { words, bip39_passphrase }, lock_password, WalletSource::Create)
     }
@@ -238,20 +269,20 @@ impl WalletService {
     }
 
     fn resolve_global_password(&self, existing_wallets: &[Wallet], lock_password: Option<Zeroizing<String>>) -> Result<Zeroizing<Vec<u8>>, String> {
-        if existing_wallets.is_empty() {
+        let Some(first) = existing_wallets.iter().find(|w| w.wallet_type != WalletType::View) else {
             let pw = lock_password.ok_or_else(|| "lock password cannot be empty".to_string())?;
             if pw.is_empty() {
                 return Err("lock password cannot be empty".to_string());
             }
             return Ok(Zeroizing::new(pw.as_bytes().to_vec()));
-        }
+        };
 
         if let Some(active) = self.current_passphrase() {
             return Ok(active);
         }
 
         let pw = lock_password.ok_or_else(|| "enter your existing lock password".to_string())?;
-        let candidate = self.verify_passphrase(&existing_wallets[0], pw)?;
+        let candidate = self.verify_passphrase(first, pw)?;
         Ok(candidate)
     }
 
@@ -1004,10 +1035,12 @@ impl WalletService {
 
     pub fn delete_wallet(&self, wallet: &Wallet) -> Result<(), String> {
         let keystore_id = self.keystore.keystore_id(wallet.id.id());
-        self.keystore.delete(keystore_id.clone()).map_err(|error| error.to_string())?;
-        let _ = self.bip39_keystore.delete(&keystore_id);
+        if wallet.wallet_type != WalletType::View {
+            self.keystore.delete(keystore_id.clone()).map_err(|error| error.to_string())?;
+            self.bip39_keystore.delete(&keystore_id).map_err(|e| e.to_string())?;
+        }
         self.store.delete_wallet(&wallet.id)?;
-        if self.store.wallets().is_empty() && !self.lock() {
+        if !self.store.has_keys() && !self.lock() {
             return Err("Wallet deleted but the saved unlock could not be revoked".into());
         }
         Ok(())
@@ -1017,69 +1050,38 @@ impl WalletService {
         if new_password.len() < 6 {
             return Err("Lock password must be at least 6 characters".to_string());
         }
-        let wallets = self.store.wallets();
-        if wallets.is_empty() {
-            return Err("no wallets to update".to_string());
+        let ids: Vec<_> = self.store.wallets().into_iter().filter(|w| w.wallet_type != WalletType::View).map(|w| self.keystore.keystore_id(w.id.id())).collect();
+        if ids.is_empty() {
+            return Err("no wallets to update".into());
         }
         let old_bytes = Zeroizing::new(current.as_bytes().to_vec());
         let new_bytes = Zeroizing::new(new_password.as_bytes().to_vec());
-
-        for wallet in &wallets {
-            let keystore_id = self.keystore.keystore_id(wallet.id.id());
-            if !self.keystore.opens_with(keystore_id, old_bytes.to_vec()) {
-                return Err("current lock password is incorrect".to_string());
-            }
+        if ids.iter().any(|id| !self.keystore.opens_with(id.clone(), old_bytes.to_vec())) {
+            return Err("current lock password is incorrect".into());
         }
-
         if !self.forget_unlock() {
             return Err("Could not revoke the saved unlock".into());
         }
-
-        let mut rekeyed_main: Vec<String> = Vec::new();
-        let mut rekeyed_bip39: Vec<String> = Vec::new();
-        for wallet in &wallets {
-            let keystore_id = self.keystore.keystore_id(wallet.id.id());
-            if let Err(error) = self.raw_keystore.change_password(&keystore_id, &old_bytes, &new_bytes) {
-                for done_id in rekeyed_main {
-                    let _ = self.raw_keystore.change_password(&done_id, &new_bytes, &old_bytes);
-                }
-                for done_id in rekeyed_bip39 {
-                    let _ = self.bip39_keystore.change_password(&done_id, &new_bytes, &old_bytes);
-                }
-                return Err(format!("failed to re-key wallet '{}': {error}", wallet.name));
-            }
-            rekeyed_main.push(keystore_id.clone());
-
-            if self.bip39_keystore.get_meta(&keystore_id).map_err(|error| error.to_string())?.is_some()
-                && let Err(error) = self.bip39_keystore.change_password(&keystore_id, &old_bytes, &new_bytes)
-            {
-                for done_id in rekeyed_main {
-                    let _ = self.raw_keystore.change_password(&done_id, &new_bytes, &old_bytes);
-                }
-                for done_id in rekeyed_bip39 {
-                    let _ = self.bip39_keystore.change_password(&done_id, &new_bytes, &old_bytes);
-                }
-                return Err(format!("failed to re-key BIP-39 passphrase for '{}': {error}", wallet.name));
-            } else if self.bip39_keystore.get_meta(&keystore_id).ok().flatten().is_some() {
-                rekeyed_bip39.push(keystore_id);
-            }
-        }
-
+        crate::rekey::change(&self.store, &ids, &old_bytes, &new_bytes)?;
         *self.session() = Some(Session::local(new_bytes));
         Ok(())
     }
 
     pub fn reset_all_data(&self) -> Result<(), String> {
-        for entry in self.raw_keystore.list().map_err(|error| error.to_string())?.into_iter().flatten() {
-            let _ = self.raw_keystore.delete(&entry.keystore_id);
+        let mut entries = Vec::new();
+        for vault in [&self.raw_keystore, &self.bip39_keystore] {
+            for entry in vault.list().map_err(|e| e.to_string())? {
+                let meta = entry.map_err(|e| format!("Cannot reset unreadable keystore entry: {}", e.entry))?;
+                entries.push((vault, meta.keystore_id));
+            }
         }
-        for entry in self.bip39_keystore.list().map_err(|error| error.to_string())?.into_iter().flatten() {
-            let _ = self.bip39_keystore.delete(&entry.keystore_id);
+        if !self.lock() {
+            return Err("Could not revoke saved unlock. Reset cancelled".into());
+        }
+        for (vault, id) in entries {
+            vault.delete(&id).map_err(|e| format!("Reset incomplete: {e}"))?;
         }
         self.store.clear_wallets()?;
-        if !self.lock() {
-            return Err("Wallets cleared but the saved unlock could not be revoked".into());
-        }
         Ok(())
     }
 
@@ -1099,6 +1101,9 @@ impl WalletService {
 
     pub(crate) fn sign_transaction_records(&self, wallet: &Wallet, chain: Chain, input: SignerInput) -> Result<Vec<GemSignedTransaction>, String> {
         let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock before signing".to_string())?;
+        if wallet.wallet_type == WalletType::View {
+            return Err("Watch-only wallets cannot sign".into());
+        }
         if wallet.wallet_type == WalletType::Single {
             let account = wallet
                 .accounts
@@ -1271,6 +1276,37 @@ mod tests {
     fn temp_dir(name: &str) -> std::path::PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("gemwallet_tui_wallet_{name}_{nanos}"))
+    }
+
+    #[test]
+    fn rekey_recovers_interrupted_publish_and_reset_rejects_bad_files() {
+        let dir = temp_dir("recover_rekey");
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let service = WalletService::new(store.clone()).unwrap();
+        let old = Zeroizing::new("old-test".to_string());
+        let new = Zeroizing::new("new-test".to_string());
+        let wallet = service.create_wallet("test".into(), service.generate_mnemonic(12).unwrap(), Zeroizing::new("extra".into()), Some(old.clone())).unwrap();
+        let id = service.keystore.keystore_id(wallet.id.id());
+        let file = format!("{id}.json");
+        let extra = store.bip39_keystore_dir().join(&file);
+        let encrypted = fs::read(&extra).unwrap();
+        fs::write(&extra, b"broken").unwrap();
+        assert!(service.change_lock_password(old.clone(), new.clone()).is_err());
+        assert!(service.raw_keystore.verify(&id, old.as_bytes()).is_ok());
+        assert!(service.reset_all_data().is_err());
+        assert!(store.has_keys());
+        fs::write(&extra, &encrypted).unwrap();
+        service.change_lock_password(old.clone(), new.clone()).unwrap();
+        let staged = dir.join(".rekey.pending/passphrases");
+        fs::create_dir_all(&staged).unwrap();
+        fs::rename(&extra, staged.join(&file)).unwrap();
+        fs::write(&extra, encrypted).unwrap();
+        drop(service);
+        let recovered = WalletService::new(store).unwrap();
+        assert!(!staged.exists());
+        assert!(recovered.unlock(old).is_err());
+        assert!(recovered.export_secret(&wallet, new).unwrap().bip39_passphrase.is_some());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
