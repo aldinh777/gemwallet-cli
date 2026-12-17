@@ -1,5 +1,6 @@
 use gemstone::services::preferences::GemPreferencesStore;
-use primitives::{Asset, AssetId, Chain, Currency, FiatRate};
+use prices::providers::frankfurter::FiatQuote;
+use primitives::{Asset, AssetId, Chain};
 use serde::{Deserialize, Serialize};
 
 use crate::app::{App, BackgroundEvent, Modal, Tab};
@@ -104,7 +105,15 @@ impl DisplayRate {
 }
 
 impl App {
+    pub fn fiat_quote(&self) -> Option<&FiatQuote> {
+        if !matches!(self.display_currency, DisplayCurrency::Eur | DisplayCurrency::Idr | DisplayCurrency::Jpy) {
+            return None;
+        }
+        self.fiat_rates.iter().find(|quote| quote.symbol.as_ref() == self.display_currency.symbol())
+    }
+
     pub fn display_rate(&self) -> DisplayRate {
+        let fiat = self.fiat_quote();
         let quote = self.display_currency.quote_asset().and_then(|id| {
             let wallet_price = self.prices.get(&id.to_string()).filter(|price| price.price.is_finite() && price.price > 0.0);
             if self.tab == Tab::Statistics {
@@ -115,12 +124,13 @@ impl App {
         });
         let multiplier = match &self.display_currency {
             DisplayCurrency::Usd => Some(1.0),
-            DisplayCurrency::Eur | DisplayCurrency::Idr | DisplayCurrency::Jpy => self.fiat_rates.iter().find(|rate| rate.symbol.as_ref() == self.display_currency.symbol()).map(|rate| rate.rate),
+            DisplayCurrency::Eur | DisplayCurrency::Idr | DisplayCurrency::Jpy => fiat.map(|quote| quote.rate),
             DisplayCurrency::Sat => quote.map(|price| 100_000_000.0 / price.price),
             DisplayCurrency::Monero | DisplayCurrency::Asset { .. } => quote.map(|price| price.price.recip()),
         };
         let benchmark_change = match self.display_currency {
             DisplayCurrency::Usd => Some(0.0),
+            DisplayCurrency::Eur | DisplayCurrency::Idr | DisplayCurrency::Jpy => fiat.and_then(FiatQuote::benchmark_change),
             _ => quote.map(|price| price.price_change_percentage_24h).filter(|change| change.is_finite() && *change > -100.0),
         };
         DisplayRate {
@@ -196,10 +206,6 @@ impl App {
             let _ = tx.send(BackgroundEvent::FiatRates(result));
         });
     }
-}
-
-pub fn supported_fiat_rates(rates: Vec<FiatRate>) -> Vec<FiatRate> {
-    rates.into_iter().filter(|r| matches!(r.symbol, Currency::EUR | Currency::IDR | Currency::JPY) && r.rate.is_finite() && r.rate > 0.0).collect()
 }
 
 #[cfg(test)]

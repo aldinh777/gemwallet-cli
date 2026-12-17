@@ -373,6 +373,8 @@ On-chain swaps use normal transaction tracking; cross-chain providers may also t
 
 ## Fiat exchange rates
 
+The CLI uses [Frankfurter](https://frankfurter.dev/) for EUR, IDR, and JPY. It requests daily ECB reference rates against USD for current values and estimated 24-hour market PnL.
+
 CoinGecko and CoinMarketCap provide USD-based rates with a provider assigned per currency. BYN, KZT, UZS, EGP, KES, COP, MAD, GHS, and PEN require app 2.114.32+ and remain disabled pending rollout.
 
 ## Fiat providers

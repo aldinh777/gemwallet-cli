@@ -266,7 +266,17 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) {
     }
 }
 
+fn fiat_reference(app: &App) -> Option<Line<'static>> {
+    let quote = app.fiat_quote()?;
+    let text = match &quote.previous {
+        Some((date, _)) => format!("24h estimate · ECB FX {date} → {}", quote.date),
+        None => format!("ECB FX {} · 24h change unavailable", quote.date),
+    };
+    Some(Line::styled(text, Style::default().fg(MUTED)))
+}
+
 fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
+    let reference = fiat_reference(app);
     let display = app.display_rate();
     let rate = &display;
     let statistics = &mut app.statistics;
@@ -284,6 +294,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         let [actions, content] = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]).areas(area);
         frame.render_widget(Paragraph::new(shortcut_hints("[r] Refresh  [c] Currency  [h/Esc] Assets")).block(actions_block), actions);
         let mut summary_lines = statistics_asset_summary(rate, &detail);
+        summary_lines.extend(reference);
         summary_lines.push(account_tracking);
         let title = Span::styled(format!("{} ({})", detail.symbol, detail.name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
         let summary_panel = Paragraph::new(summary_lines).block(Block::bordered().title(title)).wrap(Wrap { trim: true });
@@ -308,11 +319,12 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
 
     let rows = statistics.rows(rate);
     let (sort_metric, ascending) = statistics.sorting();
-    let summary_lines = vec![
+    let mut summary_lines = vec![
         statistics_summary(rate, &rows, statistics.hypercore_totals_adjustment()),
         statistics_sort_line(rate.currency.symbol(), sort_metric, ascending),
         account_tracking,
     ];
+    summary_lines.extend(reference);
     let tables = render_statistics_panels(frame, area, actions_block, summary_lines);
     let defi_tokens = statistics.sorted_hypercore_tokens(rate);
     let defi_count = defi_tokens.len();
@@ -544,8 +556,10 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     };
     let bar = Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title(title));
     let content = render_action_bar(frame, area, bar);
-    let [summary, tables] = Layout::vertical([Constraint::Length(1), Constraint::Min(2)]).areas(content);
-    frame.render_widget(Paragraph::new(portfolio_title(rate, &groups, monero_count, monero_usd.zip(monero_price), defi_value)), summary);
+    let mut lines = vec![portfolio_title(rate, &groups, monero_count, monero_usd.zip(monero_price), defi_value)];
+    lines.extend(fiat_reference(app));
+    let [summary, tables] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Min(2)]).areas(content);
+    frame.render_widget(Paragraph::new(lines), summary);
 
     let mut rows: Vec<Row> = groups
         .iter()
@@ -3229,6 +3243,7 @@ mod tests {
     use crate::network::WalletNetwork;
     use crate::storage::LocalStore;
     use crate::wallet_service::WalletService;
+    use prices::providers::frankfurter::FiatQuote;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use std::fs;
@@ -3344,6 +3359,17 @@ mod tests {
         let relative = buffer_text(terminal.backend().buffer());
         assert!(relative.contains("Total 3.95 ETH  24h PnL 0 ETH +0.00%"), "{relative}");
         assert!(relative.lines().any(|line| line.starts_with("│ETH ") && line.contains("(+0.00%)") && line.contains("(0 ETH)")));
+        app.display_currency = DisplayCurrency::Eur;
+        app.fiat_rates.push(FiatQuote {
+            symbol: primitives::Currency::EUR,
+            rate: 0.8,
+            date: "2025-12-08".into(),
+            previous: Some(("2025-12-05".into(), 1.0)),
+        });
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let euros = buffer_text(terminal.backend().buffer());
+        assert!(euros.contains("24h estimate · ECB FX 2025-12-05 → 2025-12-08"));
+        assert!(euros.lines().any(|line| line.contains("24h PnL") && line.contains("+0.00%")));
         app.display_currency = DisplayCurrency::Usd;
         let mut narrow = Terminal::new(TestBackend::new(65, 32)).unwrap();
         narrow.draw(|frame| render(frame, &mut app)).unwrap();
@@ -3980,19 +4006,33 @@ mod tests {
         app.select_display_currency(DisplayCurrency::Jpy).unwrap();
         assert_eq!(app.display_rate().balance(2.0), "-");
         app.handle_background(crate::app::BackgroundEvent::FiatRates(Ok(vec![
-            primitives::FiatRate {
+            FiatQuote {
                 symbol: primitives::Currency::JPY,
                 rate: 150.0,
+                date: "2025-12-08".into(),
+                previous: None,
             },
-            primitives::FiatRate {
+            FiatQuote {
                 symbol: primitives::Currency::IDR,
                 rate: 16000.0,
+                date: "2025-12-08".into(),
+                previous: Some(("2025-12-05".into(), 15_000.0)),
             },
         ])));
         assert_eq!(app.display_rate().convert(2.0), Some(300.0));
+        assert!(app.display_rate().pnl(2100.0, 100.0).is_none());
         app.fiat_rates_pending = true;
         app.select_display_currency(DisplayCurrency::Idr).unwrap();
         assert_eq!(app.display_rate().convert(2.0), Some(32000.0));
+        assert_eq!(app.display_rate().balance(2.0), "Rp32,000");
+        let (gain, change) = app.display_rate().pnl(2100.0, 100.0).unwrap();
+        assert_eq!(gain, 3_600_000.0);
+        assert!((change - 12.0).abs() < 1e-10);
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let rupiah = buffer_text(terminal.backend().buffer());
+        assert!(rupiah.contains("24h estimate · ECB FX 2025-12-05 → 2025-12-08"));
+        assert!(rupiah.contains("(+Rp3,600,000)") && rupiah.contains("(+12.00%)"));
+        app.handle_background(crate::app::BackgroundEvent::FiatRates(Err("offline".into())));
         assert_eq!(app.display_rate().balance(2.0), "Rp32,000");
         assert!(app.display_rate().pnl(2100.0, 100.0).is_none());
         assert_eq!(app.display_rate().balance(0.077225), "Rp1,236");
@@ -4529,9 +4569,11 @@ mod tests {
         assert_ne!(foreground(buffer, &review, "0.0000009375 ETH"), CONVERSION);
 
         app.display_currency = DisplayCurrency::Idr;
-        app.fiat_rates.push(primitives::FiatRate {
+        app.fiat_rates.push(FiatQuote {
             symbol: primitives::Currency::IDR,
             rate: 16_000.0,
+            date: "2025-12-08".into(),
+            previous: None,
         });
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let review = buffer_text(terminal.backend().buffer());

@@ -1,6 +1,7 @@
 use crate::display_currency::DisplayCurrency;
 pub use block_explorers::MONERO_EXPLORER_URL;
 use gemstone::address::parse_address;
+use prices::providers::frankfurter::FiatQuote;
 pub use primitives::node_config::DEFAULT_MONERO_NODE_URL;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -1172,7 +1173,7 @@ pub enum Modal {
 
 #[derive(Debug)]
 pub enum BackgroundEvent {
-    FiatRates(Result<Vec<primitives::FiatRate>, String>),
+    FiatRates(Result<Vec<FiatQuote>, String>),
     Swap(u64, crate::swap::SwapEvent),
     NearMessageKeyChecked {
         request: u64,
@@ -1322,7 +1323,7 @@ pub struct UiScrollState {
 
 pub struct App {
     pub display_currency: DisplayCurrency,
-    pub fiat_rates: Vec<primitives::FiatRate>,
+    pub fiat_rates: Vec<FiatQuote>,
     pub fiat_rates_pending: bool,
     pub store: Arc<LocalStore>,
     pub wallet_service: Arc<WalletService>,
@@ -2618,7 +2619,12 @@ impl App {
                             self.set_status("Exchange rate unavailable", true);
                         }
                     }
-                    Err(error) => self.set_status(format!("Fiat rate refresh failed: {error}"), true),
+                    Err(error) => {
+                        for quote in &mut self.fiat_rates {
+                            quote.previous = None;
+                        }
+                        self.set_status(format!("Frankfurter rate refresh failed: {error}"), true);
+                    }
                 }
             }
             BackgroundEvent::Swap(id, event) => self.handle_swap_event(id, event),

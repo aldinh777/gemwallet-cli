@@ -30,6 +30,7 @@ use gemstone::{gem_swapper::GemSwapper, services::swap::GemSwapService};
 use num_bigint::{BigInt, BigUint};
 use number_formatter::{BigNumberFormatter, Decimal};
 use prices::providers::defillama::{client::DefiLlamaClient, mapper::defillama_id_for_asset_id};
+use prices::providers::frankfurter::{self, FiatQuote};
 use primitives::node::Node;
 use primitives::node_config::get_nodes_for_chain;
 use primitives::{
@@ -283,12 +284,9 @@ impl WalletNetwork {
         Self { swap, store, nodes, chain_factory, gateway }
     }
 
-    pub async fn fiat_rates() -> Result<Vec<primitives::FiatRate>, String> {
-        let client = CoinGeckoClient::new(RemoteProviderConfig {
-            url: "https://api.coingecko.com".into(),
-            key: String::new(),
-        });
-        client.get_fiat_rates().await.map(crate::display_currency::supported_fiat_rates).map_err(|e| e.to_string())
+    pub async fn fiat_rates() -> Result<Vec<FiatQuote>, String> {
+        let client = ReqwestClient::new(frankfurter::API_URL.to_string(), reqwest_client());
+        frankfurter::get_fiat_rates(&client, DateTime::now()).await.map_err(|error| error.to_string())
     }
 
     pub async fn seed_default_public_nodes(&self) {
