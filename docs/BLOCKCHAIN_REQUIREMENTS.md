@@ -1,10 +1,8 @@
 # New Blockchain Requirements
 
-Contact the Gem Wallet team through a [GitHub issue](https://github.com/gemwalletcom/wallet/issues/new/choose) with supporting evidence before starting integration work. Every addition requires team review and approval, even when all requirements are met.
+I prioritize networks I use. These criteria guide integration work and carry no promise that a network will be added or maintained. See the [contribution notes](../CONTRIBUTING.md).
 
 ## Hard requirements
-
-Requests that fail any of these requirements are declined or deferred.
 
 - **Live mainnet:** A working production network with documented finality and no unresolved critical security issues.
 - **Network security:** A documented consensus and trust model, with public evidence of how control is distributed and who can halt, censor, or reorganize the chain. Disclose dependencies on other networks.
@@ -15,9 +13,7 @@ Requests that fail any of these requirements are declined or deferred.
 
 ## Review factors
 
-Meeting the minimums does not guarantee acceptance. We also assess:
-
-- **Adoption:** Prefer assets in CoinMarketCap's top 50 by circulating market cap, with sustained trading volume, usable liquidity, and real user demand. Rank alone is insufficient.
+- **Adoption:** Consider sustained trading volume, usable liquidity and demand. The original project’s preference for assets in CoinMarketCap’s top 50 by circulating market cap is one reference point.
 - **Decentralization:** Concentration of hash power, stake, or other consensus authority, as applicable; admin keys, upgrade authority, and sequencer control.
 - **Reliability:** Mainnet operating history, outages, incident response, and independent RPC providers or practical self-hosting.
 - **Maintenance cost:** Release quality, custom cryptography, runtime performance, dependencies, and long-term support commitments.

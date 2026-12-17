@@ -267,7 +267,7 @@ A Secret Phrase or private key shows when a wallet is created and from "Show Sec
 
 ## Feature availability
 
-If an action is unavailable, show the Not Available sheet and stop. Learn More opens [regional availability](https://docs.gemwallet.com/faq/feature-availability/). The sheet names the country the config was decided for, detected from the IP address and named in the device language, and says the region comes from the IP address, so a VPN or travel explains a result the user did not expect.
+If an action is unavailable, show the Not Available sheet and stop. In the upstream mobile apps, Learn More opens the regional availability FAQ. The sheet names the country the config was decided for, detected from the IP address and named in the device language, and says the region comes from the IP address, so a VPN or travel explains a result the user did not expect.
 
 | Feature | Show the sheet when |
 |---|---|
@@ -371,7 +371,7 @@ A haptic is the short vibration that confirms what the user's finger just did, o
 - [Settings](product/settings.md) — preferences, security and lock, push notifications, networks, about, app update
 - [Contacts](product/contacts.md) — saved addresses and the recipient picker
 - [Rewards](product/rewards.md) — referral codes, points, redeeming
-- [Support](product/support.md) — support chat and help
+- [Mobile support chat](product/support.md) · [CLI maintenance](FORK.md#maintenance)
 
 ## Writing a page
 

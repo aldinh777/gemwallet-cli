@@ -1,6 +1,6 @@
 # Support
 
-A chat with the Gem Wallet team inside the app: write, attach photos, read replies, and tap links that open the right screen.
+This document describes the original Gem Wallet mobile apps’ support chat. For Gem Wallet CLI, see [fork maintenance](../FORK.md#maintenance).
 
 ```mermaid
 flowchart LR

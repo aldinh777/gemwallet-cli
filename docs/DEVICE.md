@@ -107,7 +107,7 @@ Server events, defined by `StreamEvent`:
 | `inAppNotification` | wallet id and notification |
 | `support` | support-stream event |
 
-Both balance and transaction events carry `assetIds` arrays; the singular `assetId` is gone and every release from [2.104](https://github.com/gemwalletcom/wallet/releases/tag/2.104) reads the arrays. The server closes the connection when a client message cannot be processed, so the client reconnects and replays its subscriptions instead of keeping a silently failed one.
+Both balance and transaction events carry `assetIds` arrays; the singular `assetId` is gone and every upstream release from 2.104 reads the arrays. The server closes the connection when a client message cannot be processed, so the client reconnects and replays its subscriptions instead of keeping a silently failed one.
 
 Core stream lifecycle
 

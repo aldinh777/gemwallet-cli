@@ -1,28 +1,11 @@
-# Security Policy
+# Gem Wallet CLI security notes
 
-Gem Wallet is a self-custodial wallet: keys are generated, encrypted and used for signing on the user's device, and keeping them safe is our highest priority. This repository contains the Gem Wallet terminal UI, its shared Rust core (Gemstone), and backend services.
+I use this wallet personally and share it as is. I offer no security guarantees, bug bounty or commitment to respond to reports or provide fixes. An audit of the original Gem Wallet project does not establish the safety of this fork’s changes.
 
 ## Reporting a vulnerability
 
-Report privately, by either channel:
+This fork has no published private reporting channel. Please keep vulnerability details private. Avoid posting them in public issues, pull requests or comments, or sending CLI reports to the original Gem Wallet team.
 
-- Email [security@gemwallet.com](mailto:security@gemwallet.com)
-- [GitHub private vulnerability reporting](https://github.com/gemwalletcom/wallet/security/advisories/new)
+Never share recovery phrases, private keys, passwords or wallet archives.
 
-Do not open a public issue or pull request with exploitable details. We aim to respond within 48 hours.
-
-Please include:
-
-- The affected app version, platform and chain
-- The flow involved (send, swap, WalletConnect, import, export, etc.)
-- A proof of concept against the latest public app or an in-scope service, and the impact it shows
-- A proposed fix, if you have one
-
-## Scope and rules
-
-Scope, out-of-scope issues, the requirements for AI-assisted findings and the disclosure rules are in our [Responsible Disclosure policy](https://gemwallet.com/security/bug-bounty/). Security reports should apply to the latest repository code and supported TUI release.
-
-## Audits and practices
-
-- [Security overview](https://gemwallet.com/security/): key material, signing and secure storage
-- [CertiK Security Audit (April 2026)](https://static.gemwallet.com/audits/Gem-Wallet-CertiK-Security-Audit-April-2026.pdf)
+[README](README.md) · [Fork and attribution](docs/FORK.md) · [Backup and restore](docs/CLI.md#protect-and-restore-your-wallets)

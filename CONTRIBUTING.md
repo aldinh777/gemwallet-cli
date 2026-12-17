@@ -1,32 +1,14 @@
-# Contributing
+# Contributing to Gem Wallet CLI
 
-Thank you for your interest in contributing to Gem Wallet! If you have any questions, feel free to ask on [Discord](https://discord.gg/aWkq5sj7SY) or [Telegram](https://t.me/gemwallet_developers).
+I maintain this [personal fork](docs/FORK.md#maintenance) for the chains I use. GitHub Issues is disabled. If you choose to submit a change, I can’t promise a response, review or merge.
 
-## Feature Requests and Bug Reports
+Keep vulnerabilities and wallet data out of public submissions. See the [security notes](SECURITY.md).
 
-Feature requests and bug reports should be posted as [GitHub Issues](https://github.com/gemwalletcom/wallet/issues/new).
-In an issue, please describe what you did, what you expected, and what happened instead.
+## Pull requests
 
-If you think that you have identified an issue with Gem Wallet that might compromise
-its users' security, please do not open a public issue on GitHub. Instead,
-we ask you to refer to [Security Policy](SECURITY.md).
+1. Create a branch from this fork’s `main`. The [terminal interface](tui/) and [shared Rust code](core/) have separate responsibilities. See the [architecture guide](docs/ARCHITECTURE.md).
+2. Keep changes focused. For a new network, include the evidence listed in the [blockchain requirements](docs/BLOCKCHAIN_REQUIREMENTS.md).
+3. Run the relevant [quality checks](skills/quality-checks.md) and summarize the results. See [development commands](skills/development-commands.md) for local setup.
+4. Open a pull request against **aldinh777/gemwallet-cli → main**. Check the base repository before submitting, since GitHub may default to the original project.
 
-## Sending Pull Requests
-
-There are several ways to identify an area where you can contribute:
-
-* You can reach out by sending a message in the developer community communication channel, either with a specific contribution in mind or in general by saying "I want to help!".
-* Occasionally, some issues on Github may be labelled with `help wanted` or `good first issue` tags.
-
-### Discuss First
-Before sending a feature pull request, it's always better to open a issue first to discuss whether it is desired and the design of the feature. 
-
-### Branch Model
-We use the [Fork and Pull](https://git-scm.com/book/en/v2/Git-Basics-Fork-and-Pull) model and [GitFlow](https://www.atlassian.com/git/tutorials/comparing-workflows/gitflow-workflow) to work on this repository.
-
-Main branch is `main`.
-
-This repository contains:
-
-* Terminal UI application code under `tui/`
-* Shared Rust core and blockchain crates under `core/`
+[README](README.md) · [CLI guide](docs/CLI.md) · [Security notes](SECURITY.md)
