@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gem_derivation::{BitcoinAddressType, MoneroDerivation, StarknetAccountType, StarknetContract, TonWalletVersion, WalletContract, supports_legacy_substrate_derivation, ton_wallet_version};
-use gem_keystore::{Mnemonic, MoneroMnemonic};
+use gem_keystore::{AlgorandMnemonic, Mnemonic, MoneroMnemonic, TonMnemonic};
 use gem_monero::rpc::transfer::{self as monero_transfer, PreparedTransfer as PreparedMoneroTransfer, SignedTransfer as SignedMoneroTransfer};
 use gem_near::address::is_implicit_address;
 use gemstone::address::validate_address;
@@ -19,7 +19,7 @@ use gemstone::services::preferences::GemPreferencesStore;
 use number_formatter::BigNumberFormatter;
 use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, ChainType, FeePriority, Price, Transaction, TransactionInputType, Wallet, WalletId, WalletSource, WalletType};
 use ratatui::widgets::{ListState, TableState};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
 
 use crate::contacts::{ContactEditor, ContactField, ContactRecipient, RecipientChoice, RecipientSource, contact_addresses};
@@ -130,13 +130,15 @@ pub fn combine_fetch_statuses<'a>(statuses: impl IntoIterator<Item = &'a FetchSt
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnboardingMode {
     Menu,
+    PickCreateChain,
+    CreateWallet,
     CreateShowPhrase,
     CreateConfirmPassphrase,
     ImportMnemonic,
     ImportPrivateKey,
     PickPrivateKeyChain,
     PickMnemonicChain,
-    LockPassword,
+    LockPassword(PendingOnboardingAction),
     ScanningChains,
 }
 
@@ -321,14 +323,20 @@ impl PhraseType {
     }
 }
 
+pub enum OnboardingChoice<'a> {
+    CreateWallet,
+    ImportMnemonic,
+    ImportPrivateKey,
+    Derive(&'a Wallet),
+}
+
 pub struct OnboardingState {
     pub mode: OnboardingMode,
-    pub pending_action: Option<PendingOnboardingAction>,
     pub menu_index: usize,
     pub derivation_source: Option<Wallet>,
-    pub word_count_24: bool,
     pub phrase_type: PhraseType,
-    import_size_index: usize,
+    phrase_size_index: usize,
+    pub ton_generation: Option<oneshot::Receiver<Result<Zeroizing<Vec<String>>, gem_keystore::KeystoreError>>>,
     pub generated_words: Option<Zeroizing<Vec<String>>>,
     pub name: String,
     pub multicoin: bool,
@@ -369,12 +377,11 @@ impl OnboardingState {
     pub fn for_wallets(wallets: &[Wallet], mode: OnboardingMode) -> Self {
         Self {
             mode,
-            pending_action: None,
             menu_index: 0,
             derivation_source: None,
-            word_count_24: false,
             phrase_type: PhraseType::Bip39,
-            import_size_index: 0,
+            phrase_size_index: 0,
+            ton_generation: None,
             generated_words: None,
             name: next_default_wallet_name(wallets),
             multicoin: true,
@@ -406,6 +413,66 @@ impl OnboardingState {
         }
     }
 
+    pub fn menu_choices(&self) -> impl Iterator<Item = OnboardingChoice<'_>> {
+        [OnboardingChoice::CreateWallet, OnboardingChoice::ImportMnemonic, OnboardingChoice::ImportPrivateKey]
+            .into_iter()
+            .chain(self.derivation_source.as_ref().map(OnboardingChoice::Derive))
+    }
+
+    fn prompt_lock_password(&mut self, action: PendingOnboardingAction) {
+        self.mode = OnboardingMode::LockPassword(action);
+        self.lock_field = LockPasswordField::Password;
+        self.passphrase = Zeroizing::default();
+        self.confirm_passphrase = Zeroizing::default();
+        self.error = None;
+    }
+
+    fn back(mut self, store: &LocalStore) -> Option<Self> {
+        self.mode = match self.mode {
+            OnboardingMode::Menu if store.has_wallets() => return None,
+            OnboardingMode::Menu => OnboardingMode::Menu,
+            OnboardingMode::ScanningChains => return None,
+            OnboardingMode::PickPrivateKeyChain => OnboardingMode::ImportPrivateKey,
+            OnboardingMode::PickMnemonicChain => OnboardingMode::ImportMnemonic,
+            OnboardingMode::ImportMnemonic if self.reviewing_address => {
+                self.reviewing_address = false;
+                OnboardingMode::ImportMnemonic
+            }
+            OnboardingMode::CreateWallet if self.ton_generation.take().is_some() => OnboardingMode::CreateWallet,
+            OnboardingMode::PickCreateChain => OnboardingMode::CreateWallet,
+            OnboardingMode::CreateShowPhrase => {
+                self.generated_words = None;
+                OnboardingMode::CreateWallet
+            }
+            OnboardingMode::CreateConfirmPassphrase => {
+                self.bip39_passphrase = Zeroizing::default();
+                OnboardingMode::CreateShowPhrase
+            }
+            OnboardingMode::LockPassword(action) => {
+                self.passphrase = Zeroizing::default();
+                self.confirm_passphrase = Zeroizing::default();
+                match action {
+                    PendingOnboardingAction::CreateWallet if self.phrase_type != PhraseType::Bip39 => OnboardingMode::CreateShowPhrase,
+                    PendingOnboardingAction::CreateWallet => OnboardingMode::CreateConfirmPassphrase,
+                    PendingOnboardingAction::ImportPrivateKey => OnboardingMode::ImportPrivateKey,
+                    PendingOnboardingAction::ImportMnemonic => {
+                        self.reviewing_address = true;
+                        OnboardingMode::ImportMnemonic
+                    }
+                }
+            }
+            OnboardingMode::ImportMnemonic | OnboardingMode::ImportPrivateKey | OnboardingMode::CreateWallet => {
+                return Some(Self {
+                    menu_index: self.menu_index,
+                    derivation_source: self.derivation_source,
+                    ..Self::for_wallets(&store.wallets(), OnboardingMode::Menu)
+                });
+            }
+        };
+        self.error = None;
+        Some(self)
+    }
+
     pub fn matching_import_chains(&self) -> impl Iterator<Item = Chain> + '_ {
         Self::key_networks().filter(|chain| chain_matches_query(*chain, &self.chain_search))
     }
@@ -425,6 +492,47 @@ impl OnboardingState {
             self.clear_secrets();
             self.key_network = network;
         }
+    }
+
+    fn move_mnemonic_field(&mut self, forward: bool) {
+        use ImportMnemonicField as Field;
+        let importing = self.mode == OnboardingMode::ImportMnemonic;
+        let bip39 = self.phrase_type == PhraseType::Bip39;
+        let mut fields = vec![Field::Name, Field::Kind];
+        if !self.multicoin {
+            fields.push(Field::Chain);
+            if importing {
+                if self.mnemonic_scheme.is_some() {
+                    fields.push(Field::Scheme);
+                }
+                if self.ton_version().is_some() {
+                    fields.push(Field::TonWalletId);
+                } else if self.custom_contract() {
+                    fields.extend([Field::ContractCode, Field::ContractData]);
+                }
+                if bip39 {
+                    fields.push(Field::Path);
+                }
+            }
+            if self.phrase_types().len() > 1 {
+                fields.push(Field::PhraseType);
+            }
+        }
+        if bip39 {
+            fields.push(Field::WordCount);
+        }
+        if importing {
+            fields.push(Field::PhraseGrid);
+            if bip39 {
+                fields.push(Field::Bip39Passphrase);
+            }
+        }
+        if self.monero_phrase() {
+            fields.push(Field::Height);
+        }
+        let index = fields.iter().position(|field| *field == self.mnemonic_field).unwrap_or_default();
+        let step = if forward { 1 } else { fields.len() - 1 };
+        self.mnemonic_field = fields[(index + step) % fields.len()];
     }
 
     fn move_key_field(&mut self, forward: bool) {
@@ -508,6 +616,9 @@ impl OnboardingState {
     fn select_mnemonic_chain(&mut self, network: Chain) {
         if self.mnemonic_network != network && (self.monero_phrase() || network == Chain::Monero) {
             self.clear_secrets();
+        }
+        if self.mode == OnboardingMode::CreateWallet && network == Chain::Monero && self.restore_height.is_empty() {
+            self.restore_height = "0".into();
         }
         self.mnemonic_network = network;
         self.set_phrase_type(PhraseType::Bip39);
@@ -633,15 +744,57 @@ impl OnboardingState {
         self.phrase_cell = self.phrase_cell.min(self.active_word_count() - 1);
     }
 
+    fn cycle_phrase_type(&mut self, backwards: bool) {
+        let types = self.phrase_types();
+        let index = types.iter().position(|kind| *kind == self.phrase_type).unwrap_or_default();
+        self.set_phrase_type(types[(index + if backwards { types.len() - 1 } else { 1 }) % types.len()]);
+    }
+
+    fn generate_phrase(&mut self, service: &WalletService) {
+        if self.monero_phrase()
+            && let Err(error) = self.monero_height()
+        {
+            self.mnemonic_field = ImportMnemonicField::Height;
+            self.error = Some(error.into());
+            return;
+        }
+        self.error = None;
+        let result = match self.phrase_type {
+            PhraseType::Bip39 => service.generate_mnemonic(self.active_word_count()),
+            PhraseType::AlgorandNative => AlgorandMnemonic::generate(),
+            PhraseType::Polyseed => MoneroMnemonic::generate_polyseed(),
+            PhraseType::MoneroLegacy => MoneroMnemonic::generate_legacy(),
+            PhraseType::TonNative => {
+                let (tx, rx) = oneshot::channel();
+                self.ton_generation = Some(rx);
+                tokio::task::spawn_blocking(move || {
+                    let _ = tx.send(TonMnemonic::generate());
+                });
+                return;
+            }
+        };
+        self.show_generated_phrase(result);
+    }
+
+    fn show_generated_phrase(&mut self, result: Result<Zeroizing<Vec<String>>, gem_keystore::KeystoreError>) {
+        match result {
+            Ok(words) => {
+                self.generated_words = Some(words);
+                self.mode = OnboardingMode::CreateShowPhrase;
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
     fn cycle_phrase_size(&mut self, backwards: bool) {
         let count = Self::BIP39_SIZES.len();
-        self.import_size_index = (self.import_size_index + if backwards { count - 1 } else { 1 }) % count;
+        self.phrase_size_index = (self.phrase_size_index + if backwards { count - 1 } else { 1 }) % count;
         self.phrase_cell = self.phrase_cell.min(self.active_word_count() - 1);
     }
 
     pub fn active_word_count(&self) -> usize {
         match self.phrase_type {
-            PhraseType::Bip39 => Self::BIP39_SIZES[self.import_size_index],
+            PhraseType::Bip39 => Self::BIP39_SIZES[self.phrase_size_index],
             PhraseType::TonNative => 24,
             PhraseType::Polyseed => 16,
             PhraseType::AlgorandNative | PhraseType::MoneroLegacy => 25,
@@ -687,16 +840,20 @@ impl OnboardingState {
                 bip39_passphrase: self.bip39_passphrase.clone(),
             });
         }
+        self.single_phrase(Zeroizing::new(self.active_phrase_words()))
+    }
+
+    fn single_phrase(&self, words: Zeroizing<Vec<String>>) -> Result<WalletImportKind, String> {
         match self.mnemonic_network {
             Chain::Monero => Ok(WalletImportKind::MoneroPhrase {
                 derivation: self.monero_derivation()?,
-                phrase: self.joined_phrase(),
+                phrase: Zeroizing::new(words.join(" ")),
                 bip39_passphrase: self.bip39_passphrase.clone(),
                 height: self.monero_height()?,
             }),
             chain => Ok(WalletImportKind::SinglePhrase {
                 contract: self.wallet_contract()?,
-                words: Zeroizing::new(self.active_phrase_words()),
+                words,
                 chain,
                 path: self.mnemonic_account_path().to_owned(),
                 bip39_passphrase: self.bip39_passphrase.clone(),
@@ -768,7 +925,7 @@ impl OnboardingState {
                 self.error = Some(message.into());
                 return;
             };
-            self.import_size_index = index;
+            self.phrase_size_index = index;
             for word in &mut self.phrase_words[words.len()..] {
                 *word = Zeroizing::default();
             }
@@ -788,7 +945,7 @@ impl OnboardingState {
     }
 
     pub fn clear_secrets(&mut self) {
-        self.pending_action = None;
+        self.ton_generation = None;
         self.phrase_type = PhraseType::Bip39;
         self.generated_words = None;
         for word in &mut self.phrase_words {
@@ -1056,6 +1213,9 @@ pub enum Modal {
         error: Option<String>,
     },
     Unlock {
+        remember_focused: bool,
+        #[cfg(target_os = "linux")]
+        remember: bool,
         passphrase: Zeroizing<String>,
         error: Option<String>,
         pending_action: Option<UnlockAction>,
@@ -1788,6 +1948,19 @@ fn starknet_account_types(wallet: Option<&Wallet>) -> HashMap<String, Option<Sta
         .collect()
 }
 
+impl Modal {
+    fn unlock(error: Option<String>, pending_action: Option<UnlockAction>) -> Self {
+        Self::Unlock {
+            remember_focused: false,
+            #[cfg(target_os = "linux")]
+            remember: false,
+            passphrase: Zeroizing::default(),
+            error,
+            pending_action,
+        }
+    }
+}
+
 impl App {
     pub fn new(store: Arc<LocalStore>, wallet_service: Arc<WalletService>, network: Arc<WalletNetwork>, event_tx: mpsc::UnboundedSender<BackgroundEvent>) -> Self {
         let wallets = store.active_wallets();
@@ -1798,11 +1971,7 @@ impl App {
         if !store.has_wallets() {
             onboarding = Some(OnboardingState::default());
         } else if !wallet_service.is_unlocked() {
-            modal = Some(Modal::Unlock {
-                passphrase: Zeroizing::new(String::new()),
-                error: None,
-                pending_action: None,
-            });
+            modal = Some(Modal::unlock(None, None));
         }
 
         let starknet_account_types = starknet_account_types(active_wallet.as_ref());
@@ -2594,10 +2763,28 @@ impl App {
     }
 
     pub fn on_tick(&mut self) {
-        if let Some(state) = &mut self.onboarding
-            && state.mode == OnboardingMode::ImportMnemonic
-        {
-            state.refresh_preview();
+        if self.wallet_service.expired() {
+            self.onboarding = None;
+            self.lock_wallet();
+            return;
+        }
+        if let Some(state) = &mut self.onboarding {
+            if state.mode == OnboardingMode::ImportMnemonic {
+                state.refresh_preview();
+            }
+            if let Some(rx) = &mut state.ton_generation {
+                match rx.try_recv() {
+                    Ok(result) => {
+                        state.ton_generation = None;
+                        state.show_generated_phrase(result);
+                    }
+                    Err(oneshot::error::TryRecvError::Closed) => {
+                        state.ton_generation = None;
+                        state.error = Some("Could not generate TON phrase".into());
+                    }
+                    Err(oneshot::error::TryRecvError::Empty) => {}
+                }
+            }
         }
         self.spinner_tick = self.spinner_tick.wrapping_add(1);
         self.tick_swaps();
@@ -3209,7 +3396,8 @@ impl App {
                     state.bip39_passphrase.push_str(&sanitized);
                 }
                 OnboardingMode::ImportMnemonic if state.reviewing_address => return,
-                OnboardingMode::ImportMnemonic => match state.mnemonic_field {
+                OnboardingMode::CreateWallet if state.ton_generation.is_some() => return,
+                OnboardingMode::CreateWallet | OnboardingMode::ImportMnemonic => match state.mnemonic_field {
                     ImportMnemonicField::Height => state.append_height(text),
                     ImportMnemonicField::Name => state.name.push_str(&sanitized),
                     ImportMnemonicField::TonWalletId => state.ton_wallet_id.push_str(text.trim()),
@@ -3236,11 +3424,11 @@ impl App {
                     ImportKeyField::Height => state.append_height(text),
                     ImportKeyField::Chain => {}
                 },
-                OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => {
+                OnboardingMode::PickCreateChain | OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => {
                     state.chain_search.extend(sanitized.chars().filter(|ch| !ch.is_control()));
                     state.chain_search_index = 0;
                 }
-                OnboardingMode::LockPassword => match state.lock_field {
+                OnboardingMode::LockPassword(_) => match state.lock_field {
                     LockPasswordField::Password if pw_req != LockPasswordRequirement::AlreadyUnlocked => state.passphrase.push_str(&sanitized),
                     LockPasswordField::ConfirmPassword if pw_req == LockPasswordRequirement::CreateNew => state.confirm_passphrase.push_str(&sanitized),
                     _ => {}
@@ -3252,7 +3440,7 @@ impl App {
 
         if let Some(modal) = &mut self.modal {
             match modal {
-                Modal::Unlock { passphrase, .. } | Modal::ExportSecretPrompt { passphrase, .. } => {
+                Modal::Unlock { passphrase, remember_focused: false, .. } | Modal::ExportSecretPrompt { passphrase, .. } => {
                     passphrase.push_str(&sanitized);
                 }
                 Modal::ChangeLockPassword {
@@ -3381,13 +3569,13 @@ impl App {
             return;
         }
 
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('l') {
-            self.lock_wallet();
+        // Send view text fields capture typing directly before global hotkeys
+        if self.is_in_send_view() && self.handle_send_key(key) {
             return;
         }
 
-        // Send view text fields capture typing directly before global hotkeys
-        if self.is_in_send_view() && self.handle_send_key(key) {
+        if is_lock_shortcut(key) {
+            self.lock_wallet();
             return;
         }
 
@@ -3397,11 +3585,7 @@ impl App {
             KeyCode::Char('?') => self.modal = Some(Modal::Help),
             KeyCode::Char('u') if key.modifiers.is_empty() => {
                 if !self.wallet_service.is_unlocked() {
-                    self.modal = Some(Modal::Unlock {
-                        passphrase: Zeroizing::new(String::new()),
-                        error: None,
-                        pending_action: None,
-                    });
+                    self.modal = Some(Modal::unlock(None, None));
                 }
             }
             KeyCode::Char('0') => self.open_secondary_page(Tab::Debug),
@@ -3562,13 +3746,13 @@ impl App {
 
     fn lock_wallet(&mut self) {
         self.stop_monero();
-        self.wallet_service.lock();
-        self.modal = Some(Modal::Unlock {
-            passphrase: Zeroizing::new(String::new()),
-            error: None,
-            pending_action: None,
-        });
-        self.set_status("Wallet locked", false);
+        let forgotten = self.wallet_service.lock();
+        self.modal = Some(Modal::unlock(None, None));
+        if forgotten {
+            self.set_status("Wallet locked", false);
+        } else {
+            self.set_status("Locked here. Could not revoke the saved unlock.", true);
+        }
     }
 
     fn handle_portfolio_key(&mut self, key: KeyEvent) {
@@ -3655,11 +3839,7 @@ impl App {
             }
             KeyCode::Char('a') if self.can_manage_chains() => {
                 if !self.wallet_service.is_unlocked() {
-                    self.modal = Some(Modal::Unlock {
-                        passphrase: Zeroizing::new(String::new()),
-                        error: Some("Unlock wallet to manage chains".to_string()),
-                        pending_action: None,
-                    });
+                    self.modal = Some(Modal::unlock(Some("Unlock wallet to manage chains".to_string()), None));
                 } else {
                     self.modal = Some(Modal::ManageChains {
                         filter: String::new(),
@@ -3839,7 +4019,7 @@ impl App {
     }
 
     fn handle_monero_send_key(&mut self, key: KeyEvent, state: MoneroSendState) {
-        if key.code == KeyCode::Char('l') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        if is_lock_shortcut(key) {
             if let MoneroSendState::Preparing { task, .. } = state {
                 task.abort();
             }
@@ -4080,11 +4260,7 @@ impl App {
     }
 
     fn prompt_unlock_modal(&mut self, message: impl Into<String>) {
-        self.modal = Some(Modal::Unlock {
-            passphrase: Zeroizing::new(String::new()),
-            error: Some(message.into()),
-            pending_action: None,
-        });
+        self.modal = Some(Modal::unlock(Some(message.into()), None));
     }
 
     fn apply_added_addresses_result(&mut self, result: Result<(Wallet, usize), String>, empty_msg: &str, label: &str) {
@@ -4585,11 +4761,7 @@ impl App {
                         self.reload_active_wallet_data();
                         self.spawn_refresh_nodes();
                         if !self.wallet_service.is_unlocked() {
-                            self.modal = Some(Modal::Unlock {
-                                passphrase: Zeroizing::new(String::new()),
-                                error: None,
-                                pending_action: None,
-                            });
+                            self.modal = Some(Modal::unlock(None, None));
                         } else {
                             self.spawn_refresh_balances();
                         }
@@ -4715,8 +4887,12 @@ impl App {
                     return false;
                 };
                 let name = state.name.clone();
-                let bip39 = state.bip39_passphrase.clone();
-                match self.wallet_service.create_wallet(name, words, bip39, lock_pw) {
+                let result = if state.multicoin {
+                    self.wallet_service.create_wallet(name, words, state.bip39_passphrase.clone(), lock_pw)
+                } else {
+                    state.single_phrase(words).and_then(|phrase| self.wallet_service.save_wallet(name, phrase, lock_pw, WalletSource::Create))
+                };
+                match result {
                     Ok(wallet) => self.finish_onboarding_success(state, format!("Created wallet '{}'", wallet.name)),
                     Err(error) => {
                         state.error = Some(error);
@@ -4800,9 +4976,11 @@ impl App {
         let Some(mut state) = self.onboarding.take() else {
             return;
         };
-        let can_cancel = self.store.has_wallets();
+        if key.code == KeyCode::Esc || (key.code == KeyCode::Char('h') && state.mode == OnboardingMode::Menu) {
+            self.onboarding = state.back(&self.store);
+            return;
+        }
         let pw_req = self.lock_password_requirement();
-        let menu_len = 3 + usize::from(state.derivation_source.is_some());
         if state.mode == OnboardingMode::ImportMnemonic
             && !state.reviewing_address
             && !matches!(state.mnemonic_field, ImportMnemonicField::Name | ImportMnemonicField::Height)
@@ -4812,44 +4990,22 @@ impl App {
         }
 
         match state.mode {
-            OnboardingMode::Menu => match key.code {
-                KeyCode::Esc | KeyCode::Char('h') if can_cancel => {
-                    state.clear_secrets();
-                    return;
-                }
-                KeyCode::Down | KeyCode::Char('j') => state.menu_index = (state.menu_index + 1) % menu_len,
-                KeyCode::Up | KeyCode::Char('k') => state.menu_index = (state.menu_index + menu_len - 1) % menu_len,
-                KeyCode::Char('w') => state.word_count_24 = !state.word_count_24,
-                KeyCode::Enter => match state.menu_index {
-                    0 => {
-                        let count = if state.word_count_24 { 24 } else { 12 };
-                        match self.wallet_service.generate_mnemonic(count) {
-                            Ok(words) => {
-                                state.generated_words = Some(words);
-                                state.mode = OnboardingMode::CreateShowPhrase;
-                                state.error = None;
+            OnboardingMode::Menu => {
+                let menu_len = state.menu_choices().count();
+                match key.code {
+                    KeyCode::Down | KeyCode::Char('j') => state.menu_index = (state.menu_index + 1) % menu_len,
+                    KeyCode::Up | KeyCode::Char('k') => state.menu_index = (state.menu_index + menu_len - 1) % menu_len,
+                    KeyCode::Enter => {
+                        state.error = None;
+                        let choice = state.menu_choices().nth(state.menu_index);
+                        match choice {
+                            Some(OnboardingChoice::CreateWallet) => {
+                                state.mode = OnboardingMode::CreateWallet;
+                                state.mnemonic_field = ImportMnemonicField::Kind;
                             }
-                            Err(error) => state.error = Some(error),
-                        }
-                    }
-                    1 => {
-                        state.mode = OnboardingMode::ImportMnemonic;
-                        state.import_size_index = if state.word_count_24 { OnboardingState::BIP39_SIZES.len() - 1 } else { 0 };
-                        if !state.multicoin {
-                            state.select_mnemonic_chain(state.mnemonic_network);
-                        }
-                        state.mnemonic_field = ImportMnemonicField::PhraseGrid;
-                        state.phrase_cell = 0;
-                        state.error = None;
-                    }
-                    2 => {
-                        state.mode = OnboardingMode::ImportPrivateKey;
-                        state.key_field = ImportKeyField::Name;
-                        state.error = None;
-                    }
-                    _ => {
-                        if let Some(source) = &state.derivation_source {
-                            match self.derive_sibling_wallet(source) {
+                            Some(OnboardingChoice::ImportMnemonic) => state.mode = OnboardingMode::ImportMnemonic,
+                            Some(OnboardingChoice::ImportPrivateKey) => state.mode = OnboardingMode::ImportPrivateKey,
+                            Some(OnboardingChoice::Derive(source)) => match self.derive_sibling_wallet(source) {
                                 Ok(Some(scan)) => {
                                     state.clear_secrets();
                                     state.mode = OnboardingMode::ScanningChains;
@@ -4857,78 +5013,48 @@ impl App {
                                 }
                                 Ok(None) => return,
                                 Err(error) => state.error = Some(error),
-                            }
+                            },
+                            None => {}
                         }
                     }
-                },
-                KeyCode::Char('q') if !can_cancel => {
-                    self.should_quit = true;
-                    state.clear_secrets();
-                    return;
-                }
-                _ => {}
-            },
-            OnboardingMode::CreateShowPhrase => match key.code {
-                KeyCode::Esc => {
-                    state.generated_words = None;
-                    state.mode = OnboardingMode::Menu;
-                }
-                KeyCode::Enter | KeyCode::Char(' ') => {
-                    state.mode = OnboardingMode::CreateConfirmPassphrase;
-                    state.error = None;
-                }
-                _ => {}
-            },
-            OnboardingMode::CreateConfirmPassphrase => match key.code {
-                KeyCode::Esc => {
-                    state.bip39_passphrase = Zeroizing::new(String::new());
-                    state.mode = OnboardingMode::CreateShowPhrase;
-                    state.error = None;
-                }
-                _ if is_erase_key(key) => backspace_secret(&mut state.bip39_passphrase, key),
-                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
-                    state.bip39_passphrase.push(ch);
-                }
-                KeyCode::Enter => {
-                    if pw_req == LockPasswordRequirement::AlreadyUnlocked {
-                        let stay = self.submit_onboarding(&mut state, PendingOnboardingAction::CreateWallet, None);
-                        if !stay && state.error.is_none() {
-                            return;
-                        }
-                    } else {
-                        state.pending_action = Some(PendingOnboardingAction::CreateWallet);
-                        state.mode = OnboardingMode::LockPassword;
-                        state.lock_field = LockPasswordField::Password;
-                        state.passphrase = Zeroizing::new(String::new());
-                        state.confirm_passphrase = Zeroizing::new(String::new());
-                        state.error = None;
-                    }
-                }
-                _ => {}
-            },
-            OnboardingMode::ImportMnemonic if state.reviewing_address && key.code != KeyCode::Enter => {
-                if key.code == KeyCode::Esc {
-                    state.reviewing_address = false;
-                    state.mnemonic_field = if state.multicoin || state.phrase_type != PhraseType::Bip39 {
-                        ImportMnemonicField::PhraseGrid
-                    } else {
-                        ImportMnemonicField::Path
-                    };
-                }
-            }
-            OnboardingMode::ImportMnemonic => match key.code {
-                KeyCode::Esc => {
-                    state.clear_secrets();
-                    if can_cancel {
+                    KeyCode::Char('q') if !self.store.has_wallets() => {
+                        self.should_quit = true;
+                        state.clear_secrets();
                         return;
                     }
-                    state.mode = OnboardingMode::Menu;
+                    _ => {}
                 }
+            }
+            OnboardingMode::CreateWallet if state.ton_generation.is_some() => {}
+            OnboardingMode::CreateShowPhrase | OnboardingMode::CreateConfirmPassphrase => {
+                let showing = state.mode == OnboardingMode::CreateShowPhrase;
+                match key.code {
+                    KeyCode::Enter | KeyCode::Char(' ') if showing && state.phrase_type == PhraseType::Bip39 => {
+                        state.mode = OnboardingMode::CreateConfirmPassphrase;
+                        state.error = None;
+                    }
+                    KeyCode::Enter => {
+                        if pw_req == LockPasswordRequirement::AlreadyUnlocked {
+                            let stay = self.submit_onboarding(&mut state, PendingOnboardingAction::CreateWallet, None);
+                            if !stay && state.error.is_none() {
+                                return;
+                            }
+                        } else {
+                            state.prompt_lock_password(PendingOnboardingAction::CreateWallet);
+                        }
+                    }
+                    _ if !showing && is_erase_key(key) => backspace_secret(&mut state.bip39_passphrase, key),
+                    KeyCode::Char(ch) if !showing && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) => state.bip39_passphrase.push(ch),
+                    _ => {}
+                }
+            }
+            OnboardingMode::ImportMnemonic if state.reviewing_address && key.code != KeyCode::Enter => {}
+            OnboardingMode::CreateWallet | OnboardingMode::ImportMnemonic => match key.code {
                 KeyCode::Down if state.mnemonic_field != ImportMnemonicField::PhraseGrid => {
-                    state.mnemonic_field = next_mnemonic_field(&state);
+                    state.move_mnemonic_field(true);
                 }
                 KeyCode::Up if state.mnemonic_field != ImportMnemonicField::PhraseGrid => {
-                    state.mnemonic_field = prev_mnemonic_field(&state);
+                    state.move_mnemonic_field(false);
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Kind => {
                     if state.mnemonic_network == Chain::Monero {
@@ -4946,7 +5072,11 @@ impl App {
                 KeyCode::Enter | KeyCode::Char('/') if state.mnemonic_field == ImportMnemonicField::Chain => {
                     state.chain_search.clear();
                     state.chain_search_index = OnboardingState::key_networks().position(|network| network == state.mnemonic_network).unwrap_or_default();
-                    state.mode = OnboardingMode::PickMnemonicChain;
+                    state.mode = if state.mode == OnboardingMode::CreateWallet {
+                        OnboardingMode::PickCreateChain
+                    } else {
+                        OnboardingMode::PickMnemonicChain
+                    };
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::Chain => {
                     let networks = OnboardingState::key_networks().collect::<Vec<_>>();
@@ -4963,10 +5093,7 @@ impl App {
                     state.error = None;
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::PhraseType => {
-                    let types = state.phrase_types();
-                    let index = types.iter().position(|kind| *kind == state.phrase_type).unwrap_or_default();
-                    let step = if key.code == KeyCode::Left { types.len() - 1 } else { 1 };
-                    state.set_phrase_type(types[(index + step) % types.len()]);
+                    state.cycle_phrase_type(key.code == KeyCode::Left);
                 }
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.mnemonic_field == ImportMnemonicField::WordCount => {
                     state.cycle_phrase_size(key.code == KeyCode::Left);
@@ -4993,7 +5120,7 @@ impl App {
                     if state.phrase_cell / cols < last / cols {
                         state.phrase_cell = (state.phrase_cell + cols).min(last);
                     } else {
-                        state.mnemonic_field = next_mnemonic_field(&state);
+                        state.move_mnemonic_field(true);
                     }
                 }
                 KeyCode::Up if state.mnemonic_field == ImportMnemonicField::PhraseGrid => {
@@ -5001,7 +5128,7 @@ impl App {
                     if state.phrase_cell >= cols {
                         state.phrase_cell -= cols;
                     } else {
-                        state.mnemonic_field = prev_mnemonic_field(&state);
+                        state.move_mnemonic_field(false);
                     }
                 }
                 _ if is_erase_key(key) => match state.mnemonic_field {
@@ -5052,6 +5179,7 @@ impl App {
                     ImportMnemonicField::Bip39Passphrase => state.bip39_passphrase.push(ch),
                     _ => {}
                 },
+                KeyCode::Enter if state.mode == OnboardingMode::CreateWallet => state.generate_phrase(&self.wallet_service),
                 KeyCode::Enter => {
                     let active_count = state.active_word_count();
                     let filled = state.filled_word_count();
@@ -5089,27 +5217,13 @@ impl App {
                             }
                         } else {
                             state.reviewing_address = false;
-                            state.pending_action = Some(PendingOnboardingAction::ImportMnemonic);
-                            state.mode = OnboardingMode::LockPassword;
-                            state.lock_field = LockPasswordField::Password;
-                            state.passphrase = Zeroizing::new(String::new());
-                            state.confirm_passphrase = Zeroizing::new(String::new());
-                            state.error = None;
+                            state.prompt_lock_password(PendingOnboardingAction::ImportMnemonic);
                         }
                     }
                 }
                 _ => {}
             },
             OnboardingMode::ImportPrivateKey => match key.code {
-                KeyCode::Esc if state.key_field == ImportKeyField::Name => {
-                    state.clear_secrets();
-                    state.mode = OnboardingMode::Menu;
-                }
-                KeyCode::Esc => {
-                    state.clear_secrets();
-                    state.key_field = ImportKeyField::Name;
-                    state.open_key_networks();
-                }
                 KeyCode::Down => state.move_key_field(true),
                 KeyCode::Up => state.move_key_field(false),
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.key_field == ImportKeyField::Chain => {
@@ -5154,24 +5268,12 @@ impl App {
                             return;
                         }
                     } else {
-                        state.pending_action = Some(PendingOnboardingAction::ImportPrivateKey);
-                        state.mode = OnboardingMode::LockPassword;
-                        state.lock_field = LockPasswordField::Password;
-                        state.passphrase = Zeroizing::new(String::new());
-                        state.confirm_passphrase = Zeroizing::new(String::new());
-                        state.error = None;
+                        state.prompt_lock_password(PendingOnboardingAction::ImportPrivateKey);
                     }
                 }
                 _ => {}
             },
-            OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => match key.code {
-                KeyCode::Esc => {
-                    state.mode = if state.mode == OnboardingMode::PickMnemonicChain {
-                        OnboardingMode::ImportMnemonic
-                    } else {
-                        OnboardingMode::ImportPrivateKey
-                    };
-                }
+            OnboardingMode::PickCreateChain | OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => match key.code {
                 KeyCode::Up => state.chain_search_index = state.chain_search_index.saturating_sub(1),
                 KeyCode::Down => state.chain_search_index = (state.chain_search_index + 1).min(state.matching_import_chains().count().saturating_sub(1)),
                 _ if is_erase_key(key) => {
@@ -5184,13 +5286,17 @@ impl App {
                 }
                 KeyCode::Enter => {
                     let selected = state.matching_import_chains().nth(state.chain_search_index);
-                    if state.mode == OnboardingMode::PickMnemonicChain {
+                    if matches!(state.mode, OnboardingMode::PickCreateChain | OnboardingMode::PickMnemonicChain) {
                         if let Some(network) = selected {
+                            state.mode = if state.mode == OnboardingMode::PickCreateChain {
+                                OnboardingMode::CreateWallet
+                            } else {
+                                OnboardingMode::ImportMnemonic
+                            };
                             if network != state.mnemonic_network {
                                 state.select_mnemonic_chain(network);
                             }
-                            state.mnemonic_field = next_mnemonic_field(&state);
-                            state.mode = OnboardingMode::ImportMnemonic;
+                            state.move_mnemonic_field(true);
                         }
                     } else if let Some(network) = selected {
                         state.select_key_network(network);
@@ -5201,17 +5307,7 @@ impl App {
                 }
                 _ => {}
             },
-            OnboardingMode::LockPassword => match key.code {
-                KeyCode::Esc => {
-                    state.passphrase = Zeroizing::new(String::new());
-                    state.confirm_passphrase = Zeroizing::new(String::new());
-                    state.error = None;
-                    state.mode = match state.pending_action {
-                        Some(PendingOnboardingAction::CreateWallet) => OnboardingMode::CreateConfirmPassphrase,
-                        Some(PendingOnboardingAction::ImportPrivateKey) => OnboardingMode::ImportPrivateKey,
-                        Some(PendingOnboardingAction::ImportMnemonic) | None => OnboardingMode::ImportMnemonic,
-                    };
-                }
+            OnboardingMode::LockPassword(action) => match key.code {
                 KeyCode::Down | KeyCode::Up if pw_req == LockPasswordRequirement::CreateNew => {
                     state.lock_field = match state.lock_field {
                         LockPasswordField::Password => LockPasswordField::ConfirmPassword,
@@ -5240,7 +5336,7 @@ impl App {
                         state.lock_field = LockPasswordField::ConfirmPassword;
                     } else if let Err(error) = validate_onboarding_lock_password(pw_req, &state.passphrase, &state.confirm_passphrase) {
                         state.error = Some(error);
-                    } else if let Some(action) = state.pending_action {
+                    } else {
                         let lock_pw = take_onboarding_lock_password(pw_req, &mut state.passphrase);
                         let stay = self.submit_onboarding(&mut state, action, lock_pw);
                         if !stay && state.error.is_none() {
@@ -5250,13 +5346,8 @@ impl App {
                 }
                 _ => {}
             },
-            OnboardingMode::ScanningChains => match key.code {
-                KeyCode::Esc | KeyCode::Enter => {
-                    state.clear_secrets();
-                    return;
-                }
-                _ => {}
-            },
+            OnboardingMode::ScanningChains if key.code == KeyCode::Enter => return,
+            OnboardingMode::ScanningChains => {}
         }
 
         self.onboarding = Some(state);
@@ -5267,18 +5358,17 @@ impl App {
             return;
         };
 
-        if key.code == KeyCode::Char('l')
-            && key.modifiers.contains(KeyModifiers::CONTROL)
+        if is_lock_shortcut(key)
             && matches!(
                 modal,
-                Modal::ExportSecretPrompt { .. } | Modal::ExportSecretReveal { .. } | Modal::SignMessage { .. } | Modal::ReviewMessage { .. } | Modal::MessageSignature { .. } | Modal::PickRecipient { .. }
+                Modal::ExportSecretReveal { .. } | Modal::SignMessage { field: MessageField::Submit, .. } | Modal::ReviewMessage { .. } | Modal::MessageSignature { .. } | Modal::PickRecipient { .. }
             )
         {
             self.lock_wallet();
             return;
         }
         if let Modal::Swap(form) = modal {
-            if key.code == KeyCode::Char('l') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            if is_lock_shortcut(key) && form.picker.as_ref().is_none_or(|picker| picker.search.is_none()) {
                 self.lock_wallet();
             } else {
                 self.handle_swap_key(key, form);
@@ -5416,7 +5506,7 @@ impl App {
                     }
                     return;
                 }
-                if key.code == KeyCode::Char('l') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                if is_lock_shortcut(key) {
                     self.lock_wallet();
                     return;
                 }
@@ -5500,7 +5590,18 @@ impl App {
                 },
                 _ => {}
             },
-            Modal::Unlock { passphrase, error, pending_action } => match key.code {
+            Modal::Unlock {
+                passphrase,
+                error,
+                pending_action,
+                remember_focused,
+                #[cfg(target_os = "linux")]
+                remember,
+            } => match key.code {
+                #[cfg(target_os = "linux")]
+                KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => *remember_focused = !*remember_focused,
+                #[cfg(target_os = "linux")]
+                KeyCode::Char(' ') if *remember_focused => *remember = !*remember,
                 KeyCode::Esc => {
                     *passphrase = Zeroizing::new(String::new());
                     return;
@@ -5510,13 +5611,16 @@ impl App {
                     self.modal = Some(Modal::ConfirmResetApp { confirmation: String::new(), error: None });
                     return;
                 }
-                _ if is_erase_key(key) => backspace_secret(passphrase, key),
-                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
-                    passphrase.push(ch);
-                }
+                _ if !*remember_focused && is_erase_key(key) => backspace_secret(passphrase, key),
+                KeyCode::Char(ch) if !*remember_focused && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) => passphrase.push(ch),
                 KeyCode::Enter => {
-                    let attempt = std::mem::replace(passphrase, Zeroizing::new(String::new()));
-                    match self.wallet_service.unlock(attempt) {
+                    let attempt = std::mem::take(passphrase);
+                    *remember_focused = false;
+                    #[cfg(target_os = "linux")]
+                    let result = if *remember { self.wallet_service.remember_unlock(attempt) } else { self.wallet_service.unlock(attempt) };
+                    #[cfg(not(target_os = "linux"))]
+                    let result = self.wallet_service.unlock(attempt);
+                    match result {
                         Ok(()) => {
                             self.set_status("Wallet unlocked", false);
                             match pending_action.take() {
@@ -5551,11 +5655,7 @@ impl App {
                         self.sign_and_broadcast(*prepared);
                         return;
                     }
-                    self.modal = Some(Modal::Unlock {
-                        passphrase: Zeroizing::new(String::new()),
-                        error: Some("Unlock wallet to sign transaction".to_string()),
-                        pending_action: Some(UnlockAction::Send(prepared)),
-                    });
+                    self.modal = Some(Modal::unlock(Some("Unlock wallet to sign transaction".to_string()), Some(UnlockAction::Send(prepared))));
                     return;
                 }
                 _ => {}
@@ -5792,11 +5892,10 @@ impl App {
                         MessageAction::Sign => {
                             let Some(account) = signing_accounts(wallet).nth(*selected).cloned() else { return };
                             if !self.wallet_service.is_unlocked() {
-                                self.modal = Some(Modal::Unlock {
-                                    passphrase: Zeroizing::new(String::new()),
-                                    error: Some("Unlock the wallet to sign a message".to_string()),
-                                    pending_action: Some(UnlockAction::SignMessage { wallet: Box::new(wallet.clone()), account }),
-                                });
+                                self.modal = Some(Modal::unlock(
+                                    Some("Unlock the wallet to sign a message".to_string()),
+                                    Some(UnlockAction::SignMessage { wallet: Box::new(wallet.clone()), account }),
+                                ));
                                 return;
                             }
                             Some(Modal::SignMessage {
@@ -6595,78 +6694,6 @@ fn take_onboarding_lock_password(req: LockPasswordRequirement, passphrase: &mut 
     }
 }
 
-fn next_mnemonic_field(state: &OnboardingState) -> ImportMnemonicField {
-    let scheme = state.mnemonic_scheme;
-    match state.mnemonic_field {
-        ImportMnemonicField::Name => ImportMnemonicField::Kind,
-        ImportMnemonicField::Kind => {
-            if state.multicoin {
-                ImportMnemonicField::WordCount
-            } else {
-                ImportMnemonicField::Chain
-            }
-        }
-        ImportMnemonicField::Chain if scheme.is_none() && state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::PhraseType,
-        ImportMnemonicField::PhraseGrid if state.monero_phrase() && state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::Height,
-        ImportMnemonicField::Bip39Passphrase if state.monero_phrase() => ImportMnemonicField::Height,
-        ImportMnemonicField::Height => ImportMnemonicField::Name,
-        ImportMnemonicField::Chain if scheme.is_some() => ImportMnemonicField::Scheme,
-        ImportMnemonicField::Scheme if matches!(scheme, Some(MnemonicScheme::Ton(Some(_)))) => ImportMnemonicField::TonWalletId,
-        ImportMnemonicField::TonWalletId | ImportMnemonicField::ContractData if state.phrase_type == PhraseType::TonNative => ImportMnemonicField::PhraseType,
-        ImportMnemonicField::TonWalletId => ImportMnemonicField::Path,
-        ImportMnemonicField::Scheme if scheme.is_some_and(MnemonicScheme::custom_contract) => ImportMnemonicField::ContractCode,
-        ImportMnemonicField::ContractCode => ImportMnemonicField::ContractData,
-        ImportMnemonicField::Chain | ImportMnemonicField::Scheme | ImportMnemonicField::ContractData => ImportMnemonicField::Path,
-        ImportMnemonicField::Path if state.phrase_types().len() > 1 => ImportMnemonicField::PhraseType,
-        ImportMnemonicField::PhraseType if state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::PhraseGrid,
-        ImportMnemonicField::Path | ImportMnemonicField::PhraseType => ImportMnemonicField::WordCount,
-        ImportMnemonicField::WordCount => ImportMnemonicField::PhraseGrid,
-        ImportMnemonicField::PhraseGrid if state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::Name,
-        ImportMnemonicField::PhraseGrid => ImportMnemonicField::Bip39Passphrase,
-        ImportMnemonicField::Bip39Passphrase => ImportMnemonicField::Name,
-    }
-}
-
-fn prev_mnemonic_field(state: &OnboardingState) -> ImportMnemonicField {
-    let scheme = state.mnemonic_scheme;
-    match state.mnemonic_field {
-        ImportMnemonicField::Name if state.monero_phrase() => ImportMnemonicField::Height,
-        ImportMnemonicField::Height if state.phrase_type == PhraseType::Bip39 => ImportMnemonicField::Bip39Passphrase,
-        ImportMnemonicField::Height => ImportMnemonicField::PhraseGrid,
-        ImportMnemonicField::PhraseType if scheme.is_none() && state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::Chain,
-        ImportMnemonicField::Name if state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::PhraseGrid,
-        ImportMnemonicField::Name => ImportMnemonicField::Bip39Passphrase,
-        ImportMnemonicField::PhraseGrid if state.phrase_type != PhraseType::Bip39 => ImportMnemonicField::PhraseType,
-        ImportMnemonicField::WordCount if state.phrase_types().len() > 1 => ImportMnemonicField::PhraseType,
-        ImportMnemonicField::PhraseType if state.phrase_type == PhraseType::Bip39 => ImportMnemonicField::Path,
-        ImportMnemonicField::PhraseType => {
-            if state.custom_contract() {
-                ImportMnemonicField::ContractData
-            } else {
-                ImportMnemonicField::TonWalletId
-            }
-        }
-        ImportMnemonicField::Kind => ImportMnemonicField::Name,
-        ImportMnemonicField::Chain => ImportMnemonicField::Kind,
-        ImportMnemonicField::Path if matches!(scheme, Some(MnemonicScheme::Ton(Some(_)))) => ImportMnemonicField::TonWalletId,
-        ImportMnemonicField::TonWalletId => ImportMnemonicField::Scheme,
-        ImportMnemonicField::Path if scheme.is_some_and(MnemonicScheme::custom_contract) => ImportMnemonicField::ContractData,
-        ImportMnemonicField::ContractData => ImportMnemonicField::ContractCode,
-        ImportMnemonicField::ContractCode => ImportMnemonicField::Scheme,
-        ImportMnemonicField::Path if scheme.is_some() => ImportMnemonicField::Scheme,
-        ImportMnemonicField::Path | ImportMnemonicField::Scheme => ImportMnemonicField::Chain,
-        ImportMnemonicField::WordCount => {
-            if state.multicoin {
-                ImportMnemonicField::Kind
-            } else {
-                ImportMnemonicField::Path
-            }
-        }
-        ImportMnemonicField::PhraseGrid => ImportMnemonicField::WordCount,
-        ImportMnemonicField::Bip39Passphrase => ImportMnemonicField::PhraseGrid,
-    }
-}
-
 fn validate_new_passphrase(passphrase: &Zeroizing<String>, confirm: &Zeroizing<String>) -> Result<(), String> {
     if passphrase.len() < 6 {
         return Err("Lock password must be at least 6 characters".to_string());
@@ -6769,6 +6796,10 @@ fn monero_restore_point(input: &str) -> Option<gem_monero::rpc::RestorePoint> {
 
 fn filtered_chains(filter: &str) -> Vec<Chain> {
     Chain::all().into_iter().filter(|chain| chain_matches_query(*chain, filter)).collect()
+}
+
+fn is_lock_shortcut(key: KeyEvent) -> bool {
+    key.code == KeyCode::Char('L') && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT)
 }
 
 fn is_ctrl_u(key: KeyEvent) -> bool {
@@ -7645,21 +7676,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_escape_retraces_single_chain_import_from_wallets() {
+        let (mut app, dir) = test_app("import_back");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        app.wallet_service.create_wallet(String::new(), words.clone(), Zeroizing::default(), Some(Zeroizing::new("test-password".into()))).unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        app.tab = Tab::Wallets;
+        app.wallet_service.lock();
+        for code in [KeyCode::Char('a'), KeyCode::Down, KeyCode::Enter, KeyCode::Up, KeyCode::Up, KeyCode::Right, KeyCode::Down, KeyCode::Enter] {
+            app.handle_key(code.into());
+        }
+        app.handle_paste("ethereum");
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_paste(&Zeroizing::new(words.join(" ")));
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_key(KeyCode::Enter.into());
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword(PendingOnboardingAction::ImportMnemonic));
+        app.handle_paste("draft");
+        app.handle_key(KeyCode::Esc.into());
+        let state = app.onboarding.as_ref().unwrap();
+        assert_eq!(state.mode, OnboardingMode::ImportMnemonic);
+        assert!(state.reviewing_address && state.passphrase.is_empty());
+        app.handle_key(KeyCode::Esc.into());
+        let state = app.onboarding.as_ref().unwrap();
+        assert!(!state.reviewing_address);
+        assert_eq!(state.mnemonic_field, ImportMnemonicField::PhraseGrid);
+        assert_eq!(state.filled_word_count(), 12);
+        app.handle_key(KeyCode::Esc.into());
+        let state = app.onboarding.as_ref().unwrap();
+        assert_eq!(state.mode, OnboardingMode::Menu);
+        assert_eq!(state.menu_index, 1);
+        assert_eq!(state.filled_word_count(), 0);
+        app.handle_key(KeyCode::Esc.into());
+        assert!(app.onboarding.is_none());
+        assert_eq!(app.tab, Tab::Wallets);
+        assert_eq!(app.store.wallets().len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn test_back_from_key_import_clears_both_fields_and_height() {
         let (mut app, dir) = test_app("key_import_back");
-        let state = app.onboarding.as_mut().unwrap();
-        state.mode = OnboardingMode::ImportPrivateKey;
-        state.select_key_network(Chain::Monero);
-        state.key_field = ImportKeyField::PrivateKey;
+        for code in [KeyCode::Up, KeyCode::Enter, KeyCode::Down, KeyCode::Char('/')] {
+            app.handle_key(code.into());
+        }
+        app.handle_paste("xmr");
+        app.handle_key(KeyCode::Enter.into());
         app.handle_paste("spend");
         app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_paste("view");
         app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_paste("100");
-        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        app.handle_key(KeyCode::Enter.into());
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword(PendingOnboardingAction::ImportPrivateKey));
+        app.handle_key(KeyCode::Esc.into());
         let state = app.onboarding.as_ref().unwrap();
-        assert_eq!(state.mode, OnboardingMode::PickPrivateKeyChain);
+        assert_eq!(state.mode, OnboardingMode::ImportPrivateKey);
+        assert_eq!(state.key_field, ImportKeyField::Height);
+        assert!(!state.key_input.is_empty() && !state.second_key.is_empty());
+        app.handle_key(KeyCode::Esc.into());
+        let state = app.onboarding.as_ref().unwrap();
+        assert_eq!(state.mode, OnboardingMode::Menu);
+        assert_eq!(state.menu_index, 2);
         assert!(state.key_input.is_empty() && state.second_key.is_empty() && state.restore_height.is_empty());
+        for code in [KeyCode::Enter, KeyCode::Down, KeyCode::Char('/')] {
+            app.handle_key(code.into());
+        }
         app.handle_paste("cardano");
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         let state = app.onboarding.as_ref().unwrap();
@@ -8386,12 +8470,268 @@ mod tests {
         assert!(!btc.contains(&Chain::Ethereum));
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "requires a writable Linux user keyring"]
+    async fn test_remembered_unlock() {
+        let (mut app, dir) = test_app("remember_unlock");
+        let password = Zeroizing::new("wallet-test-password".to_string());
+        let wallet = app
+            .wallet_service
+            .create_wallet("Test".into(), app.wallet_service.generate_mnemonic(12).unwrap(), Zeroizing::default(), Some(password.clone()))
+            .unwrap();
+        app.onboarding = None;
+        app.lock_wallet();
+        let enter = KeyEvent::from(KeyCode::Enter);
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
+        app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
+        app.handle_key(KeyEvent::from(KeyCode::BackTab));
+        app.handle_paste("wrong");
+        app.handle_key(enter);
+        assert!(!app.wallet_service.is_unlocked());
+        app.handle_paste(&password);
+        app.handle_key(enter);
+        assert!(app.wallet_service.is_unlocked());
+        drop(app);
+        let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+        let service = Arc::new(WalletService::new(store.clone()).unwrap());
+        let mut app = App::new(store.clone(), service, Arc::new(WalletNetwork::new(store.clone())), mpsc::unbounded_channel().0);
+        assert!(app.modal.is_none());
+        assert!(app.wallet_service.is_unlocked());
+        assert!(app.wallet_service.export_secret(&wallet, Zeroizing::new("wrong".into())).is_err());
+        app.handle_key(KeyEvent::from(KeyCode::Char('L')));
+        assert!(!WalletService::new(store.clone()).unwrap().is_unlocked());
+        app.handle_paste(&password);
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
+        app.handle_key(enter);
+        assert!(app.wallet_service.is_unlocked());
+        crate::unlock_cache::UnlockKey::find(store.keystore_dir()).unwrap().expire_soon();
+        let reopened = WalletService::new(store.clone()).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(!reopened.is_unlocked());
+        assert!(!WalletService::new(store).unwrap().is_unlocked());
+        assert!(app.wallet_service.current_passphrase().is_none());
+        app.on_tick();
+        assert!(matches!(app.modal, Some(Modal::Unlock { .. })));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_create_wallet_mode_and_size() {
+        use KeyCode::*;
+        let (mut app, dir) = test_app("creation_mode");
+        app.handle_key(Enter.into());
+        let state = app.onboarding.as_ref().unwrap();
+        assert!(state.multicoin && state.generated_words.is_none());
+        assert_eq!(state.mnemonic_field, ImportMnemonicField::Kind);
+        for code in [Right, Down, Enter, Esc] {
+            app.handle_key(code.into());
+        }
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Chain);
+        app.handle_key(Char('/').into());
+        app.handle_paste("algo");
+        for code in [Enter, Right, Up, Up, Left, Down, Left, Enter] {
+            app.handle_key(code.into());
+        }
+        let state = app.onboarding.as_ref().unwrap();
+        assert!(state.multicoin);
+        assert_eq!(state.phrase_type, PhraseType::Bip39);
+        assert_eq!(state.generated_words.as_ref().unwrap().len(), 24);
+        app.handle_key(Esc.into());
+        let state = app.onboarding.as_ref().unwrap();
+        assert_eq!(state.mnemonic_field, ImportMnemonicField::WordCount);
+        assert_eq!(state.active_word_count(), 24);
+        assert!(state.generated_words.is_none() && !app.store.has_wallets());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_escape_retraces_creation_without_saving() {
+        use OnboardingMode::*;
+        for single in [false, true] {
+            let (mut app, dir) = test_app("create_back");
+            let enter = KeyEvent::from(KeyCode::Enter);
+            app.handle_key(enter);
+            if single {
+                app.handle_key(KeyCode::Right.into());
+                app.handle_key(KeyCode::Down.into());
+                app.handle_key(enter);
+                app.handle_paste("algo");
+                app.handle_key(enter);
+                app.handle_key(KeyCode::Right.into());
+            }
+            app.handle_key(enter);
+            app.handle_key(enter);
+            if !single {
+                app.handle_paste("draft");
+                app.handle_key(enter);
+            }
+            assert_eq!(app.onboarding.as_ref().unwrap().mode, LockPassword(PendingOnboardingAction::CreateWallet));
+            let screens: &[_] = if single {
+                &[CreateShowPhrase, CreateWallet, Menu]
+            } else {
+                &[CreateConfirmPassphrase, CreateShowPhrase, CreateWallet, Menu]
+            };
+            for &screen in screens {
+                app.handle_key(KeyCode::Esc.into());
+                let state = app.onboarding.as_ref().unwrap();
+                assert_eq!(state.mode, screen);
+                assert_eq!(state.generated_words.is_some(), matches!(screen, CreateShowPhrase | CreateConfirmPassphrase));
+                if screen == CreateWallet && single {
+                    assert_eq!(state.phrase_type, PhraseType::AlgorandNative);
+                }
+            }
+            assert!(!app.store.has_wallets());
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn test_create_singlechain_from_unlocked_wallet() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (mut app, dir) = test_app("add_single");
+        let password = Zeroizing::new("test-password".to_string());
+        let original = app
+            .wallet_service
+            .create_wallet("Main".into(), app.wallet_service.generate_mnemonic(12).unwrap(), Zeroizing::default(), Some(password.clone()))
+            .unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        app.tab = Tab::Wallets;
+        for code in [KeyCode::Char('a'), KeyCode::Enter, KeyCode::Right, KeyCode::Down, KeyCode::Enter] {
+            app.handle_key(KeyEvent::from(code));
+        }
+        app.handle_paste("algo");
+        let enter = KeyEvent::from(KeyCode::Enter);
+        app.handle_key(enter);
+        app.handle_key(KeyEvent::from(KeyCode::Right));
+        app.handle_key(enter);
+        let state = app.onboarding.as_mut().unwrap();
+        assert_eq!(state.phrase_type, PhraseType::AlgorandNative);
+        assert_eq!(state.generated_words.as_ref().unwrap().len(), 25);
+        state.generated_words = Some(Zeroizing::new(vec!["placeholder".into(); 25]));
+        let mut terminal = Terminal::new(TestBackend::new(40, 24)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let backup = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(backup.contains("25. placeholder") && backup.contains("Backup complete"));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.onboarding.as_ref().unwrap().generated_words.is_none());
+        assert_eq!(app.store.wallets().len(), 1);
+        app.handle_key(enter);
+        app.handle_key(enter);
+        assert!(app.onboarding.is_none());
+        assert_eq!(app.store.wallets().len(), 2);
+        let created = app.active_wallet.as_ref().unwrap();
+        assert_eq!(created.id.chain(), Some(Chain::Algorand));
+        let first = app.wallet_service.export_secret(&original, password.clone()).unwrap();
+        let second = app.wallet_service.export_secret(created, password).unwrap();
+        assert!(first.secret != second.secret);
+        assert_eq!(second.secret.split_whitespace().count(), 25);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_create_singlechain_phrase_and_restore() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        for (chain, query, kind, count) in [
+            (Chain::Bitcoin, "btc", PhraseType::Bip39, 15),
+            (Chain::Monero, "xmr", PhraseType::Bip39, 15),
+            (Chain::Algorand, "algo", PhraseType::AlgorandNative, 25),
+            (Chain::Ton, "ton", PhraseType::TonNative, 24),
+            (Chain::Monero, "xmr", PhraseType::Polyseed, 16),
+            (Chain::Monero, "xmr", PhraseType::MoneroLegacy, 25),
+        ] {
+            let (mut app, dir) = test_app("create_single");
+            let enter = KeyEvent::from(KeyCode::Enter);
+            for code in [KeyCode::Enter, KeyCode::Right, KeyCode::Down, KeyCode::Enter] {
+                app.handle_key(code.into());
+            }
+            app.handle_paste(query);
+            app.handle_key(enter);
+            let state = app.onboarding.as_ref().unwrap();
+            assert_eq!(state.mode, OnboardingMode::CreateWallet);
+            assert_eq!(state.mnemonic_network, chain);
+            for _ in 0..state.phrase_types().iter().position(|item| *item == kind).unwrap() {
+                app.handle_key(KeyEvent::from(KeyCode::Right));
+            }
+            if kind == PhraseType::Bip39 {
+                if app.onboarding.as_ref().unwrap().mnemonic_field == ImportMnemonicField::PhraseType {
+                    app.handle_key(KeyCode::Down.into());
+                }
+                app.handle_key(KeyCode::Right.into());
+            }
+            if chain == Chain::Monero {
+                app.handle_key(KeyCode::Down.into());
+                app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+                app.handle_paste("321");
+            }
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+            let form = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+            assert!(form.contains("Create Wallet") && form.contains("Singlechain") && form.contains(kind.label()));
+            assert_eq!(app.onboarding.as_ref().unwrap().active_word_count(), count);
+            app.handle_key(enter);
+            while app.onboarding.as_ref().unwrap().ton_generation.is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                app.on_tick();
+            }
+            let state = app.onboarding.as_ref().unwrap();
+            assert_eq!(state.mode, OnboardingMode::CreateShowPhrase);
+            let words = state.generated_words.as_ref().unwrap();
+            assert_eq!(words.len(), count);
+            let phrase = Zeroizing::new(words.join(" "));
+            assert!(!app.store.has_wallets());
+            app.handle_key(enter);
+            if kind == PhraseType::Bip39 {
+                assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::CreateConfirmPassphrase);
+                app.handle_paste("test-only");
+                app.handle_key(enter);
+            }
+            assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword(PendingOnboardingAction::CreateWallet));
+            let password = Zeroizing::new("test-password".to_string());
+            app.handle_paste(&password);
+            app.handle_key(enter);
+            app.handle_paste(&password);
+            app.handle_key(enter);
+            assert!(app.onboarding.is_none());
+            let wallet = app.active_wallet.as_ref().unwrap();
+            assert_eq!(wallet.source, WalletSource::Create);
+            assert_eq!(wallet.wallet_type, WalletType::Single);
+            assert_eq!(wallet.id.chain(), Some(chain));
+            if chain == Chain::Monero {
+                assert_eq!(app.store.monero_wallet(&wallet.id).unwrap().scan.next_height().unwrap(), 321);
+            } else {
+                assert_eq!(wallet.accounts.len(), 1);
+                assert_eq!(wallet.accounts[0].chain, chain);
+            }
+            let saved = WalletService::new(Arc::new(LocalStore::open(Some(dir.clone())).unwrap())).unwrap();
+            let exported = saved.export_secret(wallet, password.clone()).unwrap();
+            assert!(exported.secret == phrase);
+            let mut restore = OnboardingState { multicoin: false, ..Default::default() };
+            restore.select_mnemonic_chain(chain);
+            restore.set_phrase_type(kind);
+            restore.paste_into_grid(&exported.secret);
+            restore.bip39_passphrase = exported.bip39_passphrase.unwrap_or_default();
+            restore.restore_height = "321".into();
+            let (other, other_dir) = test_app("restore_single");
+            let restored = other.wallet_service.import_wallet(String::new(), restore.mnemonic_import().unwrap(), Some(password)).unwrap();
+            assert_eq!(restored.id, wallet.id);
+            assert_eq!(restored.accounts, wallet.accounts);
+            fs::remove_dir_all(other_dir).unwrap();
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn test_onboarding_create_lock_unlock_and_paste() {
         let (mut app, dir) = test_app("flow");
         assert!(app.onboarding.is_some());
 
-        // Enter Create Show Phrase -> Enter BIP-39 Passphrase -> Enter Lock Password screen
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::CreateWallet);
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::CreateShowPhrase);
 
@@ -8399,7 +8739,7 @@ mod tests {
         assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::CreateConfirmPassphrase);
         app.handle_paste("my-25th-word");
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword);
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword(PendingOnboardingAction::CreateWallet));
 
         // Short lock password is rejected on the dedicated LockPassword screen
         app.handle_paste("abc");
@@ -8427,10 +8767,21 @@ mod tests {
         assert!(app.wallet_service.is_unlocked());
         assert_eq!(app.wallets.len(), 1);
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        for key in [
+            KeyEvent::from(KeyCode::F(8)),
+            KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL),
+            KeyEvent::from(KeyCode::Char('!')),
+            KeyEvent::new(KeyCode::Char('!'), KeyModifiers::CONTROL),
+            KeyEvent::from(KeyCode::Char('l')),
+        ] {
+            assert!(!is_lock_shortcut(key));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT));
         assert!(!app.wallet_service.is_unlocked());
         assert!(matches!(app.modal, Some(Modal::Unlock { .. })));
 
+        app.handle_key(KeyEvent::from(KeyCode::Char('L')));
+        assert!(matches!(&app.modal, Some(Modal::Unlock { passphrase, .. }) if passphrase.as_str() == "L"));
         app.handle_paste("wrongpass");
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(!app.wallet_service.is_unlocked());
@@ -8459,6 +8810,7 @@ mod tests {
         assert_eq!(app.tab, Tab::Wallets);
         app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
         assert_eq!(app.onboarding.as_ref().unwrap().name, "#2");
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -8502,7 +8854,7 @@ mod tests {
         assert!(app.modal.is_none());
 
         // Lock -> Forgot password Ctrl+R -> typing RESET clears all local wallets
-        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        app.handle_key(KeyEvent::from(KeyCode::Char('L')));
         app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
         assert!(matches!(app.modal, Some(Modal::ConfirmResetApp { .. })));
         app.handle_paste("RESET");
@@ -9570,7 +9922,7 @@ mod tests {
             let state = app.onboarding.as_ref().unwrap();
             assert_eq!(state.mnemonic_account_path(), path);
             assert_eq!(state.preview_address(), Some(expected.address.as_str()));
-            keys(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Right]);
+            keys(&mut app, &[KeyCode::Esc, KeyCode::Right]);
         }
         keys(&mut app, &[KeyCode::Down]);
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
@@ -9645,7 +9997,7 @@ mod tests {
             assert!(text.contains(&expected.address));
             press(&mut app, KeyCode::Enter);
             assert_eq!(app.onboarding.as_ref().unwrap().preview_address(), Some(expected.address.as_str()));
-            for code in [KeyCode::Esc, KeyCode::Up, KeyCode::Right] {
+            for code in [KeyCode::Esc, KeyCode::Right] {
                 press(&mut app, code);
             }
         }
@@ -9831,9 +10183,9 @@ mod tests {
         let preview = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
         assert!(preview.contains(&address) && preview.contains(path));
         keys(&mut app, &[KeyCode::Esc]);
-        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Path);
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Bip39Passphrase);
         keys(&mut app, &[KeyCode::Enter, KeyCode::Enter]);
-        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword);
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword(PendingOnboardingAction::ImportMnemonic));
         app.handle_paste("lockpw123");
         keys(&mut app, &[KeyCode::Down]);
         app.handle_paste("lockpw123");
@@ -9885,7 +10237,7 @@ mod tests {
         assert!(app.onboarding.as_ref().unwrap().reviewing_address);
         assert!(!app.store.has_wallets());
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword);
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword(PendingOnboardingAction::ImportMnemonic));
 
         // Enter LockPassword -> enters ScanningChains loading screen before Portfolio
         app.handle_paste("secret123");
@@ -10851,7 +11203,7 @@ mod tests {
         app.onboarding = None;
         app.reload_active_wallet_data();
 
-        for removed in ('1'..='5').chain(['C', 'L']) {
+        for removed in ('1'..='5').chain(['C']) {
             app.handle_key(KeyEvent::from(KeyCode::Char(removed)));
             assert!(app.wallet_service.is_unlocked());
             assert_eq!(app.tab, Tab::Portfolio);
@@ -10976,7 +11328,7 @@ mod tests {
         assert!(state.phrase_words[1].is_empty() && !state.phrase_words[0].is_empty());
         assert_eq!(state.phrase_cell, 1);
 
-        state.mode = OnboardingMode::LockPassword;
+        state.mode = OnboardingMode::LockPassword(PendingOnboardingAction::ImportMnemonic);
         state.passphrase.push_str("first");
         state.confirm_passphrase.push_str("second");
         state.lock_field = LockPasswordField::ConfirmPassword;
@@ -11013,11 +11365,8 @@ mod tests {
         });
         app.handle_key(clear);
         assert!(matches!(&app.modal, Some(Modal::ManageChains { filter, filtering: true, selected: 0 }) if filter.is_empty()));
-        app.modal = Some(Modal::Unlock {
-            passphrase: Zeroizing::new("test".into()),
-            error: None,
-            pending_action: None,
-        });
+        app.modal = Some(Modal::unlock(None, None));
+        app.handle_paste("test");
         app.handle_key(clear);
         assert!(matches!(&app.modal, Some(Modal::Unlock { passphrase, .. }) if passphrase.is_empty()));
         app.modal = Some(Modal::AddNode {
@@ -11060,6 +11409,8 @@ mod tests {
         assert!(!app.send.is_max);
         app.send.focused = SendField::Memo;
         app.handle_paste("hello");
+        app.handle_key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT));
+        assert_eq!(app.send.memo, "helloL");
         app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         assert!(app.send.memo.is_empty());
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));

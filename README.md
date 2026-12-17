@@ -35,6 +35,14 @@ Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wall
 
 In any editable field, press `Ctrl+U` to clear the field and keep typing. In the seed phrase grid, this clears only the selected word.
 
+## Create a wallet
+
+Choose **Create Wallet** during setup or press `a` in Wallets to open the menu. Use ↑ and ↓ to move between fields and ← and → to change settings. **Mode** starts on **Multichain**. Switch to **Singlechain** to choose a network. On **Chain**, press Enter or `/` to search by name or ticker.
+
+**Phrase Type** lists the formats supported by the selected network. For BIP-39, **Phrase Size** offers 12, 15, 18, 21 or 24 words.
+
+Press Enter to generate a fresh phrase. Back up the words in order and record the network and phrase type. Keep any optional BIP-39 passphrase separately. For Monero, record the restore height too. The default of 0 scans from the beginning, which can take a long time.
+
 ## Single-chain recovery
 
 Choose **Import Recovery Phrase** and set Mode to **Singlechain**. On **Chain**, press Enter or `/` to search by name or symbol. Use ↑ and ↓ to select a result and Enter to confirm.
@@ -48,6 +56,8 @@ Examples include `m/44'/60'/0'/0/3` for Ethereum, `m/44'/501'/2'/0'` for Solana 
 ## Wallet Actions and Export
 
 On the Wallets tab, select a wallet and press `e` (Export) for Sign Message or Verify Message. Choose the action and chain before filling in the form. Use ↑ and ↓ to move between fields and Enter to insert a newline in the message or activate Review or Verify. These actions support EVM personal messages (EIP-191), Solana Ed25519, Stellar SEP-53, NEAR NEP-413, and the Gem XRP message format. Verify Message works while locked and preserves the original message bytes, including spaces and line breaks. For NEAR, paste a JSON payload with `message`, `recipient`, a 32-byte base64 `nonce`, and an optional `callbackUrl`. Verify using the implicit address or the displayed Ed25519 public key. Gem XRP message signatures are hex-encoded compact secp256k1 signatures with the recovery byte appended. The signed digest is SHA-256 over the UTF-8 prefix `Gem Wallet XRPL Signed Message v1:\n` (ending in a line feed) followed by the message bytes.
+
+On Linux, type the wallet password, press `Tab` to focus **Remember me for 24 hours**, then press `Space` to check it and `Enter` to unlock. Reopening the CLI does not extend the deadline. The Linux user keyring holds the password in memory. Other processes running as your user can read it, so use this only on a trusted account. Press uppercase `L` on a main screen to lock and forget it early. While editing text, `L` types a letter. Leave the box unchecked to unlock only for the current run.
 
 Press `e` to export the seed phrase or choose an account for private-key export. Re-enter the wallet password to reveal the secret. Use ↑/↓ or `j`/`k` to select a key and `y` to copy it. Press `h` or Escape to return to the chain list. Cardano uses separate payment and stake keys for both export and import.
 

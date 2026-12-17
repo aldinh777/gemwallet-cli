@@ -2544,6 +2544,7 @@ dependencies = [
  "gem_uuid",
  "gem_xrp",
  "gemstone",
+ "libc",
  "num-bigint 0.5.1",
  "number_formatter",
  "payment",

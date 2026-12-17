@@ -15,8 +15,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Gauge, List, Lis
 
 use crate::app::{
     App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, MnemonicScheme, Modal, MoneroSendState,
-    NodeFocus, NodeGroup, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret, asset_usd_value, enabled_chain_set,
-    market_pnl_24h, market_totals, monero_portfolio_index, monero_usd_value, network_label, private_key_options, signing_accounts,
+    NodeFocus, NodeGroup, OnboardingChoice, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret, asset_usd_value,
+    enabled_chain_set, market_pnl_24h, market_totals, monero_portfolio_index, monero_usd_value, network_label, private_key_options, signing_accounts,
 };
 use crate::contacts::{ContactEditor, ContactField, contact_addresses};
 use crate::debug_log::{DebugLog, LogLevel};
@@ -1611,42 +1611,113 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
     render_stateful_table(frame, body, table, Some(app.wallets_selected), wallet_len, &mut app.scroll.wallets);
 }
 
+fn phrase_type_line(state: &OnboardingState, label_style: Style) -> Line<'static> {
+    let types = state.phrase_types();
+    let mut type_line = Line::from(Span::styled(" Phrase Type : ", label_style));
+    for kind in types {
+        let style = if *kind == state.phrase_type { Style::default().fg(Color::LightBlue) } else { Style::default() };
+        type_line.push_span(Span::styled(format!("[{}]", kind.label()), style));
+        type_line.push_span(" ");
+    }
+    if types.len() > 1 {
+        type_line.push_span(Span::styled("  [←/→]", Style::default().fg(ACCENT)));
+    }
+    type_line
+}
+
+fn mnemonic_field_style(state: &OnboardingState, f: ImportMnemonicField) -> Style {
+    if state.mnemonic_field == f {
+        Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::White)
+    }
+}
+
+fn mnemonic_header(state: &OnboardingState) -> Vec<Line<'static>> {
+    let field_style = |f| mnemonic_field_style(state, f);
+    let network = state.mnemonic_network;
+    let mut meta_lines = vec![
+        Line::from(vec![Span::styled(" Wallet Name : ", field_style(ImportMnemonicField::Name)), Span::raw(format!(" {}", state.name))]),
+        Line::from(vec![
+            Span::styled(" Mode        : ", field_style(ImportMnemonicField::Kind)),
+            Span::raw(if !state.multicoin {
+                " Singlechain  "
+            } else if state.mode == OnboardingMode::ImportMnemonic {
+                " Multichain (auto-scan all chains)  "
+            } else {
+                " Multichain  "
+            }),
+            Span::styled("[←/→]", Style::default().fg(ACCENT)),
+        ]),
+    ];
+    if !state.multicoin {
+        meta_lines.push(Line::from(vec![
+            Span::styled(" Chain       : ", field_style(ImportMnemonicField::Chain)),
+            Span::raw(format!(" {}  ", network_label(network))),
+            Span::styled("[Enter or /] Search", Style::default().fg(ACCENT)),
+        ]));
+    }
+    meta_lines
+}
+
+fn append_phrase_options(meta_lines: &mut Vec<Line<'_>>, state: &OnboardingState) {
+    let field_style = |f| mnemonic_field_style(state, f);
+    meta_lines.push(phrase_type_line(state, field_style(ImportMnemonicField::PhraseType)));
+    if state.phrase_type == PhraseType::Bip39 {
+        let mut line = Line::from(Span::styled(" Phrase Size : ", field_style(ImportMnemonicField::WordCount)));
+        for size in OnboardingState::BIP39_SIZES {
+            let style = if size == state.active_word_count() { Style::default().fg(Color::Yellow) } else { Style::default() };
+            line.push_span(Span::styled(format!("[{size} Words]"), style));
+            line.push_span(" ");
+        }
+        line.push_span(Span::styled("[←/→]", Style::default().fg(ACCENT)));
+        meta_lines.push(line);
+    } else if state.mode == OnboardingMode::CreateWallet {
+        meta_lines.push(Line::from(format!(" Phrase Size :  {} words", state.active_word_count())));
+    }
+}
+
 fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can_cancel: bool, pw_req: LockPasswordRequirement, spinner_tick: usize, private_key_chains: &mut ListState) {
     match state.mode {
         OnboardingMode::ImportMnemonic => {
             render_import_mnemonic(frame, area, state);
             return;
         }
-        OnboardingMode::LockPassword => {
-            render_lock_password(frame, area, state, pw_req);
+        OnboardingMode::LockPassword(action) => {
+            render_lock_password(frame, area, state, action, pw_req);
             return;
         }
         OnboardingMode::ScanningChains => {
             render_scanning_chains(frame, area, state, spinner_tick);
             return;
         }
-        OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => {
+        OnboardingMode::PickCreateChain | OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => {
             render_import_chain_picker(frame, area, state, private_key_chains);
             return;
         }
-        OnboardingMode::Menu | OnboardingMode::CreateShowPhrase | OnboardingMode::CreateConfirmPassphrase | OnboardingMode::ImportPrivateKey => {}
+        OnboardingMode::Menu | OnboardingMode::CreateWallet | OnboardingMode::CreateShowPhrase | OnboardingMode::CreateConfirmPassphrase | OnboardingMode::ImportPrivateKey => {}
     }
 
-    let box_area = centered_rect(76, 72, area);
+    let box_area = if state.mode == OnboardingMode::CreateWallet {
+        centered_dialog(area, 82, 18)
+    } else if state.mode == OnboardingMode::CreateShowPhrase || area.height < 24 || area.width < 80 {
+        centered_dialog(area, 78, 24)
+    } else {
+        centered_rect(76, 72, area)
+    };
     frame.render_widget(Clear, box_area);
 
     let mut lines = vec![Line::from(Span::styled("GEM WALLET TUI - SETUP", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))), Line::from("")];
 
     match state.mode {
         OnboardingMode::Menu => {
-            let words_label = if state.word_count_24 { "24 words" } else { "12 words" };
-            let items = [
-                format!("Create New Multichain Wallet ({words_label})   [press w to toggle 12/24]"),
-                "Import Recovery Phrase".to_string(),
-                "Import Singlechain Private Key".to_string(),
-            ];
-            let derive = state.derivation_source.as_ref().map(|wallet| format!("Derive from {}", wallet.name));
-            for (index, item) in items.into_iter().chain(derive).enumerate() {
+            for (index, choice) in state.menu_choices().enumerate() {
+                let item = match choice {
+                    OnboardingChoice::CreateWallet => "Create Wallet".to_string(),
+                    OnboardingChoice::ImportMnemonic => "Import Recovery Phrase".to_string(),
+                    OnboardingChoice::ImportPrivateKey => "Import Singlechain Private Key".to_string(),
+                    OnboardingChoice::Derive(wallet) => format!("Derive from {}", wallet.name),
+                };
                 let style = if index == state.menu_index {
                     Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
                 } else {
@@ -1657,20 +1728,54 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
             }
             lines.push(shortcut_hints(if can_cancel { "[Enter] Continue  [Esc] Cancel" } else { "[Enter] Continue  [q] Quit" }).style(Style::default().fg(MUTED)));
         }
+        OnboardingMode::CreateWallet => {
+            lines = mnemonic_header(state);
+            if let Some(scheme) = state.mnemonic_scheme {
+                lines.push(Line::from(format!(" Account     :  {}", scheme.label())));
+            }
+            append_phrase_options(&mut lines, state);
+            if state.monero_phrase() {
+                lines.push(Line::from(vec![
+                    Span::styled(" Restore Height: ", mnemonic_field_style(state, ImportMnemonicField::Height)),
+                    Span::raw(state.restore_height.clone()),
+                ]));
+                lines.push(Line::styled(" Use 0 to scan from the beginning.", Style::default().fg(MUTED)));
+            }
+            lines.push(Line::from(""));
+            let actions = if state.ton_generation.is_some() {
+                "Generating TON phrase…  [Esc] Cancel"
+            } else if state.mnemonic_field == ImportMnemonicField::Chain {
+                "[↑/↓] Move  [←/→] Cycle  [Enter] Search  [Esc] Back"
+            } else {
+                "[↑/↓] Move  [Enter] Generate phrase  [Esc] Back"
+            };
+            lines.push(shortcut_hints(actions).style(Style::default().fg(MUTED)));
+        }
         OnboardingMode::CreateShowPhrase => {
-            lines.push(Line::from(Span::styled(
-                "Write down your recovery phrase offline. Never share it with anyone.",
-                Style::default().fg(WARN).add_modifier(Modifier::BOLD),
-            )));
+            if !state.multicoin {
+                lines.push(Line::styled(
+                    format!("{} · {} · {} words", network_label(state.mnemonic_network), state.phrase_type.label(), state.active_word_count()),
+                    Style::default().fg(ACCENT),
+                ));
+            }
+            lines.push(Line::from(Span::styled("Write down every word offline. Never share this phrase.", Style::default().fg(WARN).add_modifier(Modifier::BOLD))));
             lines.push(Line::from(""));
             if let Some(words) = &state.generated_words {
-                for chunk_idx in (0..words.len()).step_by(3) {
-                    let row: Vec<String> = (chunk_idx..(chunk_idx + 3).min(words.len())).map(|i| format!("{:>2}. {:<14}", i + 1, words[i])).collect();
-                    lines.push(Line::from(Span::styled(row.join("  "), Style::default().add_modifier(Modifier::BOLD))));
+                let columns = usize::from(box_area.width.saturating_sub(2) / 17).clamp(1, 3);
+                for chunk_idx in (0..words.len()).step_by(columns) {
+                    let mut row = Vec::with_capacity(columns * 3);
+                    for i in chunk_idx..(chunk_idx + columns).min(words.len()) {
+                        row.push(Span::raw(format!("{:>2}. ", i + 1)));
+                        row.push(Span::styled(words[i].as_str(), Style::default().add_modifier(Modifier::BOLD)));
+                        if i + 1 < (chunk_idx + columns).min(words.len()) {
+                            row.push(Span::raw(" ".repeat(13usize.saturating_sub(words[i].len()))));
+                        }
+                    }
+                    lines.push(Line::from(row));
                 }
             }
             lines.push(Line::from(""));
-            lines.push(shortcut_hints("[Enter / Space] I have backed up this phrase -> Continue   [Esc] Back").style(Style::default().fg(SUCCESS)));
+            lines.push(shortcut_hints("[Enter] Backup complete  [Esc] Back").style(Style::default().fg(SUCCESS)));
         }
         OnboardingMode::CreateConfirmPassphrase => {
             let bip39_display = if state.bip39_passphrase.is_empty() {
@@ -1717,13 +1822,13 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
             };
             lines.push(Line::from(hint));
             let actions = match state.key_field {
-                ImportKeyField::Chain => "[Enter or /] Search  [←/→] Cycle  [h/Esc] Chains",
+                ImportKeyField::Chain => "[Enter or /] Search  [←/→] Cycle  [Esc] Back",
                 ImportKeyField::Name => "[Esc] Back",
-                _ => "[Enter] Continue  [Esc] Chains",
+                _ => "[Enter] Continue  [Esc] Back",
             };
             lines.push(shortcut_hints(actions).style(Style::default().fg(MUTED)));
         }
-        OnboardingMode::ImportMnemonic | OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain | OnboardingMode::LockPassword | OnboardingMode::ScanningChains => {}
+        OnboardingMode::ImportMnemonic | OnboardingMode::PickCreateChain | OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain | OnboardingMode::LockPassword(_) | OnboardingMode::ScanningChains => {}
     }
 
     if let Some(error) = &state.error {
@@ -1734,7 +1839,12 @@ fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, can
     frame.render_widget(
         Paragraph::new(lines)
             .wrap(Wrap { trim: false })
-            .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title("Onboarding")),
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(ACCENT))
+                    .title(if state.mode == OnboardingMode::CreateWallet { " Create Wallet " } else { "Onboarding" }),
+            ),
         box_area,
     );
 }
@@ -1755,7 +1865,7 @@ fn render_import_chain_picker(frame: &mut Frame, area: Rect, state: &OnboardingS
         let list = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD));
         render_stateful_list(frame, list_area, list, state.chain_search_index, count, scroll);
     }
-    frame.render_widget(Paragraph::new(shortcut_hints("[↑/↓] Move  [Enter] Select  [Esc] Cancel")).style(Style::default().fg(MUTED)), footer_area);
+    frame.render_widget(Paragraph::new(shortcut_hints("[↑/↓] Move  [Enter] Select  [Esc] Back")).style(Style::default().fg(MUTED)), footer_area);
 }
 
 fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState) {
@@ -1853,27 +1963,9 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         return;
     }
 
-    let field_style = |f: ImportMnemonicField| {
-        if state.mnemonic_field == f {
-            Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(Color::White)
-        }
-    };
-
-    let mut meta_lines = vec![
-        Line::from(vec![Span::styled(" Wallet Name : ", field_style(ImportMnemonicField::Name)), Span::raw(format!(" {}", state.name))]),
-        Line::from(vec![
-            Span::styled(" Mode        : ", field_style(ImportMnemonicField::Kind)),
-            Span::raw(if state.multicoin { " Multichain (auto-scan all chains)" } else { " Singlechain" }),
-        ]),
-    ];
+    let field_style = |f| mnemonic_field_style(state, f);
+    let mut meta_lines = mnemonic_header(state);
     if !state.multicoin {
-        meta_lines.push(Line::from(vec![
-            Span::styled(" Chain       : ", field_style(ImportMnemonicField::Chain)),
-            Span::raw(format!(" {}  ", network_label(network))),
-            Span::styled("[Enter or /] Search", Style::default().fg(ACCENT)),
-        ]));
         if let Some(scheme) = state.mnemonic_scheme {
             meta_lines.push(Line::from(vec![
                 Span::styled(
@@ -1936,28 +2028,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         }
         meta_lines.push(path_line);
     }
-    let selected = |color| Style::default().fg(color);
-    let types = state.phrase_types();
-    let mut type_line = Line::from(Span::styled(" Phrase Type : ", field_style(ImportMnemonicField::PhraseType)));
-    for kind in types {
-        let style = if *kind == state.phrase_type { selected(Color::LightBlue) } else { Style::default() };
-        type_line.push_span(Span::styled(format!("[{}]", kind.label()), style));
-        type_line.push_span(" ");
-    }
-    if types.len() > 1 {
-        type_line.push_span(Span::styled("  [←/→]", Style::default().fg(ACCENT)));
-    }
-    meta_lines.push(type_line);
-    if bip39 {
-        let mut line = Line::from(Span::styled(" Phrase Size : ", field_style(ImportMnemonicField::WordCount)));
-        for size in OnboardingState::BIP39_SIZES {
-            let style = if size == state.active_word_count() { selected(Color::Yellow) } else { Style::default() };
-            line.push_span(Span::styled(format!("[{size} Words]"), style));
-            line.push_span(" ");
-        }
-        line.push_span(Span::styled("[←/→]", Style::default().fg(ACCENT)));
-        meta_lines.push(line);
-    }
+    append_phrase_options(&mut meta_lines, state);
     let error_height = if state.error.is_some() { 1 } else { 0 };
     let [meta, grid, passphrase, restore, address_area, footer] = Layout::vertical([
         Constraint::Length(meta_lines.len() as u16),
@@ -2060,19 +2131,19 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     frame.render_widget(Paragraph::new(footer_lines), footer);
 }
 
-fn render_lock_password(frame: &mut Frame, area: Rect, state: &OnboardingState, pw_req: LockPasswordRequirement) {
+fn render_lock_password(frame: &mut Frame, area: Rect, state: &OnboardingState, action: PendingOnboardingAction, pw_req: LockPasswordRequirement) {
     let box_area = centered_rect(64, 52, area);
     frame.render_widget(Clear, box_area);
 
-    let action_summary = match state.pending_action {
-        Some(PendingOnboardingAction::CreateWallet) => format!("Create Multichain Wallet ({})", state.name),
-        Some(PendingOnboardingAction::ImportMnemonic) if state.multicoin => format!("Import Multichain Wallet ({})", state.name),
-        Some(PendingOnboardingAction::ImportMnemonic) => {
+    let action_summary = match action {
+        PendingOnboardingAction::CreateWallet if !state.multicoin => format!("Create {} · {}", network_label(state.mnemonic_network), state.phrase_type.label()),
+        PendingOnboardingAction::CreateWallet => format!("Create Multichain Wallet ({})", state.name),
+        PendingOnboardingAction::ImportMnemonic if state.multicoin => format!("Import Multichain Wallet ({})", state.name),
+        PendingOnboardingAction::ImportMnemonic => {
             let chain = network_label(state.mnemonic_network);
             format!("Import Singlechain Wallet ({} · {})", state.name, chain)
         }
-        Some(PendingOnboardingAction::ImportPrivateKey) => format!("Import Private Key ({} · {})", state.name, network_label(state.key_network)),
-        None => state.name.clone(),
+        PendingOnboardingAction::ImportPrivateKey => format!("Import Private Key ({} · {})", state.name, network_label(state.key_network)),
     };
 
     let field_style = |f: LockPasswordField| {
@@ -2371,7 +2442,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     let box_area = if matches!(modal, Modal::AddToken { picker: Some(_), .. }) {
         centered_rect(94, 84, area)
     } else if let Modal::Unlock { error, .. } = modal {
-        centered_dialog(area, 40, 6 + u16::from(error.is_some()))
+        centered_dialog(area, 40, 6 + u16::from(cfg!(target_os = "linux")) + u16::from(error.is_some()))
     } else if matches!(modal, Modal::ContactEditor(_)) {
         centered_dialog(area, 84, 18)
     } else if matches!(
@@ -2500,7 +2571,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from("c         Change currency in Wallets, Portfolio or Statistics"),
                 Line::from("a / t / d Manage chains / Add custom token / Remove asset"),
                 Line::from("y         Copy address, explorer URL, or tx hash (OSC 52)"),
-                Line::from("Ctrl+L    Lock wallet immediately"),
+                Line::from("L         Lock wallet immediately"),
                 Line::from("u         Unlock wallet"),
                 Line::from("q / C-c   Quit"),
                 Line::from(""),
@@ -2536,9 +2607,22 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 box_area,
             );
         }
-        Modal::Unlock { passphrase, error, .. } => {
+        Modal::Unlock {
+            passphrase,
+            error,
+            remember_focused,
+            #[cfg(target_os = "linux")]
+            remember,
+            ..
+        } => {
+            let field_style = |focused| Style::default().fg(if focused { ACCENT } else { Color::Reset });
             let mut lines = vec![
-                Line::from(vec![Span::raw("Lock Password: "), Span::styled("*".repeat(passphrase.len()), Style::default().add_modifier(Modifier::BOLD))]),
+                Line::from(vec![
+                    Span::styled("Lock Password: ", field_style(!*remember_focused)),
+                    Span::styled("*".repeat(passphrase.len()), Style::default().add_modifier(Modifier::BOLD)),
+                ]),
+                #[cfg(target_os = "linux")]
+                Line::styled(format!("{} Remember me for 24 hours", if *remember { "[x]" } else { "[ ]" }), field_style(*remember_focused)),
                 Line::from(""),
                 shortcut_hints("[Enter] Unlock   [Esc] Browse Locked").style(Style::default().fg(MUTED)),
                 shortcut_hints("[Ctrl+R] Reset Data").style(Style::default().fg(WARN)),
@@ -3568,7 +3652,7 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('r')));
         assert_eq!(refresh_count(&app), 2);
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        app.handle_key(KeyEvent::from(KeyCode::Char('L')));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert!(!buffer_text(terminal.backend().buffer()).contains("$7,000.00"));
 
@@ -3665,15 +3749,30 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let onboarding_text = buffer_text(terminal.backend().buffer());
         let import_row = onboarding_text.find("Import Singlechain Private Key").unwrap();
+        let create_row = onboarding_text.find("Create Wallet").unwrap();
         let derive_row = onboarding_text.find("Derive from Test").unwrap();
-        assert!(import_row < derive_row, "{onboarding_text}");
+        let phrase_row = onboarding_text.find("Import Recovery Phrase").unwrap();
+        assert!(create_row < phrase_row && phrase_row < import_row && import_row < derive_row);
         app.handle_key(KeyEvent::from(KeyCode::Esc));
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        app.handle_key(KeyEvent::from(KeyCode::Char('L')));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let unlock_text = buffer_text(terminal.backend().buffer());
         let title = unlock_text.lines().find_map(|line| line.split_once("┌ Unlock Wallet ")).unwrap().1;
         assert!(title.starts_with(&format!("{}┐", "─".repeat(23))));
+        #[cfg(target_os = "linux")]
+        {
+            assert!(unlock_text.contains("[ ] Remember me for 24 hours"));
+            app.handle_key(KeyEvent::from(KeyCode::Tab));
+            app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
+            terminal.draw(|frame| render(frame, &mut app)).unwrap();
+            assert!(buffer_text(terminal.backend().buffer()).contains("[x] Remember me for 24 hours"));
+            app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
+            app.handle_key(KeyEvent::from(KeyCode::Up));
+            app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
+            assert!(matches!(&app.modal, Some(Modal::Unlock { remember: false, passphrase, .. }) if passphrase.as_str() == " "));
+            app.handle_key(KeyEvent::from(KeyCode::Backspace));
+        }
         assert!(unlock_text.contains("[Ctrl+R] Reset Data"));
 
         app.handle_key(KeyEvent::from(KeyCode::Enter));
@@ -4222,8 +4321,7 @@ mod tests {
         assert!(!text.contains("zoo"));
 
         // 2. Dedicated Lock Password UI
-        app.onboarding.as_mut().unwrap().mode = OnboardingMode::LockPassword;
-        app.onboarding.as_mut().unwrap().pending_action = Some(PendingOnboardingAction::ImportMnemonic);
+        app.onboarding.as_mut().unwrap().mode = OnboardingMode::LockPassword(PendingOnboardingAction::ImportMnemonic);
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let text = buffer_text(terminal.backend().buffer());
         assert!(text.contains("LOCAL LOCK PASSWORD"));

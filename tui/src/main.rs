@@ -10,6 +10,8 @@ mod statistics;
 mod storage;
 mod swap;
 mod ui;
+#[cfg(target_os = "linux")]
+mod unlock_cache;
 mod wallet_service;
 
 use std::io::{self, Stdout, Write};

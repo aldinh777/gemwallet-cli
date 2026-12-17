@@ -4,6 +4,12 @@ Getting a wallet into the app: create a new one, or import one with a Secret Phr
 
 New and imported wallets default to `#1`, `#2`, and so on. Numbering starts at the current wallet count plus one and skips names already in use.
 
+## CLI setup navigation
+
+The menu lists **Create Wallet**, **Import Recovery Phrase** and **Import Singlechain Private Key** in that order. Derive from appears last when available.
+
+Escape goes back one screen. From a chain picker it returns to the form without changing the selection. From the password screen it returns to the preceding backup, passphrase, address review or private-key screen. Leaving address review restores the same editing field. Leaving a creation or import form clears its draft and returns to the menu with the same option highlighted. From the menu, Escape returns to Wallets if a wallet exists. On first run the menu stays open. After saving, Escape dismisses the scan screen and keeps the saved wallet.
+
 ## Create wallet
 
 ```mermaid
@@ -22,6 +28,21 @@ flowchart LR
 | The user accepts the terms | the next screen opens once; whether the terms are asked is decided when create or import opens, not while it is open | accepting must not also replace the screen underneath |
 | The user taps a word that is not the next one on "Confirm" | the word shakes, turns red for a moment and plays the error [haptic](../PRODUCT.md#haptics); nothing is filled in | a tap that did nothing read as slow or broken |
 | The Secret Phrase holds the same word twice | either of its two buttons fills either place, and each button is used once | the two words are the same, so neither tap is wrong |
+
+### CLI wallet creation
+
+Choose **Create Wallet** at first run or from the Wallets menu opened with `a`. The form opens on **Mode** with **Multichain** selected. Use ↑ and ↓ to move between fields and ← and → to change options. **Singlechain** adds a chain selector with search on Enter or `/` and offers the phrase types supported by that network. Single-chain wallets use the network’s default derivation and account settings. Existing wallets keep their own phrases and settings.
+
+| Network | Phrase options |
+|---|---|
+| All networks | BIP-39 with 12, 15, 18, 21 or 24 words, selected on **Phrase Size** |
+| Algorand | Also Algorand Native with 25 words |
+| TON | Also TON Native with 24 words |
+| Monero | Also Polyseed with 16 words or Monero Legacy with 25 words |
+
+Back up the words in order, the network and the phrase type. BIP-39 offers a separate optional passphrase after the backup step. For Monero, record the restore height. The default of 0 scans from the beginning. Use a height at or before the first payment to avoid missing funds.
+
+Press Enter outside the chain selector to generate a fresh phrase. Escape from the backup screen discards the generated phrase and returns to the form with the settings intact. Confirming the backup and completing any required password steps creates and selects the new wallet. The global wallet password protects the phrase.
 
 ## Import wallet
 
