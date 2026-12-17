@@ -28,4 +28,4 @@ pub use mnemonic::{Mnemonic, MnemonicSeed, TonMnemonic};
 #[cfg(feature = "mnemonic")]
 pub use monero::MoneroMnemonic;
 #[cfg(feature = "storage")]
-pub use storage::{FileKeystore, Keystore, KeystoreEntryError, SecretKind, StoredSecretMeta};
+pub use storage::{FileKeystore, Keystore, KeystoreEntryError, SecretKind, StoredSecretMeta, decrypt_backup, encrypt_backup};

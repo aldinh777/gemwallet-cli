@@ -1,3 +1,4 @@
+mod backup;
 mod constants;
 mod crypto;
 mod file_io;
@@ -12,6 +13,7 @@ mod testkit;
 mod tests;
 mod types;
 
+pub use backup::{decrypt_backup, encrypt_backup};
 #[cfg(feature = "v3")]
 pub(crate) use file_io::read_capped;
 pub use keystore::Keystore;
