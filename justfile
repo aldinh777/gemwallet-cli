@@ -6,6 +6,12 @@ default:
 install:
     @just core install-rust
 
+# Build and install the release binary in ~/.local/bin
+deploy:
+    @cd tui && cargo build --release --bin gw --target-dir target
+    @mkdir -p "$HOME/.local/bin"
+    @install -m 755 tui/target/release/gw "$HOME/.local/bin/gw"
+
 build:
     @echo "==> Building Gem Wallet TUI"
     @cd tui && cargo build

@@ -18,6 +18,8 @@ Gem Wallet CLI is an open-source, self-custodial, multi-chain cryptocurrency wal
 
 ## Getting Started
 
+Run `just deploy` to build the release version and install it as `~/.local/bin/gw`. Run `gw` from any directory if `~/.local/bin` is on your `PATH`.
+
 Build and run the TUI wallet:
 
 ```bash
