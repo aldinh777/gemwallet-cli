@@ -14,13 +14,13 @@ The user's task defines scope and authorization. Shared rules apply to both agen
 - [Cross-Platform Awareness](skills/cross-platform-awareness.md) — Contracts between Core and the TUI
 - [Engineering Principles](skills/engineering-principles.md) — Ownership, reuse, minimal abstractions, and test intent
 - [Project Overview](skills/project-overview.md) — Repo layout, layer architecture, and ownership boundaries
-- [Development Commands](skills/development-commands.md) — Root build, generate, localization, and platform entrypoint commands
+- [Development Commands](skills/development-commands.md) — Terminal builds, tests, local installation and documentation commands
 - [Quality Checks](skills/quality-checks.md) — Iteration and closing check matrices per change type
 - [Localization](skills/localization.md) — Shared Fluent catalogs and Core message formatting
 - [Code Review](skills/code-review.md) — Review checklist for correctness, conventions, parity, and adversarial security hardening
 - [Security](skills/security.md) — Wallet-critical security rules for key material, signing, auth, and transaction handling
 - [Commits and Pull Requests](skills/commits-and-pull-requests.md) — Commit messages, PR titles and bodies, and which publish actions a request covers
-- [Release Process](skills/release-process.md) — Branching, versioning, store builds, and removing or disabling support
+- [Release Process](skills/release-process.md) — Core version tags, local CLI installation and compatibility
 - [Chain Lifecycle](.agents/skills/chain-lifecycle/SKILL.md) — Preflight, Core/TUI touchpoints, RPC updates, and verification order for adding, updating, or removing chains
 - [Guidance Refresh](.agents/skills/guidance-refresh/SKILL.md) — How lessons become shared guidance, budgets, skill format, and the local sweep each teammate runs
 
@@ -34,14 +34,14 @@ Read the relevant guide before editing code in that area:
 
 Subsystem references live in [docs/](docs). Read the relevant one before changing that area:
 
-- [Product](docs/PRODUCT.md) — User-facing rules and their reasons, failure behavior, and open decisions, organized by area under [docs/product/](docs/product)
+- [CLI guide](docs/CLI.md) and [network directory](docs/CHAINS.md) — terminal usage, account formats and feature coverage
+- [Product](docs/PRODUCT.md) — CLI screens, actions and failure handling under [docs/product/](docs/product)
 - [Architecture](docs/ARCHITECTURE.md) — Core and terminal ownership contracts
-- [Open work](docs/TODO.md) — Every open item, ordered, with the exemplar to copy for each; delete an item's line in the commit that lands it
-- [Performance](docs/PERFORMANCE.md) — responsiveness principles, budgets, and testing for wallet, asset, transaction, confirmation, and swap flows
-- [Deep links](docs/DEEPLINKS.md) — deep link URL contract, and support-chat links
-- [Dynode](docs/DYNODE.md) — RPC proxy usage and configuration
-- [Device](docs/DEVICE.md) — device authentication, registration and subscription sync, and the WebSocket stream
-- [WalletConnect Pay](docs/WALLETCONNECT_PAY.md) — payment links: gateway protocol, actions, identity verification, on-chain settlement, activity record and tracking
+- [Performance](docs/PERFORMANCE.md) — terminal responsiveness and measurement
+- [Deep links](docs/DEEPLINKS.md) — recipient input in Contacts and Core URL routing
+- [Dynode](docs/DYNODE.md) — optional RPC proxy usage and configuration
+- [Device](docs/DEVICE.md) — optional Core device service and WebSocket protocol
+- [WalletConnect Pay](docs/WALLETCONNECT_PAY.md) — Core merchant payment protocol, separate from CLI transfers
 
 Core-owned subsystems (keystore, device and wallet authentication, WebSockets, provider coverage) are listed in [core/AGENTS.md](core/AGENTS.md).
 

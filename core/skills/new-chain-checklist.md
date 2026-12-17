@@ -20,8 +20,8 @@ How to add a chain to Core without spreading it through shared code. A chain own
 3. **Wiring**: extend the provider and signer factory arms above.
 4. **Equality gates**: every `chain_type() == ChainType::Ethereum` (or family) gate now includes the chain. Audit each one it newly satisfies, especially swap provider capability checks and asset lists, and confirm they still exclude it where the provider has no deployment.
 5. **TUI**: verify the chain through its existing family routing and capability checks.
-6. **Docs**: update the chain capability, WalletConnect, indexing, and swap tables in [docs/FEATURES.md](../../docs/FEATURES.md) in the same change.
-7. **Outside this repository**: chain and token logos in the assets repository, backend redeploy for search, prices, and fiat lists, and the dynode allowlist. List these in the handoff; a chain that builds locally is not live until they land.
+6. **Docs** Update the [network directory](../../docs/CHAINS.md) for account formats and eligibility. Update [provider coverage](../../docs/FEATURES.md) when the CLI gains a capability.
+7. **External services** Check the actual provider and explorer endpoints used by the CLI. Report unverified services separately. Check Dynode configuration if the integration uses the proxy.
 
 ## Verification
 

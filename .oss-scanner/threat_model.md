@@ -2,32 +2,32 @@
 
 ## What this project does and where untrusted input enters
 
-Gem Wallet CLI is a self-custodial multi-chain crypto terminal wallet (`tui/`) backed by shared Rust Core crates (`core/gemstone`, `core/crates/*`). Core owns key storage, account derivation, transaction construction, signing, message signing, WalletConnect, payment links, swaps, and confirmation content.
+Gem Wallet CLI is a self-custodial terminal wallet. The terminal owns input, account selection, transaction review, local persistence and submission. Core supplies cryptographic operations, account derivation, transaction construction and network providers. Trace each finding to a concrete caller.
 
-The wallet's job is to sign exactly what the user approved, with keys nobody else can read. Treat all of the following as attacker-controlled:
+Treat external inputs as untrusted.
 
-- **dApps over WalletConnect**: session proposals, namespaces and chains, `eth_sendTransaction` / `eth_signTypedData` / `personal_sign`, Solana, Sui, TON, Tron and other chain-specific sign requests, SIWE / SIWS messages, and the peer metadata shown to the user (`core/crates/gem_wallet_connect`, `core/gemstone/src/services/wallet_connect`).
-- **Links and QR codes**: deep links, payment URIs (BIP-21, EIP-681, Solana Pay, TON, WalletConnect Pay) and pasted addresses (`core/crates/payment`, `core/gemstone/src/deeplink.rs`, `core/gemstone/src/url_action.rs`, `core/gemstone/src/payment.rs`).
+- **Terminal input** includes bracketed paste, addresses, contact names, memos, payment URIs, amounts, custom paths and message bytes. Verify exactly what reaches review and signing.
+- **Local state** includes `state.json`, encrypted keys and passphrases, restored archives, pending broadcast records and Monero scan checkpoints. Check recovery after interruptions.
+- **Core-only integrations** include WalletConnect sessions, merchant payments and deep link routing. Distinguish library findings from behavior reachable through the CLI.
 - **Swap and bridge provider APIs**: quotes, routers, spenders, approval targets, calldata, deposit addresses, Permit2 data and status responses (`core/crates/swapper`). A provider can be compromised or wrong; its response must never choose who gets spending authority.
 - **Chain RPC nodes and indexers**: balances, nonces, fees, simulation and trace results, token metadata, contract code and transaction status. A node can lie.
-- **Name resolution** (ENS, SNS and others, `core/crates/name_resolver`) and token metadata shown next to amounts and recipients.
-- **Files on disk the app reads back**: keystore v3 / v4 JSON files and legacy migration inputs.
+- **Display data** includes token metadata, market prices, reference rates, provider errors and text rendered in the terminal.
 
 ## Components that matter most / least
 
 Most important, in this order:
 
-1. **Key material**: `core/crates/gem_keystore` (v4 file format, v3 reader, Argon2id + AES-256-GCM), `core/crates/gem_derivation`, `core/crates/gem_crypto`, `core/crates/gem_hash`, `core/gemstone/src/keystore`, `core/gemstone/src/mnemonic.rs`. `docs/KEYSTORE_V4.md` is the contract. Invariants: secrets are zeroized, entropy comes from the OS CSPRNG, and every file path goes through a validated keystore id.
+1. **Key material**: `tui/src/wallet_service.rs`, `tui/src/unlock_cache.rs`, `tui/src/backup.rs`, `tui/src/rekey.rs`, `core/crates/gem_keystore` (v4 file format, v3 reader, Argon2id + AES-256-GCM), `core/crates/gem_derivation`, `core/crates/gem_crypto`, `core/crates/gem_hash`, `core/gemstone/src/keystore`, `core/gemstone/src/mnemonic.rs`. `docs/KEYSTORE_V4.md` is the contract. Invariants: secrets are zeroized, entropy comes from the OS CSPRNG, and every file path goes through a validated keystore id.
 2. **Signing and transaction construction**: `core/gemstone/src/signer`, `core/crates/signer`, and the signer modules of every `core/crates/gem_*` chain crate (EVM, Bitcoin family, Solana, Sui, TON, Tron, Aptos, Cosmos, NEAR, XRP, Stellar, Algorand, Polkadot, Cardano, Hypercore, Tempo, Monero, Kaspa, Starknet, ICP). What is signed must match the chain, asset, amount, recipient, fee, nonce, chain id and calldata that were confirmed.
-3. **What the user is shown before signing**: `core/gemstone/src/services/confirm`, `core/gemstone/src/message` (EIP-712 and other typed messages), `core/gemstone/src/signer/decode.rs`, `core/crates/simulation`. A mismatch between the confirmation view and the signed bytes is as serious as a signing bug.
-4. **Swap authority**: `core/crates/swapper/src/approval`, `core/crates/swapper/src/permit2_data.rs`, and each provider's route, router and spender handling. Spenders and transaction targets must be authorized against a policy that does not come from the same provider response.
+3. **What the user is shown before signing**: `tui/src/ui.rs`, `tui/src/app.rs`, `tui/src/message.rs`, `core/gemstone/src/services/confirm`, `core/gemstone/src/message` (EIP-712 and other typed messages), `core/gemstone/src/signer/decode.rs`, `core/crates/simulation`. A mismatch between the confirmation view and the signed bytes is as serious as a signing bug.
+4. **Swap authority**: `tui/src/network/swap.rs`, `core/crates/swapper/src/approval`, `core/crates/swapper/src/permit2_data.rs`, and each provider's route, router and spender handling. Spenders and transaction targets must be authorized against a policy that does not come from the same provider response.
 5. **External input parsers**: WalletConnect request decoding and validation, payment URI decoders, deep links, address parsing and checksum handling, chain RPC response mappers.
 
 Out of scope: `core/bin/*` (developer tools), `scripts/`, `docs/`, CI configuration, `core/Settings.yaml` defaults, `testkit` modules and anything under `tests/` or `testdata/` (except as fixtures to reproduce with), and bugs wholly inside a dependency. Report a dependency bug only when Gem Wallet's use of it makes it reachable, and show the path.
 
 ## How to exercise it
 
-The image has no network. Every crate is in the cargo cache, `CARGO_NET_OFFLINE` is set, and the debug workspace and its test binaries are built in `/src/core` with `--all-features`.
+The [scanner image](Dockerfile) prebuilds Core in `/src/core` and sets `CARGO_NET_OFFLINE`. The CLI is a separate workspace. Use `just test` from the repository root in an environment with the TUI dependencies available.
 
 - **Tests**: from `/src/core`, run `cargo test --workspace --all-features --lib --bins -- <filter> --skip integration_tests`. Keep `--workspace --all-features` so cargo reuses the built artifacts; narrowing with `-p` changes the feature set and recompiles. Tests whose names contain `integration_tests` need the network and will fail here.
 - **Signer tests** live in `#[cfg(test)]` modules next to each chain's signer and in `core/gemstone/src`. Some are feature-gated (for example `gem_bitcoin`'s signer behind `signer`), which `--all-features` already enables.
@@ -45,7 +45,7 @@ A finding counts when one of the attackers above can cause it against a default 
 
 ## How to report
 
-- Give a reproducer that runs in this image: a Rust test (preferably next to the code it targets, using the existing `testkit` mocks), the exact hostile input (WalletConnect payload, URI, RPC or provider JSON, keystore file), and what was signed, shown or leaked compared with what should have been.
+- Give a reproducer in the affected workspace: a Rust test (preferably next to the code it targets, using the existing `testkit` mocks), the exact hostile input (WalletConnect payload, URI, RPC or provider JSON, keystore file), and what was signed, shown or leaked compared with what should have been.
 - Name the chain and the flow (transfer, token transfer, swap, approval, stake, WalletConnect sign, message sign, payment link).
 - Propose a minimal patch against `main` with a regression test. Tests use `.unwrap()`, not `.expect()`. Keep unrelated refactoring out of it.
 - Report one root cause once. The same flaw on several EVM chains or several providers is one finding that lists each path.

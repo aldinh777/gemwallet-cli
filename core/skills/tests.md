@@ -1,6 +1,7 @@
 # Tests
 
 Use when writing or changing any Core test, fixture, or integration test gate.
+
 ## Conventions
 
 - Integration tests in `tests/`, `#[tokio::test]` for async, names prefixed `test_`, `Result<(), Box<dyn std::error::Error + Send + Sync>>` for test errors
@@ -34,7 +35,7 @@ A mock exists once, beside its type, so every test reuses it instead of rebuildi
 - Consume another crate's mocks through a plain dependency on it, listed under `[dev-dependencies]` only when it is not already a dependency, with no feature for the testkit; never re-create a local copy. Only tests call a mock: production code that reaches a testkit compiles in debug and fails `just lint`, which also runs clippy in release. Use a testkit only across a boundary the consumer's own code owns: `api` reaches data through clients and never uses `storage::testkit`. A test that has to fake another layer's rows is testing at the wrong layer or repeating that layer's test; move or delete it.
 - Share a fixture only when its domain meaning is shared. Identical address or payload literals used for different provider roles are not automatically the same fixture. Keep provider-specific wallet or identity fixtures in that provider's testkit, give constants a `TEST_` prefix, and gate live-test-only fixtures with the same feature as their consumers.
 
-Reference: `crates/primitives/src/testkit/asset_mock.rs`, `crates/storage/src/testkit/tag_mock.rs`, `crates/search_index/src/testkit/asset_list_mock.rs`, `crates/gem_hypercore/src/testkit.rs`.
+Reference: `crates/primitives/src/testkit/asset_mock.rs`, `crates/search_index/src/testkit/asset_list_mock.rs`, `crates/gem_hypercore/src/testkit.rs`.
 
 ## Contract Return Data and Signer Vectors
 
@@ -45,7 +46,6 @@ Build mocked `eth_call` return data with the generated contract bindings (`<Cont
 - Add integration tests for RPC functionality to verify real network compatibility
 - Gate live chain RPC tests behind `chain_integration_tests` and live swap provider tests behind `swap_integration_tests`; keep ordinary unit tests deterministic
 - Put every live test in a module named after its feature (`#[cfg(all(test, feature = "chain_integration_tests"))] mod chain_integration_tests`), never a gated `mod tests` or a gated test fn inside one: `just test <CRATE>` and CI's `just test-ci` skip only names containing `integration_tests` (CI compiles every integration feature), and `just test-integration` selects by the feature name
-- Gate Postgres-backed tests behind `database_integration_tests`. `Database::mock()` (storage testkit) connects to `DATABASE_URL` through one connection held in a test transaction, so every write rolls back when the pool drops; migrate first (`just migrate`), then run `just test-database`
 - Prefer recent blocks for batch operations (more reliable than historical blocks)
 - Verify both successful calls and proper error propagation
 - Use realistic contract addresses (e.g., USDC) for `eth_call` testing

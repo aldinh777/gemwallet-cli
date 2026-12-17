@@ -1,16 +1,22 @@
-# Gem Keystore v4 Implementation Source of Truth
+# Wallet storage and Gem Keystore v4
 
-Last checked against implementation: 2026-09-02.
+## Terminal data directory
 
-This is the short as-built reference for Gem Keystore v4. The long design doc keeps history and rationale; this file records the current implementation contract. The code remains canonical.
+The [local store](../tui/src/storage.rs) manages a single data directory per CLI instance. Select it with `-d` or `GEMWALLET_DATA_DIR`. A running instance holds the directory lock. Treat the entire directory as sensitive.
 
-## One-Line Model
+| Location          | Contents                                                                                                                                |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `state.json`      | Local account metadata, settings, contacts, cached balances and transaction state. This file sits outside the encrypted secret records. |
+| `keystore/`       | Encrypted recovery phrases and imported keys for signing wallets. Watch-only accounts have no signing secret.                           |
+| `bip39_keystore/` | Optional BIP-39 passphrases encrypted separately under the corresponding keystore IDs.                                                  |
 
-Gem Keystore v4 stores one encrypted secret file per controlled wallet. The CLI keeps wallet and account metadata in its local store. The keystore file id is deterministic from the wallet id.
+The user chooses a wallet password. [Remembered access](CLI.md#unlock-and-lock) can cache it in the Linux user keyring. A BIP-39 passphrase affects derivation and remains separate from this password. [Password changes](../tui/src/rekey.rs) cover both stores.
+
+A [CLI archive](../tui/src/backup.rs) packages local state and both stores in an encrypted backup. A single v4 JSON file cannot restore every account setting. See [backup and restore](CLI.md#protect-and-restore-your-wallets).
 
 ## Core Ownership
 
-- `gem_keystore`: BIP-39, Algorand Native, Monero and TON Native mnemonic helpers, v4 encrypted file format, v3 WalletCore reader, raw secret storage. The `Keystore` trait is the backend-neutral contract (import, decrypt, verify, change password, list, delete); `FileKeystore` is its unix file backend (owner-only files, atomic rename, process-global lock). Sealing and opening a v4 secret lives in `storage/secret.rs`, so a browser backend only has to supply record IO. `open`, `import_v3` and `delete_v3` are file-backend-only.
+- `gem_keystore`: BIP-39, Algorand Native, Monero and TON Native mnemonic helpers, v4 encrypted file format, v3 WalletCore reader, raw secret storage. The `Keystore` trait is the backend-neutral contract (import, decrypt, verify, change password, list, delete); `FileKeystore` is its unix file backend (owner-only files, atomic rename, process-global lock). Sealing and opening a v4 secret lives in [storage/secret.rs](../core/crates/gem_keystore/src/storage/secret.rs). `open`, `import_v3` and `delete_v3` are file-backend-only.
 - `gem_derivation`: wallet id derivation, account derivation, private-key import validation, chain address creation, account public keys (`Account.extended_public_key`).
 - `gem_auth`: shared device-auth header format (Ed25519 build + verify), used by both the client and the backend.
 - `gemstone`: Rust service layer over `gem_keystore` and `gem_derivation`, plus keystore-internal signing (`GemKeystore.sign`/`sign_auth`, `MessageSigner.sign_with_keystore`) routed over the per-chain `gem_*` signer crates, and the client device-auth wrappers.
@@ -43,14 +49,21 @@ JSON layout (see [crates/gem_keystore/README.md](../core/crates/gem_keystore/REA
   "id": "<uuid v5>",
   "kind": "mnemonic | private_key",
   "crypto": {
-    "kdf": { "algorithm": "argon2id", "memory_kib": 19456, "iterations": 2, "parallelism": 1, "salt": "<hex>", "output_len": 32 },
+    "kdf": {
+      "algorithm": "argon2id",
+      "memory_kib": 19456,
+      "iterations": 2,
+      "parallelism": 1,
+      "salt": "<hex>",
+      "output_len": 32
+    },
     "cipher": { "algorithm": "aes-256-gcm", "nonce": "<hex>", "tag_len": 16 },
     "ciphertext": "<hex, tag appended>"
   }
 }
 ```
 
-The plaintext inside the ciphertext is the raw secret bytes (UTF-8 phrase or raw key), interpreted by the authenticated `kind`.
+The plaintext inside the ciphertext is the raw secret bytes (UTF-8 phrase or raw bytes), interpreted by the authenticated `kind`.
 
 Security rules:
 
@@ -64,7 +77,7 @@ Security rules:
 
 Current crypto:
 
-- Argon2id, 19 MiB, 2 iterations, parallelism 1 (OWASP-recommended; the password is a 256-bit random device secret, so the KDF is defense-in-depth).
+- Argon2id defaults to 19 MiB of memory, two iterations and parallelism one. See the [storage constants](../core/crates/gem_keystore/src/storage/constants.rs).
 - Random 16-byte salt per encryption.
 - AES-256-GCM with random 12-byte nonce and 16-byte tag.
 - Temp-file write, fsync, atomic rename, directory sync.
@@ -82,7 +95,7 @@ Current crypto:
 The encrypted payload is exactly one of:
 
 - normalized BIP-39, Algorand Native, Monero or TON Native mnemonic phrase
-- raw private-key bytes
+- raw secret bytes in a `private_key` record, used for key material in `keystore/` and BIP-39 passphrase bytes in `bip39_keystore/`
 
 v4 does not store wallet names, app wallet ids, account lists, addresses, public keys, derivation paths, xpubs, or WalletCore `activeAccounts`.
 
@@ -94,56 +107,30 @@ Single-chain TON Native import validates 24 English words against the TON seed v
 
 ## Account Public Keys
 
-Public keys live in the account records (`Account.extended_public_key`), not in the keystore file. `gem_derivation` populates the field whenever it creates an account (import, create, and chain backfill via `add_accounts`):
-
-- Bitcoin-family chains store the extended public key (xpub/zpub).
-- Cardano stores nothing (no single reusable public key).
-- Every other chain stores the hex-encoded raw public key (secp256k1 or ed25519 per chain).
-
-Consumers read the field from the app DB — e.g. WalletConnect serializes the Sui account public key into `sessionProperties.sui_getAccounts`.
-
-Caveat: account rows created by the pre-v4 WalletCore import only carry Bitcoin-family xpubs (empty otherwise). v3 migration moves the secret file only and never rewrites DB account rows, and chain backfill only adds accounts for missing chains. Rows from old imports therefore keep an empty public key until the user re-imports the wallet — that re-import is the supported remedy when a flow needs the public key (e.g. Sui WalletConnect). TON WalletConnect is the exception: when the row has no key, Core reads it from the deployed wallet contract (`get_public_key`) and sends it only if it derives the account address.
+Account metadata can carry `Account.extended_public_key`. Its contents depend on the chain and derivation method. Wallet addresses, derivation paths and public keys belong to the account record. Preserve them when migrating state. See [derivation](../core/crates/gem_derivation/src/) and [account formats](CHAINS.md).
 
 ## Recovery Phrase Generation
 
-New mnemonics are generated in `gem_keystore` (`Mnemonic::generate`):
+New BIP-39 mnemonics are generated in `gem_keystore` (`Mnemonic::generate`):
 
 - Entropy comes from `gem_crypto::random::bytes`, which calls `getrandom::fill` — reading the OS CSPRNG directly (`getrandom(2)` / `getentropy` / `BCryptGenRandom`), not a userspace or seeded PRNG.
 - 32 random bytes are drawn and truncated to the BIP-39 entropy length for the requested word count (16 bytes / 12 words … 32 bytes / 24 words), then encoded as an English BIP-39 phrase.
 - Entropy is held in `Zeroizing` and wiped once the phrase is built.
-- Imported phrases are split on any Unicode whitespace, lowercased, and validated against the BIP-39 English wordlist before use. No Unicode normalization is applied, so words containing compatibility characters (full-width letters, ligatures) are reported as invalid words.
+- Imported BIP-39 phrases are split on any Unicode whitespace, lowercased, and validated against the BIP-39 English wordlist before use. No Unicode normalization is applied, so words containing compatibility characters (full-width letters, ligatures) are reported as invalid words.
 
-## Keystore-Internal Signing
+## Signing
 
-Routine signing runs inside Rust. Core services pass the keystore id, chain, prepared input, and password bytes to the keystore and receive signatures.
+The [CLI wallet service](../tui/src/wallet_service.rs) checks unlock state and wallet type. For single-chain transactions it matches the sender and chain to a stored account, obtains the account key locally and calls the chain signer. TON signing also uses the saved wallet ID. For multichain accounts with sibling derivation, signing passes the stored account path and any BIP-39 passphrase to Gemstone.
 
-- `GemKeystore.sign(keystore_id, chain, input, password) -> [signature]`: loads the key internally, routes by transaction input type (transfer, token transfer, swap, stake, token approval, perpetual, account action, data, etc.), signs, and returns signatures. Multi-signature chains return more than one.
-- `GemKeystore.sign_auth(keystore_id, chain, hash, password) -> signature`: signs a device / WalletConnect auth hash.
-- `MessageSigner.sign_with_keystore(keystore, keystore_id, password) -> signature`: typed/personal message signing, selected by `signType` (EIP-191, EIP-712, SIWE, Sui/Ton/Tron personal, base58).
-
-Boundaries:
-
-- Raw-key signing helpers are Rust APIs.
-- `export_private_key` and `export_recovery_phrase` remain for explicit reveal/backup only, never for routine signing. The raw `private_key` helper is Rust-test-only.
-- The signing router (`ChainTransactionSigner`) lives in `gemstone`, over the per-chain `gem_*` signer crates. `gem_keystore` stays storage-only.
-- Core wraps password bytes in `Zeroizing` for each keystore read.
-
-App entrypoints:
-
-- Transaction signing is owned by [`GemConfirmTransferService`](../core/gemstone/src/services/confirm/transfer.rs): one password read per submit signs the transaction and, for a swap that needs one, its Permit2 permit.
-- WalletConnect message signing is owned by [`GemSignMessageService`](../core/gemstone/src/services/wallet_connect/sign_message.rs).
-- Wallet authentication signing is owned by [`GemAuthService`](../core/gemstone/src/services/auth/mod.rs).
+[Message signing](../tui/src/message.rs) and [swap submission](../tui/src/network/swap.rs) have their own input and review rules. The [Core signing router](../core/gemstone/src/signer/chain.rs) handles chain-specific transaction signing. The storage crate stays independent of this dispatch.
 
 ## Device Authentication
 
-The `Gem <base64>` `Authorization` header format lives in the shared `gem_auth` crate, used by both the client and the backend — see [DEVICE.md](DEVICE.md#authentication) for the wire format.
-
-Keystore side:
-
-- `gemstone` exposes the Rust client wrappers over `gem_auth`: `generate_device_key_pair`, `device_public_key`, `sign_device_auth`.
-- The device key pair is generated in Rust. The private key is a 32-byte Ed25519 seed drawn from `getrandom` (the OS CSPRNG, the same source as recovery-phrase entropy), held in the app's secure storage; the signature is produced by Rust.
+The [Core device protocol](DEVICE.md#authentication) uses a separate identity for API requests. It does not unlock CLI wallets.
 
 ## Migration Semantics
+
+The following rules describe Core’s legacy v3 migration APIs. The CLI archive command accepts its own backup format.
 
 - Normal v4 decrypt APIs do not silently upgrade or rewrite v3 files.
 - v3 support exists only for explicit migration.
@@ -160,45 +147,21 @@ Keystore side:
 
 ## Import and Create
 
-- Preview/import planning derives wallet id and accounts without writing a keystore file.
-- Create/import writes v4 under `keystore_id_for_wallet(wallet_id)`.
-- `GemWalletService` inserts wallet/account metadata through the app's store adapter.
-- New v4 wallets never write WalletCore v3 files.
+[Setup](product/onboarding.md) derives a preview locally. Saving a signing wallet writes the encrypted records and account metadata. The CLI uses its own wallet service and local store for this operation. [Watch-only setup](product/onboarding.md#watch-a-public-address) stores the public account without generating a secret.
 
 ## Security Invariants
 
 - Do not log, print, persist, snapshot, or expose mnemonic/private-key material.
 - Routine maintenance paths must call Rust APIs returning non-secret outputs.
-- Routine signing runs inside Rust (`GemKeystore.sign`/`sign_auth`, `MessageSigner.sign_with_keystore`).
+- Keep signing material within the local signing path. Return signed records to the submission code.
 - Mnemonic/private-key export is only for explicit backup/recovery UI.
 - Deleting a wallet must remove every on-disk secret copy (v4 and any v3) before wallet metadata; retain the shared app-wide password.
 - Header inspection is diagnostic only and never migration proof.
 - All path construction must go through validated keystore ids.
 - Keep v3 parsing capped and typed-error based.
 - Keep WalletCore references out of production keystore flows except explicit legacy migration support during rollout.
-- A thrown Keychain or Keystore read error is not "absent". Only a confirmed not-found result may create a new password; errors propagate and never remove, overwrite, or regenerate existing password or keystore material.
+- Handle missing files separately from failed reads, integrity errors and incorrect passwords. Never replace a secret on a failed read.
 
-## Misc
+## Verification
 
-### Benchmarks
-
-The Argon2id KDF defaults dominate every encrypt/decrypt. Measure with:
-
-- Rust (release): `cargo bench -p gem_keystore --features storage`
-
-
-
-### Inspecting v4 Files
-
-v4 files are plaintext JSON, so `cat`/`jq` work directly for debugging. The metadata is unauthenticated until a passworded `verify`/decrypt runs in Rust — do not use it to decide migration success, wallet ownership, or secret validity.
-
-## Known Follow-Ups
-
-- Migration failures are logged and retried on next launch; decide whether they also need durable telemetry or user-visible recovery.
-- Adding another platform backend (web over IndexedDB): implement the `Keystore` trait over that platform's record storage, reusing `storage/secret.rs` to seal and open the v4 envelope and the `SecretPayload` constructors to validate input. The trait is synchronous today, so a browser backend needs an in-memory mirror or an async variant.
-
-## Migration failures
-
-A failed migration preserves the v3 file and its legacy password.
-
-The synchronous `Keystore` trait is shaped for a platform that stores a secret behind a blocking call. A browser backend would need an in-memory mirror to satisfy it; reopen that when there is a browser backend to satisfy, not before.
+Run `just core test gem_keystore` from the repository root. In `core/`, use `cargo bench -p gem_keystore --features storage` for encryption and decryption measurements. Test migrations and restores only with disposable fixtures. Header inspection alone cannot establish ownership or integrity.

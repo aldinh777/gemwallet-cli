@@ -2,13 +2,15 @@
 
 `gem_keystore` owns recovery-phrase helpers, encrypted file storage, and legacy v3 import support.
 
+See [CLI storage and signing](../../../docs/KEYSTORE_V4.md) for how the wallet combines encrypted files, account metadata and backups.
+
 ## Features
 
-| Feature | Purpose |
-| --- | --- |
-| `mnemonic` | BIP-39 generation, sanitizing, entropy, and seed helpers |
-| `storage` | File-backed encrypted keystore |
-| `v3` | v3 JSON import for migration |
+| Feature    | Purpose                                                          |
+| ---------- | ---------------------------------------------------------------- |
+| `mnemonic` | Recovery phrase generation, sanitizing, entropy and seed helpers |
+| `storage`  | File-backed encrypted keystore                                   |
+| `v3`       | v3 JSON import for migration                                     |
 
 ## File Format
 
@@ -50,25 +52,25 @@ The metadata is plaintext and can be inspected without a password, but it is tru
 
 ## Fields
 
-| Field | Description |
-| --- | --- |
-| `id` | Lowercase UUID string (v5, derived from the wallet id) |
-| `kind` | `mnemonic` or `private_key` |
-| `crypto.kdf` | Argon2id parameters and random salt |
-| `crypto.cipher` | AES-256-GCM nonce and tag length |
-| `crypto.ciphertext` | Hex ciphertext with the GCM tag appended |
+| Field               | Description                                            |
+| ------------------- | ------------------------------------------------------ |
+| `id`                | Lowercase UUID string (v5, derived from the wallet id) |
+| `kind`              | `mnemonic` or `private_key`                            |
+| `crypto.kdf`        | Argon2id parameters and random salt                    |
+| `crypto.cipher`     | AES-256-GCM nonce and tag length                       |
+| `crypto.ciphertext` | Hex ciphertext with the GCM tag appended               |
 
 Current defaults:
 
-| Parameter | Value |
-| --- | ---: |
-| Argon2id memory | 19,456 KiB |
-| Argon2id iterations | 2 |
-| Argon2id parallelism | 1 |
-| Argon2id salt length | 16 bytes |
-| Derived key length | 32 bytes |
-| AES-GCM nonce length | 12 bytes |
-| AES-GCM tag length | 16 bytes |
+| Parameter            |      Value |
+| -------------------- | ---------: |
+| Argon2id memory      | 19,456 KiB |
+| Argon2id iterations  |          2 |
+| Argon2id parallelism |          1 |
+| Argon2id salt length |   16 bytes |
+| Derived key length   |   32 bytes |
+| AES-GCM nonce length |   12 bytes |
+| AES-GCM tag length   |   16 bytes |
 
 The implementation caps the ciphertext at 64 KiB, the whole file at 128 KiB, and password input at 1 MiB.
 
@@ -76,10 +78,10 @@ The implementation caps the ciphertext at 64 KiB, the whole file at 128 KiB, and
 
 The plaintext inside the ciphertext is the raw secret bytes, interpreted by the authenticated `kind`:
 
-| Kind | Payload |
-| --- | --- |
-| `mnemonic` | Sanitized BIP-39 recovery phrase, UTF-8 |
-| `private_key` | Raw private-key bytes |
+| Kind          | Payload                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------- |
+| `mnemonic`    | Validated phrase in UTF-8, including supported native phrase formats                          |
+| `private_key` | Raw secret bytes. The CLI also uses this record kind in its separate BIP-39 passphrase store. |
 
 ## Migration
 

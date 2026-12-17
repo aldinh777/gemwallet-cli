@@ -4,7 +4,7 @@ Use for every code change. Guidance precedence is defined in [AGENTS.md](../AGEN
 
 ## Fix Causes, Not Symptoms
 
-Fix the broken invariant at its owner, even when that requires changing a type or Core contract. Do not defer an in-scope fix to [Open work](../docs/TODO.md).
+Fix the broken invariant at its owner, even when that requires changing a type or Core contract. Do not defer an in-scope fix.
 
 - Fix the producer and delete downstream guards it makes unnecessary; see § No Over-Defensive Code
 - A null check, swallowed error, retry, wider timeout, or sleep requires a named state it handles

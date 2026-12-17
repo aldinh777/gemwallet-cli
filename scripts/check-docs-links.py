@@ -19,7 +19,7 @@ def documents():
     yield from sorted(ROOT.glob("docs/product/*.md"))
     yield from sorted(ROOT.glob("skills/*.md"))
     yield from sorted(ROOT.glob("*/AGENTS.md"))
-    yield ROOT / "AGENTS.md"
+    yield from sorted(ROOT.glob("*.md"))
 
 
 def headings(text):

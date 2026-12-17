@@ -47,7 +47,12 @@ format:
     @cd tui && cargo fmt -q
     @just core format
 
+# Refresh shared navigation in the public Markdown pages
+sync-docs:
+    @python3 ./scripts/sync-docs-nav.py
+
 check-docs:
+    @python3 ./scripts/sync-docs-nav.py --check
     @python3 ./scripts/check-docs-links.py
 
 bump TARGET="patch":

@@ -1,6 +1,9 @@
 # Fork and attribution
 
-[README](../README.md) · [CLI guide](CLI.md) · [Supported networks](CHAINS.md)
+<!-- nav:start -->
+
+[Home](../README.md) · [CLI Guide](CLI.md) · [Chains](CHAINS.md) · **About** · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)
+<!-- nav:end -->
 
 **Gem Wallet CLI is an independent, modified fork of Gem Wallet.** It is maintained separately and is neither affiliated with nor endorsed by the Gem Wallet team. Upstream support and security assurances do not extend to this fork.
 
@@ -8,11 +11,11 @@
 
 Credit for the original wallet and shared Rust Core belongs to the Gem Wallet team and contributors to `gemwalletcom/wallet`. The projects share commit `135cd10da6`. [Terminal development began on 2 December 2026](https://github.com/aldinh777/gemwallet-cli/commit/34240ee529). The comparison below covers changes through 18 December 2026.
 
-| Area | Upstream | This fork |
-| --- | --- | --- |
-| Interface | iOS and Android apps | [Rust terminal client](../tui/) with [keyboard navigation](CLI.md#navigation-and-shortcuts) |
-| Wallet management | Mobile device workflows | [Local data directories and encrypted archives](CLI.md#protect-and-restore-your-wallets), [optional Linux keyring access](CLI.md#unlock-and-lock) |
-| Network code | Upstream registry at `6852456` | [Modified Core registry](../core/crates/primitives/src/chain.rs) and [CLI feature coverage](CHAINS.md#feature-coverage) |
+| Area              | Upstream                       | This fork                                                                                                                                         |
+| ----------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Interface         | iOS and Android apps           | [Rust terminal client](../tui/) with [keyboard navigation](CLI.md#navigation-and-shortcuts)                                                       |
+| Wallet management | Mobile device workflows        | [Local data directories and encrypted archives](CLI.md#protect-and-restore-your-wallets), [optional Linux keyring access](CLI.md#unlock-and-lock) |
+| Network code      | Upstream registry at `6852456` | [Modified Core registry](../core/crates/primitives/src/chain.rs) and [CLI feature coverage](CHAINS.md#feature-coverage)                           |
 
 ### Network differences
 

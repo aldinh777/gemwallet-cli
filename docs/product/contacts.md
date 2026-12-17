@@ -1,37 +1,6 @@
 # Contacts
 
-Saved addresses with a name, so the user never types an address twice.
-
-```mermaid
-flowchart LR
-    A[Contacts] --> B[Create New Contact] --> C[Name] --> D[Add address] --> E[Pick network] --> F[Type, paste or scan] --> G[Saved]
-    H[Recipient or transaction] --> I[Add to Contact] --> D
-```
-
-1. The user creates a contact: a name, an optional description, and one or more addresses, each on a network, with a memo where that network uses one.
-2. From a recipient or a transaction the user saves the address as a new contact or adds it to an existing one.
-3. When sending, the recipient screen offers the contacts that have an address on that network.
-
-## Expected results
-
-| When | Expected | Why |
-|---|---|---|
-| The sender of a received transfer is saved as a contact | the contact gets no memo; a sent transfer keeps its memo | a received memo identifies the user's own account, so sending with it would credit the wrong one |
-| The user picks another network for an address | the memo is cleared; picking the network already selected keeps it | a memo belongs to one network, and the form does not show it, so a lost one goes unnoticed |
-| An address is saved on a network without a memo | it is saved with no memo, even when the scanned code or the source transfer carried one | the form shows no memo there, so a hidden one could never be seen or removed |
-| The user scans or pastes a code that names its network | when the address does not fit the picked network, the address moves to the code's network and keeps the code's memo; an address that fits the picked network stays there | an exchange deposit code carries the memo the exchange needs to credit the send, and a plain EVM link must not move an address off the network the user picked |
-
-Names follow the shared [Names](../PRODUCT.md#names) section.
-
-## Toasts
-
-Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.
-
-| When | Toast | Shows on |
-|---|---|---|
-| A new contact is saved | ✅ Create New Contact | where the user lands: Contacts, or the screen it was saved from |
-
-## Platform differences
+[Product guide](../PRODUCT.md) · [CLI guide](../CLI.md) · [Networks](../CHAINS.md)
 
 In the CLI, press `P` to open Contacts and view saved addresses. Press `n` to create a contact, `a` to add an address to the selected contact, `Enter` to edit, or `d` to remove an address. Removing the last address removes its contact. The editor accepts pasted addresses and supported payment URIs. It saves the recipient and memo, leaving out any payment amount.
 
@@ -39,6 +8,4 @@ On Network, press Enter or `/` to search by network name or symbol. Use Up and D
 
 In Send, `Ctrl+P` opens the recipient picker for the selected network and `Ctrl+S` saves the current recipient to Contacts. Review shows the contact name, full address, and memo or tag. Manually changing a recipient after picking a contact clears the auto-filled memo. Search for Monero or XMR to save a mainnet address. Monero sends offer saved contacts and other wallets with Monero enabled. The editor checks each address with the same validator used for transfers and hides the memo field.
 
-## Rules
-
-- Contacts belong to the app, not to a wallet, so every wallet sees the same list.
+Contacts are shared across wallets in the same data directory and included in [encrypted backups](../CLI.md#protect-and-restore-your-wallets). See [recipient input](../DEEPLINKS.md) and [Send](transfer.md#send).

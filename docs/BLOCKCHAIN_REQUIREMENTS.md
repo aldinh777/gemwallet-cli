@@ -13,7 +13,7 @@ I prioritize networks I use. These criteria guide integration work and carry no 
 
 ## Review factors
 
-- **Adoption:** Consider sustained trading volume, usable liquidity and demand. The original project’s preference for assets in CoinMarketCap’s top 50 by circulating market cap is one reference point.
+- **Adoption:** Consider the need for the chain in this wallet, sustained activity and available liquidity.
 - **Decentralization:** Concentration of hash power, stake, or other consensus authority, as applicable; admin keys, upgrade authority, and sequencer control.
 - **Reliability:** Mainnet operating history, outages, incident response, and independent RPC providers or practical self-hosting.
 - **Maintenance cost:** Release quality, custom cryptography, runtime performance, dependencies, and long-term support commitments.

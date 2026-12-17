@@ -1,13 +1,18 @@
 # Gem Wallet CLI guide
 
-[Quick start](../README.md#quick-start) · [Network directory](CHAINS.md) · [Fork and licenses](FORK.md)
+<!-- nav:start -->
 
-| Task | Jump to |
-| --- | --- |
-| Set up | [Create](#create-a-wallet) · [Import](#import-a-wallet) · [Watch](#watch-a-public-address) · [Unlock](#unlock-and-lock) |
-| Manage | [Shortcuts](#navigation-and-shortcuts) · [Statistics](#portfolio-and-statistics) · [Nodes](#nodes-and-explorers) |
-| Transact | [Receive](#receive-funds) · [Contacts and transfers](#contacts-and-transfers) · [Swaps](#swaps) · [Sign messages](#sign-and-verify-messages) |
-| Recover | [Backups](#protect-and-restore-your-wallets) · [Account paths](#single-chain-recovery) · [Private keys](#private-key-import) · [Export](#export-keys-and-recovery-phrases) · [Monero](#monero-preview) |
+[Home](../README.md) · **CLI Guide** · [Chains](CHAINS.md) · [About](FORK.md) · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)
+<!-- nav:end -->
+
+| Task     | Jump to                                                                                                                                                                                                |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Set up   | [Create](#create-a-wallet) · [Import](#import-a-wallet) · [Watch](#watch-a-public-address) · [Unlock](#unlock-and-lock)                                                                                |
+| Manage   | [Shortcuts](#navigation-and-shortcuts) · [Statistics](#portfolio-and-statistics) · [Nodes](#nodes-and-explorers)                                                                                       |
+| Transact | [Receive](#receive-funds) · [Contacts and transfers](#contacts-and-transfers) · [Swaps](#swaps) · [Sign messages](#sign-and-verify-messages)                                                           |
+| Recover  | [Backups](#protect-and-restore-your-wallets) · [Account paths](#single-chain-recovery) · [Private keys](#private-key-import) · [Export](#export-keys-and-recovery-phrases) · [Monero](#monero-preview) |
+
+See [Quick start](../README.md#quick-start) for installation and the [product guide](PRODUCT.md) for page-by-page behavior. When using SSH, wallet data and the Linux keyring belong to the remote account running `gw`. Use a host you trust.
 
 To run directly with Cargo from the repository root, use `cargo run --manifest-path tui/Cargo.toml`.
 
@@ -45,7 +50,7 @@ On Linux, type the wallet password, press `Tab` to focus **Remember me for 24 ho
 
 ## Navigation and shortcuts
 
-Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. Use `N` for Nodes, `S` for Statistics, `P` for Contacts and `0` for Debug.
+Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. Use `N` for Nodes, `S` for Statistics, `P` for Contacts and `0` for [Debug](product/settings.md#debug). Press `c` in Wallets, Portfolio overview or Statistics to choose a [display currency](product/settings.md#display-currency).
 
 In Wallets, use `a` to add a wallet, `g` for groups, `m` to move a wallet, `r` to rename and `e` for [export](#export-keys-and-recovery-phrases) or [messages](#sign-and-verify-messages). See [wallet actions](product/wallet.md#cli-wallet-actions) and [deriving another wallet](product/onboarding.md#derive-a-wallet-from-an-existing-wallet).
 
@@ -94,12 +99,12 @@ The CLI’s Core library asks eligible providers for quotes. Review the estimate
 
 Only one CLI process can open a data directory at a time. For SSH, reattach to the running tmux session or use a separate `--data-dir` for testing.
 
-| Option | Purpose |
-| --- | --- |
+| Option                  | Purpose                                                                                                                          |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `-d`, `--data-dir PATH` | Choose a wallet directory. Overrides `GEMWALLET_DATA_DIR`. The default is `gemwallet` under the platform’s local data directory. |
-| `-b`, `--backup FILE` | Write an encrypted archive. |
-| `-r`, `--restore FILE` | Restore an archive into the selected directory. |
-| `-h`, `--help` | Show command help. |
+| `-b`, `--backup FILE`   | Write an encrypted archive.                                                                                                      |
+| `-r`, `--restore FILE`  | Restore an archive into the selected directory.                                                                                  |
+| `-h`, `--help`          | Show command help.                                                                                                               |
 
 Close the running wallet before backing it up. Use a new filename for each backup and a new directory for each restore.
 

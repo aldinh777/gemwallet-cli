@@ -1,90 +1,21 @@
-# Assets
+# Portfolio and assets
 
-One asset's screen, the tokens a wallet shows, and the assets the user picks from.
+[Product guide](../PRODUCT.md) · [CLI guide](../CLI.md) · [Networks](../CHAINS.md)
 
-## Asset screen
+Portfolio groups holdings under an asset. Open a row to see the addresses and networks behind it. The same ticker can appear on more than one network.
 
-```mermaid
-flowchart LR
-    A[Tap an asset] --> B[Balance, value and price shown at once]
-    B --> C[Chart, market data and transactions arrive]
-    B --> D{What the asset allows}
-    D --> E[Send]
-    D --> F[Receive]
-    D --> G[Buy]
-    D --> H[Swap]
-    D --> I[Stake]
-    B --> J[Pin, hide, explorer, share, Price Alerts]
-```
+Press `p` on a Portfolio row to pin or unpin it for the selected wallet. A star marks pinned rows. Pinned rows come first within each table — Native Assets, Contract Tokens and Hyperliquid DeFi. A pin follows the displayed group across its holdings. Native coins and contract tokens with the same symbol can be pinned independently.
 
-1. Tapping an asset shows its balance and value, the price with its change, the actions the asset allows (Send, Receive, Buy, Swap, Stake), its price chart and market data ([Market](#market)), its balance breakdown, and its transactions.
-2. The user can pin or hide the asset, open it on the explorer, share it, and set Price Alerts.
+## Networks and tokens
 
-| When | Expected | Why |
-|---|---|---|
-| The asset screen opens | chart, history and market data load at the same time; the header is usable while they arrive | |
-| The asset still needs activation, or its account is blocked by multisig | the header actions are disabled, the empty history offers no Buy or Swap, and the Stake balance row opens nothing | the asset cannot receive yet, or this wallet cannot sign for the account; a purchase, swap or stake would fail |
-| An XRP, Stellar or Algorand account has no available balance | a non-dismissible activation banner, until the account is funded | the account cannot send or hold anything until the network's minimum arrives |
-| Receive opens for an asset that was never refreshed, or not in the last hour | the asset is refreshed, so the network selector lists every network the wallet holds it on | the networks are known only once the asset has been fetched |
-| The user switches network on Receive | the selector keeps every network it listed when Receive opened, the first one included | the user can switch back without leaving the screen |
+In Portfolio, **Add Chain** is available for Multichain wallets. In Singlechain wallets, **Add Chain** is gray and `a` has no effect.
 
-Account requirements follow the shared [Network minimums and activation](../PRODUCT.md#network-minimums-and-activation) section.
+In Portfolio, **Add Token** is gray when the selected row has no network that supports custom tokens. When it is available, pressing `t` opens the token form on a supported network from that row. Press `Ctrl+F` in Add Token to find tokens for the displayed wallet address on the selected network. The picker shows names and contract addresses or token IDs. Ethereum uses Blockscout, BNB Smart Chain uses Binplorer, and HyperEVM uses the holdings shown by HyperEVMScan. On X Layer, the selected RPC node supplies transfer events involving the address from its last ten outgoing transactions. This can include tokens already sent away and miss incoming transfers. Other supported networks use their account asset lists. Already enabled tokens are omitted. Use the arrow keys or `j` and `k` to move, Space to check tokens and Enter to add the selection. Esc returns to manual entry. The picker distinguishes unavailable discovery, incomplete results and an empty scan.
 
-## Market
+## Prices and balances
 
-```mermaid
-flowchart LR
-    A[Asset screen opens] --> B[Header usable at once]
-    A --> C[Chart loads]
-    A --> D[Market data loads]
-    C --> E{Chart answered?}
-    E -- yes --> F[Price chart]
-    E -- no --> G[No data]
-    E -- offline --> H[Error]
-```
+Portfolio and Statistics use Gem API prices first. When a token has no usable USD quote, the CLI requests its price and 24-hour change from DefiLlama by network and contract address. If a provider returns only a current price, the CLI still shows the balance value. A nonzero priced holding with missing history makes the combined change unavailable.
 
-1. The asset screen shows the price chart and the asset's market data under the header.
+Portfolio and Statistics count spot HYPE only in Native Assets, using the native price and its change over the selected period. Hyperliquid DeFi shows only Earn for HYPE and combines Spot and Earn for other tokens. The table appears below Native Assets and Contract Tokens when any of those DeFi balances is nonzero. Each DeFi token shows its balance, the current Hyperliquid price, and the balance value. When a reference price is available for the period, the price shows the percentage change and the balance value shows the change in the selected display currency. The portfolio total counts each spot balance once and includes Earn supply.
 
-The chart follows the shared [Charts](../PRODUCT.md#charts) section.
-
-| When | Expected | Why |
-|---|---|---|
-| The asset has candles | a button in the top right corner switches the price chart between a line and candlesticks; the choice is remembered for every asset | traders read each period's open, high, low and close |
-| The chart opens for an asset the app already knows has candles | the button shows right away, before the chart loads | a button that appears a second later moves under the user's tap |
-| The asset has no candles | the line shows with no button, whatever the user picked on another asset | a button that cannot work is not offered |
-| Candlesticks show | the periods start at `1D`, and a chart on `1H` moves to `1D` | an hour holds too few candles to read |
-| Candlesticks show | a period holds at most 60 equally wide candles, each dated by when it opened, so `1M` shows 12-hour candles like a perpetual market | a month of four-hour candles is too thin to read |
-| Candlesticks show | prices are in the wallet's currency, and the last candle follows the latest price; there is no volume | the header must agree with the rest of the asset screen, and the source has no volume per candle |
-| Candlesticks cannot load | it shows that there is no data, only being offline shows an error, and the button still switches back to the line | the line may still be available |
-
-## Manage tokens
-
-```mermaid
-flowchart LR
-    A[Manage tokens] --> B[Turn assets on or off]
-    A --> C[Add Custom Token] --> D[Pick network] --> E[Contract address or token ID] --> F[Token found] --> G[Added to wallet]
-```
-
-1. The user turns assets on or off for the wallet.
-2. A custom token is looked up by its contract address or token ID and added to the wallet.
-
-| When | Expected | Why |
-|---|---|---|
-| An asset is turned off | it leaves the list and keeps its data | |
-| The custom token is unverified | "Know What You're Adding" shows before it is added | |
-| The user picks an asset | Recents: the assets the user recently used, per wallet, most recent first | |
-| The list below Recents is filtered | Recents follow the same filters | picking an asset to sell never offers one that cannot be sold |
-
-## Toasts
-
-Toasts follow the shared [Toasts](../PRODUCT.md#toasts) section.
-
-| When | Toast | Shows on |
-|---|---|---|
-| An asset is pinned | 📌 Pinned: Bitcoin | the asset or the asset picker |
-| An asset is unpinned | 📌 Unpinned: Bitcoin | the asset or the asset picker |
-| A token is added | ➕ Added to wallet | the asset or the asset picker |
-| Price alerts for the asset are turned on | 🔔 Price alert enabled for Bitcoin | the asset |
-| Price alerts for the asset are turned off | 🔔 Price alert disabled for Bitcoin | the asset |
-| A token is added but its balance cannot load | ❌ the reason | the asset or the asset picker |
-| Turning price alerts on or off fails | ❌ the reason | the asset |
+For non-spendable balances, see [staking and locked funds](stake.md). For conversions, see [display currency](settings.md#display-currency). [Statistics](wallet.md#cli-statistics) explains the time ranges and when a change is unavailable.

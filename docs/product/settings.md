@@ -1,77 +1,30 @@
-# Settings
+# Nodes, display and diagnostics
 
-Reach the wallets, protect the app, tune currency, language and appearance, choose networks, read about the app, and turn on developer tools.
+[Product guide](../PRODUCT.md) · [CLI guide](../CLI.md) · [Networks](../CHAINS.md)
 
-1. Settings lists Wallets, Security, Notifications, Preferences, WalletConnect, Support, Rewards, About Us and, once turned on, Developer.
-2. Preferences: Currency (a searchable list with "Recommended" above "All"), Language, Appearance (System, Light, Dark), Networks, Contacts, and the Perpetuals switch with its default leverage, take profit and stop loss.
-3. Security: "Enable Face ID" (or Touch ID, or "Enable Passcode"), then "Require authentication" after Immediately, 1 minute, 5, 15, 1 hour or 6 hours, and Hide Balance.
-4. Networks: a Status row with the API, the Stream and each Gem Wallet Node with its latency; per network, the node in use (Gem Wallet Node per region, or one the user added) and the block explorer.
-5. Notifications holds one switch for push and a link to Price Alerts; pushes cover the wallet's transactions, its Price Alerts and support replies.
-6. About Us: Terms of Services, Privacy Policy, Visit Website, Community links and Version.
+## Nodes and explorers
 
 In the CLI, press `N` to open Nodes & Explorers. The page lists active wallet networks first, with the standard networks ordered by portfolio value. The remaining networks are grouped by ecosystem. When Monero is disabled, its Nodes row appears in the privacy group after Zcash.
 
+Use `/` to filter. Open the network, then the RPC or explorer list with Enter or `l`. Press `h` or Esc to step back.
+
+| List                 | Controls                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------- |
+| Global RPC endpoints | Enter selects an endpoint, `t` tests the list, `a` adds an endpoint and `d` deletes one. |
+| Explorers            | Enter selects an explorer.                                                               |
+| Monero RPC           | Enter or `a` edits the daemon, `t` tests it and `d` restores the default.                |
+| Monero explorer      | Enter copies the URL.                                                                    |
+
+RPC requests can reveal addresses to the selected provider. Review the [Monero scanning and sending notes](../CLI.md#scan-receive-and-send) when selecting a node.
+
+## Display currency
+
+Press `c` on Wallets, Portfolio overview, or Statistics to choose the global display currency. Use `j`/`k` or the arrow keys to move through the Fiat and Tokens groups. Press `/` to search, then Enter or Esc to return to the filtered list. Press Enter in the list to select a currency. Tokens include active assets across local wallets. Native ETH has one display-currency entry across Ethereum and its supported networks. When native Bitcoin is active, `sat` appears directly below BTC and uses the same USD quote at 100,000,000 sat per BTC. Hyperliquid DeFi positions are excluded from the picker. USD is the default. EUR, IDR, and JPY use units per USD, and active cryptocurrencies use their individual USD prices. The choice persists across restarts. A missing exchange rate leaves converted values unavailable. Prices, balances, and market gains or losses use the selected unit. The CLI compares the value of today's holdings in that currency now and at the start of the selected period. Holding one BTC gives zero market PnL in BTC or sats. An asset that falls less than BTC gains value in BTC. Group totals compare the combined values at both times. Gains are green, losses are red, and a flat change is muted. A dash means the required price history is unavailable. For EUR, IDR, and JPY the CLI uses daily ECB reference rates from [Frankfurter](https://frankfurter.dev/). Portfolio and Statistics label the result as an estimate and show the FX dates used. The CLI uses the latest published rate for current values and estimates which rate was available at the start of the period using a 15:00 UTC publication cutoff. On weekends and holidays the same rate can apply to both dates. If a refresh fails, the last loaded conversion stays visible with its date and PnL shows a dash.
+
 The CLI rounds IDR estimates of one rupiah or more to whole rupiah and uses a comma as the thousands separator, for example `Rp32,000`. Values below one rupiah show up to three decimal places, for example `Rp0.123`. Positive values below that precision display as `<Rp0.001`.
 
-```mermaid
-flowchart LR
-    A[Gem opens] --> C[Covered until Face ID, Touch ID or passcode]
-    B[Gem returns from the background] --> D{Lock period passed?}
-    D -- no --> E[Gem as it was]
-    D -- yes --> C
-    C -- success --> E
-    C -- cancelled --> F[Still covered, asks again] --> C
-```
+## Debug
 
-```mermaid
-flowchart LR
-    A[Add node] --> B[Type, paste or scan URL] --> C[Check: Chain ID, In Sync, Latest Block, Latency] --> D[Import] --> E[Node selected]
-```
+Press `0` to open Debug. Press `a` for all session logs, `i` for informational logs, or `e` for errors. Use the mouse wheel or up and down arrows to scroll and the left and right arrows to read long lines. Statistics logs identify the network and operation that failed. Price errors identify the pricing provider and whether the request failed or the provider omitted the quote. Provider errors include HTTP status or JSON-RPC code when available. Logs are kept in memory for the current session.
 
-## Expected results
-
-| When | Expected | Why |
-|---|---|---|
-| A currency has no exchange rate | Currency does not offer it | |
-| The user picks a currency | every value in the app converts at once | |
-| The user opens Language | the system's per-app language setting opens | |
-| Hide Balance is turned on | balances are masked everywhere, with no prompt | |
-| Gem opens with the lock on | nothing of the wallet shows until the user unlocks | |
-| The unlock prompt is open | Gem stays covered behind it | |
-| The lock period has passed, whatever the app was doing | the lock re-engages | |
-| The user returns before the lock period passes | the app stays unlocked, and the period starts again the next time the user leaves the app | time spent in the app never counts, so a Face ID prompt for a transaction is not followed by an unlock prompt |
-| The lock is on and the user opens the app switcher or leaves Gem | Gem is covered in the app switcher | balances and addresses stay hidden from anyone looking at the switcher |
-| The user opens Control Center, Notification Center or the notification shade, to change brightness say, and comes back | Gem is covered while it is open and comes back unlocked | that is not leaving Gem; the lock period starts when the user moves to another app or the Home Screen, or the phone locks |
-| The lock is on and Gem asks for Face ID, Touch ID, the passcode or notification permission, or to paste | the screen stays as it is, without the cover | the cover is for leaving Gem, not for Gem's own prompts |
-| The lock is on and Gem asks for photos or camera access the first time | Gem is covered behind the prompt | these prompts appear once |
-| The user opens the app switcher while one of those Gem prompts is open or closing | Gem is covered once the user moves to another app or the Home Screen | Gem cannot tell the switcher from its own prompt closing |
-| A WalletConnect request is open when the lock period passes | the lock still re-engages; the request cannot hold it off | |
-| A sheet or dialog is open when the lock re-engages | the lock covers it, cancelled prompt or not, and it is still open after unlocking | nothing Gem shows sits above the lock |
-| The lock is on but the device passcode was turned off | the lock stays and says the device passcode is off and must be turned on to open Gem | the lock relies on the device passcode, so there is nothing else to unlock with |
-| The user turns the push switch on | the app asks the system for permission | |
-| The user turned the push switch on, allows notifications in the system settings and returns to Gem | the switch shows on | the user already chose push; only the permission was missing |
-| The user turned the push switch off and allows notifications in the system settings | the switch stays off | the system permission does not override the user's choice |
-| Notifications are turned off in the system settings and the user returns to Gem | the switch shows off, and the app offers push again like any device without the permission | the switch shows whether pushes can arrive |
-| A wallet is created or imported, including one that was already on the device | the app offers push right after | |
-| A network API does not expose a latest block, such as HyperCore | the node row shows a dash for Latest Block and still measures the API response latency | a missing capability is not a failed node |
-| A network's selected node is no longer offered, because an update removed it or the added node is gone | from the next launch the network uses the US Gem Wallet Node and Networks shows it selected | a node the app no longer lists may no longer answer |
-| The user confirms deleting an added node | the node is removed, and if it was selected the US Gem Wallet Node takes over | |
-| The user cancels deleting an added node | the node stays in the list as it was | |
-| The user types spaces around a node URL that was already checked | the check result and Import stay | spaces are not part of the URL, so the node is the same |
-| The user types a node URL that is not https or whose host is not a dotted name, such as `rpc..example.com` | both apps say Invalid URL under the field and Import stays off | the app rejects the address before asking any node, so the error names the address and not the connection |
-| The node does not answer, or answers for another network | both apps show the error in its own row below the field and Import stays off | the address is valid, so the error belongs to the check, as a failed token lookup does |
-| The app has offered push | it asks again no sooner than 30 days later, unless the user turned push off | |
-| The user taps a push | the app switches to the wallet the push belongs to, then opens the transaction, the asset or the chat | |
-| A newer release exists | "New update available!" at launch, with Update and Skip, and in About Us | |
-| The user taps Update in the Mac app | the DMG of that version downloads, and Update App in About Us downloads the latest DMG | the Mac app is installed from a DMG, not a store |
-| The update is required | no Skip | |
-| The user closes the update prompt | it counts as Skip | |
-| The user skipped a version | that version is not offered again | |
-| The user long-presses Version | Developer turns on or off | |
-| After the fifth launch | the app asks once for a store review | |
-
-## Rules
-
-- Adding a display currency must not break older app versions.
-- Nothing is pushed without the user's permission.
-- Every push plays the phone's default sound; the user turns it off in the phone's settings.
+See [directory and backup options](../CLI.md#protect-and-restore-your-wallets) and [refresh settings](../CLI.md#portfolio-and-statistics) for configuration outside the interface.

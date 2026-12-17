@@ -1,85 +1,14 @@
-# Transactions
+# Transaction status and recovery
 
-The Activity tab: everything the wallet sent, received, swapped or staked, grouped by day, with every pending transaction tracked until the network settles it.
+[Product guide](../PRODUCT.md) · [CLI guide](../CLI.md) · [Networks](../CHAINS.md)
 
-```mermaid
-flowchart LR
-    A[Transaction sent] --> B[Pending] --> C{Network result}
-    C --> D[Successful]
-    C --> E[Failed or Reverted]
-    B --> F[Push notification] --> G[Transaction details]
-```
+Use `Ctrl+F` to search locally saved transactions. The results depend on the records in this data directory. A wallet restored from a phrase may have activity that is missing from local search.
 
-1. Activity lists transactions newest first under Today, Yesterday or the date, each with its type (Sent, Received, Swap, Stake and so on), the asset, the amount and its value, and a Pending badge while it is unconfirmed; filters narrow by type and network.
-2. A pending transaction is tracked in the background, even after the app is closed, and its status and the balances update when the network confirms it.
-3. Tapping a row opens Transaction details: the header with the amount and value, Date, Status, Recipient or Sender, Network Fee, a transfer's memo when there is one, and "View on" the explorer; a swap shows its progress and offers Swap Again.
-4. A push about a transaction opens its details.
+| What happened                                                               | What to do                                                                                                                                                  |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A known transaction is pending                                              | Keep its wallet active for status checks. After a restart, reopen the same wallet and data directory.                                                       |
+| A standard transfer or swap may have been broadcast without a returned hash | Press `U` in the wallet overview. Check the sender’s activity independently. Esc leaves the warning in place.                                               |
+| You have verified the outcome                                               | Typing `CHECKED` clears the warning and permits another submission. It cannot cancel a payment.                                                             |
+| A Monero send is unresolved                                                 | Follow the [Monero scan and retry flow](../CLI.md#scan-receive-and-send). Resending the saved signed transaction is different from preparing a new payment. |
 
-```mermaid
-flowchart LR
-    A[Activity] --> B[Filter by type or network] --> C[Row] --> D[Transaction details] --> E[View on explorer]
-    D --> F[Swap Again]
-```
-
-## Expected results
-
-| When | Expected | Why |
-|---|---|---|
-| A transaction is sent | a Pending row at once, tracked until the network settles it, whatever screen the user is on | |
-| The network settles it | Successful, or Failed or Reverted | amounts and status come from the network, never from the app's guess |
-| A swap | listed under both the asset paid and the asset received | the user looks for it under either |
-| A swap, a stake or any other transaction that is not a transfer carries a memo, such as a THORChain swap instruction | its details show no memo | the memo there is the provider's or the network's instruction, not a note the user wrote or needs |
-| A swap paid Gem's fee from the amount paid, such as `0.01 ETH` with a `0.00005 ETH` fee | it shows `0.01 ETH` paid, on every network and provider | it matches the amount the user swapped |
-| A Uniswap, Pancake, OKX or Across swap fails on the network, such as when the price moves past the slippage limit | a Failed swap of its two assets, not a contract call; the received side shows the least the swap would have accepted | nothing moved, so the swap request is all the network keeps |
-| The user taps a swap's header or Swap Again | Swap opens only where the asset screen offers it: nothing in a watch-only wallet or for an asset that cannot be swapped | the details follow the same rule as a link |
-| The user taps a perpetual's header | the market opens only where the wallet screen shows Perpetuals | |
-| The wallet switches while details are open, such as a push for another wallet | the details stay on the wallet they were opened for | an open details screen never blanks or swaps |
-| A transaction is deleted while its details are open | the details keep showing it | an open details screen never blanks or swaps |
-| A transaction push is tapped | its details open at once; until the wallet has the transaction, a loader shows while it comes from Gem's server | the wallet shows only what its history or Gem's server holds, never what a push carries |
-| The transaction cannot be loaded | an error with Try Again in place of the details | the user can retry without going back |
-| The user taps an address | its page, with the name the user already sees for it: a contact or own wallet name first, a contact's picture or initials as on Confirm, a token's or validator's logo | the address is recognisable |
-| The address page opens | the full address, copied with a tap, the type and the balances | |
-| The address is flagged | "Suspicious address" under its picture, the same warning as on Confirm, even for a contact | |
-| The address is a contract, token or validator | no balances | they are not fetched for anything but a plain address |
-| The wallet has no transactions | "Your activity will appear here. Make your first transaction" | |
-| A refresh fails | the transactions already stored stay; with none, the error takes the list's place | a failed refresh never blanks the list |
-| The user scrolls Activity, an asset's transactions or a market's activity | the newest 50 show at once and the next 50 join the end before the user reaches it, up to 1,000, with no spinner | only stored transactions are listed; scrolling never asks Gem's server |
-
-The fee follows the shared [Network Fee](../PRODUCT.md#network-fee) section.
-
-## Transactions with several transfers
-
-One transaction can move funds to several addresses, such as an exchange payout or a batch send.
-
-| Network | Activity shows |
-|---|---|
-| Ethereum and other EVM networks, for tokens | each wallet sees only its own transfer, also when another address submitted the transaction, such as a smart account's bundler or a relayer; a batch of more than 100 transfers shows only to the wallet that sent it |
-| Bitcoin, Bitcoin Cash, Litecoin, Dogecoin, Dash and Zcash | each wallet sees what it sent or received |
-| Cardano | each wallet sees the ADA it sent or received; other tokens in the same transaction are not shown |
-| Zcash, when value moves between a transparent address and a shielded pool | the shielded amount is read from the transaction and counted as sent or received; the fee excludes it, and the shielded counterparty shows no address because the chain hides it |
-| Every other network | not supported yet: Activity shows one of the transfers, or none |
-
-## Push notifications
-
-A settled transaction pushes to every device subscribed to the wallet. A failed one pushes only to the sender, naming the action with the same word as the successful push; a failed incoming transaction pushes nothing, because nothing arrived.
-
-| Type | Successful | Failed or Reverted |
-|---|---|---|
-| Transfer, sent | 💸 Sent: 1 SOL<br>To 7YjV…RACA | ❌ Transfer: Failed<br>To 7YjV…RACA |
-| Transfer, received | 💰 Received: 1 SOL<br>From 7YjV…RACA | no push |
-| NFT, sent | 🖼️ Sent NFT: #1234…<br>To 7YjV…RACA | ❌ Transfer: Failed<br>To 7YjV…RACA |
-| NFT, received | 🖼️ Received NFT: #1234…<br>From 7YjV…RACA | no push |
-| Swap | 🔄 Swap from USDC to SOL<br>1 USDC > 0.0084 SOL | ❌ Swap: Failed |
-| Token approval | ✅ Token Approval USDC<br>To Uniswap | ❌ Token Approval: Failed |
-| Stake | 🔒 Stake 10 SOL<br>To Everstake | ❌ Stake: Failed |
-| Unstake | 🔒 Unstake 10 SOL<br>From Everstake | ❌ Unstake: Failed |
-| Redelegate | 🔄 Redelegate 10 SOL<br>To Everstake | ❌ Redelegate: Failed |
-| Claim rewards | 🎁 Claim Rewards 0.1 SOL | ❌ Claim Rewards: Failed |
-| Withdraw, stake or earn | 🔓 Withdraw 10 SOL<br>From Everstake | ❌ Withdraw: Failed |
-| Earn deposit | 🔒 Stake 10 USDC<br>To Yo | ❌ Stake: Failed |
-| Freeze, Unfreeze | Freeze 10 TRX, Unfreeze 10 TRX | ❌ Freeze: Failed, ❌ Unfreeze: Failed |
-| Contract call | 💸 Sent: 0.5 SOL<br>To JUP6…TaV4 | ❌ Smart Contract: Failed |
-| Perpetual open, close | 📈 Long BTC<br>Entered at $65,000 🚀; 📉 Short BTC<br>You made $12 💰 | no push; only filled Hyperliquid orders are recorded |
-| Asset activation, perpetual modify | no push | no push |
-
-The second line is the push body; a failed swap, approval, stake action or contract call has none. A failed transfer says Transfer rather than Sent, because nothing was sent.
+A balance increase alone cannot identify the sender or prove a particular transaction settled. See [submission checks](transfer.md#cli-submission-and-recovery) and [swap destinations](swap.md).

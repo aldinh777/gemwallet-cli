@@ -1,6 +1,6 @@
 # Gem Wallet Core
 
-Shared Rust libraries for [Gem Wallet TUI](../README.md). See the root README for setup, contributing, security reporting, and community links.
+This is the modified Rust workspace used by [Gem Wallet CLI](../README.md). See [fork attribution](../docs/FORK.md) and [security notes](../SECURITY.md).
 
 ## Layout
 
@@ -9,7 +9,7 @@ Shared Rust libraries for [Gem Wallet TUI](../README.md). See the root README fo
 - [`apps/dynode/`](apps/dynode/): blockchain RPC and provider proxy
 - [`bin/`](bin/): command-line tools
 
-See the [Core features and providers comparison](../docs/FEATURES.md) for supported capabilities.
+See the [Core features and providers guide](../docs/FEATURES.md) for supported capabilities.
 
 ## Development
 

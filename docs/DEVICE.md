@@ -1,6 +1,8 @@
-# Device
+# Device services in Core
 
-Every install registers a device with the backend, tells it which wallet addresses to watch, and streams updates over one authenticated WebSocket. Every `/v1/devices/*` request, including the stream upgrade, is signed with the device key. The `/v3/devices/*` and `/v2/devices/*` routes serve releases before the one that ships the v1 client, with the same handlers and the older `Gem` header below.
+The CLI manages [local wallet state](../tui/src/storage.rs), [password access](CLI.md#unlock-and-lock) and [provider requests](../tui/src/network.rs) directly. Running `gw` does not register a device, subscribe wallet addresses to push notifications or start the device WebSocket. Refreshes can still send addresses to the selected providers.
+
+The following protocol applies to clients using the Gemstone device service. A device signature authenticates the client. A wallet signature separately proves control of an account.
 
 ## Authentication
 
@@ -27,7 +29,7 @@ The signature covers the method, the path, the raw query as sent (`?` alone when
 
 The backend accepts these headers only in exactly this form: the `device` label, these components in this order, then `created` and `keyid`, and a single `sha-256` digest. Any other spelling, order or extra parameter is rejected, and so is a `Gem-Wallet-Id` the signature does not cover.
 
-Releases before the v1 client call `/v3` and `/v2` with the `Gem` header:
+The legacy protocol uses the `Gem` header for `/v3` and `/v2` requests.
 
 ```
 Authorization: Gem base64(<device_id_hex>.<timestamp_ms>.<wallet_id>.<body_hash_hex>.<signature_hex>)
@@ -74,13 +76,7 @@ Subscriptions are reconciled by diffing local wallets against `GET /v1/devices/s
 
 [`GemDeviceService`](../core/gemstone/src/services/device/mod.rs) owns registration, divergence detection, serialization of concurrent syncs and the published-state checkpoint; [`GemSubscriptionService`](../core/gemstone/src/services/subscription/mod.rs) owns reconciliation. Divergence is derived from the current device and the local `subscriptionsVersion`, which Core bumps on wallet import, delete and chain setup, so a service that writes a record value (the currency) just writes it and the next occasion finds the difference; a new field needs the field and the comparison, no new call site. The values that decide whether the backend may push at all are written through `GemDeviceService` and synced at once: `set_push_enabled`, because the push token is read from the platform at that moment, and `set_price_alerts_enabled`, because the next occasion may be the next app open and price alerts are pushed while the app is closed.
 
-| Occasion | Check |
-|---|---|
-| App start | `synchronize()`, unconditional |
-| Any wallet-scoped device request | `DeviceSyncPreflight` before the request goes out |
-| Stream connection | `prepareConnection` |
-
-Rules both platforms keep:
+### Synchronization rules
 
 - A wallet-scoped request never runs for a wallet the backend was not told about.
 - Concurrent triggers produce one sync, not one per caller.
@@ -96,18 +92,18 @@ Client messages are `{"type": ..., "data": {"assets": [...]}}` with the type `su
 
 Server events, defined by `StreamEvent`:
 
-| `event` | Payload |
-|---|---|
-| `prices` | prices and optional fiat rates |
-| `balances` | wallet and affected asset ids |
-| `transactions` | wallet, transaction ids and affected asset ids (no separate balance event follows) |
-| `priceAlerts` | affected asset ids |
-| `nft`, `perpetual`, `fiatTransaction` | affected wallet id |
-| `walletConfiguration` | wallet id whose configuration must be refreshed |
-| `inAppNotification` | wallet id and notification |
-| `support` | support-stream event |
+| `event`                               | Payload                                                                            |
+| ------------------------------------- | ---------------------------------------------------------------------------------- |
+| `prices`                              | prices and optional fiat rates                                                     |
+| `balances`                            | wallet and affected asset ids                                                      |
+| `transactions`                        | wallet, transaction ids and affected asset ids (no separate balance event follows) |
+| `priceAlerts`                         | affected asset ids                                                                 |
+| `nft`, `perpetual`, `fiatTransaction` | affected wallet id                                                                 |
+| `walletConfiguration`                 | wallet id whose configuration must be refreshed                                    |
+| `inAppNotification`                   | wallet id and notification                                                         |
+| `support`                             | support-stream event                                                               |
 
-Both balance and transaction events carry `assetIds` arrays; the singular `assetId` is gone and every upstream release from 2.104 reads the arrays. The server closes the connection when a client message cannot be processed, so the client reconnects and replays its subscriptions instead of keeping a silently failed one.
+Balance and transaction events carry `assetIds` arrays. The server closes the connection when a client message cannot be processed, so the client reconnects and replays its subscriptions instead of keeping a silently failed one.
 
 Core stream lifecycle
 
@@ -124,7 +120,13 @@ Endpoints that act for a wallet (rewards and referrals, for example) also need p
 
 ```json
 {
-  "auth": { "deviceId": "…", "chain": "ethereum", "address": "0x…", "nonce": "…", "signature": "0x…" },
+  "auth": {
+    "deviceId": "…",
+    "chain": "ethereum",
+    "address": "0x…",
+    "nonce": "…",
+    "signature": "0x…"
+  },
   "data": { "code": "myusername" }
 }
 ```

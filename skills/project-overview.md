@@ -12,7 +12,7 @@ gemwallet-cli/
 └── justfile   # Root task runner
 ```
 
-The TUI covers Core-owned product domains such as chains, assets, wallets, transactions, staking, and swaps.
+The [product guide](../docs/PRODUCT.md) maps the terminal pages. Balance queries can include staking positions. The [capability guide](../docs/FEATURES.md) separates CLI actions from optional services.
 
 ## Layers
 
@@ -23,7 +23,7 @@ The TUI covers Core-owned product domains such as chains, assets, wallets, trans
 | Keystore | Gem keystore crates | Rust `core/` |
 | Blockchain | Core providers and signers | Rust `core/` |
 
-Domain decisions live in Core-owned Gemstone services; the TUI adapts their records for terminal UI state. The reference is [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md); the migration backlog is [docs/TODO.md](../docs/TODO.md).
+The CLI uses Gemstone services and other Core crates through [Cargo path dependencies](../tui/Cargo.toml). Terminal workflows, encrypted archive handling and local state live under [tui/src](../tui/src/). See the [architecture guide](../docs/ARCHITECTURE.md) for ownership details.
 
 Read the repo root guide first, then load the relevant guide:
 

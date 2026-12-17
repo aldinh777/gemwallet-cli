@@ -1,5 +1,7 @@
 # Dynode
 
+[Dynode](../core/apps/dynode/) is an optional service. Running the CLI does not start it. For wallet endpoint selection see [Nodes and explorers](product/settings.md#nodes-and-explorers).
+
 Dynode proxies blockchain RPC requests and provider services. It can serve either or both from one process.
 
 Run from `core/`:
@@ -49,18 +51,18 @@ Dynode keeps responses in memory, one namespace per chain and one per provider r
 
 A request is cached only when a rule in `chains.yml` matches it. Three kinds of rule exist:
 
-| Rule | Matches | Example |
-|---|---|---|
-| `rpc_method` | a JSON-RPC method | Solana `getEpochInfo` |
-| `path` with `params` | an HTTP path and method, and top-level JSON body fields equal to `params`; a path ending in `/**` matches everything under it | TON `/api/v3/runGetMethod` whose `method` is `get_pool_address`, Algorand `/v2/assets/**` |
-| `contracts.methods` | contract calls decoded from the request: an `eth_call` to one of `addresses` with one of the 4-byte `identifiers`, a Sui transaction whose Move calls are all in `identifiers` on one of `addresses`, or a Solana `getProgramAccounts` of one of `addresses`; the address `*` matches any contract | Uniswap v3 factory `getPool`, Cetus `factory::pool_simple_info`, Meteora DAMM v2 pools, ERC-20 `decimals()` of any token |
+| Rule                 | Matches                                                                                                                                                                                                                                                                                            | Example                                                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `rpc_method`         | a JSON-RPC method                                                                                                                                                                                                                                                                                  | Solana `getEpochInfo`                                                                                                    |
+| `path` with `params` | an HTTP path and method, and top-level JSON body fields equal to `params`; a path ending in `/**` matches everything under it                                                                                                                                                                      | TON `/api/v3/runGetMethod` whose `method` is `get_pool_address`, Algorand `/v2/assets/**`                                |
+| `contracts.methods`  | contract calls decoded from the request: an `eth_call` to one of `addresses` with one of the 4-byte `identifiers`, a Sui transaction whose Move calls are all in `identifiers` on one of `addresses`, or a Solana `getProgramAccounts` of one of `addresses`; the address `*` matches any contract | Uniswap v3 factory `getPool`, Cetus `factory::pool_simple_info`, Meteora DAMM v2 pools, ERC-20 `decimals()` of any token |
 
 The cache key is the request's own content, never its caller, so every wallet asking the same thing shares one entry:
 
-| Request | Key |
-|---|---|
-| JSON-RPC call | host, path with its query, method and params; the call `id` is left out |
-| Any other request | host, HTTP method, path with its query and the full body |
+| Request           | Key                                                                     |
+| ----------------- | ----------------------------------------------------------------------- |
+| JSON-RPC call     | host, path with its query, method and params; the call `id` is left out |
+| Any other request | host, HTTP method, path with its query and the full body                |
 
 A JSON-RPC answer of `null`, an empty or all-zero hex string such as `0x` or a zero word, or an empty list `[]` is never kept: it says nothing exists yet, and a pending transaction, a contract not deployed yet, a pool not created yet or a token at a precomputed address would otherwise stay missing for the whole TTL (`test_empty_answers_are_not_cached`).
 
@@ -72,16 +74,14 @@ An override sends only the `headers` configured on it, never those of the active
 
 Swaps rely on Dynode only for lookups that do not price a quote, what a pool is and which pools a pair has, so a quote is still priced on live state ([Swap](product/swap.md#rules)). Which pools lost to a better one stays on the device: it depends on the amount, and Dynode keeps responses, not comparisons between them.
 
-| Chain | Request | TTL |
-|---|---|---|
-| Ethereum and EVM networks | `eth_call` `getPool` to the Uniswap v3, Pancake, Aerodrome, Aero, Oku and Wagmi factories | `1d` |
-| Ethereum and EVM networks | `eth_call` `getSlot0` to the Uniswap v4 StateView; the wallet reads it only to learn whether a pool exists, never for its price | `1d` |
-| Sui | `SimulateTransaction` calling Cetus `factory::new_pool_key`, `factory::pool_simple_info` or `factory::pool_id` | `1d` |
-| Solana | `getProgramAccounts` of the Meteora DAMM v2 and DLMM, Raydium CPMM and Raydium AMM v4 programs, the pools that hold a pair | `1d` |
-| Aptos | `/v1/view` of Hyperion `pool_v3::liquidity_pool_address_safe` or `pool_v3::liquidity_pool_info` | `1d` |
-| TON | `runGetMethod` `get_wallet_address`, `get_pool_address` or `get_vault_address` | `30d` |
-
-The production rules live in the infra repository's Dynode template.
+| Chain                     | Request                                                                                                                         | TTL   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| Ethereum and EVM networks | `eth_call` `getPool` to the Uniswap v3, Pancake, Aerodrome, Aero, Oku and Wagmi factories                                       | `1d`  |
+| Ethereum and EVM networks | `eth_call` `getSlot0` to the Uniswap v4 StateView; the wallet reads it only to learn whether a pool exists, never for its price | `1d`  |
+| Sui                       | `SimulateTransaction` calling Cetus `factory::new_pool_key`, `factory::pool_simple_info` or `factory::pool_id`                  | `1d`  |
+| Solana                    | `getProgramAccounts` of the Meteora DAMM v2 and DLMM, Raydium CPMM and Raydium AMM v4 programs, the pools that hold a pair      | `1d`  |
+| Aptos                     | `/v1/view` of Hyperion `pool_v3::liquidity_pool_address_safe` or `pool_v3::liquidity_pool_info`                                 | `1d`  |
+| TON                       | `runGetMethod` `get_wallet_address`, `get_pool_address` or `get_vault_address`                                                  | `30d` |
 
 ## Transaction broadcast metrics
 
@@ -92,8 +92,6 @@ The production rules live in the infra repository's Dynode template.
 Coverage follows the existing webhook request classifiers: single JSON-RPC calls and recognized HTTP/gRPC broadcast paths for configured chains. JSON-RPC batches, unrecognized requests, requests rejected before reaching the node service, and cancelled requests are excluded. Repeated client submissions count separately; these are request counts, not unique transactions.
 
 A URL or override with `relay: true` is another Dynode, which counts, logs and notifies the broadcast itself; the relaying Dynode skips all three when the relay answers and records the broadcast as usual when it does not (a timeout or connection error), so each send is counted once (`test_relay_broadcast_counts_only_when_the_relay_does_not_answer`). Regions that forward HyperCore to the EU node set it in `../infra` region files.
-
-The Dynode Grafana dashboard in `../infra` has a Transaction Broadcast section above Cache Performance with two panels: a time-series chart of per-chain total, success, and failure counts plus success/failure percentages, and a table of final broadcast errors grouped by chain, remote host, and message. Chart counts and percentages use the selected interval, with percentages on the right axis. Latency remains available as a metric. Source, region, group, and chain filters apply to both panels. Host and provider filters apply to the error table using the final attempted upstream; they do not apply to the per-chain metrics chart. The platform filter does not apply. Chart counts use Prometheus `increase`, so they are estimates from scrapes and cannot recover historical broadcasts before instrumentation was deployed.
 
 Each accepted broadcast emits a `Broadcast accepted` log with its chain, request ID, and returned transaction ID, plus the remote hostname. Each final failure emits a `Broadcast failed` log with chain, chain group, remote hostname, and error message. The hostname comes from the final selected URL after method/path overrides and retries; `unknown` means no upstream was selected. URL credentials, paths, and query strings are omitted. All configured chain families reuse the existing user-facing broadcast decoders, preserving their errors instead of discarding them. When the chain response cannot be deserialized, plain `error`, `error.message`, or top-level `message` responses retain their message; other responses use a generic failure summary and transport errors use a bounded reason. Messages are limited to 1024 characters and one line; response bodies, error data, transaction payloads, and upstream URLs are excluded. The existing server-side Alloy pipeline indexes broadcast logs with `log_type="broadcast"`, allowing the error table to scan only broadcast logs. Error-table counts begin with that indexing rollout and cover retained logs; older entries remain queryable in Loki without the label filter. They may differ from Prometheus estimates.
 
@@ -198,13 +196,13 @@ Failed required checks make the observation unhealthy. Optional checks may be re
 
 Assume URLs are configured as `A, B, C`, where `A` has the highest priority.
 
-| Active URL | State | Eligible search range | Result |
-| --- | --- | --- | --- |
-| `A` | Healthy | None | Keep `A`; lower-priority URLs are not checked |
-| `A` | Unhealthy | `A, B, C` | Select the first healthy URL |
-| `B` | Healthy | `A` | Return to `A` when it is healthy; otherwise keep `B` |
-| `B` | Unhealthy | `A, B, C` | Select the first healthy URL |
-| `C` | Healthy | `A, B` | Prefer `A`, then `B`; otherwise keep `C` |
+| Active URL | State     | Eligible search range | Result                                               |
+| ---------- | --------- | --------------------- | ---------------------------------------------------- |
+| `A`        | Healthy   | None                  | Keep `A`; lower-priority URLs are not checked        |
+| `A`        | Unhealthy | `A, B, C`             | Select the first healthy URL                         |
+| `B`        | Healthy   | `A`                   | Return to `A` when it is healthy; otherwise keep `B` |
+| `B`        | Unhealthy | `A, B, C`             | Select the first healthy URL                         |
+| `C`        | Healthy   | `A, B`                | Prefer `A`, then `B`; otherwise keep `C`             |
 
 An observation must be healthy, in sync, and within the latency threshold when configured. A faster or higher-block lower-priority node does not displace a higher-priority node that is still within threshold.
 

@@ -20,7 +20,7 @@ Apply the shared [Clean Code Principles](../../skills/engineering-principles.md#
 ## Imports
 
 - Every `use` declaration at the top of the file, ordered standard library, external crates, local crate, then `pub use` re-exports.
-- Never import inside a function and never write a fully qualified path inline, including in impl targets, bounds, fields, parameters, and return types. Import the type first. The one exception is Diesel DSL imports inside query functions (see [Common Issues](common-issues.md)).
+- Never import inside a function and never write a fully qualified path inline, including in impl targets, bounds, fields, parameters, and return types. Import the type first.
 
 ## Code Organization
 
@@ -35,6 +35,6 @@ Apply the shared [Clean Code Principles](../../skills/engineering-principles.md#
 - **Parse JSON text with `serde_json::from_slice`**: in non-test code write `serde_json::from_slice(text.as_bytes())`, not `serde_json::from_str(text)`. The result and errors are identical, but each reader type compiles its own copy of every deserializer it touches, so mixing the two grows the Gemstone binary. Tests may keep `from_str`.
 - **No `assert!` with `contains`**: Use `assert_eq!` with concrete values; `assert!(x.contains(...))` gives useless failure messages
 - **Production safety**: Follow [Defensive Programming](defensive-programming.md) for errors, exhaustive matching, and dead-code suppression.
-- **Helper ownership**: Follow [Architecture § 6](../../docs/ARCHITECTURE.md#6-where-derived-domain-answers-live): methods for intrinsic behavior, pure functions in existing mapper/rules modules when there is no natural receiver. Never create a struct or generic `utils`, `normalizer`, or `codec` module just to house a helper
+- **Helper ownership**: Follow [domain rules](../../docs/ARCHITECTURE.md#domain-rules): methods for intrinsic behavior, pure functions in existing mapper/rules modules when there is no natural receiver. Never create a struct or generic `utils`, `normalizer`, or `codec` module just to house a helper
 - **No unused fields**: Remove unused fields from structs/models; don't keep fields "for future use"
 - **Constants for magic numbers**: Extract magic numbers into named constants with clear meaning

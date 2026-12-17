@@ -1,6 +1,6 @@
 # Name Resolver
 
-Resolves human-readable names to addresses. Every provider lives in `src/providers/<provider>/` with a `client.rs` (network calls), `model.rs` (response types), and `provider.rs` (`NameResolver` implementation).
+This Core library resolves human-readable names to addresses. Its provider list describes library support. In [CLI Contacts](../../../docs/product/contacts.md), enter a network address or supported payment request. Every provider lives in `src/providers/<provider>/` with a `client.rs` (network calls), `model.rs` (response types), and `provider.rs` (`NameResolver` implementation).
 
 ## Supported Name Providers
 

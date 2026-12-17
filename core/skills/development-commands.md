@@ -1,6 +1,6 @@
 # Development Commands
 
-All commands use the `just` task runner. Run from the workspace root unless specified.
+All commands use the `just` task runner. Run from `core/` unless specified. From the repository root use `just core <recipe>` for Core commands. The [root recipes](../../skills/development-commands.md) build and test the terminal by default.
 
 ## Build
 
@@ -9,7 +9,7 @@ just build                      # Build the workspace
 just clean                      # Clean workspace build artifacts
 ```
 
-First-time machine setup, including the mbx build cache, is in [Setup](setup.md).
+First-time machine setup, including the optional mbx build cache, is in [Setup](setup.md).
 
 ## Test
 
@@ -43,6 +43,7 @@ just unused                     # Check unused dependencies with Cargo
 ```
 
 **Formatting and Linting**:
+
 ```sh
 just format
 just lint

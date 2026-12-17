@@ -2,21 +2,26 @@
 
 ## Find the Relevant Contract and Example
 
-| Area | Owner |
-|---|---|
-| Terminal events and drawing | [Main loop](../tui/src/main.rs), [UI](../tui/src/ui.rs) |
-| Wallet selection and screen state | [App](../tui/src/app.rs) |
-| Wallet operations and transaction signing | [Wallet service](../tui/src/wallet_service.rs), [keystore contract](KEYSTORE_V4.md) |
-| Local wallet metadata and cached balances | [Local store](../tui/src/storage.rs) |
-| RPC transport | [CLI network adapter](../tui/src/network.rs), [Core client architecture](../core/skills/architecture.md) |
+| Area                                      | Owner                                                                                                                              |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Terminal events and drawing               | [Main loop](../tui/src/main.rs), [UI](../tui/src/ui.rs)                                                                            |
+| Wallet selection and screen state         | [App](../tui/src/app.rs)                                                                                                           |
+| Wallet operations and transaction signing | [Wallet service](../tui/src/wallet_service.rs), [keystore contract](KEYSTORE_V4.md)                                                |
+| Local wallet metadata and cached balances | [Local store](../tui/src/storage.rs)                                                                                               |
+| Contacts and payment URI parsing          | [Contacts](../tui/src/contacts.rs), [payment decoder](../core/crates/payment/src/)                                                 |
+| Signing messages                          | [Message formats](../tui/src/message.rs), [wallet service](../tui/src/wallet_service.rs)                                           |
+| Passwords and archives                    | [Linux unlock cache](../tui/src/unlock_cache.rs), [password changes](../tui/src/rekey.rs), [backups](../tui/src/backup.rs)         |
+| Portfolio and statistics                  | [Currency](../tui/src/display_currency.rs), [statistics](../tui/src/statistics.rs), [price history](../tui/src/network/history.rs) |
+| Swaps                                     | [Form and quotes](../tui/src/swap.rs), [review, submission and tracking](../tui/src/network/swap.rs)                               |
+| RPC transport                             | [CLI network adapter](../tui/src/network.rs), [Core client architecture](../core/skills/architecture.md)                           |
 
 The CLI depends on Core crates directly through Cargo path dependencies. Core owns wire models, chain metadata, derivation, signing, and provider logic. The CLI owns terminal input, routing, rendering, and local persistence. Reuse existing chain and provider owners when adding a capability.
 
-## 6. Where derived domain answers live
+## Domain rules
 
 Put intrinsic behavior on its type. Use an existing rules module for pure decisions with multiple inputs. Keep network and storage operations on the service that owns the workflow. Prepare display state before drawing and keep selection and focus in the terminal application.
 
-## 12. A client's requests are one enum; the client only sends
+## RPC request and client responsibilities
 
 **REST clients own a request target; JSON-RPC clients own a request enum.** Keep paths and request-specific metadata in the target. Credentials, transport, envelope handling, and pagination belong in the client. The deliberate exceptions are listed below.
 
@@ -26,20 +31,20 @@ Inspect the [target](../core/crates/gem_tron/src/rpc/trongrid/target.rs) and [cl
 
 Variant fields are named: `GetAccount(String)` does not say what the string is. No path or query string is a `const`; `path()` builds every one. The target implements `gem_client::Target` (`path()`, `headers()` when a request carries one, and `content_type()` when a body is not JSON); the client owns the transport, the credentials, the clock, the signature, the envelope and the pagination loop. A method is `self.client.get(target).await` or `self.client.post(target, &body).await`. For `gem_client::Target`, do not add a body enum or a second dispatch over GET/POST variants to unify these calls; the device client's `gem_jsonrpc::Target` has a separate contract below. A private helper exists only for shared work: credentials (`TronGridClient::send`), a 404 that is a value (`StellarClient::get_or_not_found`), an envelope (`SnsClient::get_result`). A GET-only host needs only `path()`; `GemDeviceApiTarget` is the full shape with `method()`, `body()` and a signed header.
 
-| Case | Shape | Reference |
-|---|---|---|
-| Path parameter | `format!` in `path()`. A chain or network segment is a field the target reads; a chain-to-slug map is a pure `fn` with its own test | `TronGridTarget`, Blockscout `/{chain_id}/…`, `alchemy_url` |
-| Query string | Part of `path()`; a transport only ever sees a path. One or two fixed parameters are a `format!`; more, or any optional one, is a flat `Serialize` struct rendered by `build_path_with_query` (`None` omitted, values encoded, a slice of pairs for a repeated key). A client without a target yet calls `client.get(path).query(&query)`, which renders the same way | `GemApiTarget`, `CoinMarketsQuery`, Mayan `QuoteQuery` |
-| Optional parameter | An `Option` field of the query struct, omitted when `None`, never a second variant | `TransactionsQuery { limit, fingerprint: Option<String> }`, `PaymentsQuery { cursor, .. }` |
-| Method and body | The method calls `post(target, &body)` with the body it has; a POST variant carries nothing the path does not need. `Client` speaks GET and POST; the device client builds `gem_jsonrpc::Target` with a `method()` for PUT and DELETE. A host that multiplexes on the body (HyperCore `/info`, Cardano GraphQL) has a constant path and a variant per query | `AptosClient::submit_transaction`, `GemDeviceApiTarget` |
-| Raw body | `String` for `text/plain` and form-urlencoded, `Vec<u8>` for binary; the content type from the target's `content_type()`, always a `ContentType` variant, never a `Content-Type` string in `headers()`. A body-carrying request declares `application/json` by default, so only a non-JSON body overrides it | Bitcoin `sendtx`, Stellar, Algorand, Aptos BCS, `SendSupportImage` |
-| Credentials | `fn headers(&self)` on the client, empty when the key is blank (`Option<String>` decided once at construction), passed as `.headers(self.headers())`; a key the host wants in the query is appended by `send` the same way. Transport default headers are backend-only: `RpcClient` has none | `JupiterClient`, `NearIntentsClient`, Blockscout `apikey` |
-| Request header | On the target: API version, idempotency key | TON emulate |
-| Signature | A pure `fn` in `auth.rs` over method, path, body, timestamp and nonce; the client reads the clock and merges the result last. A refreshed token sits behind an injected port | `okx::auth::sign`, `build_device_auth_header` |
-| Envelope | Unwrapped once in a private helper; a typed error body through `get_or_error::<_, ErrorResponse>`; a 404 that means "none" is a value | SNS `Response`, Mayan and THORChain `get_or_error`, Stellar `AccountResult` |
-| Pagination | The cursor on the variant, the page size a `const`, the loop in the client with a page cap and a repeated-cursor guard; the loop takes a closure that builds the page's variant | `get_transaction_pages`, `AlchemyClient::get_nfts_by_owner` |
-| JSON-RPC | `ToJsonRpcRequest` with constants from `method.rs` and typed parameter enums beside it; `requests` then `take_all`; the same enum posted to a path when a REST host has an RPC route | `SolanaRpc`, `EthereumRpc`, Chainflip broker |
-| Construction | `new(client, key)` with `C: Client` already pointed at the host. Never `ReqwestClient::request` from a client: it bypasses `Client` and couples the caller to one transport | `TronGridClient` |
+| Case               | Shape                                                                                                                                                                                                                                                                                                                                                                 | Reference                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Path parameter     | `format!` in `path()`. A chain or network segment is a field the target reads; a chain-to-slug map is a pure `fn` with its own test                                                                                                                                                                                                                                   | `TronGridTarget`, Blockscout `/{chain_id}/…`, `alchemy_url`                                |
+| Query string       | Part of `path()`; a transport only ever sees a path. One or two fixed parameters are a `format!`; more, or any optional one, is a flat `Serialize` struct rendered by `build_path_with_query` (`None` omitted, values encoded, a slice of pairs for a repeated key). A client without a target yet calls `client.get(path).query(&query)`, which renders the same way | `GemApiTarget`, `CoinMarketsQuery`, Mayan `QuoteQuery`                                     |
+| Optional parameter | An `Option` field of the query struct, omitted when `None`, never a second variant                                                                                                                                                                                                                                                                                    | `TransactionsQuery { limit, fingerprint: Option<String> }`, `PaymentsQuery { cursor, .. }` |
+| Method and body    | The method calls `post(target, &body)` with the body it has; a POST variant carries nothing the path does not need. `Client` speaks GET and POST; the device client builds `gem_jsonrpc::Target` with a `method()` for PUT and DELETE. A host that multiplexes on the body (HyperCore `/info`, Cardano GraphQL) has a constant path and a variant per query           | `AptosClient::submit_transaction`, `GemDeviceApiTarget`                                    |
+| Raw body           | `String` for `text/plain` and form-urlencoded, `Vec<u8>` for binary; the content type from the target's `content_type()`, always a `ContentType` variant, never a `Content-Type` string in `headers()`. A body-carrying request declares `application/json` by default, so only a non-JSON body overrides it                                                          | Bitcoin `sendtx`, Stellar, Algorand, Aptos BCS, `SendSupportImage`                         |
+| Credentials        | `fn headers(&self)` on the client, empty when the key is blank (`Option<String>` decided once at construction), passed as `.headers(self.headers())`; a key the host wants in the query is appended by `send` the same way. Transport default headers are backend-only: `RpcClient` has none                                                                          | `JupiterClient`, `NearIntentsClient`, Blockscout `apikey`                                  |
+| Request header     | On the target: API version, idempotency key                                                                                                                                                                                                                                                                                                                           | TON emulate                                                                                |
+| Signature          | A pure `fn` in `auth.rs` over method, path, body, timestamp and nonce; the client reads the clock and merges the result last. A refreshed token sits behind an injected port                                                                                                                                                                                          | `okx::auth::sign`, `build_device_auth_header`                                              |
+| Envelope           | Unwrapped once in a private helper; a typed error body through `get_or_error::<_, ErrorResponse>`; a 404 that means "none" is a value                                                                                                                                                                                                                                 | SNS `Response`, Mayan and THORChain `get_or_error`, Stellar `AccountResult`                |
+| Pagination         | The cursor on the variant, the page size a `const`, the loop in the client with a page cap and a repeated-cursor guard; the loop takes a closure that builds the page's variant                                                                                                                                                                                       | `get_transaction_pages`, `AlchemyClient::get_nfts_by_owner`                                |
+| JSON-RPC           | `ToJsonRpcRequest` with constants from `method.rs` and typed parameter enums beside it; `requests` then `take_all`; the same enum posted to a path when a REST host has an RPC route                                                                                                                                                                                  | `SolanaRpc`, `EthereumRpc`, Chainflip broker                                               |
+| Construction       | `new(client, key)` with `C: Client` already pointed at the host. Never `ReqwestClient::request` from a client: it bypasses `Client` and couples the caller to one transport                                                                                                                                                                                           | `TronGridClient`                                                                           |
 
 **Tests.** A client test over `MockClient` or `mock_jsonrpc_client` asserts behaviour the wire shape does not show: an envelope's failure branch, the paths a pagination loop produced, the body and content type of a broadcast, a merged credential header. Do not test `path()` by copying its implementation into the expectation. A wire-contract regression test uses an independently specified request and exercises the real client through its mock transport.
 
@@ -51,9 +56,9 @@ Variant fields are named: `GetAccount(String)` does not say what the string is. 
 
 Reuse the existing `ChainType` when a network shares its transaction and RPC contracts. Model individual exceptions at the operation that differs. See the [chain checklist](../core/skills/new-chain-checklist.md).
 
-### Rust build cache: mbx locally, sccache in CI
+### Rust build cache
 
-Core CI uses sccache through the [Rust setup action](../.github/actions/setup-rust-ci/action.yml). See [Core setup](../core/skills/setup.md) for local commands.
+Local Cargo builds need no cache wrapper. Core CI uses sccache through the [Rust setup action](../.github/actions/setup-rust-ci/action.yml). See [Core setup](../core/skills/setup.md) for local commands.
 
 ### Number parsing: human input vs machine strings
 

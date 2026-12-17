@@ -36,6 +36,7 @@ Create `core/crates/gem_<chain>/` (`default = []`, `rpc`, `signer`, plus both un
 ### 3. TUI (`tui/`)
 
 `Chain::all()` populates UI lists dynamically through `gemstone`, `chain_providers`, `coingecko`, and `gem_derivation`. Still inspect:
+
 - `tui/src/ui.rs`: Confirm panel widths (such as `render_nodes`) fit long `"Network Name (chain_id)"` labels cleanly in `TestBackend`.
 - `tui/src/wallet_service.rs` & `tui/src/network.rs`: Add derivation, address validation, default node, explorer, and CoinGecko ID assertions.
 
@@ -48,9 +49,14 @@ Create `core/crates/gem_<chain>/` (`default = []`, `rpc`, `signer`, plus both un
 
 Follow [Release Process](../../../skills/release-process.md#removing-or-disabling-support) for persistence migrations, and clean up `derivation_expectations.json`, `node_probes`, `Settings.yaml`, `dynode`, and `tui/src/network.rs` node migrations so no stale probe or URL remains.
 
+## Documentation
+
+Check [network IDs, formats and defaults](../../../docs/CHAINS.md) against the actual setup form, derivation and signer code. Update [CLI provider coverage](../../../docs/FEATURES.md) and the [fork comparison](../../../docs/FORK.md) when applicable. Verify terminal actions separately from Core service support.
+
 ## Closing Verification Order
 
 Update `core/crates/gem_derivation/testdata/derivation_expectations.json` before running tests (one entry per `Chain::all()`). Then run in order to avoid redundant rebuilds:
+
 1. Targeted unit & derivation checks (`gem_<chain> --all-features`, `primitives`, `gem_derivation`, `node_probes`, `block_explorers`, `coingecko`, `gemstone`).
 2. `cargo check --manifest-path core/Cargo.toml --workspace` (catches `dynode` and remaining binary/app match arms).
 3. `cargo test --manifest-path tui/Cargo.toml`, plus `cargo fmt --check` and `cargo clippy --no-deps -- -D warnings` on touched crates (see [Quality Checks](../../../skills/quality-checks.md)).

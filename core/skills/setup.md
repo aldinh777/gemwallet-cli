@@ -4,7 +4,7 @@ Install the workspace Rust toolchain with `just install-rust` from `core/` or `j
 
 ## Build Cache
 
-Local builds use [mbx](https://mr-boxington.jdx.dev/installation) through its Cargo shim. Compiled artifacts are shared across checkouts, while mbx manages per-workspace target directories and automatically prunes build storage. CI continues to use sccache.
+Local builds can optionally use [mbx](https://mr-boxington.jdx.dev/installation) through its Cargo shim. Compiled artifacts are shared across checkouts, while mbx manages per-workspace target directories and automatically prunes build storage. CI continues to use sccache.
 
 ```sh
 cargo +stable install mbx --locked
@@ -20,4 +20,4 @@ After setup, open a new shell and verify that `command -v cargo` resolves to the
 - Inspect configuration with `mbx settings ls` and storage with `mbx stats`. Set a combined budget with `mbx settings set gc.max_total_size 40GiB`; inspect proposed cleanup with `mbx gc --dry-run` before requesting manual collection.
 - After upgrading Cargo, verify a cold build, a warm build, and cache reuse in a second checkout. Build scripts and tooling must consume Cargo's reported output paths rather than assume the layout of intermediate artifacts.
 
-The local/CI split is documented in [Architecture](../../docs/ARCHITECTURE.md#rust-build-cache-mbx-locally-sccache-in-ci).
+The local/CI split is documented in [Architecture](../../docs/ARCHITECTURE.md#rust-build-cache).

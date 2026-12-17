@@ -9,14 +9,14 @@ Before editing these areas, identify the security invariants and confirm the cha
 - Seed phrases, private keys, backup material, wallet import and export
 - Transaction construction, signing, simulation, and submission
 - Address parsing, chain selection, asset identifiers, and amount conversion ([human input vs machine strings](../docs/ARCHITECTURE.md#number-parsing-human-input-vs-machine-strings))
-- Authentication, biometrics, lock flows, session handling, and secure preferences
-- QR scanning, deep links, WalletConnect, browser-to-wallet handoff, and external payload parsing
+- Authentication, the Linux keyring, locking, archives and password changes
+- Pasted recipients, payment URIs, backup files and other external payloads. Apply the same rules to Core link and WalletConnect parsers when changing them.
 - Any `core/` cryptographic, signing, encoding, or generated-model change
 
 ## Non-Negotiable Rules
 
 - Never log, print, persist, or transmit secret material outside the approved secure-storage path
-- A secret phrase or private key crosses into Gemstone only for the operation that needs it (import, export, signing), once, at that moment. Editing the input stays in the app: typing, pasting and trimming never hand the secret to Core, a session record never carries it between events, and a word suggestion takes only the word being typed. Every crossing is a copy Core cannot zero, so each one is kept out of the stack and memory as long as possible.
+- Limit secret copies to the local operation that needs them. Use zeroizing buffers and clear drafts on exit. Address previews may derive accounts locally but must never persist the draft or start a network scan.
 - Never add test fixtures containing real secrets, production credentials, or reusable wallet material
 - Send a provider API key in a request header, never in the URL path or query: URLs land in logs, caches, metrics and error messages. When a provider has no header form, use its JSON body form; the URL is only for providers that document neither.
 - Pin every third-party GitHub Action and reusable workflow to a full commit SHA with its version in a trailing comment; a tag can be moved to other code after review
@@ -30,18 +30,18 @@ Before editing these areas, identify the security invariants and confirm the cha
 
 ## Storage and Auth
 
-- Use the existing platform-secure storage layers instead of plain preferences or database storage for secrets
-- Preserve biometric and device-auth requirements unless the task explicitly changes them
+- Use the [encrypted keystores](../docs/KEYSTORE_V4.md) for wallet material and optional BIP-39 passphrases. Keep secrets out of `state.json`, diagnostics, terminal captures and shell arguments.
+- Keep the Linux [unlock cache](../tui/src/unlock_cache.rs) opt-in and time-limited. Explicit locking must clear remembered access. Preserve separate Core device authentication when working on those services.
 - Keep lock, unlock, and session flows aligned with current platform behavior
 - Before adding recovery behavior, classify the stored material as user-owned and irreplaceable or safely regenerable. Never reset seed phrases, imported private keys, wallet passwords, or other irreplaceable material as a generic recovery strategy.
 - Retry only errors known to be transient. Do not catch a broad exception class and retry persistent authentication-tag, integrity, decryption, or key-invalidated failures through the same broken storage path.
 - Scope reset/recovery to the smallest regenerable namespace after tracing every consumer. A device-auth identity failure must not clear wallet secrets, password storage, or unrelated preferences.
 - Describe a recovery fix by the observed paths it covers. Do not imply that one exception mapping or retry handles every platform keystore failure.
-- Do not run Keystore or Keychain operations eagerly during app startup (`App.onCreate`, app init) or on threads where an uncaught throw kills the process (OkHttp interceptors, coroutine roots without handlers). Defer them to first use, keep them off the main thread, and map failures to a typed error the caller can handle.
+- Handle keystore and keyring errors explicitly. Never interpret unreadable encrypted records as an empty wallet. Preserve directory locking and [password change recovery](../tui/src/rekey.rs).
 
 ## Cross-Platform Rule
 
-Apply [Cross-Platform Awareness](cross-platform-awareness.md) for generation, app verification, and parity in shared security or transaction flows.
+Apply [Core and TUI contracts](cross-platform-awareness.md) to security and transaction changes. Verify the Core API and its terminal caller.
 
 ## Optional External Security Skills
 

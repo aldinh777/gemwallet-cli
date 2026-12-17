@@ -1,12 +1,17 @@
 # Gem Wallet CLI
 
+<!-- nav:start -->
+
+**Home** · [CLI Guide](docs/CLI.md) · [Chains](docs/CHAINS.md) · [About](docs/FORK.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+<!-- nav:end -->
+
 I built Gem Wallet CLI for my own use because several chains I hold assets on were missing from Gem Wallet. I wanted to manage them alongside my other wallets in one terminal.
 
 `gw` is a self-custodial Rust wallet for tracking balances and market P&L, receiving funds by QR code, sending and swapping assets. Keys are encrypted on disk and transactions are signed locally.
 
 > **Personal fork.** I share this project as is, with no promised support, updates or new chain integrations. The original Gem Wallet team is unaffiliated with this fork and does not endorse it. [Credits, changes and licenses](docs/FORK.md)
 
-[CLI guide](docs/CLI.md) · [58 supported networks](docs/CHAINS.md) · [Import formats](docs/CHAINS.md#import-formats) · [Backup and restore](#backup-and-restore)
+[58 supported networks](docs/CHAINS.md) · [Import formats](docs/CHAINS.md#import-formats) · [Backup and restore](#backup-and-restore)
 
 ## Quick start
 
@@ -50,4 +55,4 @@ Keep the password used when the backup was created. Verify restored addresses be
 
 ## Resources
 
-[Feature coverage](docs/CHAINS.md#feature-coverage) · [Message signing](docs/CLI.md#sign-and-verify-messages) · [Development](skills/development-commands.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [GPL-3.0](LICENSE) · [Core license](core/LICENSE)
+[Feature coverage](docs/CHAINS.md#feature-coverage) · [Message signing](docs/CLI.md#sign-and-verify-messages) · [Product guide](docs/PRODUCT.md) · [Development](skills/development-commands.md) · [GPL-3.0](LICENSE) · [Core license](core/LICENSE)

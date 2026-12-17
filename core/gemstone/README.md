@@ -1,7 +1,9 @@
 # Gemstone
 
-Gemstone is the shared Rust library that connects Gem Wallet clients to the Core blockchain engine.
+[Gem Wallet CLI](../../README.md) uses this Rust library alongside individual Core crates. See [Cargo dependencies](../../tui/Cargo.toml) and the [ownership map](../../docs/ARCHITECTURE.md).
+
+The CLI creates a swap service in the [network adapter](../../tui/src/network.rs) and uses Gemstone’s keystore and signing APIs in its [wallet service](../../tui/src/wallet_service.rs). Other [services](src/services/) are available to library consumers. Check [feature coverage](../../docs/FEATURES.md) before describing one as a terminal action.
 
 ## Build
 
-Gemstone is consumed by the Rust TUI under [`../../tui/`](../../tui). Core crates can also be exercised directly through the TUI and standalone Rust tools.
+From the repository root, run `just core test gemstone` for library tests or `just check` to check the terminal consumer.
