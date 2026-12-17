@@ -35,6 +35,8 @@ cargo run --manifest-path tui/Cargo.toml
 
 Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. Use `N` for Nodes, `S` for Statistics, `P` for Contacts and `0` for Debug.
 
+On Statistics (`S`), press `t` or `T` to cycle forward or backward, or click `24h`, `7d`, `30d`, `90d`, `1y` or `YTD`. Market PnL estimates how the value of your current holdings changed over that period. Purchases and transfers during the period are excluded from the calculation. Portfolio stays on 24h.
+
 In any editable field, press `Ctrl+U` to clear the field and keep typing. In the seed phrase grid, this clears only the selected word.
 
 ## Create a wallet

@@ -54,7 +54,7 @@ impl DisplayCurrency {
         }
     }
 
-    fn quote_asset(&self) -> Option<AssetId> {
+    pub(crate) fn quote_asset(&self) -> Option<AssetId> {
         match self {
             Self::Sat => Some(Chain::Bitcoin.as_asset_id()),
             Self::Monero => Some(Chain::Monero.as_asset_id()),
@@ -128,7 +128,16 @@ impl App {
             DisplayCurrency::Sat => quote.map(|price| 100_000_000.0 / price.price),
             DisplayCurrency::Monero | DisplayCurrency::Asset { .. } => quote.map(|price| price.price.recip()),
         };
+        let history = &self.statistics.history;
         let benchmark_change = match self.display_currency {
+            _ if self.tab == Tab::Statistics && history.range != crate::statistics::PnlRange::Day => match &self.display_currency {
+                DisplayCurrency::Usd => Some(0.0),
+                currency if currency.is_fiat() => fiat.and_then(|current| {
+                    let previous = history.historical_fiat(current)?;
+                    Some((previous.rate / current.rate - 1.0) * 100.0)
+                }),
+                currency => quote.and_then(|price| history.change(&currency.quote_asset()?, price.price, None)),
+            },
             DisplayCurrency::Usd => Some(0.0),
             DisplayCurrency::Eur | DisplayCurrency::Idr | DisplayCurrency::Jpy => fiat.and_then(FiatQuote::benchmark_change),
             _ => quote.map(|price| price.price_change_percentage_24h).filter(|change| change.is_finite() && *change > -100.0),

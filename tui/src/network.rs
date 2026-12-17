@@ -194,6 +194,7 @@ pub struct NodeCheckSummary {
 
 #[derive(Debug)]
 pub struct HypercoreBalances {
+    pub paths: HashMap<i64, Vec<gem_hypercore::models::spot::SpotPriceLeg>>,
     pub tokens: Vec<HypercoreTokenBalance>,
     pub spot_error: Option<String>,
     pub earn_error: Option<String>,
@@ -270,6 +271,10 @@ fn sum_hypercore_balances(balances: impl IntoIterator<Item = (i64, String)>) -> 
     Ok(totals)
 }
 
+mod history;
+pub use history::ReferenceMarkets;
+#[cfg(test)]
+pub use history::XbtReference;
 mod swap;
 
 pub(crate) use swap::{PreparedSwap, SwapRecipient};
@@ -298,6 +303,20 @@ impl WalletNetwork {
         let gateway = Arc::new(GemGateway::new(alien, nodes.clone(), store.clone(), store.clone()));
 
         Self { swap, store, nodes, chain_factory, gateway }
+    }
+
+    pub async fn historical_prices(coins: Vec<String>, cutoff: i64, include_fiat: bool) -> (HashMap<String, f64>, Vec<FiatQuote>) {
+        let client = DefiLlamaClient::new(ReqwestClient::new("https://coins.llama.fi".into(), reqwest_client()));
+        let fiat = async {
+            if !include_fiat {
+                return Vec::new();
+            }
+            // Use the last ECB reference day published by the selected UTC hour.
+            let day = if cutoff.rem_euclid(86400) < 15 * 3600 { cutoff - 86400 } else { cutoff };
+            let client = ReqwestClient::new(frankfurter::API_URL.to_string(), reqwest_client());
+            frankfurter::get_fiat_rates(&client, DateTime::from_timestamp(day)).await.unwrap_or_default()
+        };
+        tokio::join!(fetch_historical_prices(&client, &coins, cutoff), fiat)
     }
 
     pub async fn fiat_rates() -> Result<Vec<FiatQuote>, String> {
@@ -523,13 +542,13 @@ impl WalletNetwork {
             sum_hypercore_balances(accounts.into_iter().flat_map(|account| account.token_to_state).map(|(token, balance)| (i64::from(token), balance.supply.value)))
         };
         let (spot, earn, markets) = tokio::join!(spot, earn, client.get_spot_meta_and_asset_contexts());
-        let (prices, price_error) = match markets {
+        let (mut prices, price_error) = match markets {
             Ok(markets) => {
-                let prices = markets.usdc_prices();
+                let prices = markets.usdc_quotes();
                 symbols.extend(markets.0.tokens.into_iter().map(|token| (i64::from(token.index), token.name)));
                 (prices, None)
             }
-            Err(error) => (HashMap::from([(0, (1.0, Some(1.0)))]), Some(provider_error_reason(error.as_ref()))),
+            Err(error) => (HashMap::new(), Some(provider_error_reason(error.as_ref()))),
         };
 
         let (spot, spot_error) = match spot {
@@ -543,18 +562,32 @@ impl WalletNetwork {
         let mut token_ids: Vec<_> = spot.keys().chain(earn.keys()).copied().collect();
         token_ids.sort_unstable();
         token_ids.dedup();
+        let mut paths = HashMap::new();
         let mut tokens: Vec<_> = token_ids
             .into_iter()
             .map(|token| HypercoreTokenBalance {
                 index: token,
-                price: i32::try_from(token).ok().and_then(|index| prices.get(&index).copied()),
+                price: if token == 0 {
+                    Some((1.0, Some(1.0)))
+                } else {
+                    i32::try_from(token).ok().and_then(|index| prices.remove(&index)).map(|quote| {
+                        paths.insert(token, quote.path);
+                        (quote.current, quote.previous)
+                    })
+                },
                 symbol: symbols.remove(&token).unwrap_or_else(|| format!("Token #{token}")),
                 spot: spot_error.is_none().then(|| spot.get(&token).cloned().unwrap_or_else(Decimal::zero)),
                 earn: earn_error.is_none().then(|| earn.get(&token).cloned().unwrap_or_else(Decimal::zero)),
             })
             .collect();
         tokens.sort_by(|left, right| left.symbol.cmp(&right.symbol));
-        HypercoreBalances { tokens, spot_error, earn_error, price_error }
+        HypercoreBalances {
+            paths,
+            tokens,
+            spot_error,
+            earn_error,
+            price_error,
+        }
     }
 
     pub async fn fetch_staking_balances(&self, wallet: &Wallet, assets: &[Asset]) -> (Vec<(String, AssetBalance)>, Vec<String>) {
@@ -1330,6 +1363,11 @@ async fn fetch_xbt_usd_price(client: &impl Client) -> Result<Price, String> {
     Ok(Price::new(price, change_24h, DateTime::now(), PriceProvider::Coingecko))
 }
 
+pub(crate) fn defillama_coin(id: &AssetId) -> Option<String> {
+    let coin = defillama_id_for_asset_id(id)?;
+    coin.bytes().all(|byte| byte.is_ascii_alphanumeric() || b":_-.".contains(&byte)).then_some(coin)
+}
+
 fn missing_token_prices(assets: &[Asset], outcome: &PriceFetchOutcome) -> BTreeMap<String, String> {
     assets
         .iter()
@@ -1339,10 +1377,26 @@ fn missing_token_prices(assets: &[Asset], outcome: &PriceFetchOutcome) -> BTreeM
             if outcome.prices.contains_key(&key) {
                 return None;
             }
-            let coin = defillama_id_for_asset_id(&asset.id)?;
-            coin.bytes().all(|byte| byte.is_ascii_alphanumeric() || b":_-.".contains(&byte)).then_some((key, coin))
+            Some((key, defillama_coin(&asset.id)?))
         })
         .collect()
+}
+
+async fn fetch_historical_prices<C: Client>(client: &DefiLlamaClient<C>, coins: &[String], cutoff: i64) -> HashMap<String, f64> {
+    let mut prices = HashMap::new();
+    for batch in coins.chunks(30) {
+        let Ok(response) = client.get_historical_prices(batch, cutoff).await else { continue };
+        for coin in batch {
+            if let Some(quote) = response.coins.get(coin)
+                && quote.timestamp.is_some_and(|time| time.abs_diff(cutoff) <= 3600)
+                && quote.price.is_finite()
+                && quote.price > 0.0
+            {
+                prices.insert(coin.clone(), quote.price);
+            }
+        }
+    }
+    prices
 }
 
 async fn fetch_defillama_prices<C: Client>(client: &DefiLlamaClient<C>, missing: &BTreeMap<String, String>) -> PriceFetchOutcome {
@@ -1466,6 +1520,23 @@ mod tests {
         assert_eq!(token.usd_value(), Some(10.0));
         assert_eq!(token.price_change_24h(), None);
         assert_eq!(token.market_pnl(), None);
+    }
+
+    #[tokio::test]
+    async fn historical_prices_require_a_valid_quote_near_the_cutoff() {
+        let client = DefiLlamaClient::new(gem_client::testkit::MockClient::new().with_get(|path| {
+            assert_eq!(path, "/prices/historical/1700000000/coingecko:ethereum,old,zero,unknown,missing");
+            Ok(serde_json::to_vec(&serde_json::json!({"coins":{
+                "coingecko:ethereum":{"price": 2000.0,"timestamp":1700000000},
+                "old":{"price": 2.0,"timestamp":1699900000},
+                "zero":{"price":0.0,"timestamp":1700000000},
+                "unknown":{"price":1.0},
+                "extra":{"price":3.0,"timestamp":1700000000}
+            }}))
+            .unwrap())
+        }));
+        let coins = ["coingecko:ethereum", "old", "zero", "unknown", "missing"].map(String::from);
+        assert_eq!(fetch_historical_prices(&client, &coins, 1700000000).await, HashMap::from([("coingecko:ethereum".into(), 2000.0)]));
     }
 
     #[tokio::test]

@@ -1,3 +1,6 @@
+mod history;
+pub use history::{History, PnlRange, Snapshot};
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
@@ -11,7 +14,7 @@ use ratatui::widgets::TableState;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::app::{BackgroundEvent, FetchStatus, asset_24h_pnl_usd, asset_usd_value, compare_usd_desc, market_pnl_24h, market_totals, merge_staking_balance, total_asset_quantity};
+use crate::app::{BackgroundEvent, FetchStatus, asset_pnl_usd, asset_usd_value, compare_usd_desc, market_totals, merge_staking_balance, total_asset_quantity};
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::display_currency::DisplayRate;
 use crate::network::{HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, PriceFetchOutcome, StatisticsAccountBalances, WalletNetwork};
@@ -24,6 +27,7 @@ pub enum StatisticsUpdate {
     Account { key: AccountKey, balances: Box<StatisticsAccountBalances> },
     Hypercore(HypercoreBalances),
     Market(PriceFetchOutcome),
+    History(Snapshot),
     Finished,
 }
 
@@ -103,6 +107,8 @@ pub struct Statistics {
     sort_metric: SortMetric,
     ascending: bool,
     pub wallet_scroll: TableState,
+    pub history: History,
+    pub range_click_targets: Vec<(Rect, PnlRange)>,
     pub asset_click_targets: Vec<(Rect, AssetId)>,
 }
 
@@ -112,13 +118,14 @@ pub struct StatisticsAsset<'a> {
     pub name: &'a str,
     pub decimals: u32,
     pub price: Option<&'a Price>,
+    pub change: Option<f64>,
     pub quantity: Option<BigUint>,
     pub usd: Option<f64>,
 }
 
 impl StatisticsAsset<'_> {
     pub fn pnl_usd(&self) -> Option<f64> {
-        market_pnl_24h(self.usd?, self.price?)
+        Some(asset_pnl_usd(self.usd?, self.change?))
     }
 
     fn sort_value(&self, metric: SortMetric, rate: &DisplayRate) -> Option<f64> {
@@ -126,7 +133,7 @@ impl StatisticsAsset<'_> {
             SortMetric::Value => self.usd,
             SortMetric::Price => self.price.map(|price| price.price),
             SortMetric::PnlAmount => rate.pnl(self.usd?, self.pnl_usd()?).map(|(amount, _)| amount),
-            SortMetric::PnlPercentage => rate.relative_change(self.price?.price_change_percentage_24h),
+            SortMetric::PnlPercentage => rate.relative_change(self.change?),
         }
     }
 }
@@ -146,7 +153,7 @@ impl Statistics {
     }
 
     pub(crate) fn refresh_status(&self) -> FetchStatus {
-        if self.task.is_some() {
+        if self.task.is_some() || self.history.pending() {
             FetchStatus::Pending
         } else if !self.has_started_refresh() {
             FetchStatus::Idle
@@ -188,7 +195,9 @@ impl Statistics {
         if let Some(task) = self.task.take() {
             task.abort();
         }
+        self.history.reset();
         *self = Self {
+            history: std::mem::take(&mut self.history),
             refresh_id: self.refresh_id.wrapping_add(1),
             sort_metric: self.sort_metric,
             ascending: self.ascending,
@@ -252,6 +261,7 @@ impl Statistics {
         if let Some(task) = self.task.take() {
             task.abort();
         }
+        self.history.reset();
         self.refresh_id = self.refresh_id.wrapping_add(1);
         let refresh_id = self.refresh_id;
         let requests = self.prepare_accounts(wallets, store);
@@ -393,6 +403,7 @@ impl Statistics {
                 self.warnings += balances.tokens_with_balance().filter(|token| token.usd_price().is_none()).count();
                 self.hypercore_balances = Some(balances);
             }
+            StatisticsUpdate::History(snapshot) => self.history.loaded(snapshot),
             StatisticsUpdate::Market(mut prices) => {
                 self.warnings += prices.errors.len();
                 debug.record_prices("Statistics", &prices.errors);
@@ -411,8 +422,8 @@ impl Statistics {
         let value = |token: &HypercoreTokenBalance| match self.sort_metric {
             SortMetric::Value => token.usd_value(),
             SortMetric::Price => token.usd_price(),
-            SortMetric::PnlAmount => rate.pnl(token.usd_value()?, token.market_pnl()?).map(|(amount, _)| amount),
-            SortMetric::PnlPercentage => rate.relative_change(token.price_change_24h()?),
+            SortMetric::PnlAmount => rate.pnl(token.usd_value()?, self.history.defi_pnl(token)?).map(|(amount, _)| amount),
+            SortMetric::PnlPercentage => rate.relative_change(self.history.defi_change(token)?),
         };
         tokens.sort_by(|a, b| {
             let order = match (value(a), value(b)) {
@@ -426,7 +437,7 @@ impl Statistics {
 
     pub fn hypercore_totals_adjustment(&self) -> Option<(f64, Option<f64>)> {
         let balances = self.hypercore_balances.as_ref()?;
-        let (usd, pnl) = market_totals(balances.tokens_with_balance().filter_map(|token| Some((token.usd_value()?, token.market_pnl()))))?;
+        let (usd, pnl) = market_totals(balances.tokens_with_balance().filter_map(|token| Some((token.usd_value()?, self.history.defi_pnl(token)))))?;
         let mut counted_usd = 0.0;
         let mut counted_pnl = 0.0;
         for ((chain, _), account) in &self.accounts {
@@ -440,7 +451,9 @@ impl Statistics {
                 {
                     let spot_usd = BigNumberFormatter::f64_value(balance.balance.available.clone(), asset.decimals) * price.price;
                     counted_usd += spot_usd;
-                    counted_pnl += asset_24h_pnl_usd(spot_usd, price.price_change_percentage_24h);
+                    if let Some(change) = self.history.change(&asset.id, price.price, Some(price.price_change_percentage_24h)) {
+                        counted_pnl += asset_pnl_usd(spot_usd, change);
+                    }
                 }
             }
         }
@@ -520,6 +533,7 @@ impl Statistics {
             symbol: &XMR.symbol,
             decimals,
             price,
+            change: price.and_then(|p| self.history.change(&XMR.id, p.price, Some(p.price_change_percentage_24h))),
             quantity,
             usd,
         }
@@ -574,6 +588,7 @@ impl Statistics {
             name: &asset.name,
             decimals: asset.decimals,
             price,
+            change: price.and_then(|p| self.history.change(&asset.id, p.price, Some(p.price_change_percentage_24h))),
             quantity: balance.as_ref().map(total_asset_quantity),
             usd,
         }
@@ -586,6 +601,10 @@ impl Statistics {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, wallets: &[Wallet], rate: &DisplayRate) {
+        if matches!(key.code, KeyCode::Char('t' | 'T')) {
+            self.history.select(self.history.range.cycle(key.code == KeyCode::Char('t')));
+            return;
+        }
         if let Some(id) = self.detail.as_ref().filter(|id| self.asset(id).is_some()) {
             let len = self.wallet_rows(id, wallets).len();
             match key.code {
@@ -595,10 +614,10 @@ impl Statistics {
                 _ => {}
             }
         } else {
-            if matches!(key.code, KeyCode::Char('<' | '>' | 's')) {
+            if matches!(key.code, KeyCode::Char('s' | 'S' | 'd')) {
                 match key.code {
-                    KeyCode::Char('s') => self.ascending = !self.ascending,
-                    _ => self.sort_metric = self.sort_metric.cycle(key.code == KeyCode::Char('>')),
+                    KeyCode::Char('d') => self.ascending = !self.ascending,
+                    _ => self.sort_metric = self.sort_metric.cycle(key.code == KeyCode::Char('s')),
                 }
                 self.selected = 0;
                 self.native_scroll = TableState::default();
@@ -784,6 +803,7 @@ mod tests {
         statistics.update(
             0,
             StatisticsUpdate::Hypercore(HypercoreBalances {
+                paths: Default::default(),
                 tokens: vec![
                     HypercoreTokenBalance {
                         index: 150,
@@ -824,20 +844,40 @@ mod tests {
         statistics.sort_metric = SortMetric::Value;
 
         for (key, metric, expected) in [
-            ('<', SortMetric::PnlAmount, ["HYPE", "ETH", "TEST"]),
-            ('>', SortMetric::Value, ["HYPE", "ETH", "TEST"]),
-            ('s', SortMetric::Value, ["ETH", "HYPE", "TEST"]),
-            ('>', SortMetric::Price, ["HYPE", "ETH", "TEST"]),
-            ('s', SortMetric::Price, ["ETH", "HYPE", "TEST"]),
-            ('>', SortMetric::PnlPercentage, ["ETH", "HYPE", "TEST"]),
-            ('>', SortMetric::PnlAmount, ["HYPE", "ETH", "TEST"]),
-            ('s', SortMetric::PnlAmount, ["ETH", "HYPE", "TEST"]),
-            ('<', SortMetric::PnlPercentage, ["HYPE", "ETH", "TEST"]),
+            ('S', SortMetric::PnlAmount, ["HYPE", "ETH", "TEST"]),
+            ('s', SortMetric::Value, ["HYPE", "ETH", "TEST"]),
+            ('d', SortMetric::Value, ["ETH", "HYPE", "TEST"]),
+            ('s', SortMetric::Price, ["HYPE", "ETH", "TEST"]),
+            ('d', SortMetric::Price, ["ETH", "HYPE", "TEST"]),
+            ('s', SortMetric::PnlPercentage, ["ETH", "HYPE", "TEST"]),
+            ('s', SortMetric::PnlAmount, ["HYPE", "ETH", "TEST"]),
+            ('d', SortMetric::PnlAmount, ["ETH", "HYPE", "TEST"]),
+            ('S', SortMetric::PnlPercentage, ["HYPE", "ETH", "TEST"]),
         ] {
             statistics.handle_key(KeyEvent::from(KeyCode::Char(key)), &[], &rate);
             assert_eq!(statistics.sorting().0, metric);
             assert_eq!(symbols(&statistics), expected);
         }
+        statistics.history.select(PnlRange::Week);
+        statistics.history.loaded(Snapshot {
+            markets: Default::default(),
+            range: PnlRange::Week,
+            cutoff: 1,
+            currency: crate::display_currency::DisplayCurrency::Usd,
+            fiat: vec![],
+            prices: [("coingecko:ethereum".into(), 400.0)].into(),
+        });
+        for metric in [SortMetric::PnlAmount, SortMetric::PnlPercentage] {
+            statistics.sort_metric = metric;
+            for ascending in [true, false] {
+                statistics.ascending = ascending;
+                assert_eq!(symbols(&statistics), ["ETH", "HYPE", "TEST"]);
+            }
+        }
+        assert_eq!(statistics.asset(&eth).unwrap().pnl_usd(), Some(-100.0));
+        assert_eq!(statistics.asset(&evm).unwrap().pnl_usd(), None);
+        statistics.invalidate_wallets();
+        assert_eq!(statistics.history.range, PnlRange::Week);
     }
 
     #[test]

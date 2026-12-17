@@ -2862,6 +2862,9 @@ impl App {
                 }
             }
         }
+        if self.tab == Tab::Statistics && self.onboarding.is_none() && self.wallet_service.is_unlocked() {
+            self.statistics.ensure_history(&self.display_currency, &self.network, &self.event_tx);
+        }
         self.spinner_tick = self.spinner_tick.wrapping_add(1);
         if self.refresh_seconds > 0
             && self.last_refresh.elapsed().as_secs() >= u64::from(self.refresh_seconds)
@@ -3783,7 +3786,7 @@ impl App {
             }
             KeyCode::Char('0') => self.open_secondary_page(Tab::Debug),
             KeyCode::Char('N') => self.open_secondary_page(Tab::Nodes),
-            KeyCode::Char('S') => self.open_secondary_page(Tab::Statistics),
+            KeyCode::Char('S') if self.tab != Tab::Statistics => self.open_secondary_page(Tab::Statistics),
             KeyCode::Char('P') => self.open_secondary_page(Tab::Contacts),
             _ => match self.tab {
                 Tab::Wallets => self.handle_wallets_key(key),
@@ -6791,7 +6794,7 @@ impl App {
             {
                 let spot_usd = BigNumberFormatter::f64_value(balance.balance.available.clone(), asset.decimals) * price.price;
                 overlap_usd += spot_usd;
-                overlap_pnl += asset_24h_pnl_usd(spot_usd, price.price_change_percentage_24h);
+                overlap_pnl += asset_pnl_usd(spot_usd, price.price_change_percentage_24h);
             }
         }
         Some((gross_usd - overlap_usd, gross_pnl.map(|pnl| pnl - overlap_pnl)))
@@ -7087,15 +7090,15 @@ pub fn asset_usd_value(asset: &Asset, balance: Option<&AssetBalance>, price: Opt
 
 pub fn market_pnl_24h(usd: f64, price: &Price) -> Option<f64> {
     let change = price.price_change_percentage_24h;
-    (usd.is_finite() && change.is_finite() && change > -100.0).then(|| asset_24h_pnl_usd(usd, change))
+    (usd.is_finite() && change.is_finite() && change > -100.0).then(|| asset_pnl_usd(usd, change))
 }
 
-pub fn asset_24h_pnl_usd(usd_value: f64, pct_24h: f64) -> f64 {
-    let divisor = 100.0 + pct_24h;
-    if !usd_value.is_finite() || !pct_24h.is_finite() || divisor <= 0.0 {
+pub fn asset_pnl_usd(usd_value: f64, pct_change: f64) -> f64 {
+    let divisor = 100.0 + pct_change;
+    if !usd_value.is_finite() || !pct_change.is_finite() || divisor <= 0.0 {
         return 0.0;
     }
-    usd_value * (pct_24h / divisor)
+    usd_value * (pct_change / divisor)
 }
 
 pub fn market_totals(values: impl Iterator<Item = (f64, Option<f64>)>) -> Option<(f64, Option<f64>)> {
@@ -9294,7 +9297,7 @@ mod tests {
         let usd = asset_usd_value(&eth, Some(&bal), Some(&price)).unwrap();
         assert!((usd - 2750.0).abs() < 1e-6);
 
-        let pnl = asset_24h_pnl_usd(usd, price.price_change_percentage_24h);
+        let pnl = asset_pnl_usd(usd, price.price_change_percentage_24h);
         assert!((pnl - 250.0).abs() < 1e-6);
 
         let trx = Asset::from_chain(Chain::Tron);

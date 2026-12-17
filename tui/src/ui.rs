@@ -22,7 +22,7 @@ use crate::contacts::{ContactEditor, ContactField, contact_addresses};
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::message::MessageFormat;
 use crate::network::{ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY};
-use crate::statistics::{SortMetric, StatisticsAsset};
+use crate::statistics::{History, PnlRange, SortMetric, StatisticsAsset};
 use crate::wallet_service::is_bitcoin_address_chain;
 
 const ACCENT: Color = Color::Cyan;
@@ -298,9 +298,13 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) {
         return;
     }
     match mouse.kind {
-        MouseEventKind::Down(MouseButton::Left) if app.tab == Tab::Statistics && app.statistics.detail.is_none() => {
+        MouseEventKind::Down(MouseButton::Left) if app.tab == Tab::Statistics => {
             let position = Position::new(mouse.column, mouse.row);
-            if let Some((_, id)) = app.statistics.asset_click_targets.iter().find(|(area, _)| area.contains(position)) {
+            if let Some((_, range)) = app.statistics.range_click_targets.iter().find(|(area, _)| area.contains(position)) {
+                app.statistics.history.select(*range);
+            } else if app.statistics.detail.is_none()
+                && let Some((_, id)) = app.statistics.asset_click_targets.iter().find(|(area, _)| area.contains(position))
+            {
                 app.statistics.open_asset(id.clone());
             }
         }
@@ -312,9 +316,18 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) {
 
 fn fiat_reference(app: &App) -> Option<Line<'static>> {
     let quote = app.fiat_quote()?;
-    let text = match &quote.previous {
-        Some((date, _)) => format!("24h estimate · ECB FX {date} → {}", quote.date),
-        None => format!("ECB FX {} · 24h change unavailable", quote.date),
+    let history = &app.statistics.history;
+    let text = if app.tab == Tab::Statistics && history.range != PnlRange::Day {
+        let label = history.range.label();
+        match history.historical_fiat(quote) {
+            Some(previous) => format!("{label} estimate · ECB FX {} → {}", previous.date, quote.date),
+            None => format!("ECB FX {} · {label} change unavailable", quote.date),
+        }
+    } else {
+        match &quote.previous {
+            Some((date, _)) => format!("24h estimate · ECB FX {date} → {}", quote.date),
+            None => format!("ECB FX {} · 24h change unavailable", quote.date),
+        }
     };
     Some(Line::styled(text, Style::default().fg(MUTED)))
 }
@@ -326,6 +339,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     let rate = &display;
     let statistics = &mut app.statistics;
     statistics.asset_click_targets.clear();
+    let range = statistics.history.range;
     let detail = statistics.detail.as_ref().and_then(|id| statistics.asset(id));
     let actions_block = Block::bordered().title("Statistics Actions");
     let (tracked_accounts, total_accounts) = statistics.account_tracking();
@@ -335,6 +349,9 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         account_tracking.push_span(indicator);
     }
 
+    if statistics.history.xbt_daily_open() {
+        account_tracking.push_span(Span::styled(" · XBT daily open", Style::default().fg(MUTED)));
+    }
     if let Some(detail) = detail {
         let [actions, content] = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]).areas(area);
         frame.render_widget(Paragraph::new(shortcut_hints("[r] Refresh  [c] Currency  [h/Esc] Assets")).block(actions_block), actions);
@@ -343,9 +360,10 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         summary_lines.push(account_tracking);
         let title = Span::styled(format!("{} ({})", detail.symbol, detail.name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
         let summary_panel = Paragraph::new(summary_lines).block(Block::bordered().title(title)).wrap(Wrap { trim: true });
-        let summary_height = summary_panel.line_count(area.width.saturating_sub(2)) as u16;
+        let summary_height = summary_panel.line_count(area.width.saturating_sub(2)) as u16 + 1;
         let [summary, wallets] = Layout::vertical([Constraint::Length(summary_height), Constraint::Fill(1)]).areas(content);
         frame.render_widget(summary_panel, summary);
+        let targets = render_range(frame, summary, range);
 
         let rows = statistics
             .wallet_rows(&detail.id, &app.wallets)
@@ -360,6 +378,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
             .collect::<Vec<_>>();
         let len = rows.len();
         let wallet_title = if detail.id == Chain::Monero.as_asset_id() { "Wallets · Scanned balances" } else { "Wallets" };
+        statistics.range_click_targets = targets;
         let table = Table::new(rows, [Constraint::Fill(3), Constraint::Fill(4), Constraint::Fill(2)])
             .header(Row::new(["Wallet".into(), "Balance".into(), format!("{} Value", rate.currency.symbol())]).style(Style::default().fg(ACCENT)))
             .block(Block::default().borders(Borders::ALL).title(wallet_title))
@@ -371,19 +390,20 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     let rows = statistics.rows(rate);
     let (sort_metric, ascending) = statistics.sorting();
     let mut summary_lines = vec![
-        statistics_summary(rate, hidden, &rows, statistics.hypercore_totals_adjustment()),
+        statistics_summary(rate, hidden, range.label(), &rows, statistics.hypercore_totals_adjustment()),
         statistics_sort_line(rate.currency.symbol(), sort_metric, ascending),
         account_tracking,
     ];
     summary_lines.extend(reference);
-    let tables = render_statistics_panels(frame, area, actions_block, summary_lines);
+    let (tables, summary) = render_statistics_panels(frame, area, actions_block, summary_lines);
+    let targets = render_range(frame, summary, range);
     let defi_tokens = statistics.sorted_hypercore_tokens(rate);
     let defi_count = defi_tokens.len();
     let asset_count = rows.len();
     let selected = statistics.selected.min((asset_count + defi_count).saturating_sub(1));
     let (tables, defi) = if defi_count > 0 {
         let [assets, area] = hyperliquid_defi_areas(tables, asset_count, defi_count);
-        let table = hyperliquid_defi_table(rate, hidden, defi_tokens, statistics.hypercore_balances.as_ref(), area.width, |_| false);
+        let table = hyperliquid_defi_table(rate, hidden, Some(&statistics.history), defi_tokens, statistics.hypercore_balances.as_ref(), area.width, |_| false);
         (assets, Some((area, table)))
     } else {
         (tables, None)
@@ -417,6 +437,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
             (ids, table, area, start)
         })
         .collect();
+    statistics.range_click_targets = targets;
     for (ids, table, area, start) in sections {
         let is_native = ids[0].is_native();
         let scroll = if is_native { &mut statistics.native_scroll } else { &mut statistics.token_scroll };
@@ -432,32 +453,61 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     }
 }
 
-fn render_statistics_panels(frame: &mut Frame, area: Rect, actions_block: Block<'_>, summary: Vec<Line<'_>>) -> Rect {
+fn render_statistics_panels(frame: &mut Frame, area: Rect, actions_block: Block<'_>, summary: Vec<Line<'_>>) -> (Rect, Rect) {
     let summary = Paragraph::new(summary).block(Block::bordered().title("Statistics Summary")).wrap(Wrap { trim: true });
     let actions_width = 32;
     let side_by_side = area.width >= 76;
     let summary_width = if side_by_side { area.width - actions_width } else { area.width };
-    let summary_height = summary.line_count(summary_width.saturating_sub(2)) as u16;
-    let actions = Paragraph::new(vec![
-        shortcut_hints("[Enter] Wallets  [h/Esc] Back"),
-        shortcut_hints("[<] [>] Sort  [s] Direction"),
-        shortcut_hints("[r] Refresh  [c] Currency"),
-    ])
-    .block(actions_block)
-    .wrap(Wrap { trim: true });
+    let summary_height = summary.line_count(summary_width.saturating_sub(2)) as u16 + 1;
+    let actions = Paragraph::new(vec![shortcut_hints("[Enter] Wallets  [h/Esc] Back"), shortcut_hints("[s/S] Sort  [d] Direction"), shortcut_hints("[r] Refresh  [c] Currency")])
+        .block(actions_block)
+        .wrap(Wrap { trim: true });
     if side_by_side {
         let [panels, tables] = Layout::vertical([Constraint::Length(summary_height.max(5)), Constraint::Min(4)]).areas(area);
         let [actions_area, summary_area] = Layout::horizontal([Constraint::Length(actions_width), Constraint::Fill(1)]).areas(panels);
         frame.render_widget(actions, actions_area);
         frame.render_widget(summary, summary_area);
-        tables
+        (tables, summary_area)
     } else {
         let actions_height = actions.line_count(area.width.saturating_sub(2)) as u16;
         let [actions_area, summary_area, tables] = Layout::vertical([Constraint::Length(actions_height), Constraint::Length(summary_height), Constraint::Min(4)]).areas(area);
         frame.render_widget(actions, actions_area);
         frame.render_widget(summary, summary_area);
-        tables
+        (tables, summary_area)
     }
+}
+
+fn render_range(frame: &mut Frame, panel: Rect, selected: PnlRange) -> Vec<(Rect, PnlRange)> {
+    if panel.height < 3 || panel.width < 3 {
+        return Vec::new();
+    }
+    let labels_width = PnlRange::ALL.iter().map(|range| range.label().len() + 2).sum::<usize>();
+    let spaced_width = labels_width + PnlRange::ALL.len() - 1;
+    let inner = usize::from(panel.width - 2);
+    let hint = "[t/T] ";
+    let mut line = if inner >= spaced_width + hint.len() { shortcut_hints(hint) } else { Line::default() };
+    let mut targets = Vec::new();
+    let y = panel.bottom() - 2;
+    for range in PnlRange::ALL {
+        let label = format!("[{}]", range.label());
+        let x = panel.x + 1 + line.width() as u16;
+        let area = Rect::new(x, y, label.len() as u16, 1);
+        if area.right() >= panel.right() {
+            break;
+        }
+        targets.push((area, range));
+        let style = if range == selected {
+            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(MUTED)
+        };
+        line.push_span(Span::styled(label, style));
+        if inner >= spaced_width {
+            line.push_span(" ");
+        }
+    }
+    frame.render_widget(line, Rect::new(panel.x + 1, y, panel.width - 2, 1));
+    targets
 }
 
 fn statistics_sort_line(currency: &str, selected: SortMetric, ascending: bool) -> Line<'static> {
@@ -477,7 +527,7 @@ fn statistics_sort_line(currency: &str, selected: SortMetric, ascending: bool) -
 
 fn statistics_asset_summary(rate: &DisplayRate, hidden: bool, row: &StatisticsAsset<'_>) -> Vec<Line<'static>> {
     let total = Line::raw(format!("Total: {}", balance_text(hidden, || statistics_exact_balance(row))));
-    let price = Line::from([Span::raw("Price: ")].into_iter().chain(format_price_spans(rate, row.price)).collect::<Vec<_>>());
+    let price = Line::from([Span::raw("Price: ")].into_iter().chain(format_market_price_spans(rate, row.price.map(|p| p.price), row.change)).collect::<Vec<_>>());
     if hidden {
         return vec![total, price, Line::raw(format!("Value: {MASK}"))];
     }
@@ -496,9 +546,9 @@ fn statistics_exact_balance(row: &StatisticsAsset<'_>) -> String {
     row.quantity.as_ref().map_or_else(|| "-".to_string(), |quantity| Decimal::new(quantity.clone(), i64::from(row.decimals)).to_plain_string())
 }
 
-fn statistics_summary(rate: &DisplayRate, hidden: bool, rows: &[StatisticsAsset<'_>], defi: Option<(f64, Option<f64>)>) -> Line<'static> {
+fn statistics_summary(rate: &DisplayRate, hidden: bool, range: &str, rows: &[StatisticsAsset<'_>], defi: Option<(f64, Option<f64>)>) -> Line<'static> {
     if hidden {
-        return Line::raw(format!("Total {MASK}  24h PnL {MASK}"));
+        return Line::raw(format!("Total {MASK}  {range} PnL {MASK}"));
     }
     let totals = market_totals(rows.iter().filter_map(|row| Some((row.usd?, row.pnl_usd()))).chain(defi));
     let usd = totals.map(|(usd, _)| usd);
@@ -508,7 +558,7 @@ fn statistics_summary(rate: &DisplayRate, hidden: bool, rows: &[StatisticsAsset<
         (format!("{amount} {percentage:+.2}%"), color)
     });
     let usd_text = usd.map_or_else(|| "-".into(), |v| rate.balance(v));
-    Line::from(vec![Span::raw(format!("Total {usd_text}  24h PnL ")), Span::styled(pnl_text, Style::default().fg(pnl_color))])
+    Line::from(vec![Span::raw(format!("Total {usd_text}  {range} PnL ")), Span::styled(pnl_text, Style::default().fg(pnl_color))])
 }
 
 fn statistics_table(rate: &DisplayRate, rows: Vec<Row<'static>>, title: String) -> Table<'static> {
@@ -522,7 +572,7 @@ fn statistics_row(rate: &DisplayRate, hidden: bool, row: &StatisticsAsset<'_>) -
     Row::new([
         Cell::from(row.symbol.to_string()),
         Cell::from(balance_text(hidden, || format_unit_amount(row.quantity.as_ref(), row.decimals))),
-        Cell::from(Line::from(format_price_spans(rate, row.price))),
+        Cell::from(Line::from(format_market_price_spans(rate, row.price.map(|p| p.price), row.change))),
         Cell::from(portfolio_usd_balance(rate, hidden, row.usd, row.pnl_usd(), u16::MAX)),
     ])
 }
@@ -725,7 +775,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     }
     let asset_area = if show_defi {
         let [assets, defi] = hyperliquid_defi_areas(tables, total_count, defi_count);
-        let table = hyperliquid_defi_table(rate, hidden, app.filtered_hypercore_tokens(), app.hypercore_balances.as_ref(), defi.width, |token| {
+        let table = hyperliquid_defi_table(rate, hidden, None, app.filtered_hypercore_tokens(), app.hypercore_balances.as_ref(), defi.width, |token| {
             app.portfolio_pins.contains(&format!("defi:{}", token.index))
         });
         render_stateful_table(frame, defi, table, app.portfolio_selected.checked_sub(total_count), defi_count, &mut app.scroll.portfolio_defi);
@@ -788,6 +838,7 @@ fn pinned_asset_label(label: String, pinned: bool) -> Line<'static> {
 fn hyperliquid_defi_table<'a>(
     rate: &DisplayRate,
     hidden: bool,
+    history: Option<&History>,
     tokens: impl IntoIterator<Item = &'a HypercoreTokenBalance>,
     balances: Option<&HypercoreBalances>,
     width: u16,
@@ -806,12 +857,16 @@ fn hyperliquid_defi_table<'a>(
                 unpriced = true;
             }
             let balance = balance_text(hidden, || token.balance().map_or_else(|| "—".to_string(), |amount| amount.normalized().to_plain_string()));
-            let value = portfolio_usd_balance(rate, hidden, usd, token.market_pnl(), pnl_width);
+            let (change, pnl) = match history {
+                Some(history) => (history.defi_change(token), history.defi_pnl(token)),
+                None => (token.price_change_24h(), token.market_pnl()),
+            };
+            let value = portfolio_usd_balance(rate, hidden, usd, pnl, pnl_width);
             let height = value.height() as u16;
             Row::new([
                 Cell::from(pinned_asset_label(token.symbol.clone(), is_pinned(token))),
                 Cell::from(balance),
-                Cell::from(Line::from(format_market_price_spans(rate, token.usd_price(), token.price_change_24h()))),
+                Cell::from(Line::from(format_market_price_spans(rate, token.usd_price(), change))),
                 Cell::from(value),
             ])
             .height(height)
@@ -2707,7 +2762,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Tab::Contacts => "n New contact · e Edit · d Remove address · Esc Back",
                 Tab::Debug => "↑/↓ Scroll · ←/→ Pan · a All · i Info · e Errors",
                 Tab::Nodes => "/ Filter · ↑/↓ Select · Enter Open · Esc Back",
-                Tab::Statistics => "g Groups · c Currency · ↑/↓ Scroll · Esc Back",
+                Tab::Statistics if app.statistics.detail.is_some() => "t/T Range · c Currency · ↑/↓ Scroll · Esc Assets",
+                Tab::Statistics => "t/T Range · s/S Sort · d Direction · g Groups · c Currency · ↑/↓ Scroll · Esc Back",
             };
             let lines = vec![
                 Line::styled(format!("{:?}", app.tab), Style::default().fg(ACCENT)),
@@ -3554,7 +3610,7 @@ mod tests {
         let action_row = overview.lines().nth(statistics_actions + 1).unwrap();
         assert!(action_row.starts_with("│[Enter] Wallets") && action_row.ends_with('│'));
         assert_eq!(buffer[(1, (statistics_actions + 1) as u16)].fg, ACCENT);
-        assert!(overview.lines().nth(statistics_actions + 2).unwrap().contains("[<] [>] Sort  [s] Direction"));
+        assert!(overview.lines().nth(statistics_actions + 2).unwrap().contains("[s/S] Sort  [d] Direction"));
         assert!(overview.lines().nth(statistics_actions + 3).unwrap().contains("[r] Refresh  [c] Currency"));
         let summary_column = 32;
         assert!(overview.lines().nth(statistics_actions).unwrap().chars().skip(summary_column).collect::<String>().starts_with("┌Statistics Summary"));
@@ -3577,6 +3633,43 @@ mod tests {
         assert!(!eth_row.contains("Ethereum") && !eth_row.contains("Base"));
 
         assert!(!overview.contains("Hyperliquid DeFi"));
+        assert!(overview.contains("[t/T] [24h] [7d] [30d] [90d] [1y] [YTD]"));
+        app.handle_key(KeyCode::Char('t').into());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let pending = buffer_text(terminal.backend().buffer());
+        assert!(pending.contains("7d PnL —") && !pending.contains("+25.00%"));
+        let (target, _) = app.statistics.range_click_targets.iter().find(|(_, r)| *r == PnlRange::Month).unwrap();
+        let click_range = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: target.x + 1,
+            row: target.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse(&mut app, click_range);
+        assert_eq!(app.statistics.history.range, PnlRange::Month);
+        app.handle_background(crate::app::BackgroundEvent::StatisticsLoaded {
+            refresh_id: 1,
+            update: crate::statistics::StatisticsUpdate::History(crate::statistics::Snapshot {
+                markets: Default::default(),
+                range: PnlRange::Month,
+                cutoff: 1,
+                currency: DisplayCurrency::Usd,
+                fiat: vec![],
+                prices: [("coingecko:ethereum".into(), 1000.0), ("coingecko:monero".into(), 150.0)].into(),
+            }),
+        });
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let monthly = buffer_text(terminal.backend().buffer());
+        assert!(monthly.contains("30d PnL +$3,950.00 +100.00%"), "{monthly}");
+        assert_eq!(terminal.backend().buffer()[(click_range.column, click_range.row)].fg, Color::Yellow);
+        app.handle_key(KeyCode::Enter.into());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let monthly_detail = buffer_text(terminal.backend().buffer());
+        assert!(monthly_detail.contains("Value: $7,000.00 (+$3,500.00)") && monthly_detail.contains("Price: $2,000.00 (+100.00%)"));
+        app.handle_key(KeyCode::Char('T').into());
+        app.handle_key(KeyCode::Esc.into());
+        assert_eq!(app.statistics.history.range, PnlRange::Week);
+        app.handle_key(KeyCode::Char('T').into());
         app.handle_key(KeyCode::Char('V').into());
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let masked = buffer_text(terminal.backend().buffer());
@@ -3602,17 +3695,37 @@ mod tests {
         let euros = buffer_text(terminal.backend().buffer());
         assert!(euros.contains("24h estimate · ECB FX 2025-12-05 → 2025-12-08"));
         assert!(euros.lines().any(|line| line.contains("24h PnL") && line.contains("+0.00%")));
+        app.statistics.history.select(PnlRange::Month);
+        app.statistics.history.loaded(crate::statistics::Snapshot {
+            markets: Default::default(),
+            range: PnlRange::Month,
+            cutoff: 1,
+            currency: DisplayCurrency::Eur,
+            fiat: vec![FiatQuote {
+                symbol: primitives::Currency::EUR,
+                rate: 1.0,
+                date: "2025-11-07".into(),
+                previous: None,
+            }],
+            prices: [("coingecko:ethereum".into(), 1000.0), ("coingecko:monero".into(), 150.0)].into(),
+        });
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let monthly_euros = buffer_text(terminal.backend().buffer());
+        assert!(monthly_euros.contains("30d estimate · ECB FX 2025-11-07 → 2025-12-08"));
+        // The positions doubled in USD while each dollar now buys 20% fewer euros.
+        assert!(monthly_euros.lines().any(|line| line.contains("30d PnL") && line.contains("+60.00%")), "{monthly_euros}");
+        app.statistics.history.select(PnlRange::Day);
         app.display_currency = DisplayCurrency::Usd;
         let mut narrow = Terminal::new(TestBackend::new(65, 32)).unwrap();
         narrow.draw(|frame| render(frame, &mut app)).unwrap();
         let stacked = buffer_text(narrow.backend().buffer());
         assert!(stacked.lines().rev().nth(1).unwrap().ends_with(PAGE_SHORTCUTS));
         assert!(stacked.lines().last().unwrap().ends_with(APP_SHORTCUTS));
-        assert!(stacked.contains("[<] [>] Sort  [s] Direction"));
+        assert!(stacked.contains("[s/S] Sort  [d] Direction"));
         assert!(stacked.lines().any(|line| line.starts_with("┌Statistics Summary")));
         assert!(stacked.lines().any(|line| line.starts_with(&format!("│{tracking}"))));
-        app.handle_key(KeyEvent::new(KeyCode::Char('<'), KeyModifiers::SHIFT));
-        app.handle_key(KeyEvent::from(KeyCode::Char('s')));
+        app.handle_key(KeyEvent::new(KeyCode::Char('S'), KeyModifiers::SHIFT));
+        app.handle_key(KeyEvent::from(KeyCode::Char('d')));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let buffer = terminal.backend().buffer();
         let sorted = buffer_text(buffer);
@@ -3620,11 +3733,13 @@ mod tests {
         assert!(line.contains("[PnL] ↑"));
         let (prefix, _) = line.split_once("[PnL]").unwrap();
         assert_eq!(buffer[(prefix.chars().count() as u16, row as u16)].fg, Color::Yellow);
+        app.handle_key(KeyEvent::from(KeyCode::Char('d')));
         app.handle_key(KeyEvent::from(KeyCode::Char('s')));
-        app.handle_key(KeyEvent::new(KeyCode::Char('>'), KeyModifiers::SHIFT));
+        assert_eq!(app.statistics.sorting(), (SortMetric::Value, false));
         app.handle_background(crate::app::BackgroundEvent::StatisticsLoaded {
             refresh_id: 1,
             update: crate::statistics::StatisticsUpdate::Hypercore(crate::network::HypercoreBalances {
+                paths: Default::default(),
                 tokens: vec![crate::network::HypercoreTokenBalance {
                     index: 0,
                     symbol: "USDC".into(),
@@ -3642,6 +3757,7 @@ mod tests {
         app.handle_background(crate::app::BackgroundEvent::StatisticsLoaded {
             refresh_id: 1,
             update: crate::statistics::StatisticsUpdate::Hypercore(crate::network::HypercoreBalances {
+                paths: Default::default(),
                 tokens: vec![crate::network::HypercoreTokenBalance {
                     index: 0,
                     symbol: "USDC".into(),
@@ -4329,6 +4445,7 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert!(!buffer_text(terminal.backend().buffer()).contains("Hyperliquid DeFi"));
         app.hypercore_balances = Some(crate::network::HypercoreBalances {
+            paths: Default::default(),
             tokens: Vec::new(),
             spot_error: None,
             earn_error: None,
@@ -4337,6 +4454,7 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert!(!buffer_text(terminal.backend().buffer()).contains("Hyperliquid DeFi"));
         app.hypercore_balances = Some(crate::network::HypercoreBalances {
+            paths: Default::default(),
             tokens: vec![
                 crate::network::HypercoreTokenBalance {
                     index: 150,
