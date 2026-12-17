@@ -35,13 +35,13 @@ Read the relevant guide before editing code in that area:
 Subsystem references live in [docs/](docs). Read the relevant one before changing that area:
 
 - [CLI guide](docs/CLI.md) and [network directory](docs/CHAINS.md) — terminal usage, account formats and feature coverage
-- [Product](docs/PRODUCT.md) — CLI screens, actions and failure handling under [docs/product/](docs/product)
-- [Architecture](docs/ARCHITECTURE.md) — Core and terminal ownership contracts
-- [Performance](docs/PERFORMANCE.md) — terminal responsiveness and measurement
-- [Deep links](docs/DEEPLINKS.md) — recipient input in Contacts and Core URL routing
-- [Dynode](docs/DYNODE.md) — optional RPC proxy usage and configuration
-- [Device](docs/DEVICE.md) — optional Core device service and WebSocket protocol
-- [WalletConnect Pay](docs/WALLETCONNECT_PAY.md) — Core merchant payment protocol, separate from CLI transfers
+- [Developer guide](docs/development/README.md) — CLI screens, actions and failure handling
+- [Architecture](docs/development/ARCHITECTURE.md) — Core and terminal ownership contracts
+- [Performance](docs/development/PERFORMANCE.md) — terminal responsiveness and measurement
+- [Deep links](docs/development/INTEGRATIONS.md#recipient-input-and-deep-links) — recipient input in Contacts and Core URL routing
+- [Dynode](docs/development/DYNODE.md) — optional RPC proxy usage and configuration
+- [Device](docs/development/INTEGRATIONS.md#device-services-in-core) — optional Core device service and WebSocket protocol
+- [WalletConnect Pay](docs/development/INTEGRATIONS.md#walletconnect-pay-in-core) — Core merchant payment protocol, separate from CLI transfers
 
 Core-owned subsystems (keystore, device and wallet authentication, WebSockets, provider coverage) are listed in [core/AGENTS.md](core/AGENTS.md).
 

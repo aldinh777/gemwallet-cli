@@ -2,7 +2,7 @@
 
 `gem_keystore` owns recovery-phrase helpers, encrypted file storage, and legacy v3 import support.
 
-See [CLI storage and signing](../../../docs/KEYSTORE_V4.md) for how the wallet combines encrypted files, account metadata and backups.
+See [CLI storage and signing](../../../docs/development/KEYSTORE.md) for how the wallet combines encrypted files, account metadata and backups.
 
 ## Features
 

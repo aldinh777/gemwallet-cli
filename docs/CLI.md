@@ -2,17 +2,19 @@
 
 <!-- nav:start -->
 
-[Home](../README.md) · **CLI Guide** · [Chains](CHAINS.md) · [About](FORK.md) · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)
+[Home](../README.md) · **CLI Guide** · [Chains](CHAINS.md) · [FAQ](FAQ.md) · [About](FORK.md) · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)
 <!-- nav:end -->
 
-| Task     | Jump to                                                                                                                                                                                                |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Set up   | [Create](#create-a-wallet) · [Import](#import-a-wallet) · [Watch](#watch-a-public-address) · [Unlock](#unlock-and-lock)                                                                                |
-| Manage   | [Shortcuts](#navigation-and-shortcuts) · [Statistics](#portfolio-and-statistics) · [Nodes](#nodes-and-explorers)                                                                                       |
-| Transact | [Receive](#receive-funds) · [Contacts and transfers](#contacts-and-transfers) · [Swaps](#swaps) · [Sign messages](#sign-and-verify-messages)                                                           |
-| Recover  | [Backups](#protect-and-restore-your-wallets) · [Account paths](#single-chain-recovery) · [Private keys](#private-key-import) · [Export](#export-keys-and-recovery-phrases) · [Monero](#monero-preview) |
+Start with [installation](../README.md#quick-start), then choose a task.
 
-See [Quick start](../README.md#quick-start) for installation and the [product guide](PRODUCT.md) for page-by-page behavior. When using SSH, wallet data and the Linux keyring belong to the remote account running `gw`. Use a host you trust.
+| Task | Jump to |
+| --- | --- |
+| Set up | [Create](#create-a-wallet) · [Import](#import-a-wallet) · [Watch](#watch-a-public-address) · [Unlock](#unlock-and-lock) |
+| Manage | [Shortcuts](#navigation-and-shortcuts) · [Statistics](#portfolio-and-statistics) · [Nodes](#nodes-and-explorers) |
+| Transact | [Receive](#receive-funds) · [Contacts and transfers](#contacts-and-transfers) · [Swaps](#swaps) · [Sign messages](#sign-and-verify-messages) |
+| Recover | [Backups](#protect-and-restore-your-wallets) · [Account paths](#single-chain-recovery) · [Private keys](#private-key-import) · [Export](#export-keys-and-recovery-phrases) · [Monero](#monero-preview) |
+
+When using SSH, wallet data and the Linux keyring belong to the remote account running `gw`. Use a host you trust.
 
 To run directly with Cargo from the repository root, use `cargo run --manifest-path tui/Cargo.toml`.
 
@@ -26,7 +28,7 @@ Press Enter to generate a fresh phrase. Back up the words in order and record th
 
 The [15 default networks](../tui/src/wallet_service.rs) for a new Multichain wallet are Bitcoin, Ethereum, Solana, BNB Chain, Polygon, Arbitrum, Optimism, Base, Avalanche, TRON, Sui, Cosmos, XRP, Litecoin and Dogecoin. Press `a` in Portfolio to add more [supported networks](CHAINS.md).
 
-See [creation settings](product/onboarding.md#cli-wallet-creation) and [phrase types by network](CHAINS.md#import-formats).
+See [creation settings](development/SETUP.md#cli-wallet-creation) and [phrase types by network](CHAINS.md#import-formats).
 
 ## Import a wallet
 
@@ -36,23 +38,34 @@ In the setup menu, match the [format you backed up](CHAINS.md#import-formats). F
 - **[Singlechain](#single-chain-recovery)** lets you match the original network, phrase type and account settings. Use it for native phrases or custom paths.
 - For an individual account key, use [private-key import](#private-key-import). For a `.gwb` file, [restore the archive](#protect-and-restore-your-wallets) from the shell.
 
-Enter any BIP-39 passphrase exactly as originally used. The wallet password protects the local copy. A different BIP-39 passphrase derives different addresses. Compare the preview with a known address before saving. See [setup navigation and previews](product/onboarding.md#cli-setup-navigation).
+Enter any BIP-39 passphrase exactly as originally used. The wallet password protects the local copy. A different BIP-39 passphrase derives different addresses. Compare the preview with a known address before saving. See [setup navigation and previews](development/SETUP.md#cli-setup-navigation).
 
 ## Watch a public address
 
-Choose **Watch Public Address** to monitor a public address without storing signing keys. Choose the network and paste the address. A [watch-only wallet](product/onboarding.md#watch-a-public-address) can track funds but cannot sign. Monero requires local scanning keys.
+Choose **Watch Public Address** to monitor a public address without storing signing keys. Choose the network and paste the address. A [watch-only wallet](development/SETUP.md#watch-a-public-address) can track funds but cannot sign. Monero requires local scanning keys.
 
 ## Unlock and lock
 
 On Linux, type the wallet password, press `Tab` to focus **Remember me for 24 hours**, then press `Space` to check it and `Enter` to unlock. Reopening the CLI does not extend the deadline. The Linux user keyring holds the password in memory. Other processes running as your user can read it, so use this only on a trusted account. Press uppercase `L` on a main screen to lock and forget it early. While editing text, `L` types a letter. Leave the box unchecked to unlock only for the current run.
 
-[Session and data protection](product/wallet.md#cli-session-and-data-protection) · [Backup and restore](#protect-and-restore-your-wallets)
+[Session and data protection](development/PORTFOLIO.md#cli-session-and-data-protection) · [Backup and restore](#protect-and-restore-your-wallets)
 
 ## Navigation and shortcuts
 
-Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. Use `N` for Nodes, `S` for Statistics, `P` for Contacts and `0` for [Debug](product/settings.md#debug). Press `c` in Wallets, Portfolio overview or Statistics to choose a [display currency](product/settings.md#display-currency).
+| Key | Action |
+| --- | --- |
+| `↑` / `↓` | Move through a list |
+| `Enter` / `Esc` | Open a selection or go back |
+| `?` / `Ctrl+F` | Show page shortcuts or search |
+| `s` / `w` | On [Receive](#receive-funds), [send](#contacts-and-transfers) or [swap](#swaps) the selected asset |
+| `S` / `P` / `N` | Open [Statistics](#portfolio-and-statistics), [Contacts](#contacts-and-transfers), or [Nodes](#nodes-and-explorers) |
+| `V` | Hide or show balances |
+| `L` | [Lock the wallet and clear remembered access](#unlock-and-lock) |
+| `q` | Quit |
 
-In Wallets, use `a` to add a wallet, `g` for groups, `m` to move a wallet, `r` to rename and `e` for [export](#export-keys-and-recovery-phrases) or [messages](#sign-and-verify-messages). See [wallet actions](product/wallet.md#cli-wallet-actions) and [deriving another wallet](product/onboarding.md#derive-a-wallet-from-an-existing-wallet).
+Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. Use `N` for Nodes, `S` for Statistics, `P` for Contacts and `0` for [Debug](development/SETTINGS.md#debug). Press `c` in Wallets, Portfolio overview or Statistics to choose a [display currency](development/SETTINGS.md#display-currency).
+
+In Wallets, use `a` to add a wallet, `g` for groups, `m` to move a wallet, `r` to rename and `e` for [export](#export-keys-and-recovery-phrases) or [messages](#sign-and-verify-messages). See [wallet actions](development/PORTFOLIO.md#cli-wallet-actions) and [deriving another wallet](development/SETUP.md#derive-a-wallet-from-an-existing-wallet).
 
 In any editable field, press `Ctrl+U` to clear the field and keep typing. In the seed phrase grid, this clears only the selected word.
 
@@ -64,7 +77,7 @@ In any editable field, press `Ctrl+U` to clear the field and keep typing. In the
 
 On Portfolio, use `/` to filter, `p` to pin an asset, `a` to add a chain and `t` to add a token on [eligible networks](CHAINS.md#feature-coverage).
 
-On Statistics (`S`), press `t` or `T` to cycle forward or backward, or click `24h`, `7d`, `30d`, `90d`, `1y` or `YTD`. Market PnL estimates how the value of your current holdings changed over that period. Purchases and transfers during the period are excluded from the calculation. Portfolio stays on 24h. Within Statistics, `s` and `S` cycle through sort fields in opposite directions. Press `d` to reverse the order. See [how Statistics works](product/wallet.md#cli-statistics).
+On Statistics (`S`), press `t` or `T` to cycle forward or backward, or click `24h`, `7d`, `30d`, `90d`, `1y` or `YTD`. Market PnL estimates how the value of your current holdings changed over that period. Purchases and transfers during the period are excluded from the calculation. Portfolio stays on 24h. Within Statistics, `s` and `S` cycle through sort fields in opposite directions. Press `d` to reverse the order. See [how Statistics works](development/PORTFOLIO.md#cli-statistics).
 
 - Press `r` on Portfolio to refresh. To refresh automatically while browsing the overview, set `GEMWALLET_REFRESH_SECONDS` to 30 or more. Automatic balance refresh is off by default. Refreshing queries the configured providers for wallet addresses.
 - An increase in a previously observed available balance shows a notice. A balance change alone does not establish the source of funds. Portfolio marks balances and prices that may be stale after five minutes, before a successful refresh or after a fetch failure.
@@ -83,7 +96,7 @@ Select an asset in Portfolio and press Enter. Confirm the [network and address t
 
 Press `P` for Contacts. Use `Ctrl+P` in Send to choose a contact or another wallet’s address on the selected network. Use `Ctrl+S` in Send to save a contact. Review shows the name alongside the full address and any memo or destination tag.
 
-Pending transfers and swaps with known hashes resume status checks while their wallet is active. If a broadcast times out, the network may already have accepted the transaction. Press `U` from that wallet's overview to inspect the warning. Verify the sender's activity independently before typing `CHECKED` to permit another submission. Esc keeps the warning. The CLI never automatically resends an uncertain payment. See [submission and recovery](product/transfer.md#cli-submission-and-recovery).
+Pending transfers and swaps with known hashes resume status checks while their wallet is active. If a broadcast times out, the network may already have accepted the transaction. Press `U` from that wallet's overview to inspect the warning. Verify the sender's activity independently before typing `CHECKED` to permit another submission. Esc keeps the warning. The CLI never automatically resends an uncertain payment. See [submission and recovery](development/TRANSACTIONS.md#submission-checks).
 
 ## Swaps
 
@@ -99,19 +112,19 @@ The CLI’s Core library asks eligible providers for quotes. Review the estimate
 
 Only one CLI process can open a data directory at a time. For SSH, reattach to the running tmux session or use a separate `--data-dir` for testing.
 
-| Option                  | Purpose                                                                                                                          |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Option | Purpose |
+| --- | --- |
 | `-d`, `--data-dir PATH` | Choose a wallet directory. Overrides `GEMWALLET_DATA_DIR`. The default is `gemwallet` under the platform’s local data directory. |
-| `-b`, `--backup FILE`   | Write an encrypted archive.                                                                                                      |
-| `-r`, `--restore FILE`  | Restore an archive into the selected directory.                                                                                  |
-| `-h`, `--help`          | Show command help.                                                                                                               |
+| `-b`, `--backup FILE` | Write an encrypted archive. |
+| `-r`, `--restore FILE` | Restore an archive into the selected directory. |
+| `-h`, `--help` | Show command help. |
 
 Close the running wallet before backing it up. Use a new filename for each backup and a new directory for each restore.
 
 ```sh
-gw --backup wallet.gwb
-gw --restore wallet.gwb --data-dir ./restored
-gw --data-dir ./restored
+gw -b wallet.gwb
+gw -r wallet.gwb -d ./restored
+gw -d ./restored
 ```
 
 The terminal prompts for the wallet password. Watch-only installations ask you to choose a backup password. Archives include encrypted keys, optional passphrases, account paths, contacts, wallet settings and transaction state. They are limited to 128 MiB. Protect the archive and keep the password you used at backup time. Changing the wallet password later leaves older archives unchanged. Keep an offline phrase backup too. Verify restored addresses and recent activity before sending.
@@ -126,13 +139,13 @@ Use `Ctrl+U` to clear the suggested path before entering a custom one. Verify th
 
 Examples include `m/44'/60'/0'/0/3` for Ethereum, `m/44'/501'/2'/0'` for Solana and `//account/0` for Substrate. On Bitcoin, use ← and → on **Address type** to fill in the path for Native SegWit (BIP84), Legacy-SegWit (BIP49), Legacy (BIP44) or Taproot (BIP86). You can then edit the account and address indices. Cardano uses the payment path and the same account’s staking key at `2/0`.
 
-[Default paths and address types](CHAINS.md) · [TON contracts](product/onboarding.md#ton-single-chain-phrase-import) · [Starknet contracts](product/onboarding.md#starknet-single-chain-phrase-import)
+[Default paths and address types](CHAINS.md) · [TON contracts](development/SETUP.md#ton-single-chain-phrase-import) · [Starknet contracts](development/SETUP.md#starknet-single-chain-phrase-import)
 
 ## Private-key import
 
 Choose **Import Singlechain Private Key**, search for the network with Enter or `/` and enter the [key format listed for that network](CHAINS.md#import-formats). Verify the restored address. A private key only restores the account or address forms controlled by that key. Keep the original phrase for other accounts.
 
-[Bitcoin WIF](CHAINS.md#bitcoin-and-bitcoin-blake2b) · [Cardano key pairs](product/wallet.md#cli-private-key-import) · [Monero keys](#restore-from-keys)
+[Bitcoin WIF](CHAINS.md#bitcoin-and-bitcoin-blake2b) · [Cardano key pairs](development/PORTFOLIO.md#cli-private-key-import) · [Monero keys](#restore-from-keys)
 
 ## Export keys and recovery phrases
 
@@ -172,4 +185,4 @@ Select Send to enter a Monero mainnet recipient and XMR amount. Review the recip
 
 To edit or test the daemon RPC or copy the Cake Wallet explorer URL, select Monero in Nodes & Explorers.
 
-[Back to guide](#gem-wallet-cli-guide) · [Network directory](CHAINS.md) · [README](../README.md)
+[Back to top](#gem-wallet-cli-guide)

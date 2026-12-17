@@ -1,6 +1,13 @@
 # Nodes, display and diagnostics
 
-[Product guide](../PRODUCT.md) · [CLI guide](../CLI.md) · [Networks](../CHAINS.md)
+<!-- nav:start -->
+
+[Home](../../README.md) · [Development](README.md) · [Architecture](ARCHITECTURE.md) · [Features](FEATURES.md) · [Keystore](KEYSTORE.md) · [Performance](PERFORMANCE.md)
+
+[Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · **Settings** · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
+<!-- nav:end -->
+
+Use `N` for endpoints, `c` for display currency and `0` for session diagnostics.
 
 ## Nodes and explorers
 
@@ -8,12 +15,12 @@ In the CLI, press `N` to open Nodes & Explorers. The page lists active wallet ne
 
 Use `/` to filter. Open the network, then the RPC or explorer list with Enter or `l`. Press `h` or Esc to step back.
 
-| List                 | Controls                                                                                 |
-| -------------------- | ---------------------------------------------------------------------------------------- |
+| List | Controls |
+| --- | --- |
 | Global RPC endpoints | Enter selects an endpoint, `t` tests the list, `a` adds an endpoint and `d` deletes one. |
-| Explorers            | Enter selects an explorer.                                                               |
-| Monero RPC           | Enter or `a` edits the daemon, `t` tests it and `d` restores the default.                |
-| Monero explorer      | Enter copies the URL.                                                                    |
+| Explorers | Enter selects an explorer. |
+| Monero RPC | Enter or `a` edits the daemon, `t` tests it and `d` restores the default. |
+| Monero explorer | Enter copies the URL. |
 
 RPC requests can reveal addresses to the selected provider. Review the [Monero scanning and sending notes](../CLI.md#scan-receive-and-send) when selecting a node.
 

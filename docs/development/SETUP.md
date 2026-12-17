@@ -1,6 +1,24 @@
 # Wallet setup
 
-[Product guide](../PRODUCT.md) · [CLI guide](../CLI.md) · [Networks](../CHAINS.md)
+<!-- nav:start -->
+
+[Home](../../README.md) · [Development](README.md) · [Architecture](ARCHITECTURE.md) · [Features](FEATURES.md) · [Keystore](KEYSTORE.md) · [Performance](PERFORMANCE.md)
+
+**Setup** · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
+<!-- nav:end -->
+
+Setup covers new wallets, recovery, watch-only accounts and derivation from an existing wallet.
+
+<details>
+<summary>On this page</summary>
+
+- [CLI setup navigation](#cli-setup-navigation)
+- [Import wallet](#import-wallet)
+- [Derive a wallet from an existing wallet](#derive-a-wallet-from-an-existing-wallet)
+- [TON address discovery](#ton-address-discovery)
+- [Recovery material](#recovery-material)
+
+</details>
 
 ## CLI setup navigation
 
@@ -12,12 +30,12 @@ Escape goes back one screen. From a chain picker it returns to the form without 
 
 Choose **Create Wallet** at first run or from the Wallets menu opened with `a`. The form opens on **Mode** with **Multichain** selected. Use ↑ and ↓ to move between fields and ← and → to change options. **Singlechain** adds a chain selector with search on Enter or `/` and offers the phrase types supported by that network. Single-chain wallets use the network’s default derivation and account settings. Existing wallets keep their own phrases and settings.
 
-| Network      | Phrase options                                                      |
-| ------------ | ------------------------------------------------------------------- |
+| Network | Phrase options |
+| --- | --- |
 | All networks | BIP-39 with 12, 15, 18, 21 or 24 words, selected on **Phrase Size** |
-| Algorand     | Also Algorand Native with 25 words                                  |
-| TON          | Also TON Native with 24 words                                       |
-| Monero       | Also Polyseed with 16 words or Monero Legacy with 25 words          |
+| Algorand | Also Algorand Native with 25 words |
+| TON | Also TON Native with 24 words |
+| Monero | Also Polyseed with 16 words or Monero Legacy with 25 words |
 
 Back up the words in order, the network and the phrase type. BIP-39 offers a separate optional passphrase after the backup step. For Monero, record the restore height. The default of 0 scans from the beginning. Use a height at or before the first payment to avoid missing funds.
 
@@ -76,3 +94,5 @@ When creating or importing a multichain wallet or importing a TON private key, t
 ## Recovery material
 
 Derivation happens locally. Never include recovery words or private keys in logs. When using SSH, the terminal session connects to the machine running `gw`. Use a trusted host and avoid recording the session. Review [export and clipboard limits](../CLI.md#export-keys-and-recovery-phrases) before revealing secrets.
+
+[Back to top](#wallet-setup)

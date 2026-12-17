@@ -9,7 +9,7 @@ This is the modified Rust workspace used by [Gem Wallet CLI](../README.md). See 
 - [`apps/dynode/`](apps/dynode/): blockchain RPC and provider proxy
 - [`bin/`](bin/): command-line tools
 
-See the [Core features and providers guide](../docs/FEATURES.md) for supported capabilities.
+See the [Core features and providers guide](../docs/development/FEATURES.md) for supported capabilities.
 
 ## Development
 
@@ -26,7 +26,7 @@ just audit
 
 `just test <CRATE>` runs a specific crate's unit tests. `just audit` checks dependencies for known vulnerabilities and installs `cargo-audit` if needed. See [Development Commands](skills/development-commands.md) for integration tests and other recipes.
 
-See the [Dynode guide](../docs/DYNODE.md) for running the RPC proxy.
+See the [Dynode guide](../docs/development/DYNODE.md) for running the RPC proxy.
 
 ## TUI Integration
 

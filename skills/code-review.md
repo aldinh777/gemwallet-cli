@@ -15,7 +15,7 @@ Apply these repository-specific checks within the agent's native review workflow
 - Trace behavior through decoding, transaction construction, signing, app consumption, and runtime loading as applicable. Registrations, generated types, and successful builds alone do not establish runtime support.
 - Apply [Fix Causes, Not Symptoms](engineering-principles.md#fix-causes-not-symptoms); verify producer fixes and any explicitly temporary symptom relief.
 - Apply [Cross-Platform Awareness](cross-platform-awareness.md) for Core APIs, terminal callers and persisted formats. Generated outputs must trace to source inputs. Check stale callers, missing migrations or localization keys, and feature-flag behavior.
-- Check numeric input and output under comma-decimal locales and non-Latin digits such as `٥٠`, following the [number-parsing contract](../docs/ARCHITECTURE.md#number-parsing-human-input-vs-machine-strings).
+- Check numeric input and output under comma-decimal locales and non-Latin digits such as `٥٠`, following the [number-parsing contract](../docs/development/ARCHITECTURE.md#number-parsing-human-input-vs-machine-strings).
 - Tests may share the implementation's assumptions. Reproduce useful checks and probe missed scenarios; confirm tests fail when the protected rule is inverted. Preserve error context and fail closed when safe continuation is impossible.
 - Verify compatibility against Rust APIs, saved state, backups and configuration, separately from upstream compatibility. Support changing protocol/provider/fee/release claims with authoritative sources and a revision, block, tag, or observation time. Limited live samples are indicative; corroborate transport/TLS/rate-limit failures before attributing them to product or protocol behavior.
 

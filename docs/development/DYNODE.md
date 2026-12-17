@@ -1,6 +1,23 @@
 # Dynode
 
-[Dynode](../core/apps/dynode/) is an optional service. Running the CLI does not start it. For wallet endpoint selection see [Nodes and explorers](product/settings.md#nodes-and-explorers).
+<!-- nav:start -->
+
+[Home](../../README.md) · [Development](README.md) · [Architecture](ARCHITECTURE.md) · [Features](FEATURES.md) · [Keystore](KEYSTORE.md) · [Performance](PERFORMANCE.md)
+
+[Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · **Dynode**
+<!-- nav:end -->
+
+[Dynode](../../core/apps/dynode) is an optional service. Running the CLI does not start it. For wallet endpoint selection see [Nodes and explorers](SETTINGS.md#nodes-and-explorers).
+
+<details>
+<summary>On this page</summary>
+
+- [Routes](#routes)
+- [Caching](#caching)
+- [Transaction broadcast metrics](#transaction-broadcast-metrics)
+- [Node monitoring](#node-monitoring)
+
+</details>
 
 Dynode proxies blockchain RPC requests and provider services. It can serve either or both from one process.
 
@@ -10,7 +27,7 @@ Run from `core/`:
 cargo run -p dynode
 ```
 
-Configuration lives in [core/apps/dynode](../core/apps/dynode):
+Configuration lives in [core/apps/dynode](../../core/apps/dynode):
 
 - `config.yml`: listener address, port, and metrics prefix/source.
 - `chains.yml`: node inventory, monitoring, request settings, allowlists, and cache rules. Additional `chains*.yml` files load in filename order and override matching chains.
@@ -51,18 +68,18 @@ Dynode keeps responses in memory, one namespace per chain and one per provider r
 
 A request is cached only when a rule in `chains.yml` matches it. Three kinds of rule exist:
 
-| Rule                 | Matches                                                                                                                                                                                                                                                                                            | Example                                                                                                                  |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `rpc_method`         | a JSON-RPC method                                                                                                                                                                                                                                                                                  | Solana `getEpochInfo`                                                                                                    |
-| `path` with `params` | an HTTP path and method, and top-level JSON body fields equal to `params`; a path ending in `/**` matches everything under it                                                                                                                                                                      | TON `/api/v3/runGetMethod` whose `method` is `get_pool_address`, Algorand `/v2/assets/**`                                |
-| `contracts.methods`  | contract calls decoded from the request: an `eth_call` to one of `addresses` with one of the 4-byte `identifiers`, a Sui transaction whose Move calls are all in `identifiers` on one of `addresses`, or a Solana `getProgramAccounts` of one of `addresses`; the address `*` matches any contract | Uniswap v3 factory `getPool`, Cetus `factory::pool_simple_info`, Meteora DAMM v2 pools, ERC-20 `decimals()` of any token |
+| Rule | Matches | Example |
+| --- | --- | --- |
+| `rpc_method` | a JSON-RPC method | Solana `getEpochInfo` |
+| `path` with `params` | an HTTP path and method, and top-level JSON body fields equal to `params`; a path ending in `/**` matches everything under it | TON `/api/v3/runGetMethod` whose `method` is `get_pool_address`, Algorand `/v2/assets/**` |
+| `contracts.methods` | contract calls decoded from the request: an `eth_call` to one of `addresses` with one of the 4-byte `identifiers`, a Sui transaction whose Move calls are all in `identifiers` on one of `addresses`, or a Solana `getProgramAccounts` of one of `addresses`; the address `*` matches any contract | Uniswap v3 factory `getPool`, Cetus `factory::pool_simple_info`, Meteora DAMM v2 pools, ERC-20 `decimals()` of any token |
 
 The cache key is the request's own content, never its caller, so every wallet asking the same thing shares one entry:
 
-| Request           | Key                                                                     |
-| ----------------- | ----------------------------------------------------------------------- |
-| JSON-RPC call     | host, path with its query, method and params; the call `id` is left out |
-| Any other request | host, HTTP method, path with its query and the full body                |
+| Request | Key |
+| --- | --- |
+| JSON-RPC call | host, path with its query, method and params; the call `id` is left out |
+| Any other request | host, HTTP method, path with its query and the full body |
 
 A JSON-RPC answer of `null`, an empty or all-zero hex string such as `0x` or a zero word, or an empty list `[]` is never kept: it says nothing exists yet, and a pending transaction, a contract not deployed yet, a pool not created yet or a token at a precomputed address would otherwise stay missing for the whole TTL (`test_empty_answers_are_not_cached`).
 
@@ -72,16 +89,16 @@ A batch follows a chain's overrides call by call. When every call goes to the sa
 
 An override sends only the `headers` configured on it, never those of the active node, so one provider's key never reaches another host.
 
-Swaps rely on Dynode only for lookups that do not price a quote, what a pool is and which pools a pair has, so a quote is still priced on live state ([Swap](product/swap.md#rules)). Which pools lost to a better one stays on the device: it depends on the amount, and Dynode keeps responses, not comparisons between them.
+Swaps rely on Dynode only for lookups that do not price a quote, what a pool is and which pools a pair has, so a quote is still priced on live state ([Swap](TRANSACTIONS.md#rules)). Which pools lost to a better one stays on the device: it depends on the amount, and Dynode keeps responses, not comparisons between them.
 
-| Chain                     | Request                                                                                                                         | TTL   |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| Ethereum and EVM networks | `eth_call` `getPool` to the Uniswap v3, Pancake, Aerodrome, Aero, Oku and Wagmi factories                                       | `1d`  |
-| Ethereum and EVM networks | `eth_call` `getSlot0` to the Uniswap v4 StateView; the wallet reads it only to learn whether a pool exists, never for its price | `1d`  |
-| Sui                       | `SimulateTransaction` calling Cetus `factory::new_pool_key`, `factory::pool_simple_info` or `factory::pool_id`                  | `1d`  |
-| Solana                    | `getProgramAccounts` of the Meteora DAMM v2 and DLMM, Raydium CPMM and Raydium AMM v4 programs, the pools that hold a pair      | `1d`  |
-| Aptos                     | `/v1/view` of Hyperion `pool_v3::liquidity_pool_address_safe` or `pool_v3::liquidity_pool_info`                                 | `1d`  |
-| TON                       | `runGetMethod` `get_wallet_address`, `get_pool_address` or `get_vault_address`                                                  | `30d` |
+| Chain | Request | TTL |
+| --- | --- | --- |
+| Ethereum and EVM networks | `eth_call` `getPool` to the Uniswap v3, Pancake, Aerodrome, Aero, Oku and Wagmi factories | `1d` |
+| Ethereum and EVM networks | `eth_call` `getSlot0` to the Uniswap v4 StateView; the wallet reads it only to learn whether a pool exists, never for its price | `1d` |
+| Sui | `SimulateTransaction` calling Cetus `factory::new_pool_key`, `factory::pool_simple_info` or `factory::pool_id` | `1d` |
+| Solana | `getProgramAccounts` of the Meteora DAMM v2 and DLMM, Raydium CPMM and Raydium AMM v4 programs, the pools that hold a pair | `1d` |
+| Aptos | `/v1/view` of Hyperion `pool_v3::liquidity_pool_address_safe` or `pool_v3::liquidity_pool_info` | `1d` |
+| TON | `runGetMethod` `get_wallet_address`, `get_pool_address` or `get_vault_address` | `30d` |
 
 ## Transaction broadcast metrics
 
@@ -196,13 +213,13 @@ Failed required checks make the observation unhealthy. Optional checks may be re
 
 Assume URLs are configured as `A, B, C`, where `A` has the highest priority.
 
-| Active URL | State     | Eligible search range | Result                                               |
-| ---------- | --------- | --------------------- | ---------------------------------------------------- |
-| `A`        | Healthy   | None                  | Keep `A`; lower-priority URLs are not checked        |
-| `A`        | Unhealthy | `A, B, C`             | Select the first healthy URL                         |
-| `B`        | Healthy   | `A`                   | Return to `A` when it is healthy; otherwise keep `B` |
-| `B`        | Unhealthy | `A, B, C`             | Select the first healthy URL                         |
-| `C`        | Healthy   | `A, B`                | Prefer `A`, then `B`; otherwise keep `C`             |
+| Active URL | State | Eligible search range | Result |
+| --- | --- | --- | --- |
+| `A` | Healthy | None | Keep `A`; lower-priority URLs are not checked |
+| `A` | Unhealthy | `A, B, C` | Select the first healthy URL |
+| `B` | Healthy | `A` | Return to `A` when it is healthy; otherwise keep `B` |
+| `B` | Unhealthy | `A, B, C` | Select the first healthy URL |
+| `C` | Healthy | `A, B` | Prefer `A`, then `B`; otherwise keep `C` |
 
 An observation must be healthy, in sync, and within the latency threshold when configured. A faster or higher-block lower-priority node does not displace a higher-priority node that is still within threshold.
 
@@ -224,11 +241,13 @@ Each `Retry attempt` log records `original_host` (the first selected upstream), 
 
 ### Code map
 
-- [Monitoring worker](../core/apps/dynode/src/monitoring/worker.rs): creates one monitor per eligible chain.
-- [Chain monitor](../core/apps/dynode/src/monitoring/chain_monitor.rs): schedules periodic and failure-triggered checks.
-- [Node health evaluator](../core/apps/dynode/src/monitoring/evaluator.rs): observes eligible URLs and applies switches.
-- [Node observer](../core/apps/dynode/src/monitoring/node_observer.rs): creates one chain-provider observation.
-- [Selection policy](../core/apps/dynode/src/monitoring/selection.rs): applies configured priority and recovery behavior.
-- [Telemetry](../core/apps/dynode/src/monitoring/telemetry.rs): records observations and switch outcomes.
-- [Node service](../core/apps/dynode/src/node_service.rs): routes requests through the active URL and handles per-request retries.
-- [URL construction](../core/crates/gem_client/src/query.rs): joins base endpoints and request paths.
+- [Monitoring worker](../../core/apps/dynode/src/monitoring/worker.rs): creates one monitor per eligible chain.
+- [Chain monitor](../../core/apps/dynode/src/monitoring/chain_monitor.rs): schedules periodic and failure-triggered checks.
+- [Node health evaluator](../../core/apps/dynode/src/monitoring/evaluator.rs): observes eligible URLs and applies switches.
+- [Node observer](../../core/apps/dynode/src/monitoring/node_observer.rs): creates one chain-provider observation.
+- [Selection policy](../../core/apps/dynode/src/monitoring/selection.rs): applies configured priority and recovery behavior.
+- [Telemetry](../../core/apps/dynode/src/monitoring/telemetry.rs): records observations and switch outcomes.
+- [Node service](../../core/apps/dynode/src/node_service.rs): routes requests through the active URL and handles per-request retries.
+- [URL construction](../../core/crates/gem_client/src/query.rs): joins base endpoints and request paths.
+
+[Back to top](#dynode)

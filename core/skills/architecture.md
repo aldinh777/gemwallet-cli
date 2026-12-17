@@ -25,7 +25,7 @@ Reference: `crates/gem_hypercore/src/provider/balances.rs` and `balances_mapper.
 
 ## RPC Clients
 
-- Follow [RPC request and client responsibilities](../../docs/ARCHITECTURE.md#rpc-request-and-client-responsibilities) for request targets, client responsibilities, deliberate transport exceptions, and reference implementations
+- Follow [RPC request and client responsibilities](../../docs/development/ARCHITECTURE.md#rpc-request-and-client-responsibilities) for request targets, client responsibilities, deliberate transport exceptions, and reference implementations
 - `gem_jsonrpc::JsonRpcClient` for blockchain RPC; `requests()` for several calls (one is sent plain, more as a batch); errors propagate as `JsonRpcError`
 - `primitives::hex` for hex encoding, not `alloy_primitives::hex`; RPC calls take hex strings directly, avoid double encoding
 - Never wrap an immutable request client in a shared `Mutex` or hold that client lock across network or database I/O. Use mutexes only for narrowly scoped mutable coordination

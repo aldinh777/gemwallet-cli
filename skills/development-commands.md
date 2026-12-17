@@ -14,7 +14,7 @@ Run these recipes from the repository root.
 | `just lint` | Lint the terminal wallet |
 | `just lint-core` | Lint Core |
 | `just format` | Format both Rust workspaces |
-| `just sync-docs` | Refresh public navigation from [the template](../docs/_nav.md) |
+| `just sync-docs` | Refresh [public](../docs/_nav.md) and [developer](../docs/development/_nav.md) navigation |
 | `just check-docs` | Check shared navigation and documentation links |
 | `python3 scripts/check-boundaries.py` | Validate dependency and source boundaries |
 

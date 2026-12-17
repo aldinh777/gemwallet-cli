@@ -8,7 +8,7 @@ Before editing these areas, identify the security invariants and confirm the cha
 
 - Seed phrases, private keys, backup material, wallet import and export
 - Transaction construction, signing, simulation, and submission
-- Address parsing, chain selection, asset identifiers, and amount conversion ([human input vs machine strings](../docs/ARCHITECTURE.md#number-parsing-human-input-vs-machine-strings))
+- Address parsing, chain selection, asset identifiers, and amount conversion ([human input vs machine strings](../docs/development/ARCHITECTURE.md#number-parsing-human-input-vs-machine-strings))
 - Authentication, the Linux keyring, locking, archives and password changes
 - Pasted recipients, payment URIs, backup files and other external payloads. Apply the same rules to Core link and WalletConnect parsers when changing them.
 - Any `core/` cryptographic, signing, encoding, or generated-model change
@@ -30,7 +30,7 @@ Before editing these areas, identify the security invariants and confirm the cha
 
 ## Storage and Auth
 
-- Use the [encrypted keystores](../docs/KEYSTORE_V4.md) for wallet material and optional BIP-39 passphrases. Keep secrets out of `state.json`, diagnostics, terminal captures and shell arguments.
+- Use the [encrypted keystores](../docs/development/KEYSTORE.md) for wallet material and optional BIP-39 passphrases. Keep secrets out of `state.json`, diagnostics, terminal captures and shell arguments.
 - Keep the Linux [unlock cache](../tui/src/unlock_cache.rs) opt-in and time-limited. Explicit locking must clear remembered access. Preserve separate Core device authentication when working on those services.
 - Keep lock, unlock, and session flows aligned with current platform behavior
 - Before adding recovery behavior, classify the stored material as user-owned and irreplaceable or safely regenerable. Never reset seed phrases, imported private keys, wallet passwords, or other irreplaceable material as a generic recovery strategy.

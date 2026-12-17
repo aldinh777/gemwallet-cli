@@ -51,7 +51,7 @@ Follow [Release Process](../../../skills/release-process.md#removing-or-disablin
 
 ## Documentation
 
-Check [network IDs, formats and defaults](../../../docs/CHAINS.md) against the actual setup form, derivation and signer code. Update [CLI provider coverage](../../../docs/FEATURES.md) and the [fork comparison](../../../docs/FORK.md) when applicable. Verify terminal actions separately from Core service support.
+Check [network IDs, formats and defaults](../../../docs/CHAINS.md) against the actual setup form, derivation and signer code. Update [CLI provider coverage](../../../docs/development/FEATURES.md) and the [fork comparison](../../../docs/FORK.md) when applicable. Verify terminal actions separately from Core service support.
 
 ## Closing Verification Order
 

@@ -1,6 +1,6 @@
 # Dynode
 
-Read [Dynode guide](../../../docs/DYNODE.md) for local usage and configuration.
+Read [Dynode guide](../../../docs/development/DYNODE.md) for local usage and configuration.
 
 ## Architecture
 

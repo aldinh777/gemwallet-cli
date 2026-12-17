@@ -1,19 +1,36 @@
-# Wallets and statistics
+# Wallets and portfolio
 
-[Product guide](../PRODUCT.md) · [CLI guide](../CLI.md) · [Networks](../CHAINS.md)
+<!-- nav:start -->
 
-[Portfolio](assets.md) · [Display currency](settings.md#display-currency) · [Statistics](#cli-statistics) · [Data protection](#cli-session-and-data-protection)
+[Home](../../README.md) · [Development](README.md) · [Architecture](ARCHITECTURE.md) · [Features](FEATURES.md) · [Keystore](KEYSTORE.md) · [Performance](PERFORMANCE.md)
+
+[Setup](SETUP.md) · **Portfolio** · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
+<!-- nav:end -->
+
+Wallet groups determine which accounts appear in Statistics. A portfolio shows the holdings of one wallet.
+
+<details>
+<summary>On this page</summary>
+
+- [Wallets](#wallets)
+- [Portfolio and assets](#portfolio-and-assets)
+- [Staking and locked balances](#staking-and-locked-balances)
+- [CLI statistics](#cli-statistics)
+- [CLI session and data protection](#cli-session-and-data-protection)
+- [Retired networks](#retired-networks)
+
+</details>
 
 ## Wallets
 
-| Key       | Action                                                                                                              |
-| --------- | ------------------------------------------------------------------------------------------------------------------- |
-| `a`       | Open [setup](onboarding.md) to add, import, watch or derive a wallet                                                |
-| `K` / `J` | Move the selected wallet up or down                                                                                 |
-| `r` / `d` | Rename the selected wallet or open its deletion confirmation                                                        |
-| `g` / `m` | Switch groups or move the wallet to another group                                                                   |
-| `p`       | Change the shared password when signing keys exist                                                                  |
-| `e`       | Open [export](../CLI.md#export-keys-and-recovery-phrases) and [message actions](../CLI.md#sign-and-verify-messages) |
+| Key | Action |
+| --- | --- |
+| `a` | Open [setup](SETUP.md) to add, import, watch or derive a wallet |
+| `K` / `J` | Move the selected wallet up or down |
+| `r` / `d` | Rename the selected wallet or open its deletion confirmation |
+| `g` / `m` | Switch groups or move the wallet to another group |
+| `p` | Change the shared password when signing keys exist |
+| `e` | Open [export](../CLI.md#export-keys-and-recovery-phrases) and [message actions](../CLI.md#sign-and-verify-messages) |
 
 Each CLI wallet belongs to one named group. Existing wallets start in Main and previously inactive wallets start in Inactive. New wallets join the selected group. The selected group and wallet membership persist across restarts. The Wallets list, wallet recipient pickers and Statistics use the same selected group. The global password still covers all stored wallets.
 
@@ -51,15 +68,33 @@ An enabled Monero account appears under Export Private Key. After password verif
 
 Choose Sign Message or Verify Message in Export (`e`), then select the chain. The form opens with that chain’s signature format. Up and Down move between fields. Enter adds a newline in the message or activates the focused action. Use `l` to open or confirm and `h` to go back in menus and on action buttons. Signing requires an unlocked wallet and a review of the account, signature format, and exact message before the user approves. Verification uses only the claimed signer, original message, and signature and is available while locked. Both actions support EVM personal messages, Solana Ed25519, Stellar SEP-53, NEAR NEP-413, and the Gem XRP message format. NEAR signing checks the selected account’s full-access key against the configured node. Offline NEAR verification checks the signature against an implicit address or a supplied public key. Spaces and line breaks are part of the message.
 
-## Retired networks
+## Portfolio and assets
 
-[Local storage](../../tui/src/storage.rs) recognizes historical identifiers for Fantom, Noble, Sei, Abstract, ZetaChain, Blast, World and MAYAChain. The archived state is separate from the encrypted wallet backup. Sei EVM has its own identifier and remains available.
+Portfolio groups holdings under an asset. Open a row to see the addresses and networks behind it. The same ticker can appear on more than one network.
 
-When opening saved state from a version with Blast support, the CLI archives the old state as `state.before-blast-removal.<digest>.json` in the wallet data directory. Blast entries disappear from the active wallet list and caches. The migration leaves the encrypted keystore files in place.
+Press `p` on a Portfolio row to pin or unpin it for the selected wallet. A star marks pinned rows. Pinned rows come first within each table — Native Assets, Contract Tokens and Hyperliquid DeFi. A pin follows the displayed group across its holdings. Native coins and contract tokens with the same symbol can be pinned independently.
 
-World Chain is retired in Core and the CLI. On upgrade the CLI archives the old state as `state.before-world-removal.<digest>.json` and removes World Chain accounts, cached activity, and node settings from active use. Wallets dedicated to World Chain disappear from the wallet list. The migration keeps their encrypted keystore files in place.
+### Networks and tokens
 
-MAYAChain is retired in Core and the CLI. On upgrade the CLI archives the old state as `state.before-mayachain-removal.<digest>.json` and removes MAYAChain accounts, contact addresses, cached activity, and node settings from active use. Wallets dedicated to MAYAChain disappear from the wallet list. The migration keeps their encrypted keystore files in place.
+In Portfolio, **Add Chain** is available for Multichain wallets. In Singlechain wallets, **Add Chain** is gray and `a` has no effect.
+
+In Portfolio, **Add Token** is gray when the selected row has no network that supports custom tokens. When it is available, pressing `t` opens the token form on a supported network from that row. Press `Ctrl+F` in Add Token to find tokens for the displayed wallet address on the selected network. The picker shows names and contract addresses or token IDs. Ethereum uses Blockscout, BNB Smart Chain uses Binplorer, and HyperEVM uses the holdings shown by HyperEVMScan. On X Layer, the selected RPC node supplies transfer events involving the address from its last ten outgoing transactions. This can include tokens already sent away and miss incoming transfers. Other supported networks use their account asset lists. Already enabled tokens are omitted. Use the arrow keys or `j` and `k` to move, Space to check tokens and Enter to add the selection. Esc returns to manual entry. The picker distinguishes unavailable discovery, incomplete results and an empty scan.
+
+### Prices and balances
+
+Portfolio and Statistics use Gem API prices first. When a token has no usable USD quote, the CLI requests its price and 24-hour change from DefiLlama by network and contract address. If a provider returns only a current price, the CLI still shows the balance value. A nonzero priced holding with missing history makes the combined change unavailable.
+
+Portfolio and Statistics count spot HYPE only in Native Assets, using the native price and its change over the selected period. Hyperliquid DeFi shows only Earn for HYPE and combines Spot and Earn for other tokens. The table appears below Native Assets and Contract Tokens when any of those DeFi balances is nonzero. Each DeFi token shows its balance, the current Hyperliquid price, and the balance value. When a reference price is available for the period, the price shows the percentage change and the balance value shows the change in the selected display currency. The portfolio total counts each spot balance once and includes Earn supply.
+
+For non-spendable balances, see [staking and locked funds](#staking-and-locked-balances). For conversions, see [display currency](SETTINGS.md#display-currency). [Statistics](#cli-statistics) explains the time ranges and when a change is unavailable.
+
+## Staking and locked balances
+
+Portfolio includes available, staked, frozen and locked amounts in the total. [Receive](TRANSACTIONS.md#receive) breaks down the selected address whenever any non-available component is nonzero. Send uses the available amount and must account for fees.
+
+For example, a NEAR account with 1 NEAR available and 9 NEAR staked shows a balance of 10 NEAR. A price of $2 gives a $20 total and $2 available before fees.
+
+The CLI [requests staking balances on selected networks](../CHAINS.md#feature-coverage). It has no delegation or unstaking form. Core’s [stake service](../../core/gemstone/src/services/stake) is a separate integration surface.
 
 ## CLI statistics
 
@@ -86,3 +121,15 @@ Press `?` for page shortcuts and `Ctrl+F` to find local wallets, addresses, asse
 Use `gw --backup FILE` to create an encrypted snapshot of local wallet state and both keystores. Restore with `gw --restore FILE --data-dir NEW_DIRECTORY` and the password used at backup time. The CLI authenticates the archive and checks the keys before publishing the restored directory. It refuses to replace existing directories or backup files.
 
 A refresh can report an increase relative to an earlier available balance. The CLI warns about unrefreshed data, failed requests and balances or prices five minutes old. To refresh periodically while the portfolio overview is visible, set `GEMWALLET_REFRESH_SECONDS` to at least 30.
+
+## Retired networks
+
+[Local storage](../../tui/src/storage.rs) recognizes historical identifiers for Fantom, Noble, Sei, Abstract, ZetaChain, Blast, World and MAYAChain. The archived state is separate from the encrypted wallet backup. Sei EVM has its own identifier and remains available.
+
+When opening saved state from a version with Blast support, the CLI archives the old state as `state.before-blast-removal.<digest>.json` in the wallet data directory. Blast entries disappear from the active wallet list and caches. The migration leaves the encrypted keystore files in place.
+
+World Chain is retired in Core and the CLI. On upgrade the CLI archives the old state as `state.before-world-removal.<digest>.json` and removes World Chain accounts, cached activity, and node settings from active use. Wallets dedicated to World Chain disappear from the wallet list. The migration keeps their encrypted keystore files in place.
+
+MAYAChain is retired in Core and the CLI. On upgrade the CLI archives the old state as `state.before-mayachain-removal.<digest>.json` and removes MAYAChain accounts, contact addresses, cached activity, and node settings from active use. Wallets dedicated to MAYAChain disappear from the wallet list. The migration keeps their encrypted keystore files in place.
+
+[Back to top](#wallets-and-portfolio)

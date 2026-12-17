@@ -12,7 +12,7 @@ gemwallet-cli/
 └── justfile   # Root task runner
 ```
 
-The [product guide](../docs/PRODUCT.md) maps the terminal pages. Balance queries can include staking positions. The [capability guide](../docs/FEATURES.md) separates CLI actions from optional services.
+The [product guide](../docs/development/README.md) maps the terminal pages. Balance queries can include staking positions. The [capability guide](../docs/development/FEATURES.md) separates CLI actions from optional services.
 
 ## Layers
 
@@ -23,7 +23,7 @@ The [product guide](../docs/PRODUCT.md) maps the terminal pages. Balance queries
 | Keystore | Gem keystore crates | Rust `core/` |
 | Blockchain | Core providers and signers | Rust `core/` |
 
-The CLI uses Gemstone services and other Core crates through [Cargo path dependencies](../tui/Cargo.toml). Terminal workflows, encrypted archive handling and local state live under [tui/src](../tui/src/). See the [architecture guide](../docs/ARCHITECTURE.md) for ownership details.
+The CLI uses Gemstone services and other Core crates through [Cargo path dependencies](../tui/Cargo.toml). Terminal workflows, encrypted archive handling and local state live under [tui/src](../tui/src/). See the [architecture guide](../docs/development/ARCHITECTURE.md) for ownership details.
 
 Read the repo root guide first, then load the relevant guide:
 

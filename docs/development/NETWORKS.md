@@ -1,6 +1,13 @@
-# New Blockchain Requirements
+# New blockchain requirements
 
-I prioritize networks I use. These criteria guide integration work and carry no promise that a network will be added or maintained. See the [contribution notes](../CONTRIBUTING.md).
+<!-- nav:start -->
+
+[Home](../../README.md) · [Development](README.md) · [Architecture](ARCHITECTURE.md) · [Features](FEATURES.md) · [Keystore](KEYSTORE.md) · [Performance](PERFORMANCE.md)
+
+[Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · **Networks** · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
+<!-- nav:end -->
+
+I prioritize networks I use. These criteria guide integration work and carry no promise that a network will be added or maintained. See the [contribution notes](../../CONTRIBUTING.md).
 
 ## Hard requirements
 

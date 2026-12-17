@@ -8,6 +8,7 @@ into a map of a repo that is gone.
 
 import pathlib
 import re
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -15,11 +16,14 @@ SOURCE_SUFFIXES = (".rs",)
 
 
 def documents():
-    yield from sorted(ROOT.glob("docs/*.md"))
-    yield from sorted(ROOT.glob("docs/product/*.md"))
-    yield from sorted(ROOT.glob("skills/*.md"))
-    yield from sorted(ROOT.glob("*/AGENTS.md"))
-    yield from sorted(ROOT.glob("*.md"))
+    paths = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"],
+        cwd=ROOT,
+        text=True,
+    )
+    for name in paths.split("\0"):
+        if name and (ROOT / name).is_file():
+            yield ROOT / name
 
 
 def headings(text):
@@ -46,9 +50,8 @@ def names(path, symbol):
 
 def main():
     failures = []
-    for doc in documents():
-        if not doc.exists():
-            continue
+    docs = list(documents())
+    for doc in docs:
         text = doc.read_text()
         own = headings(text)
         for link in re.finditer(r"\[([^\]]*)\]\(([^)]+)\)", text):
@@ -73,7 +76,7 @@ def main():
             symbol = label.strip("`")
             if re.fullmatch(r"[A-Za-z_]\w*", symbol) and not names(path, symbol):
                 failures.append(f"{doc.relative_to(ROOT)} -> {path_part} no longer names {symbol}")
-    print(f"checked the guidance links in {len(list(documents()))} documents")
+    print(f"checked local links in {len(docs)} documents")
     for failure in failures:
         print(f"  {failure}")
     return 1 if failures else 0

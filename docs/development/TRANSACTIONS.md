@@ -1,0 +1,99 @@
+# Transactions
+
+<!-- nav:start -->
+
+[Home](../../README.md) · [Development](README.md) · [Architecture](ARCHITECTURE.md) · [Features](FEATURES.md) · [Keystore](KEYSTORE.md) · [Performance](PERFORMANCE.md)
+
+[Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · **Transactions** · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
+<!-- nav:end -->
+
+Follow a payment from recipient selection through review, submission and recovery.
+
+<details>
+<summary>On this page</summary>
+
+- [Contacts](#contacts)
+- [Receive](#receive)
+- [Send](#send)
+- [Submission checks](#submission-checks)
+- [Swaps](#swaps)
+- [Transaction status and recovery](#transaction-status-and-recovery)
+
+</details>
+
+## Contacts
+
+In the CLI, press `P` to open Contacts and view saved addresses. Press `n` to create a contact, `a` to add an address to the selected contact, `Enter` to edit, or `d` to remove an address. Removing the last address removes its contact. The editor accepts pasted addresses and supported payment URIs. It saves the recipient and memo, leaving out any payment amount.
+
+On Network, press Enter or `/` to search by network name or symbol. Use Up and Down to browse matches. Enter applies the selection and moves to Address. Escape cancels the search and keeps the draft. Left and Right cycle networks directly on the form.
+
+In Send, `Ctrl+P` opens the recipient picker for the selected network and `Ctrl+S` saves the current recipient to Contacts. Review shows the contact name, full address, and memo or tag. Manually changing a recipient after picking a contact clears the auto-filled memo. Search for Monero or XMR to save a mainnet address. Monero sends offer saved contacts and other wallets with Monero enabled. The editor checks each address with the same validator used for transfers and hides the memo field.
+
+Contacts are shared across wallets in the same data directory and included in [encrypted backups](../CLI.md#protect-and-restore-your-wallets). See [recipient input](INTEGRATIONS.md#recipient-input-and-deep-links) and [Send](#send).
+
+## Receive
+
+On Receive, the chain list and address details show the total of available, staked, frozen and locked funds for each address. When any funds are staked, frozen or locked, the details show the available amount and each nonzero component on separate rows, with the token amount and its value in the selected currency. Press `s` to open Send with the selected address and network. Send uses only the available amount. Enter and `l` stay on Receive.
+
+Starknet Receive lists OpenZeppelin, Argent, Braavos and OKX accounts derived from the wallet's Starknet key. For an existing wallet, `f` adds any missing Starknet addresses. Each account has its own balance and activation status. `A` reviews activation for the selected account. The CLI uses a single Stark signer for these accounts.
+
+The CLI labels the implicit NEAR address and the Polkadot and Kusama Ed25519 addresses `Legacy` in Receive. The Kusama Substrate address is the primary address for mnemonic wallets. Use **Fetch Addresses** in KSM Receive to add the Legacy address to an existing mnemonic wallet.
+
+## Send
+
+Check the selected account and network, then press `s` on Receive. Enter the recipient, any required memo or destination tag and the amount. Confirm the full address and fee in Review. A watch-only wallet has no signing key.
+
+Send shows the entered amount and available balance in both the asset's units and the selected display currency. Review shows the final amount and network fee in both units using the price of each asset. USD estimates use up to six decimal places on both screens. If the price or exchange rate is unavailable, the CLI shows the crypto amount alone.
+
+The CLI sends native TAO to Bittensor mainnet addresses without a memo. Regular transfers keep the sender account open. Choosing Max allows the sender account to close if its remaining balance is too low.
+
+`Ctrl+P` in Send lists contacts and addresses in the other wallets on the selected network. For Monero, the list includes saved XMR contacts and other wallets with Monero enabled. Press `Ctrl+S` to save the recipient. Selecting a wallet address clears any previous memo. Review shows the selected contact or wallet name and the full recipient address.
+
+## Submission checks
+
+Standard transfers and Starknet activation recheck the fee and available balance after confirmation. Esc cancels a pending check. Changes to the amount or fee require another review. A matching pending transfer blocks a duplicate.
+
+Before broadcasting a transfer or swap, the CLI saves a warning for that wallet. It records returned transaction hashes before clearing the warning. After restart it resumes status checks for known pending transfers, activations and swaps on the active wallet. An unknown outcome blocks further standard transfers and swaps until the user verifies the sender’s history and types `CHECKED` in the `U` dialog. Clearing a warning cannot reverse a transaction. Monero retains its own signed transfer recovery flow.
+
+See [transaction status](#transaction-status-and-recovery) and [Monero recovery](../CLI.md#scan-receive-and-send).
+
+## Swaps
+
+Open Swap with `w` on Portfolio or Receive. The action needs a signing wallet and a compatible destination. Select the paying asset, receiving asset and amount. See [picker keys and amount shortcuts](../CLI.md#swaps).
+
+### Receiving wallet
+
+In the terminal, the receive picker groups enabled assets by saved wallet on swap-enabled networks. Choosing an asset also chooses the wallet that receives it. NEAR Intents, Across, THORChain, Chainflip vault swaps, and Relay direct EVM deposits can pay out to another saved address when the route supports it. Changing the receiving address invalidates the old quote. Confirmation shows the receiving wallet and full address. Origin-chain refunds go to the paying address.
+
+### Review
+
+Check the provider, estimated and minimum amounts received, slippage, network fee and any token approval. Clear the slippage field for Auto. An expired quote requires a fresh review. A listed network alone does not guarantee a live quote.
+
+### Quote checks
+
+The [review code](../../tui/src/network/swap.rs) checks both asset IDs, the sender and destination, and that the quoted amounts are positive. The input cannot exceed the request. When another wallet receives the swap, the address must still belong to that wallet on the receiving network.
+
+The provider mode determines the quote lifetime. When Max changes the spendable native amount after fees, eligible routes need a new quote for that amount. A refreshed quote must still match the selected route.
+
+### Rules
+
+- Confirm the paying and receiving networks even if both assets have the same symbol.
+- Check approval details separately from the proposed swap. A completed approval alone does not mean the trade succeeded.
+- If submission is interrupted, follow [transaction recovery](#transaction-status-and-recovery) before trying again.
+
+The [terminal swap flow](../../tui/src/swap.rs) works with [Core swap providers](../../core/crates/swapper/src). See the [provider checklist](../../core/skills/swapper-checklist.md) for route and contract validation.
+
+## Transaction status and recovery
+
+Use `Ctrl+F` to search locally saved transactions. The results depend on the records in this data directory. A wallet restored from a phrase may have activity that is missing from local search.
+
+| What happened | What to do |
+| --- | --- |
+| A known transaction is pending | Keep its wallet active for status checks. After a restart, reopen the same wallet and data directory. |
+| A standard transfer or swap may have been broadcast without a returned hash | Press `U` in the wallet overview. Check the sender’s activity independently. Esc leaves the warning in place. |
+| You have verified the outcome | Typing `CHECKED` clears the warning and permits another submission. It cannot cancel a payment. |
+| A Monero send is unresolved | Follow the [Monero scan and retry flow](../CLI.md#scan-receive-and-send). Resending the saved signed transaction is different from preparing a new payment. |
+
+A balance increase alone cannot identify the sender or prove a particular transaction settled. See [submission checks](#submission-checks) and [swap destinations](#swaps).
+
+[Back to top](#transactions)
