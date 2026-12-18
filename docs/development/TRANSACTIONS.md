@@ -45,6 +45,8 @@ Check the selected account and network, then press `s` on Receive. Enter the rec
 
 Send shows the entered amount and available balance in both the asset's units and the selected display currency. Review shows the final amount and network fee in both units using the price of each asset. USD estimates use up to six decimal places on both screens. If the price or exchange rate is unavailable, the CLI shows the crypto amount alone.
 
+On Amount, `f` switches between crypto and the selected fiat currency, falling back to USD for a crypto display currency. Switching clears the draft amount and Max. Max always uses crypto. Fiat input accepts a positive decimal number with a period and no grouping or currency symbol. A paste replaces the amount. The price must be less than five minutes old, with no failed price or FX update. The CLI divides by the asset price in the selected fiat currency and rounds down to whole atomic units. An amount below one atomic unit cannot proceed. This applies to Monero too. The amount excludes fees. Review the exact crypto amount before signing.
+
 The CLI sends native TAO to Bittensor mainnet addresses without a memo. Regular transfers keep the sender account open. Choosing Max allows the sender account to close if its remaining balance is too low.
 
 `Ctrl+P` in Send lists contacts and addresses in the other wallets on the selected network. For Monero, the list includes saved XMR contacts and other wallets with Monero enabled. Press `Ctrl+S` to save the recipient. Selecting a wallet address clears any previous memo. Review shows the selected contact or wallet name and the full recipient address.
@@ -60,6 +62,8 @@ See [transaction status](#transaction-status-and-recovery) and [Monero recovery]
 ## Swaps
 
 Open Swap with `w` on Portfolio or Receive. The action needs a signing wallet and a compatible destination. Select the paying asset, receiving asset and amount. See [picker keys and amount shortcuts](../CLI.md#swaps).
+
+On Amount, `f` uses the same fiat conversion as Send for the paying asset. Changing that asset or using the percentage or Max shortcuts returns to crypto. A changed conversion invalidates the old quote when refreshing or opening review. Review uses the provider’s actual crypto amounts and shows display currency estimates when available.
 
 ### Receiving wallet
 

@@ -1,9 +1,11 @@
 use gemstone::services::preferences::GemPreferencesStore;
+use num_bigint::BigUint;
+use number_formatter::{BigNumberFormatter, Decimal};
 use prices::providers::frankfurter::FiatQuote;
 use primitives::{Asset, AssetId, Chain};
 use serde::{Deserialize, Serialize};
 
-use crate::app::{App, BackgroundEvent, Modal, Tab};
+use crate::app::{App, BackgroundEvent, FetchStatus, Modal, Tab};
 use crate::network::WalletNetwork;
 
 use crate::statistics::native_quote_chain;
@@ -77,6 +79,72 @@ impl DisplayCurrency {
             Self::Asset { id, symbol } => Self::Asset { id: Self::quote_id(id), symbol },
             currency => currency,
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct FiatInput {
+    pub currency: DisplayCurrency,
+    asset: AssetId,
+}
+
+impl FiatInput {
+    pub fn new(app: &App, asset: AssetId) -> Self {
+        let currency = if app.display_currency.is_fiat() { app.display_currency.clone() } else { DisplayCurrency::Usd };
+        Self { currency, asset }
+    }
+
+    pub fn paste(text: &str) -> Result<String, &'static str> {
+        let text = text.trim();
+        Self::parse(text)?;
+        Ok(text.to_owned())
+    }
+
+    fn parse(text: &str) -> Result<Decimal, &'static str> {
+        let invalid = "Use a positive fiat amount with digits and a decimal point";
+        if text.len() > 40 || !text.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.') {
+            return Err(invalid);
+        }
+        text.parse::<Decimal>().ok().filter(|value| !value.is_zero()).ok_or(invalid)
+    }
+
+    pub fn value(&self, app: &App, text: &str, asset: &AssetId, decimals: u32) -> Result<BigUint, &'static str> {
+        if asset != &self.asset {
+            return Err("Pay asset changed. Re-enter the amount");
+        }
+        let amount = Self::parse(text)?;
+        let key = asset.to_string();
+        let unavailable = "Refresh prices or press f to enter crypto";
+        let price = app.statistics.display_price(asset, app.prices.get(&key)).ok_or(unavailable)?;
+        let age = primitives::DateTime::now().timestamp() - price.updated_at.timestamp();
+        if !(0..300).contains(&age) || matches!(app.price_statuses.get(&key), Some(FetchStatus::Failed(_))) {
+            return Err(unavailable);
+        }
+        let fx = if self.currency == DisplayCurrency::Usd {
+            1.0
+        } else {
+            app.fiat_rates
+                .iter()
+                .find(|quote| quote.symbol.as_ref() == self.currency.symbol())
+                .filter(|quote| !app.fiat_rates_failed && quote.rate.is_finite() && quote.rate > 0.0)
+                .ok_or("Exchange rate unavailable. Press f to enter crypto")?
+                .rate
+        };
+        let usd = price.price.to_string().parse::<Decimal>().map_err(|_| unavailable)?;
+        let rate = fx.to_string().parse::<Decimal>().map_err(|_| unavailable)?;
+        let price = usd * rate;
+        let scale = amount.scale().max(price.scale());
+        let units = amount.with_scale(scale + i64::from(decimals));
+        let value = units.digits().magnitude() / price.with_scale(scale).digits().magnitude();
+        if value == BigUint::ZERO {
+            return Err("Amount is below one atomic unit");
+        }
+        Ok(value)
+    }
+
+    pub fn crypto_text(&self, app: &App, text: &str, asset: &AssetId, decimals: u32) -> Result<String, &'static str> {
+        let value = self.value(app, text, asset, decimals)?;
+        BigNumberFormatter::plain_value(value, decimals).map_err(|_| "Invalid crypto amount")
     }
 }
 

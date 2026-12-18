@@ -1334,7 +1334,7 @@ impl DisplayRate {
         self.convert(usd).map_or_else(|| "-".into(), |amount| self.format_converted(amount))
     }
 
-    fn transaction_estimate(&self, app: &App, amount: impl std::fmt::Display, decimals: u32, asset_id: &AssetId) -> Span<'static> {
+    pub(crate) fn transaction_estimate(&self, app: &App, amount: impl std::fmt::Display, decimals: u32, asset_id: &AssetId) -> Span<'static> {
         let estimate = (|| {
             let price = app.statistics.display_price(asset_id, app.prices.get(&asset_id.to_string()))?;
             let units = BigNumberFormatter::value_as_f64(amount, decimals).ok()?;
@@ -1891,14 +1891,24 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         }
     };
 
-    let amount_text = if monero && app.send.is_max {
+    let amount_text = if let Some(fiat) = &app.send.fiat {
+        format!(" {} {}", app.send.amount, fiat.currency.symbol())
+    } else if monero && app.send.is_max {
         " MAX (network fee deducted at review)".into()
     } else {
         format!(" {} {symbol}{}", app.send.amount, if app.send.is_max { " [MAX]" } else { "" })
     };
-    let estimate = if !app.send.is_max
-        && let Ok(value) = BigNumberFormatter::value_from_amount_exact(app.send.amount.trim(), decimals)
-        && value != num_bigint::BigUint::ZERO
+    let estimate = if let Some(fiat) = &app.send.fiat {
+        if app.send.amount.is_empty() {
+            Span::default()
+        } else {
+            match fiat.crypto_text(app, &app.send.amount, asset_id, decimals) {
+                Ok(value) => Span::styled(format!(" ≈ {value} {symbol}"), Style::default().fg(CONVERSION)),
+                Err(error) => Span::styled(format!("  {error}"), Style::default().fg(WARN)),
+            }
+        }
+    } else if !app.send.is_max
+        && let Ok(value) = app.send_value(asset_id, decimals)
     {
         rate.transaction_estimate(app, &value, decimals, asset_id)
     } else {
@@ -1910,7 +1920,9 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         estimate,
         Span::raw("   "),
         Span::styled("[m]", Style::default().fg(ACCENT)),
-        Span::styled(" Max", Style::default().fg(MUTED)),
+        Span::styled(" Max  ", Style::default().fg(MUTED)),
+        Span::styled("[f]", Style::default().fg(ACCENT)),
+        Span::styled(if app.send.fiat.is_some() { " Crypto" } else { " Fiat" }, Style::default().fg(MUTED)),
     ];
 
     let shortcuts = "Send Transaction  [Ctrl+P] Pick recipient  [Ctrl+S] Save contact  [Ctrl+U] Clear  [Esc] Back";
@@ -5609,6 +5621,14 @@ mod tests {
         app.portfolio_screen = PortfolioScreen::MoneroSend;
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert!(buffer_text(terminal.backend().buffer()).contains("2 XMR ($200.00)"));
+        app.send.focused = SendField::Amount;
+        app.handle_key(KeyCode::Char('f').into());
+        app.handle_paste("25");
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let xmr = buffer_text(terminal.backend().buffer());
+        assert!(xmr.contains("25 USD ≈ 0.25 XMR"), "{xmr}");
+        app.handle_key(KeyCode::Char('f').into());
+        assert!(app.send.amount.is_empty());
 
         app.portfolio_screen = PortfolioScreen::Send {
             symbol: asset.symbol.clone(),

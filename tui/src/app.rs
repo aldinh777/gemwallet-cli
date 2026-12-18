@@ -1,4 +1,4 @@
-use crate::display_currency::DisplayCurrency;
+use crate::display_currency::{DisplayCurrency, FiatInput};
 pub use block_explorers::MONERO_EXPLORER_URL;
 use gemstone::address::parse_address;
 use prices::providers::frankfurter::FiatQuote;
@@ -1023,6 +1023,7 @@ pub struct SendFormState {
     pub recipient: String,
     recipient_source: Option<RecipientSource>,
     pub amount: String,
+    pub fiat: Option<FiatInput>,
     pub memo: String,
     pub priority: FeePriority,
     pub is_max: bool,
@@ -1037,6 +1038,7 @@ impl Default for SendFormState {
             recipient: String::new(),
             recipient_source: None,
             amount: String::new(),
+            fiat: None,
             memo: String::new(),
             priority: FeePriority::Normal,
             is_max: false,
@@ -1526,6 +1528,7 @@ pub struct App {
     pub display_currency: DisplayCurrency,
     pub fiat_rates: Vec<FiatQuote>,
     pub fiat_rates_pending: bool,
+    pub fiat_rates_failed: bool,
     pub store: Arc<LocalStore>,
     pub wallet_service: Arc<WalletService>,
     pub network: Arc<WalletNetwork>,
@@ -2028,6 +2031,7 @@ impl App {
             display_currency: DisplayCurrency::load(&store),
             fiat_rates: Vec::new(),
             fiat_rates_pending: false,
+            fiat_rates_failed: false,
             store,
             wallet_service,
             network,
@@ -2888,6 +2892,7 @@ impl App {
         match event {
             BackgroundEvent::FiatRates(result) => {
                 self.fiat_rates_pending = false;
+                self.fiat_rates_failed = result.is_err();
                 match result {
                     Ok(rates) => {
                         self.fiat_rates = rates;
@@ -3403,6 +3408,7 @@ impl App {
                         if !is_activation {
                             self.send.recipient.clear();
                             self.send.amount.clear();
+                            self.send.fiat = None;
                             self.send.memo.clear();
                             self.send.is_max = false;
                         }
@@ -3652,6 +3658,16 @@ impl App {
             match self.send.focused {
                 SendField::Recipient => self.send.edit_recipient().push_str(sanitized.trim()),
                 SendField::Amount => {
+                    if self.send.fiat.is_some() {
+                        match FiatInput::paste(text) {
+                            Ok(amount) => self.send.amount = amount,
+                            Err(error) => {
+                                self.send.amount.clear();
+                                self.set_status(error, true);
+                            }
+                        }
+                        return;
+                    }
                     let filtered: String = sanitized.chars().filter(|ch| ch.is_ascii_digit() || *ch == '.').collect();
                     self.send.amount.push_str(&filtered);
                     self.send.is_max = false;
@@ -4157,11 +4173,7 @@ impl App {
         let amount = if self.send.is_max {
             monero_transfer::TransferAmount::Max
         } else {
-            let amount = BigNumberFormatter::value_from_amount_exact(self.send.amount.trim(), 12)
-                .ok()
-                .and_then(|value| u64::try_from(value).ok())
-                .filter(|amount| *amount > 0)
-                .ok_or("Enter a positive amount with at most 12 decimal places")?;
+            let amount = u64::try_from(self.send_value(&Chain::Monero.as_asset_id(), 12)?).map_err(|_| "Amount exceeds the Monero transfer limit")?;
             monero_transfer::TransferAmount::Exact(amount)
         };
         let saved = self.active_monero_wallet().ok_or("No enabled Monero wallet")?;
@@ -4367,6 +4379,9 @@ impl App {
             KeyCode::Char('s') if key.modifiers.is_empty() => {
                 let selected = &holdings[current_index];
                 if let Some(index) = self.assets.iter().position(|item| item.id == selected.asset.id) {
+                    if self.send.fiat.take().is_some() {
+                        self.send.amount.clear();
+                    }
                     self.send.asset_index = index;
                     self.send.is_max = false;
                 }
@@ -4607,9 +4622,14 @@ impl App {
                     match self.send.focused {
                         SendField::Recipient => self.send.edit_recipient().push(ch),
                         SendField::Amount => {
-                            if ch == 'm' && key.modifiers.is_empty() {
+                            if ch == 'f' && key.modifiers.is_empty() {
+                                let id = if monero { Some(Chain::Monero.as_asset_id()) } else { self.selected_send_asset().map(|asset| asset.id.clone()) };
+                                self.send.fiat = if self.send.fiat.is_some() { None } else { id.map(|id| FiatInput::new(self, id)) };
+                                self.send.amount.clear();
+                                self.send.is_max = false;
+                            } else if ch == 'm' && key.modifiers.is_empty() {
                                 self.fill_max_send_amount();
-                            } else if ch.is_ascii_digit() || ch == '.' {
+                            } else if ch.is_ascii_digit() || ch == '.' || (self.send.fiat.is_some() && matches!(ch, ',' | '-' | '+' | 'e' | 'E')) {
                                 self.send.amount.push(ch);
                                 self.send.is_max = false;
                             }
@@ -4673,6 +4693,7 @@ impl App {
 
     fn fill_max_send_amount(&mut self) {
         if self.portfolio_screen == PortfolioScreen::MoneroSend {
+            self.send.fiat = None;
             self.send.amount.clear();
             self.send.is_max = true;
             return;
@@ -4680,10 +4701,21 @@ impl App {
         if let Some(asset) = self.selected_send_asset().cloned() {
             let formatted = self.format_send_balance(&asset);
             if formatted != "-" {
+                self.send.fiat = None;
                 self.send.amount = formatted;
                 self.send.is_max = !asset.id.is_token();
             }
         }
+    }
+
+    pub(crate) fn send_value(&self, asset: &AssetId, decimals: u32) -> Result<num_bigint::BigUint, &'static str> {
+        if let Some(fiat) = &self.send.fiat {
+            return fiat.value(self, &self.send.amount, asset, decimals);
+        }
+        BigNumberFormatter::value_from_amount_exact(self.send.amount.trim(), decimals)
+            .ok()
+            .filter(|value| *value > num_bigint::BigUint::ZERO)
+            .ok_or("Enter a valid positive amount")
     }
 
     fn submit_send_form(&mut self) {
@@ -4707,11 +4739,10 @@ impl App {
             self.set_status(format!("Invalid {} recipient address", asset.chain()), true);
             return;
         }
-        let amount_str = self.send.amount.trim();
-        let value = match BigNumberFormatter::value_from_amount_exact(amount_str, asset.decimals) {
-            Ok(value) if value > num_bigint::BigUint::from(0u32) => value,
-            _ => {
-                self.set_status("Enter a valid positive amount", true);
+        let value = match self.send_value(&asset.id, asset.decimals) {
+            Ok(value) => value,
+            Err(error) => {
+                self.set_status(error, true);
                 return;
             }
         };
@@ -7399,7 +7430,11 @@ mod tests {
         app.modal = None;
         app.tab = Tab::Portfolio;
         app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
-        app.handle_paste("0.1");
+        let market_price = |price| Price::new(price, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko);
+        app.prices.insert(pay.id.to_string(), market_price(2000.0));
+        app.prices.insert(receive.id.to_string(), market_price(100.0));
+        app.handle_key(KeyCode::Char('f').into());
+        app.handle_paste("200");
         let generation = app.swap_request;
         let value = 100_000_000_000_000_000u64.into();
         let request = quote_request(&wallet, &pay, &receive, value, false, None).unwrap();
@@ -7423,6 +7458,7 @@ mod tests {
         let quoted = render(&mut terminal, &mut app);
         assert!(quoted.contains("Near Intents") || quoted.contains("NEAR Intents"), "{quoted}");
         assert!(quoted.contains("Minimum received  1.98"), "{quoted}");
+        assert!(quoted.contains("200 USD ≈ 0.1 ETH") && quoted.contains("2 SOL · Solana ($200.00)"), "{quoted}");
 
         app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert_eq!(app.swap_request, generation, "moving focus preserves the current quote");
@@ -7447,6 +7483,16 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        app.prices.insert(pay.id.to_string(), market_price(1000.0));
+        app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        let repriced = render(&mut terminal, &mut app);
+        assert!(repriced.contains("200 USD ≈ 0.2 ETH") && !repriced.contains("Minimum received"), "{repriced}");
+        app.handle_paste("-20");
+        let invalid = render(&mut terminal, &mut app);
+        assert!(invalid.contains("positive fiat amount") && !invalid.contains("≈ 0.2 ETH"), "{invalid}");
+        app.handle_key(KeyCode::F(3).into());
+        let half = render(&mut terminal, &mut app);
+        assert!(half.contains("0.5  (available 1 ETH)"), "{half}");
         app.handle_paste("0.2");
         app.handle_background(BackgroundEvent::Swap(generation, crate::swap::SwapEvent::Answer(input, Box::new(answer))));
         let edited = render(&mut terminal, &mut app);
@@ -9595,6 +9641,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_fiat_amount_rounds_down_and_requires_current_prices() {
+        let (mut app, dir) = test_app("fiat_entry");
+        let asset = Asset::from_chain(Chain::Ethereum);
+        let price = |usd, time| Price::new(usd, 0.0, time, primitives::PriceProvider::Coingecko);
+        let now = primitives::DateTime::now();
+        app.display_currency = DisplayCurrency::Eur;
+        let fiat = FiatInput::new(&app, asset.id.clone());
+        app.prices.insert(asset.id.to_string(), price(3.0, now));
+        assert!(fiat.value(&app, "10", &asset.id, 6).is_err());
+        app.fiat_rates.push(FiatQuote {
+            symbol: primitives::Currency::EUR,
+            rate: 0.8,
+            date: "2025-12-08".into(),
+            previous: None,
+        });
+        assert_eq!(fiat.crypto_text(&app, "10", &asset.id, 6).unwrap(), "4.166666");
+        assert_eq!(fiat.crypto_text(&app, "2.40", &asset.id, 18).unwrap(), "1");
+        assert!(fiat.value(&app, "1", &Chain::Base.as_asset_id(), 6).is_err());
+        for invalid in ["", "0", "-1", "1,20", "1e5", "1.2.3", "0.0000001", "NaN", "1\n2"] {
+            assert!(fiat.value(&app, invalid, &asset.id, 6).is_err(), "{invalid}");
+        }
+        app.handle_background(BackgroundEvent::FiatRates(Err("unavailable".into())));
+        assert!(fiat.value(&app, "10", &asset.id, 6).is_err());
+        app.display_currency = DisplayCurrency::Sat;
+        let usd = FiatInput::new(&app, asset.id.clone());
+        assert_eq!(usd.currency, DisplayCurrency::Usd);
+        assert_eq!(usd.crypto_text(&app, "5", &asset.id, 0).unwrap(), "1");
+        for invalid in [price(0.0, now), price(f64::NAN, now), price(2.0, primitives::DateTime::from_timestamp(now.timestamp() - 301))] {
+            app.prices.insert(asset.id.to_string(), invalid);
+            assert!(usd.value(&app, "10", &asset.id, 6).is_err());
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn test_send_fixed_asset_uppercase_typing_and_max_shortcut() {
         let (mut app, dir) = test_app("send_fixes");
         let words = app.wallet_service.generate_mnemonic(12).unwrap();
@@ -9644,6 +9725,14 @@ mod tests {
         assert_eq!(app.send.focused, SendField::Amount);
         assert_eq!(app.send.amount, "2.5");
         assert!(app.send.is_max);
+        app.handle_key(KeyCode::Char('f').into());
+        assert!(app.send.amount.is_empty() && !app.send.is_max);
+        app.handle_paste("5,00");
+        assert!(app.send.amount.is_empty() && app.send_value(&initial_asset, 18).is_err());
+        app.handle_paste("50");
+        assert_eq!(app.send_value(&initial_asset, 18).unwrap(), num_bigint::BigUint::from(25_000_000_000_000_000u64));
+        app.handle_key(KeyCode::Char('m').into());
+        assert!(app.send.fiat.is_none() && app.send.is_max);
 
         app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert!(!app.send.is_max);

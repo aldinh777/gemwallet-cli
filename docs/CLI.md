@@ -98,11 +98,13 @@ Select an asset in Portfolio and press Enter. Confirm the [network and address t
 
 Press `P` for Contacts. Use `Ctrl+P` in Send to choose a contact or another wallet’s address on the selected network. Use `Ctrl+S` in Send to save a contact. Review shows the name alongside the full address and any memo or destination tag.
 
+On **Amount** in Send or Swap, press `f` to switch between crypto and fiat. Switching clears the amount. Choose USD, EUR, IDR or JPY with `c` before opening the form. A crypto display currency uses USD for fiat entry. Enter a plain number such as `25.50` and check the crypto amount shown beside it. If the price is stale, refresh Portfolio with `r`. Fees are separate.
+
 Pending transfers and swaps with known hashes resume status checks while their wallet is active. If a broadcast times out, the network may already have accepted the transaction. Press `U` from that wallet's overview to inspect the warning. Verify the sender's activity independently before typing `CHECKED` to permit another submission. Esc keeps the warning. The CLI never automatically resends an uncertain payment. See [submission and recovery](development/TRANSACTIONS.md#submission-checks).
 
 ## Swaps
 
-Press `w` from Portfolio or Receive with an unlocked wallet. Move between rows with Up and Down or `j` and `k`. Press Enter or `l` to open a picker, and `/` to filter its choices. Type an amount or press F2, F3, or F4 for 25%, 50%, or the maximum available. The Receive asset picker groups eligible assets by saved wallet. Choose a token under the wallet that should receive it. Clear the slippage field for Auto.
+Press `w` from Portfolio or Receive with an unlocked wallet. Move between rows with Up and Down or `j` and `k`. Press Enter or `l` to open a picker, and `/` to filter its choices. Type the amount to pay in crypto or press `f` on Amount for [fiat entry](#contacts-and-transfers). Press F2, F3, or F4 for 25%, 50%, or the maximum available in crypto. The Receive asset picker groups eligible assets by saved wallet. Choose a token under the wallet that should receive it. Clear the slippage field for Auto.
 
 The `[w] Swap` hint is gray when the selected asset has no eligible destination or the wallet cannot sign.
 

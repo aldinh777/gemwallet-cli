@@ -18,6 +18,7 @@ use primitives::{Asset, AssetId, ChainAsset, Wallet, WalletType};
 
 use crate::app::{App, BackgroundEvent, ChainHolding, Modal, PortfolioGroup};
 
+use crate::display_currency::FiatInput;
 use crate::network::{PreparedSwap, SwapRecipient};
 
 const QUOTE_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -119,6 +120,7 @@ pub(crate) struct SwapForm {
     field: usize,
     pub(crate) picker: Option<SwapPicker>,
     amount: String,
+    fiat: Option<FiatInput>,
     slippage: String,
     session: GemSwapSession,
     stage: SwapStage,
@@ -147,6 +149,11 @@ fn number_format() -> GemNumberFormat {
 
 fn amount_text(value: impl std::fmt::Display, decimals: u32) -> String {
     BigNumberFormatter::value(value, decimals).unwrap_or_else(|_| "Unavailable".into())
+}
+
+fn swap_amount(app: &App, asset: &Asset, value: impl std::fmt::Display) -> String {
+    let estimate = app.display_rate().transaction_estimate(app, &value, asset.decimals, &asset.id);
+    format!("{} {}{}", amount_text(value, asset.decimals), asset_label(asset), estimate.content)
 }
 
 fn asset_label(asset: &Asset) -> String {
@@ -201,7 +208,14 @@ impl SwapForm {
         self.request = app.swap_request;
         self.first_quote_at = None;
         self.quote_at = None;
-        let slippage = match self.slippage_bps() {
+        let input = self.slippage_bps().and_then(|slippage| {
+            let amount = match &self.fiat {
+                Some(fiat) if !self.amount.is_empty() => fiat.crypto_text(app, &self.amount, &self.pay().id, self.pay().decimals)?,
+                _ => self.amount.clone(),
+            };
+            Ok((amount, slippage))
+        });
+        let (amount, slippage) = match input {
             Ok(value) => value,
             Err(error) => {
                 self.error = Some(error.into());
@@ -211,9 +225,7 @@ impl SwapForm {
             }
         };
         let preferred = self.session.selected_provider;
-        self.session = self
-            .session
-            .on_input_changed(self.amount.clone(), Some(self.pay().clone()), Some(self.receive().clone()), available.clone(), slippage, number_format());
+        self.session = self.session.on_input_changed(amount, Some(self.pay().clone()), Some(self.receive().clone()), available.clone(), slippage, number_format());
         self.session = GemSwapSession {
             selected_provider: preferred,
             quotes: None,
@@ -228,7 +240,21 @@ impl SwapForm {
         self.refresh_at = self.session.input.as_ref().map(|_| Instant::now() + QUOTE_DEBOUNCE);
     }
 
+    fn refresh_fiat_input(&mut self, app: &mut App) -> bool {
+        let Some(fiat) = &self.fiat else { return false };
+        let current = fiat.value(app, &self.amount, &self.pay().id, self.pay().decimals).ok();
+        if current == self.session.pay_value {
+            return false;
+        }
+        self.stage = SwapStage::Input;
+        self.change_input(app);
+        true
+    }
+
     fn quote_round(&mut self, app: &mut App) {
+        if self.refresh_fiat_input(app) {
+            return;
+        }
         let Some(input) = self.session.input.clone() else { return };
         app.swap_request += 1;
         self.request = app.swap_request;
@@ -337,6 +363,7 @@ impl SwapForm {
         }
         self.pay = index;
         self.amount.clear();
+        self.fiat = None;
         self.session = GemSwapSession::default();
         self.change_input(app);
     }
@@ -349,6 +376,7 @@ impl SwapForm {
         if index == self.pay {
             self.pay = self.receive;
             self.amount.clear();
+            self.fiat = None;
         }
         if !keep_address {
             self.recipient.clone_from(recipient);
@@ -521,12 +549,24 @@ impl SwapForm {
                 let label = |field| if SwapField::FIELDS[self.field] == field { ">" } else { " " };
                 let row = |field, name, value| format!("{} {name:<15} {value}", label(field));
                 lines.push(row(SwapField::Pay, "Pay asset", asset_label(self.pay())));
+                let amount = if let Some(fiat) = &self.fiat {
+                    let equivalent = self
+                        .session
+                        .pay_value
+                        .as_ref()
+                        .and_then(|value| BigNumberFormatter::plain_value(value, self.pay().decimals).ok())
+                        .map(|value| format!(" ≈ {value} {}", self.pay().symbol))
+                        .unwrap_or_default();
+                    format!("{} {}{equivalent}", self.amount, fiat.currency.symbol())
+                } else {
+                    self.amount.clone()
+                };
                 lines.push(row(
                     SwapField::Amount,
                     "Amount",
                     format!(
                         "{}  (available {} {})",
-                        self.amount,
+                        amount,
                         crate::ui::balance_text(app.balances_hidden, || amount_text(self.available(app), self.pay().decimals)),
                         self.pay().symbol
                     ),
@@ -545,7 +585,7 @@ impl SwapForm {
                 if let Some(quote) = self.quote_for_review(app) {
                     let summary = self.summary(app, &quote);
                     lines.push(String::new());
-                    lines.extend(self.quote_lines(&summary));
+                    lines.extend(self.quote_lines(app, &summary));
                 } else if self.session.quote().is_some() || matches!(self.session.quote_phase, GemSwapQuotePhase::Loading { .. }) {
                     lines.push("Requesting provider quotes…".into());
                 } else if let GemSwapQuotePhase::Failed { error, .. } = &self.session.quote_phase {
@@ -557,7 +597,7 @@ impl SwapForm {
             }
             SwapStage::HighImpact { quote, .. } => {
                 lines.push("High price impact. The quoted output is substantially below the input’s market value.".into());
-                lines.extend(self.quote_lines(&self.summary(app, quote)));
+                lines.extend(self.quote_lines(app, &self.summary(app, quote)));
             }
             SwapStage::Preparing { .. } => lines.push("Preparing the selected route and checking the network fee…".into()),
             SwapStage::Confirm { prepared, .. } => {
@@ -565,12 +605,12 @@ impl SwapForm {
                 let confirm = &input.confirm;
                 if let Some(quote) = &input.swap_quote {
                     lines.push(format!("{} · {}", input.wallet.name, quote.data.provider.id.name()));
-                    lines.push(format!("Pay  {} {}", amount_text(&input.value, self.pay().decimals), asset_label(self.pay())));
+                    lines.push(format!("Pay  {}", swap_amount(app, self.pay(), &input.value)));
                     lines.push(format!("From  {}", confirm.input.from.address));
                     let wallet = prepared.recipient.as_ref().map_or(input.wallet.name.as_str(), |recipient| recipient.name.as_str());
                     lines.push(format!("Receive on {} · {wallet}", self.receive().chain()));
                     lines.push(confirm.input.transfer.recipient.address.clone());
-                    lines.extend(self.quote_lines(&self.summary(app, quote)));
+                    lines.extend(self.quote_lines(app, &self.summary(app, quote)));
                 }
                 let fee_asset = self
                     .assets
@@ -579,7 +619,7 @@ impl SwapForm {
                     .cloned()
                     .or_else(|| confirm.fee.fee_asset.is_native().then(|| Asset::from_chain(confirm.fee.fee_asset.chain)));
                 lines.push(match fee_asset {
-                    Some(asset) => format!("Network fee  {} {}", amount_text(&confirm.fee.fee, asset.decimals), asset_label(&asset)),
+                    Some(asset) => format!("Network fee  {}", swap_amount(app, &asset, &confirm.fee.fee)),
                     None => format!("Network fee  {} atomic units ({})", confirm.fee.fee, confirm.fee.fee_asset),
                 });
                 if let Ok(swap) = confirm.input.transfer.input_type.get_swap_data() {
@@ -617,7 +657,7 @@ impl SwapForm {
 
     pub(crate) fn footer(&self) -> &'static str {
         match self.stage {
-            SwapStage::Input => "[↑/↓ or j/k] Move  [l/Enter] Open  [Ctrl+P] Wallet\n[F2] 25%  [F3] 50%  [m/F4] Max  [Ctrl+R] Refresh  [h/Esc] Back",
+            SwapStage::Input => "[↑/↓ or j/k] Move  [l/Enter] Open  [Ctrl+P] Wallet  [f] Fiat/crypto\n[F2] 25%  [F3] 50%  [m/F4] Max  [Ctrl+R] Refresh  [h/Esc] Back",
             SwapStage::HighImpact { .. } => "[Enter] Continue  [Esc] Back",
             SwapStage::Preparing { .. } => "[Esc] Back",
             SwapStage::Confirm { .. } if self.scroll < self.scroll_end.get() => "[↑/↓] Scroll  [Enter] Read remaining details  [Esc] Back",
@@ -627,10 +667,10 @@ impl SwapForm {
         }
     }
 
-    fn quote_lines(&self, summary: &GemSwapQuoteSummary) -> Vec<String> {
+    fn quote_lines(&self, app: &App, summary: &GemSwapQuoteSummary) -> Vec<String> {
         let asset = self.receive();
         let mut lines = vec![
-            format!("Estimated receive  {} {}", amount_text(&summary.quote.to_value, asset.decimals), asset_label(asset)),
+            format!("Estimated receive  {}", swap_amount(app, asset, &summary.quote.to_value)),
             format!(
                 "Minimum received  {} {}  ·  Slippage {}%",
                 amount_text(&summary.min_receive_value, asset.decimals),
@@ -773,6 +813,7 @@ impl App {
             field: SwapField::Amount as usize,
             picker: None,
             amount: String::new(),
+            fiat: None,
             slippage,
             session: GemSwapSession::default(),
             stage: SwapStage::Input,
@@ -797,8 +838,22 @@ impl App {
         } else if matches!(form.stage, SwapStage::Input) {
             match SwapField::FIELDS[form.field] {
                 SwapField::Amount => {
-                    form.amount = number_format().sanitize(text.trim().to_string(), Some(form.pay().decimals as usize), Some(30));
-                    form.change_input(self);
+                    let pasted = if form.fiat.is_some() {
+                        FiatInput::paste(text)
+                    } else {
+                        Ok(number_format().sanitize(text.trim().to_string(), Some(form.pay().decimals as usize), Some(30)))
+                    };
+                    match pasted {
+                        Ok(amount) => {
+                            form.amount = amount;
+                            form.change_input(self);
+                        }
+                        Err(error) => {
+                            form.amount.clear();
+                            form.change_input(self);
+                            form.error = Some(error.into());
+                        }
+                    }
                 }
                 SwapField::Slippage => {
                     form.slippage = number_format().sanitize(text.trim().to_string(), Some(2), Some(2));
@@ -829,17 +884,27 @@ impl App {
                         form.field = SwapField::Recipient as usize;
                         form.open_picker(self, SwapField::Recipient);
                     }
+                    KeyCode::Char('f') if field == SwapField::Amount && key.modifiers.is_empty() => {
+                        form.fiat = if form.fiat.is_some() { None } else { Some(FiatInput::new(self, form.pay().id.clone())) };
+                        form.amount.clear();
+                        form.change_input(self);
+                    }
                     KeyCode::F(2) | KeyCode::F(3) | KeyCode::F(4) | KeyCode::Char('m') => {
                         let percent = match key.code {
                             KeyCode::F(2) => 25,
                             KeyCode::F(3) => 50,
                             _ => 100,
                         };
+                        form.fiat = None;
                         form.amount = amount_text(amount_for_percent(&form.available(self), percent), form.pay().decimals);
                         form.change_input(self);
                     }
                     KeyCode::Char('r') if key.modifiers.contains(KeyModifiers::CONTROL) => form.quote_round(self),
                     KeyCode::Enter | KeyCode::Char('l') if field == SwapField::Review => {
+                        if form.refresh_fiat_input(self) {
+                            self.modal = Some(Modal::Swap(form));
+                            return;
+                        }
                         if let Some((quote, quoted_at)) = form.quote_for_review(self).zip(form.quote_at) {
                             let summary = form.summary(self, &quote);
                             if quoted_at.elapsed() >= quote.data.provider.id.mode().quote_lifetime() {
@@ -866,9 +931,11 @@ impl App {
                             KeyCode::Backspace => {
                                 text.pop();
                             }
-                            KeyCode::Char(ch) if key.modifiers.is_empty() && (ch.is_ascii_digit() || ch == '.') => {
+                            KeyCode::Char(ch) if key.modifiers.is_empty() && (ch.is_ascii_digit() || ch == '.' || (field == SwapField::Amount && form.fiat.is_some() && matches!(ch, ',' | '-' | '+' | 'e'))) => {
                                 text.push(ch);
-                                *text = number_format().sanitize(text.clone(), Some(decimals), Some(if field == SwapField::Slippage { 2 } else { 30 }));
+                                if field == SwapField::Slippage || form.fiat.is_none() {
+                                    *text = number_format().sanitize(text.clone(), Some(decimals), Some(if field == SwapField::Slippage { 2 } else { 30 }));
+                                }
                             }
                             _ => {}
                         }
@@ -882,7 +949,10 @@ impl App {
             SwapStage::HighImpact { quote, quoted_at } => match key.code {
                 KeyCode::Esc | KeyCode::Char('h') => form.stage = SwapStage::Input,
                 KeyCode::Enter if quoted_at.elapsed() < quote.data.provider.id.mode().quote_lifetime() => {
-                    form.prepare(self, *quote.clone(), *quoted_at);
+                    let (quote, quoted_at) = (*quote.clone(), *quoted_at);
+                    if !form.refresh_fiat_input(self) {
+                        form.prepare(self, quote, quoted_at);
+                    }
                 }
                 KeyCode::Enter => {
                     form.stage = SwapStage::Input;
