@@ -84,7 +84,7 @@ pub struct MoneroWalletState {
 pub struct MoneroScanBalance {
     pub address: String,
     pub height: Option<usize>,
-    pub total: Option<u64>,
+    pub balance: Option<gem_monero::MoneroBalance>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -429,9 +429,9 @@ impl LocalStore {
         let wallet = state.monero.get(&wallet_id.id()).filter(|wallet| !wallet.disabled)?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
         Some(MoneroScanBalance {
+            balance: wallet.scan.balance(now).ok(),
             address: wallet.address.clone(),
             height: wallet.scan.checkpoints().next_back().map(|block| block.height),
-            total: wallet.scan.balance(now).ok().map(|balance| balance.total),
         })
     }
 

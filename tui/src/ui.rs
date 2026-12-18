@@ -501,24 +501,14 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) {
 
 fn fiat_reference(app: &App) -> Option<Line<'static>> {
     let quote = app.fiat_quote()?;
-    let history = &app.statistics.history;
-    let text = if app.tab == Tab::Statistics && history.range != PnlRange::Day {
-        let label = history.range.label();
-        match history.historical_fiat(quote) {
-            Some(previous) => format!("{label} estimate · ECB FX {} → {}", previous.date, quote.date),
-            None => format!("ECB FX {} · {label} change unavailable", quote.date),
-        }
-    } else {
-        match &quote.previous {
-            Some((date, _)) => format!("24h estimate · ECB FX {date} → {}", quote.date),
-            None => format!("ECB FX {} · 24h change unavailable", quote.date),
-        }
+    let text = match &quote.previous {
+        Some((date, _)) => format!("24h estimate · ECB FX {date} → {}", quote.date),
+        None => format!("ECB FX {} · 24h change unavailable", quote.date),
     };
     Some(Line::styled(text, Style::default().fg(MUTED)))
 }
 
 fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
-    let reference = fiat_reference(app);
     let display = app.display_rate();
     let hidden = app.balances_hidden;
     let rate = &display;
@@ -541,14 +531,13 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         let [actions, content] = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]).areas(area);
         frame.render_widget(Paragraph::new(shortcut_hints("[r] Refresh  [c] Currency  [h/Esc] Assets")).block(actions_block), actions);
         let mut summary_lines = statistics_asset_summary(rate, hidden, &detail);
-        summary_lines.extend(reference);
         summary_lines.push(account_tracking);
         let title = Span::styled(format!("{} ({})", detail.symbol, detail.name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
         let summary_panel = Paragraph::new(summary_lines).block(Block::bordered().title(title)).wrap(Wrap { trim: true });
         let summary_height = summary_panel.line_count(area.width.saturating_sub(2)) as u16 + 1;
         let [summary, wallets] = Layout::vertical([Constraint::Length(summary_height), Constraint::Fill(1)]).areas(content);
         frame.render_widget(summary_panel, summary);
-        let targets = render_range(frame, summary, range);
+        let targets = render_range(frame, summary, range, "[t/T] ");
 
         let rows = statistics
             .wallet_rows(&detail.id, &app.wallets)
@@ -574,15 +563,45 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     }
 
     let rows = statistics.rows(rate);
+    let area = if statistics.analytics_only || (area.width >= 120 && area.height >= 15) {
+        let [left, right] = Layout::horizontal([Constraint::Min(80), Constraint::Percentage(35)]).areas(area);
+        let analytics = if statistics.analytics_only { area } else { right };
+        let wallet = statistics.analytics_wallet.as_ref();
+        let name = app.wallets.iter().find(|w| Some(&w.id) == wallet).map_or("All wallets", |w| w.name.as_str());
+        let panel = Block::bordered()
+            .title(format!("Portfolio · {name}"))
+            .title(shortcut_hints(if statistics.analytics_only { " [a] Back " } else { " [a] Expand " }).right_aligned())
+            .title_bottom(shortcut_hints(if statistics.performance { " [Tab] Allocation  [w/W] Wallet " } else { " [Tab] Performance  [w/W] Wallet " }));
+        let inside = panel.inner(analytics);
+        frame.render_widget(panel, analytics);
+        if hidden {
+            frame.render_widget(Paragraph::new("Balances hidden · V to show").centered(), inside);
+        } else {
+            let scoped;
+            let holdings = if let Some(wallet) = wallet {
+                scoped = rows.iter().filter_map(|row| statistics.wallet_asset(&row.id, wallet)).collect::<Vec<_>>();
+                &scoped
+            } else {
+                &rows
+            };
+            render_analytics(frame, inside, rate, holdings, &app.wallets, statistics);
+        }
+        if statistics.analytics_only {
+            statistics.range_click_targets.clear();
+            return;
+        }
+        left
+    } else {
+        area
+    };
     let (sort_metric, ascending) = statistics.sorting();
-    let mut summary_lines = vec![
+    let summary_lines = vec![
         statistics_summary(rate, hidden, range.label(), &rows, statistics.hypercore_totals_adjustment()),
-        statistics_sort_line(rate.currency.symbol(), sort_metric, ascending),
         account_tracking,
+        statistics_sort_line(rate.currency.symbol(), sort_metric, ascending),
     ];
-    summary_lines.extend(reference);
     let (tables, summary) = render_statistics_panels(frame, area, actions_block, summary_lines);
-    let targets = render_range(frame, summary, range);
+    let targets = render_range(frame, summary, range, "Range : ");
     let defi_tokens = statistics.sorted_hypercore_tokens(rate);
     let defi_count = defi_tokens.len();
     let asset_count = rows.len();
@@ -645,15 +664,185 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     }
 }
 
+fn render_analytics(frame: &mut Frame, area: Rect, rate: &DisplayRate, rows: &[StatisticsAsset<'_>], app_wallets: &[primitives::Wallet], statistics: &crate::statistics::Statistics) {
+    let mut holdings: Vec<_> = rows.iter().filter_map(|row| Some((row, row.usd?))).filter(|(_, value)| value.is_finite() && *value > 0.0).collect();
+    holdings.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.symbol.cmp(b.0.symbol)).then_with(|| a.0.id.to_string().cmp(&b.0.id.to_string())));
+    let total: f64 = holdings.iter().map(|(_, value)| value).sum();
+    if total == 0.0 {
+        frame.render_widget(Paragraph::new("No priced holdings").centered(), area);
+        return;
+    }
+    let range = statistics.history.range;
+    let area = area.inner(ratatui::layout::Margin::new(1, 0));
+    let width = usize::from(area.width);
+    let mut lines = vec![analytics_row(
+        width,
+        Span::styled(rate.balance(total), Style::default().add_modifier(Modifier::BOLD)),
+        Span::styled(format!("{} holdings", holdings.len()), Style::default().fg(MUTED)),
+    )];
+    let mut headings = Vec::new();
+    let mut section = |lines: &mut Vec<Line<'static>>, title: String, color| {
+        headings.push(lines.len());
+        let mut heading = Line::styled(title, Style::default().fg(color).add_modifier(Modifier::BOLD));
+        let rule = width.saturating_sub(heading.width() + 1);
+        if rule > 0 {
+            heading.push_span(Span::styled(format!(" {}", "─".repeat(rule)), Style::default().fg(MUTED)));
+        }
+        lines.push(heading);
+    };
+    let height = usize::from(area.height.saturating_sub(2));
+    let mut wallet_totals = Vec::new();
+    if statistics.performance || (statistics.analytics_wallet.is_none() && app_wallets.len() > 1) {
+        for wallet in app_wallets.iter().filter(|wallet| statistics.analytics_wallet.as_ref().is_none_or(|id| id == &wallet.id)) {
+            let totals = market_totals(holdings.iter().filter_map(|(row, _)| {
+                let position = statistics.wallet_asset(&row.id, &wallet.id)?;
+                Some((position.usd?, position.pnl_usd()))
+            }));
+            if let Some((usd, pnl)) = totals
+                && usd > 0.0
+            {
+                wallet_totals.push((wallet.name.as_str(), usd, pnl));
+            }
+        }
+        wallet_totals.sort_by(|a, b| b.1.total_cmp(&a.1));
+    }
+    if statistics.performance {
+        let wallet_rows = wallet_totals.len().min(height.saturating_sub(8).max(1));
+        let mut changes = holdings
+            .iter()
+            .filter_map(|(row, usd)| {
+                let (amount, percent) = rate.pnl(*usd, row.pnl_usd()?)?;
+                Some((row.symbol, amount, percent))
+            })
+            .collect::<Vec<_>>();
+        changes.sort_by(|a, b| b.2.total_cmp(&a.2));
+        section(&mut lines, format!("{} returns · {}/{} priced positions", range.label(), changes.len(), holdings.len()), ACCENT);
+        if let (Some(best), Some(worst)) = (changes.first(), changes.last()) {
+            if best.2 == worst.2 {
+                lines.push(analytics_row(width, Span::raw("Return"), Span::raw(format!("{:+.2}%", best.2))));
+            } else {
+                for (label, (symbol, _, percent)) in [("Best ", best), ("Worst", worst)] {
+                    lines.push(analytics_row(width, Span::raw(format!("{label}  {symbol:.10}")), Span::raw(format!("{percent:+.2}%"))));
+                }
+            }
+            changes.retain(|(_, amount, _)| *amount != 0.0);
+            changes.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let positive = changes.partition_point(|(_, amount, _)| *amount > 0.0);
+            let (gains, losses) = changes.split_at_mut(positive);
+            losses.reverse();
+            let room = height.saturating_sub(lines.len() + 2 + wallet_rows);
+            let gain_rows = room.div_ceil(2).max(room.saturating_sub(losses.len().max(1))).min(gains.len().max(1));
+            for (title, entries, limit, color) in [("Largest gains", gains, gain_rows, SUCCESS), ("Largest losses", losses, room.saturating_sub(gain_rows), DANGER)] {
+                section(&mut lines, title.into(), color);
+                if entries.is_empty() {
+                    lines.push(Line::styled("None", Style::default().fg(MUTED)));
+                }
+                for &(symbol, amount, percent) in entries.iter().take(limit.min(5)) {
+                    lines.push(analytics_row(width, Span::raw(format!("{symbol:.10}")), statistics_pnl(rate, Some((amount, percent)))));
+                }
+            }
+        } else {
+            lines.push(Line::raw("Market changes unavailable"));
+        }
+        if wallet_rows > 0 {
+            section(&mut lines, format!("Wallet PnL · {} · {wallet_rows}/{}", range.label(), wallet_totals.len()), ACCENT);
+            for (name, usd, pnl) in wallet_totals.into_iter().take(wallet_rows) {
+                lines.push(analytics_row(width, Span::raw(format!("{name:.14}")), statistics_pnl(rate, pnl.and_then(|amount| rate.pnl(usd, amount)))));
+            }
+        }
+    } else {
+        let top: f64 = holdings.iter().take(3).map(|(_, usd)| usd).sum();
+        section(&mut lines, format!("Asset allocation · Top {} · {:.1}%", holdings.len().min(3), 100.0 * top / total), ACCENT);
+        let mut assets = Vec::new();
+        let mut funds = [0.0; 3];
+        for (row, usd) in &holdings {
+            assets.push((row.symbol, *usd));
+            if let (Some(balance), Some(price)) = (&row.balance, row.price) {
+                for (sum, quantity) in funds.iter_mut().zip([balance.available.clone(), balance.staked.clone(), &balance.locked + &balance.frozen]) {
+                    *sum += BigNumberFormatter::f64_value(quantity, row.decimals) * price.price;
+                }
+            }
+        }
+        let mut wallets: Vec<_> = wallet_totals.iter().map(|&(name, usd, _)| (name, usd)).collect();
+        let room = height.saturating_sub(5);
+        const MAX_ASSETS: usize = 10;
+        let allocation_rows = assets.len().min(MAX_ASSETS + 1);
+        let wallet_rows = wallets.len().min(room.saturating_sub(allocation_rows + 1).max(2));
+        let asset_rows = room.saturating_sub(wallet_rows + usize::from(wallet_rows > 0)).max(1);
+        if assets.len() > MAX_ASSETS || assets.len() > asset_rows {
+            let others = assets.drain((asset_rows - 1).min(MAX_ASSETS)..).map(|(_, value)| value).sum();
+            assets.push(("Others", others));
+        }
+        lines.extend(allocation_lines(area.width, assets, total));
+        section(&mut lines, "Balances".into(), ACCENT);
+        for (label, value) in ["Available", "Staked", "Locked / frozen"].into_iter().zip(funds) {
+            lines.push(analytics_row(width, Span::raw(label), Span::raw(format!("{}  {:>5.1}%", rate.balance(value), 100.0 * value / total))));
+        }
+        if wallet_rows > 0 {
+            let overlap = wallets.iter().map(|(_, v)| v).sum::<f64>() > total * 1.00000001;
+            let title = if overlap { "Wallet shares · overlap" } else { "Wallet shares" };
+            section(&mut lines, format!("{title} · {wallet_rows}/{}", wallets.len()), ACCENT);
+            wallets.truncate(wallet_rows);
+            lines.extend(allocation_lines(area.width, wallets, total));
+        }
+    }
+    let [body, note] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
+    let spare = usize::from(body.height).saturating_sub(lines.len());
+    let top_padding = spare > headings.len();
+    let after_heading = spare > 2 * headings.len();
+    for (index, heading) in headings.into_iter().enumerate().rev() {
+        if after_heading {
+            lines.insert(heading + 1, Line::default());
+        }
+        if index < spare {
+            lines.insert(heading, Line::default());
+        }
+    }
+    if top_padding {
+        lines.insert(0, Line::default());
+    }
+    frame.render_widget(Paragraph::new(lines), body);
+    frame.render_widget(Paragraph::new("Priced assets · excludes DeFi table").centered().style(Style::default().fg(MUTED)), note);
+}
+
+fn analytics_row(width: usize, label: Span<'static>, value: Span<'static>) -> Line<'static> {
+    let padding = width.saturating_sub(label.width() + value.width()).max(1);
+    Line::from(vec![label, Span::raw(" ".repeat(padding)), value])
+}
+
+fn allocation_lines(width: u16, values: Vec<(&str, f64)>, total: f64) -> Vec<Line<'static>> {
+    let colors = [ACCENT, CONVERSION, Color::Magenta, WARN, SUCCESS, Color::Blue];
+    let width = usize::from(width.saturating_sub(21));
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(index, (symbol, value))| {
+            let share = value / total;
+            let filled = ((width as f64 * share).round() as usize).min(width);
+            Line::from(vec![
+                Span::raw(format!("{symbol:<13.13} ")),
+                Span::styled("█".repeat(filled), Style::default().fg(colors[index % colors.len()])),
+                Span::styled("─".repeat(width - filled), Style::default().fg(MUTED)),
+                Span::raw(format!(" {:>5.1}%", share * 100.0)),
+            ])
+        })
+        .collect()
+}
+
 fn render_statistics_panels(frame: &mut Frame, area: Rect, actions_block: Block<'_>, summary: Vec<Line<'_>>) -> (Rect, Rect) {
     let summary = Paragraph::new(summary).block(Block::bordered().title("Statistics Summary")).wrap(Wrap { trim: true });
-    let actions_width = 32;
+    let actions_width = 30;
     let side_by_side = area.width >= 76;
     let summary_width = if side_by_side { area.width - actions_width } else { area.width };
     let summary_height = summary.line_count(summary_width.saturating_sub(2)) as u16 + 1;
-    let actions = Paragraph::new(vec![shortcut_hints("[Enter] Wallets  [h/Esc] Back"), shortcut_hints("[s/S] Sort  [d] Direction"), shortcut_hints("[r] Refresh  [c] Currency")])
-        .block(actions_block)
-        .wrap(Wrap { trim: true });
+    let actions = Paragraph::new(vec![
+        shortcut_hints("[Enter] Wallets [h/Esc] Back"),
+        shortcut_hints("[s/S] Sort  [d] Direction"),
+        shortcut_hints("[r] Refresh  [c] Currency"),
+        shortcut_hints("[t/T] Range"),
+    ])
+    .block(actions_block)
+    .wrap(Wrap { trim: true });
     if side_by_side {
         let [panels, tables] = Layout::vertical([Constraint::Length(summary_height.max(5)), Constraint::Min(4)]).areas(area);
         let [actions_area, summary_area] = Layout::horizontal([Constraint::Length(actions_width), Constraint::Fill(1)]).areas(panels);
@@ -669,15 +858,15 @@ fn render_statistics_panels(frame: &mut Frame, area: Rect, actions_block: Block<
     }
 }
 
-fn render_range(frame: &mut Frame, panel: Rect, selected: PnlRange) -> Vec<(Rect, PnlRange)> {
+fn render_range(frame: &mut Frame, panel: Rect, selected: PnlRange, hint: &'static str) -> Vec<(Rect, PnlRange)> {
     if panel.height < 3 || panel.width < 3 {
         return Vec::new();
     }
     let labels_width = PnlRange::ALL.iter().map(|range| range.label().len() + 2).sum::<usize>();
     let spaced_width = labels_width + PnlRange::ALL.len() - 1;
     let inner = usize::from(panel.width - 2);
-    let hint = "[t/T] ";
-    let mut line = if inner >= spaced_width + hint.len() { shortcut_hints(hint) } else { Line::default() };
+    let mut line = if inner >= labels_width + hint.len() { shortcut_hints(hint) } else { Line::default() };
+    let spaced = inner >= spaced_width + line.width();
     let mut targets = Vec::new();
     let y = panel.bottom() - 2;
     for range in PnlRange::ALL {
@@ -694,7 +883,7 @@ fn render_range(frame: &mut Frame, panel: Rect, selected: PnlRange) -> Vec<(Rect
             Style::default().fg(MUTED)
         };
         line.push_span(Span::styled(label, style));
-        if inner >= spaced_width {
+        if spaced {
             line.push_span(" ");
         }
     }
@@ -703,14 +892,14 @@ fn render_range(frame: &mut Frame, panel: Rect, selected: PnlRange) -> Vec<(Rect
 }
 
 fn statistics_sort_line(currency: &str, selected: SortMetric, ascending: bool) -> Line<'static> {
-    let mut line = Line::raw("Sort:");
+    let mut line = Line::raw("Sort  :");
     for metric in SortMetric::ALL {
         line.push_span(Span::raw(" "));
         let label = format!("[{}]", metric.label(currency));
         if metric == selected {
             line.push_span(Span::styled(label, Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
         } else {
-            line.push_span(Span::raw(label));
+            line.push_span(Span::styled(label, Style::default().fg(MUTED)));
         }
     }
     line.push_span(Span::raw(if ascending { " ↑" } else { " ↓" }));
@@ -745,12 +934,16 @@ fn statistics_summary(rate: &DisplayRate, hidden: bool, range: &str, rows: &[Sta
     let totals = market_totals(rows.iter().filter_map(|row| Some((row.usd?, row.pnl_usd()))).chain(defi));
     let usd = totals.map(|(usd, _)| usd);
     let pnl = totals.and_then(|(usd, pnl)| rate.pnl(usd, pnl?));
+    let usd_text = usd.map_or_else(|| "-".into(), |v| rate.balance(v));
+    Line::from(vec![Span::raw(format!("Total {usd_text}  {range} PnL ")), statistics_pnl(rate, pnl)])
+}
+
+fn statistics_pnl(rate: &DisplayRate, pnl: Option<(f64, f64)>) -> Span<'static> {
     let (pnl_text, pnl_color) = pnl.map_or(("—".into(), MUTED), |(amount, percentage)| {
         let (amount, color) = format_pnl_amount(rate, amount, percentage);
         (format!("{amount} {percentage:+.2}%"), color)
     });
-    let usd_text = usd.map_or_else(|| "-".into(), |v| rate.balance(v));
-    Line::from(vec![Span::raw(format!("Total {usd_text}  {range} PnL ")), Span::styled(pnl_text, Style::default().fg(pnl_color))])
+    Span::styled(pnl_text, Style::default().fg(pnl_color))
 }
 
 fn statistics_table(rate: &DisplayRate, rows: Vec<Row<'static>>, title: String) -> Table<'static> {
@@ -3032,7 +3225,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Tab::Debug => "↑/↓ Select · Enter Open · ←/→ Pan · a All · i Info · e Errors",
                 Tab::Nodes => "/ Filter · ↑/↓ Select · Enter Open · Esc Back",
                 Tab::Statistics if app.statistics.detail.is_some() => "t/T Range · c Currency · ↑/↓ Scroll · Esc Assets",
-                Tab::Statistics => "t/T Range · s/S Sort · d Direction · g Groups · c Currency · ↑/↓ Scroll · Esc Back",
+                Tab::Statistics => "a Analytics · Tab View · [w/W] Wallet · t/T Range · s/S Sort · d Direction · g Groups · c Currency · ↑/↓ Scroll · Esc Back",
             };
             let lines = vec![
                 Line::styled(format!("{:?}", app.tab), Style::default().fg(ACCENT)),
@@ -3812,6 +4005,73 @@ mod tests {
     use tokio::sync::mpsc;
     use zeroize::Zeroizing;
 
+    fn statistics_test_holdings() -> Vec<StatisticsAsset<'static>> {
+        let symbols = ["G1", "G2", "G3", "G4", "G5", "G6", "L1", "L2", "L3", "L4", "L5", "L6"];
+        symbols
+            .into_iter()
+            .enumerate()
+            .map(|(index, symbol)| StatisticsAsset {
+                id: AssetId::from_token(Chain::Ethereum, symbol),
+                symbol,
+                name: symbol,
+                decimals: 0,
+                price: None,
+                change: Some(if index < 6 { 10.0 } else { -10.0 }),
+                quantity: None,
+                balance: None,
+                usd: Some((index % 6 + 1) as f64 * 100.0),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_statistics_groups_assets_beyond_top_ten() {
+        let statistics = crate::statistics::Statistics::default();
+        let rate = DisplayRate {
+            currency: DisplayCurrency::Usd,
+            units_per_usd: Some(1.0),
+            benchmark_change: Some(0.0),
+        };
+        let rows = statistics_test_holdings();
+        for (height, count, visible, remaining) in [(32, 10, 10, None), (32, 11, 10, Some("2.8%")), (32, 12, 10, Some("4.8%")), (13, 12, 5, Some("38.1%"))] {
+            let mut terminal = Terminal::new(TestBackend::new(60, height)).unwrap();
+            terminal.draw(|frame| render_analytics(frame, frame.area(), &rate, &rows[..count], &[], &statistics)).unwrap();
+            let screen = buffer_text(terminal.backend().buffer());
+            let mut allocation = screen
+                .lines()
+                .map(str::trim)
+                .skip_while(|line| !line.starts_with("Asset allocation"))
+                .skip(1)
+                .take_while(|line| !line.starts_with("Balances"))
+                .filter(|line| !line.is_empty());
+            assert_eq!(allocation.by_ref().take(visible).filter(|line| line.starts_with(['G', 'L'])).count(), visible);
+            if let Some(percentage) = remaining {
+                let others = allocation.next().unwrap();
+                assert!(others.starts_with("Others") && others.trim_end().ends_with(percentage), "{others}");
+            }
+            assert!(allocation.next().is_none());
+        }
+    }
+
+    #[test]
+    fn test_statistics_limits_gains_and_losses_independently() {
+        let mut statistics = crate::statistics::Statistics::default();
+        statistics.performance = true;
+        let rate = DisplayRate {
+            currency: DisplayCurrency::Usd,
+            units_per_usd: Some(1.0),
+            benchmark_change: Some(0.0),
+        };
+        let rows = statistics_test_holdings();
+        let mut terminal = Terminal::new(TestBackend::new(60, 32)).unwrap();
+        terminal.draw(|frame| render_analytics(frame, frame.area(), &rate, &rows, &[], &statistics)).unwrap();
+        let screen = buffer_text(terminal.backend().buffer());
+        let (gains, losses) = screen.split_once("Largest gains").unwrap().1.split_once("Largest losses").unwrap();
+        let ranked = |section: &str, prefix: char| section.lines().map(str::trim).filter(|line| line.starts_with(prefix)).map(|line| line[..2].to_owned()).collect::<Vec<_>>();
+        assert_eq!(ranked(gains, 'G'), ["G6", "G5", "G4", "G3", "G2"]);
+        assert_eq!(ranked(losses, 'L'), ["L6", "L5", "L4", "L3", "L2"]);
+    }
+
     #[tokio::test]
     async fn test_statistics_totals_and_wallet_breakdown() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -3903,14 +4163,20 @@ mod tests {
         assert_eq!(buffer[(1, (statistics_actions + 1) as u16)].fg, ACCENT);
         assert!(overview.lines().nth(statistics_actions + 2).unwrap().contains("[s/S] Sort  [d] Direction"));
         assert!(overview.lines().nth(statistics_actions + 3).unwrap().contains("[r] Refresh  [c] Currency"));
-        let summary_column = 32;
+        let summary_column = 30;
         assert!(overview.lines().nth(statistics_actions).unwrap().chars().skip(summary_column).collect::<String>().starts_with("┌Statistics Summary"));
         let tracking = format!("0/{} Accounts Tracked", app.statistics.account_tracking().1);
-        for (offset, expected) in [(1, "Total $7,900.00  24h PnL +$1,580.00 +25.00%"), (2, "Sort: [USD Value] [Price] [Percentage] [PnL] ↓"), (3, tracking.as_str())] {
+        for (offset, expected) in [
+            (1, "Total $7,900.00  24h PnL +$1,580.00 +25.00%"),
+            (2, tracking.as_str()),
+            (3, "Sort  : [USD Value] [Price] [Percentage] [PnL] ↓"),
+            (4, "Range : [24h] [7d] [30d] [90d] [1y] [YTD]"),
+        ] {
             let line = overview.lines().nth(statistics_actions + offset).unwrap().chars().skip(summary_column).collect::<String>();
             assert!(line.starts_with(&format!("│{expected}")) && line.ends_with('│'), "{line}");
         }
-        assert_eq!(buffer[((summary_column + 1 + "Sort: ".len()) as u16, (statistics_actions + 2) as u16)].fg, Color::Yellow);
+        assert_eq!(buffer[((summary_column + 1 + "Sort  : ".len()) as u16, (statistics_actions + 3) as u16)].fg, Color::Yellow);
+        assert_eq!(buffer[((summary_column + 1 + "Sort  : [USD Value] ".len()) as u16, (statistics_actions + 3) as u16)].fg, MUTED);
         let footer = overview.lines().last().unwrap();
         assert_eq!(statistics_actions, 3);
         assert!(footer.contains("[N] Nodes  [S] Statistics  [P] Contacts  [0] Debug"));
@@ -3923,11 +4189,87 @@ mod tests {
         assert_eq!(eth_row.trim_matches('│').split_whitespace().collect::<Vec<_>>(), ["ETH", "3.5", "$2,000.00", "(+25.00%)", "$7,000.00", "(+$1,400.00)"]);
         assert!(!eth_row.contains("Ethereum") && !eth_row.contains("Base"));
 
+        let mut wide = Terminal::new(TestBackend::new(132, 28)).unwrap();
+        wide.draw(|frame| render(frame, &mut app)).unwrap();
+        let split = buffer_text(wide.backend().buffer());
+
+        assert!(split.contains("Locked / frozen") && split.contains("$900.00") && split.contains("$6,000.00"));
+        assert!(split.contains("Portfolio · All wallets") && split.contains("88.6%") && split.contains("41.8%") && split.contains("Staked") && split.contains("$1,000.00"));
+        assert!(split.contains("[w/W] Wallet") && !split.contains("[a] Analytics"));
+        assert!(split.lines().any(|line| line.contains("Portfolio · All wallets") && line.contains("[a] Expand")));
+        app.handle_key(KeyCode::Char('w').into());
+        wide.draw(|frame| render(frame, &mut app)).unwrap();
+        let filtered = buffer_text(wide.backend().buffer());
+        assert!(filtered.contains("Total $7,900.00") && filtered.contains("Portfolio · Main Wallet") && filtered.contains("$3,300.00"), "{filtered}");
+        app.handle_key(KeyCode::Char('w').into());
+        assert_eq!(app.statistics.analytics_wallet.as_ref(), Some(&second.id));
+        app.handle_key(KeyCode::Char('w').into());
+        assert!(app.statistics.analytics_wallet.is_none());
+        for expected in [Some(&second.id), Some(&first.id), None] {
+            app.handle_key(KeyEvent::new(KeyCode::Char('W'), KeyModifiers::SHIFT));
+            assert_eq!(app.statistics.analytics_wallet.as_ref(), expected);
+        }
+        app.handle_key(KeyCode::Char('a').into());
+        let mut expanded = Terminal::new(TestBackend::new(80, 32)).unwrap();
+        expanded.draw(|frame| render(frame, &mut app)).unwrap();
+        let full = buffer_text(expanded.backend().buffer());
+        assert!(full.contains("[a] Back") && !full.contains("Statistics Actions"));
+        let section_rows: Vec<_> = full.lines().map(|line| line.trim_matches('│').trim()).collect();
+        for title in ["Asset allocation", "Balances", "Wallet shares"] {
+            let index = section_rows.iter().position(|line| line.starts_with(title)).unwrap();
+            assert!(section_rows[index - 1].is_empty() && section_rows[index + 1].is_empty());
+        }
+        app.handle_key(KeyCode::Char('V').into());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let masked = buffer_text(terminal.backend().buffer());
+        assert!(masked.contains("[a] Back"));
+        assert!(masked.contains("Balances hidden") && !masked.contains("88.6%") && !masked.contains("$7,900"));
+        app.handle_key(KeyCode::Char('V').into());
+        app.handle_key(KeyCode::Char('a').into());
+        app.handle_key(KeyCode::Tab.into());
+        wide.draw(|frame| render(frame, &mut app)).unwrap();
+        let performance = buffer_text(wide.backend().buffer());
+
+        assert!(
+            performance.contains("Largest gains")
+                && performance.contains("Largest losses")
+                && performance.contains("None")
+                && performance.contains("+$180.00")
+                && performance.lines().any(|line| line.contains("Return") && line.contains("+25.00%"))
+        );
+        let xmr_quote = |change| Some(Price::new(300.0, change, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        app.statistics.update_monero_price(xmr_quote(-10.0));
+        wide.draw(|frame| render(frame, &mut app)).unwrap();
+        let movers = buffer_text(wide.backend().buffer());
+        assert!(movers.contains("Wallet PnL · 24h · 2/2") && movers.contains("+$566.66 +20.73%") && movers.contains("+$733.33 +18.97%"), "{movers}");
+        app.handle_key(KeyCode::Char('w').into());
+        wide.draw(|frame| render(frame, &mut app)).unwrap();
+        let wallet_performance = buffer_text(wide.backend().buffer());
+        assert!(wallet_performance.contains("Wallet PnL · 24h · 1/1") && wallet_performance.contains("+$566.66") && !wallet_performance.contains("+$733.33"));
+        app.handle_key(KeyCode::Char('w').into());
+        app.handle_key(KeyCode::Char('w').into());
+
+        let (gains, losses) = movers.split_once("Largest losses").unwrap();
+        assert!(gains.split_once("Largest gains").unwrap().1.contains("+$1,400.00"));
+        assert!(losses.lines().any(|line| line.contains("XMR") && line.contains("-$100.00")));
+        assert!(movers.contains("Best   ETH") && movers.contains("Worst  XMR"));
+        app.statistics.update_monero_price(xmr_quote(0.0));
+        wide.draw(|frame| render(frame, &mut app)).unwrap();
+        let flat = buffer_text(wide.backend().buffer());
+        assert!(!flat.split_once("Largest gains").unwrap().1.lines().filter_map(|line| line.split_once("││")).any(|(_, panel)| panel.contains("XMR")));
+        app.statistics.update_monero_price(xmr_quote(25.0));
+        app.handle_key(KeyCode::Tab.into());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert!(!overview.contains("Hyperliquid DeFi"));
-        assert!(overview.contains("[t/T] [24h] [7d] [30d] [90d] [1y] [YTD]"));
+        assert!(overview.contains("[t/T] Range"));
         app.handle_key(KeyCode::Char('t').into());
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let pending = buffer_text(terminal.backend().buffer());
+        app.handle_key(KeyCode::Tab.into());
+        wide.draw(|frame| render(frame, &mut app)).unwrap();
+        let unavailable = buffer_text(wide.backend().buffer());
+        assert!(unavailable.contains("Market changes unavailable") && unavailable.lines().any(|line| line.contains("Main Wallet") && line.trim_end_matches('│').trim_end().ends_with('—')));
+        app.handle_key(KeyCode::Tab.into());
         assert!(pending.contains("7d PnL —") && !pending.contains("+25.00%"));
         let (target, _) = app.statistics.range_click_targets.iter().find(|(_, r)| *r == PnlRange::Month).unwrap();
         let click_range = MouseEvent {
@@ -3984,7 +4326,7 @@ mod tests {
         });
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let euros = buffer_text(terminal.backend().buffer());
-        assert!(euros.contains("24h estimate · ECB FX 2025-12-05 → 2025-12-08"));
+        assert!(!euros.contains("ECB FX"));
         assert!(euros.lines().any(|line| line.contains("24h PnL") && line.contains("+0.00%")));
         app.statistics.history.select(PnlRange::Month);
         app.statistics.history.loaded(crate::statistics::Snapshot {
@@ -4002,7 +4344,12 @@ mod tests {
         });
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let monthly_euros = buffer_text(terminal.backend().buffer());
-        assert!(monthly_euros.contains("30d estimate · ECB FX 2025-11-07 → 2025-12-08"));
+        assert!(!monthly_euros.contains("ECB FX"));
+        app.statistics.open_asset(id.clone());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let euro_detail = buffer_text(terminal.backend().buffer());
+        assert!(euro_detail.contains("ETH (Ethereum)") && !euro_detail.contains("ECB FX"));
+        app.handle_key(KeyCode::Esc.into());
         // The positions doubled in USD while each dollar now buys 20% fewer euros.
         assert!(monthly_euros.lines().any(|line| line.contains("30d PnL") && line.contains("+60.00%")), "{monthly_euros}");
         app.statistics.history.select(PnlRange::Day);
@@ -4020,7 +4367,7 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let buffer = terminal.backend().buffer();
         let sorted = buffer_text(buffer);
-        let (row, line) = sorted.lines().enumerate().find(|(_, line)| line.contains("Sort:")).unwrap();
+        let (row, line) = sorted.lines().enumerate().find(|(_, line)| line.contains("Sort  :")).unwrap();
         assert!(line.contains("[PnL] ↑"));
         let (prefix, _) = line.split_once("[PnL]").unwrap();
         assert_eq!(buffer[(prefix.chars().count() as u16, row as u16)].fg, Color::Yellow);

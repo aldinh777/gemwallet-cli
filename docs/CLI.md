@@ -77,7 +77,9 @@ In lists and scrollable details, press `Ctrl+U` to move up half a page or `Ctrl+
 
 On Portfolio, use `/` to filter, `p` to pin an asset, `a` to add a chain and `t` to add a token on [eligible networks](CHAINS.md#feature-coverage).
 
-On Statistics (`S`), press `t` or `T` to cycle forward or backward, or click `24h`, `7d`, `30d`, `90d`, `1y` or `YTD`. Market PnL estimates how the value of your current holdings changed over that period. Purchases and transfers during the period are excluded from the calculation. Portfolio stays on 24h. Within Statistics, `s` and `S` cycle through sort fields in opposite directions. Press `d` to reverse the order. See [how Statistics works](development/PORTFOLIO.md#cli-statistics).
+On Statistics (`S`), press `a` for full-screen analytics or use a terminal at least 120 columns wide and 20 rows tall to see both panels. Press `w` for the next wallet or `W` for the previous one. Both directions cycle through All wallets. The tables keep showing the group. Press `Tab` to switch from allocation to the largest gains, largest losses and market PnL by wallet. Press `r` to refresh.
+
+On Statistics, press `t` or `T` to cycle forward or backward, or click `24h`, `7d`, `30d`, `90d`, `1y` or `YTD`. Market PnL estimates how the value of your current holdings changed over that period. Purchases and transfers during the period are excluded from the calculation. Portfolio stays on 24h. Within Statistics, `s` and `S` cycle through sort fields in opposite directions. Press `d` to reverse the order. See [how Statistics works](development/PORTFOLIO.md#cli-statistics).
 
 - Press `r` on Portfolio to refresh. To refresh automatically while browsing the overview, set `GEMWALLET_REFRESH_SECONDS` to 30 or more. Automatic balance refresh is off by default. Refreshing queries the configured providers for wallet addresses.
 - An increase in a previously observed available balance shows a notice. A balance change alone does not establish the source of funds. Portfolio marks balances and prices that may be stale after five minutes, before a successful refresh or after a fetch failure.
