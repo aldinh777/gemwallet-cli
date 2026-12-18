@@ -24,7 +24,7 @@ The terminal wallet opens in setup when there are no wallets. Start with [creati
 | [Statistics](PORTFOLIO.md#cli-statistics) | `S` from Portfolio | Compare current holdings across the selected group and six time ranges |
 | [Contacts](TRANSACTIONS.md#contacts) | `P` | Save recipients by network, including memos and destination tags |
 | [Nodes and explorers](SETTINGS.md) | `N` | Inspect network endpoints and explorer choices |
-| [Debug](SETTINGS.md#debug) | `0` | Inspect session logs and provider errors |
+| [Debug](SETTINGS.md#debug) | `0` with `DEBUG=1` | Inspect session logs and provider errors |
 
 Press `?` for shortcuts on the current page. A key can do different things depending on focus. For example, `t` opens Add Token in Portfolio and changes the time range in Statistics. In a text field, uppercase `L` types a letter. Leave the field to lock the wallet.
 

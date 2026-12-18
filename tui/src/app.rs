@@ -1653,8 +1653,8 @@ impl AdaptiveBatchSize {
     }
 }
 
-fn monero_client(url: &str) -> gem_reqwest::ReqwestClient {
-    gem_reqwest::ReqwestClient::new(url.to_string(), gem_reqwest::reqwest_client())
+fn monero_client(url: &str) -> gem_jsonrpc::alien::RpcClient {
+    crate::network::http_client(url.to_string())
 }
 
 fn is_local_http_monero_url(url: &str) -> bool {
@@ -1694,7 +1694,7 @@ pub fn validate_monero_node_url(raw: &str) -> Result<Option<String>, String> {
     Err("Enter an https:// URL, a local http://127.0.0.1:18081 URL, or leave empty for default".to_string())
 }
 
-async fn run_monero_sync_loop(client: gem_reqwest::ReqwestClient, scanner: gem_monero::BlockScanner, mut saved: crate::storage::MoneroWalletState, wallet_id: WalletId, request: u64, tx: mpsc::UnboundedSender<BackgroundEvent>) {
+async fn run_monero_sync_loop(client: gem_jsonrpc::alien::RpcClient, scanner: gem_monero::BlockScanner, mut saved: crate::storage::MoneroWalletState, wallet_id: WalletId, request: u64, tx: mpsc::UnboundedSender<BackgroundEvent>) {
     let mut bulk_supported = true;
     let mut batch_size = AdaptiveBatchSize::new();
     let mut last_persisted = tokio::time::Instant::now();
@@ -3777,7 +3777,7 @@ impl App {
                     self.modal = Some(Modal::unlock(None, None));
                 }
             }
-            KeyCode::Char('0') => self.open_secondary_page(Tab::Debug),
+            KeyCode::Char('0') if self.debug_log.enabled => self.open_secondary_page(Tab::Debug),
             KeyCode::Char('N') => self.open_secondary_page(Tab::Nodes),
             KeyCode::Char('S') if self.tab != Tab::Statistics => self.open_secondary_page(Tab::Statistics),
             KeyCode::Char('P') => self.open_secondary_page(Tab::Contacts),
@@ -3785,6 +3785,7 @@ impl App {
                 Tab::Wallets => self.handle_wallets_key(key),
                 Tab::Portfolio => self.handle_portfolio_key(key),
                 Tab::Nodes => self.handle_nodes_key(key),
+                Tab::Debug if self.debug_log.detail.is_some() => self.debug_log.handle_key(key.code),
                 Tab::Contacts | Tab::Debug if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) => self.back_to_main(),
                 Tab::Contacts => self.handle_contacts_key(key),
                 Tab::Debug => self.debug_log.handle_key(key.code),
@@ -11632,6 +11633,9 @@ mod tests {
             assert!(app.wallet_service.is_unlocked());
             assert_eq!(app.tab, Tab::Portfolio);
         }
+        app.handle_key(KeyEvent::from(KeyCode::Char('0')));
+        assert_eq!(app.tab, Tab::Portfolio);
+        app.debug_log.enabled = true;
         for (shortcut, page) in [('N', Tab::Nodes), ('S', Tab::Statistics), ('P', Tab::Contacts), ('0', Tab::Debug)] {
             app.handle_key(KeyEvent::from(KeyCode::Char(shortcut)));
             assert_eq!(app.tab, page);

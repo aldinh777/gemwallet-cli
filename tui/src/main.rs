@@ -135,6 +135,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    let mut requests = (std::env::var("DEBUG").as_deref() == Ok("1")).then(debug_log::request_logs);
     let network = Arc::new(WalletNetwork::new(store.clone()));
     network.seed_default_public_nodes().await;
 
@@ -158,6 +159,7 @@ async fn main() {
 
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let mut app = App::new(store, wallet_service, network, event_tx);
+    app.debug_log.enabled = requests.is_some();
     if let Ok(value) = std::env::var("GEMWALLET_REFRESH_SECONDS") {
         app.refresh_seconds = value.parse::<u32>().ok().filter(|n| *n >= 30).unwrap_or(0);
     }
@@ -180,6 +182,11 @@ async fn main() {
             let _ = io::stdout().flush();
         }
 
+        if let Some(requests) = &mut requests {
+            while let Ok(entry) = requests.try_recv() {
+                app.debug_log.push(entry);
+            }
+        }
         if let Err(error) = guard.terminal.draw(|frame| ui::render(frame, &mut app)) {
             eprintln!("render error: {error}");
             break;

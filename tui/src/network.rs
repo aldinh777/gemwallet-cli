@@ -2,27 +2,24 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use async_trait::async_trait;
 use block_explorers::{get_block_explorer, get_block_explorers};
 use chain_traits::ChainTraits;
-use coingecko::{CoinGeckoClient, get_coingecko_market_id_for_chain};
+use coingecko::{client::CoinGeckoClient, get_coingecko_market_id_for_chain};
 use futures::future::try_join_all;
 use futures::stream::{FuturesUnordered, StreamExt};
 use gem_api::GemApiClient;
-use gem_client::{Client, ClientError, ClientExt, RemoteProviderConfig};
+use gem_client::{Client, ClientError, ClientExt};
 use gem_evm::{
     ethereum_address_checksum,
     rpc::{EthereumClient, discovery},
 };
 use gem_hypercore::rpc::client::HyperCoreClient;
 use gem_jsonrpc::client::JsonRpcClient;
-use gem_jsonrpc::rpc::RpcProvider as GenericRpcProvider;
 use gem_near::address::{address_to_public_key, is_implicit_address};
 use gem_near::models::AccountAccessKeyPermission;
 use gem_near::rpc::{NearClient, NearIndexer, NearProvider};
-use gem_reqwest::{NativeProvider, ReqwestClient, reqwest_client};
 use gemstone::address::parse_address;
-use gemstone::alien::{AlienError, AlienProvider, AlienResponse, AlienTarget};
+use gemstone::alien::AlienProvider;
 use gemstone::config::public::API_URL;
 use gemstone::gateway::{ChainClientFactory, GemGateway};
 use gemstone::services::node::{GemNodeService, rules as node_rules};
@@ -82,27 +79,6 @@ fn compute_xbt_24h_change_pct(current_price: f64, quote_timestamp: Option<f64>, 
 struct FastNearPublicKeyResponse {
     #[serde(default)]
     account_ids: Vec<String>,
-}
-
-#[derive(Debug)]
-struct ReqwestAlienProvider {
-    inner: NativeProvider,
-}
-
-impl ReqwestAlienProvider {
-    fn new() -> Self {
-        Self {
-            inner: NativeProvider::new().set_debug(false),
-        }
-    }
-}
-
-#[async_trait]
-impl AlienProvider for ReqwestAlienProvider {
-    async fn request(&self, target: AlienTarget) -> Result<Arc<AlienResponse>, AlienError> {
-        let response = GenericRpcProvider::request(&self.inner, target).await?;
-        Ok(Arc::new(AlienResponse::new(response.status, response.headers, response.data)))
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -276,6 +252,8 @@ pub use history::ReferenceMarkets;
 #[cfg(test)]
 pub use history::XbtReference;
 mod swap;
+mod transport;
+pub(crate) use transport::http_client;
 
 pub(crate) use swap::{PreparedSwap, SwapRecipient};
 
@@ -295,7 +273,7 @@ pub struct WalletNetwork {
 
 impl WalletNetwork {
     pub fn new(store: Arc<LocalStore>) -> Self {
-        let alien: Arc<dyn AlienProvider> = Arc::new(ReqwestAlienProvider::new());
+        let alien: Arc<dyn AlienProvider> = Arc::new(transport::Transport::new());
         let nodes = Arc::new(GemNodeService::new(store.clone(), store.clone()));
         let chain_factory = Arc::new(ChainClientFactory::new(alien.clone(), nodes.clone(), store.clone(), store.clone()));
         let swapper = Arc::new(GemSwapper::new(alien.clone(), nodes.clone()));
@@ -306,21 +284,21 @@ impl WalletNetwork {
     }
 
     pub async fn historical_prices(coins: Vec<String>, cutoff: i64, include_fiat: bool) -> (HashMap<String, f64>, Vec<FiatQuote>) {
-        let client = DefiLlamaClient::new(ReqwestClient::new("https://coins.llama.fi".into(), reqwest_client()));
+        let client = DefiLlamaClient::new(http_client("https://coins.llama.fi".into()));
         let fiat = async {
             if !include_fiat {
                 return Vec::new();
             }
             // Use the last ECB reference day published by the selected UTC hour.
             let day = if cutoff.rem_euclid(86400) < 15 * 3600 { cutoff - 86400 } else { cutoff };
-            let client = ReqwestClient::new(frankfurter::API_URL.to_string(), reqwest_client());
+            let client = http_client(frankfurter::API_URL.to_string());
             frankfurter::get_fiat_rates(&client, DateTime::from_timestamp(day)).await.unwrap_or_default()
         };
         tokio::join!(fetch_historical_prices(&client, &coins, cutoff), fiat)
     }
 
     pub async fn fiat_rates() -> Result<Vec<FiatQuote>, String> {
-        let client = ReqwestClient::new(frankfurter::API_URL.to_string(), reqwest_client());
+        let client = http_client(frankfurter::API_URL.to_string());
         frankfurter::get_fiat_rates(&client, DateTime::now()).await.map_err(|error| error.to_string())
     }
 
@@ -354,12 +332,8 @@ impl WalletNetwork {
     fn provider(&self, chain: Chain) -> Result<Arc<dyn ChainTraits>, String> {
         let url = self.active_url(chain);
         if chain == Chain::Near {
-            let client = NearClient::new(JsonRpcClient::new(ReqwestClient::new(url, reqwest_client())));
-            let indexer = NearIndexer::new(
-                ReqwestClient::new(FASTNEAR_TRANSFERS_URL.to_string(), reqwest_client()),
-                ReqwestClient::new(FASTNEAR_TX_URL.to_string(), reqwest_client()),
-                ReqwestClient::new(FASTNEAR_API_URL.to_string(), reqwest_client()),
-            );
+            let client = NearClient::new(JsonRpcClient::new(http_client(url)));
+            let indexer = NearIndexer::new(http_client(FASTNEAR_TRANSFERS_URL.to_string()), http_client(FASTNEAR_TX_URL.to_string()), http_client(FASTNEAR_API_URL.to_string()));
             return Ok(Arc::new(NearProvider::new(client, Box::new(indexer))));
         }
         self.chain_factory.create_with_url(chain, url).map_err(|error| error.to_string())
@@ -371,7 +345,7 @@ impl WalletNetwork {
             .or_else(|| account.extended_public_key.clone())
             .filter(|key| key.starts_with("ed25519:"))
             .ok_or("No public key is recorded for this NEAR account")?;
-        let client = NearClient::new(JsonRpcClient::new(ReqwestClient::new(self.active_url(Chain::Near), reqwest_client())));
+        let client = NearClient::new(JsonRpcClient::new(http_client(self.active_url(Chain::Near))));
         let access_key = client
             .get_account_access_key(&account.address, &public_key)
             .await
@@ -403,11 +377,11 @@ impl WalletNetwork {
             });
         }
 
-        let api_client = ReqwestClient::new(FASTNEAR_API_URL.to_string(), reqwest_client());
+        let api_client = http_client(FASTNEAR_API_URL.to_string());
         let path = format!("/v0/public_key/{public_key}");
         let response = api_client.get::<FastNearPublicKeyResponse>(&path).await.map_err(|error| format!("failed to fetch NEAR named accounts: {error}"))?;
 
-        let rpc_client = NearClient::new(JsonRpcClient::new(ReqwestClient::new(self.active_url(Chain::Near), reqwest_client())));
+        let rpc_client = NearClient::new(JsonRpcClient::new(http_client(self.active_url(Chain::Near))));
         let mut seen = std::collections::HashSet::new();
         for account_id in response.account_ids {
             if is_implicit_address(&account_id) || !seen.insert(account_id.clone()) {
@@ -525,7 +499,7 @@ impl WalletNetwork {
     }
 
     pub async fn fetch_hypercore_balances(&self, addresses: Vec<String>) -> HypercoreBalances {
-        let client = HyperCoreClient::new(ReqwestClient::new(self.active_url(Chain::HyperCore), reqwest_client()));
+        let client = HyperCoreClient::new(http_client(self.active_url(Chain::HyperCore)));
         let mut symbols = HashMap::new();
         let spot = async {
             let accounts = try_join_all(addresses.iter().map(|address| client.get_spot_balances(address))).await.map_err(|error| provider_error_reason(error.as_ref()))?;
@@ -804,7 +778,7 @@ impl WalletNetwork {
         let xbt_id = Chain::BitcoinBlake2b.as_asset_id();
         let fetch_xbt = async {
             if assets.iter().any(|asset| asset.id == xbt_id) {
-                Some(fetch_xbt_usd_price(&ReqwestClient::new(XBT_LIVE_API_URL.to_string(), reqwest_client())).await)
+                Some(fetch_xbt_usd_price(&http_client(XBT_LIVE_API_URL.to_string())).await)
             } else {
                 None
             }
@@ -828,7 +802,7 @@ impl WalletNetwork {
         }
 
         let asset_ids = assets.iter().map(|asset| asset.id.clone()).collect();
-        let api_client = GemApiClient::new(ReqwestClient::new(API_URL.to_string(), reqwest_client()));
+        let api_client = GemApiClient::new(http_client(API_URL.to_string()));
         let mut outcome = if assets.is_empty() { PriceFetchOutcome::default() } else { fetch_gem_usd_prices(&api_client, asset_ids).await };
 
         let missing_tokens = missing_token_prices(assets, &outcome);
@@ -849,10 +823,7 @@ impl WalletNetwork {
             let mut cg_error: Option<String> = None;
             if !missing_native.is_empty() {
                 let cg_ids: Vec<String> = missing_native.iter().map(|(_, id)| (*id).to_string()).collect();
-                let cg_client = CoinGeckoClient::new(RemoteProviderConfig {
-                    url: "https://api.coingecko.com".to_string(),
-                    key: String::new(),
-                });
+                let cg_client = CoinGeckoClient::new_with_client(http_client("https://api.coingecko.com".into()));
                 match cg_client.get_coin_markets_ids(cg_ids, 250).await {
                     Ok(markets) => {
                         let by_id: HashMap<&str, _> = markets.iter().map(|market| (market.id.as_str(), market)).collect();
@@ -880,7 +851,7 @@ impl WalletNetwork {
             if missing_tokens.is_empty() {
                 return PriceFetchOutcome::default();
             }
-            let client = DefiLlamaClient::new(ReqwestClient::new("https://coins.llama.fi".into(), reqwest_client()));
+            let client = DefiLlamaClient::new(http_client("https://coins.llama.fi".into()));
             fetch_defillama_prices(&client, &missing_tokens).await
         };
         let (cg_error, fallback) = tokio::join!(native_quotes, token_quotes);
@@ -896,17 +867,25 @@ impl WalletNetwork {
             if outcome.prices.contains_key(&key) {
                 outcome.errors.remove(&key);
             } else {
-                let reason = outcome.errors.entry(key.clone()).or_insert_with(|| "asset missing from response".into());
-                *reason = format!("Gem API /v1/assets · {reason}");
+                let mut reasons = Vec::new();
+                if gem_supports_prices(asset.chain()) {
+                    let reason = outcome.errors.get(&key).map(String::as_str).unwrap_or("asset missing from response");
+                    reasons.push(format!("Gem API /v1/assets · {reason}"));
+                }
                 if let Some(error) = fallback.errors.get(&key) {
-                    reason.push_str(&format!(" · DefiLlama · {error}"));
+                    reasons.push(format!("DefiLlama · {error}"));
                 }
                 if asset.id.is_native() && get_coingecko_market_id_for_chain(asset.chain()).is_some() {
-                    reason.push_str(&format!(" · CoinGecko · {}", cg_error.as_deref().unwrap_or("no usable USD quote")));
+                    reasons.push(format!("CoinGecko · {}", cg_error.as_deref().unwrap_or("no usable USD quote")));
                 }
+                if reasons.is_empty() {
+                    reasons.push("no price provider available".into());
+                }
+                let mut reason = reasons.join(" · ");
                 if !asset.symbol.is_empty() && asset.symbol.len() <= 16 && asset.symbol.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-                    *reason = format!("{} · {reason}", asset.symbol);
+                    reason = format!("{} · {reason}", asset.symbol);
                 }
+                outcome.errors.insert(key, reason);
             }
         }
 
@@ -915,26 +894,16 @@ impl WalletNetwork {
 
     pub async fn discover_tokens(&self, chain: Chain, address: String, enabled: Vec<AssetId>) -> Result<TokenDiscovery, String> {
         let provider = self.provider(chain)?;
-        let client = reqwest_client();
         let contracts = match chain {
-            Chain::Ethereum => discovery::blockscout_contracts(&ReqwestClient::new("https://eth.blockscout.com".into(), client), &address).await,
-            Chain::SmartChain => discovery::binplorer_contracts(&ReqwestClient::new("https://api.binplorer.com".into(), client), &address).await,
+            Chain::Ethereum => discovery::blockscout_contracts(&http_client("https://eth.blockscout.com".into()), &address).await,
+            Chain::SmartChain => discovery::binplorer_contracts(&http_client("https://api.binplorer.com".into()), &address).await,
             Chain::Hyperliquid => {
                 let address = ethereum_address_checksum(&address).map_err(|_| "Invalid wallet address")?;
-                let page = client
-                    .get(format!("https://hyperevmscan.io/address/{address}"))
-                    .send()
-                    .await
-                    .map_err(|_| "HyperEVMScan unavailable")?
-                    .error_for_status()
-                    .map_err(|_| "HyperEVMScan unavailable")?
-                    .text()
-                    .await
-                    .map_err(|_| "Could not read HyperEVMScan holdings")?;
+                let page = transport::get_text(format!("https://hyperevmscan.io/address/{address}")).await.map_err(|_| "HyperEVMScan unavailable")?;
                 discovery::hyperevmscan_contracts(&page, &address)
             }
             Chain::XLayer => {
-                let rpc = JsonRpcClient::new(ReqwestClient::new(self.active_url(chain), client));
+                let rpc = JsonRpcClient::new(http_client(self.active_url(chain)));
                 EthereumClient::new(rpc, EVMChain::XLayer).recent_transfer_contracts(&address).await
             }
             Chain::Tron => return Err("Token discovery unavailable on Tron".into()),
@@ -1169,7 +1138,9 @@ impl WalletNetwork {
         let provider = self.provider(prepared.chain)?;
         let mut hashes = Vec::with_capacity(payloads.len());
         for payload in payloads {
-            let hash = provider.transaction_broadcast(payload, BroadcastOptions::default()).await.map_err(|error| format!("broadcast failed: {error}"))?;
+            let hash = crate::debug_log::during_broadcast(provider.transaction_broadcast(payload, BroadcastOptions::default()))
+                .await
+                .map_err(|error| format!("broadcast failed: {error}"))?;
             if hash.trim().is_empty() {
                 return Err("No transaction hash returned".into());
             }
@@ -1425,8 +1396,15 @@ async fn fetch_defillama_prices<C: Client>(client: &DefiLlamaClient<C>, missing:
     outcome
 }
 
+fn gem_supports_prices(chain: Chain) -> bool {
+    !matches!(
+        chain,
+        Chain::Axelar | Chain::BitcoinBlake2b | Chain::Bittensor | Chain::InternetComputer | Chain::Kaspa | Chain::Kusama | Chain::Monero | Chain::Starknet
+    )
+}
+
 async fn fetch_gem_usd_prices<C: Client>(client: &GemApiClient<C>, mut pending: Vec<AssetId>) -> PriceFetchOutcome {
-    pending.retain(|id| *id != Chain::BitcoinBlake2b.as_asset_id());
+    pending.retain(|id| gem_supports_prices(id.chain));
     let mut outcome = PriceFetchOutcome::default();
     while !pending.is_empty() {
         match client.get_assets(pending.clone(), Some("USD".to_string())).await {
@@ -1580,14 +1558,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_gem_price_batch_skips_unsupported_chains_before_posting() {
+        use gem_client::testkit::MockClient;
+
+        let client = GemApiClient::new(MockClient::new().with_post(|path, body| {
+            assert_eq!(path, "/v1/assets?currency=USD");
+            let ids: Vec<String> = serde_json::from_slice(body).unwrap();
+            assert_eq!(ids, ["tempo", "ethereum_token"]);
+            let asset = Asset::from_chain(Chain::Tempo);
+            let properties = primitives::AssetProperties::default(asset.id.clone());
+            let unpriced = primitives::AssetBasic::new(asset, properties, primitives::AssetScore::default());
+            Ok(serde_json::to_vec(&[unpriced]).unwrap())
+        }));
+        let mut ids = vec![Chain::BitcoinBlake2b.as_asset_id()];
+        for chain in [Chain::Axelar, Chain::Bittensor, Chain::InternetComputer, Chain::Kaspa, Chain::Kusama, Chain::Monero, Chain::Starknet] {
+            assert!(get_coingecko_market_id_for_chain(chain).is_some());
+            ids.push(chain.as_asset_id());
+        }
+        ids.push(AssetId::from_token(Chain::Starknet, "token"));
+        let skipped = fetch_gem_usd_prices(&client, ids.clone()).await;
+        assert!(skipped.errors.is_empty() && skipped.prices.is_empty());
+        ids.extend([Chain::Tempo.as_asset_id(), AssetId::from_token(Chain::Ethereum, "token")]);
+        let mixed = fetch_gem_usd_prices(&client, ids).await;
+        assert_eq!(mixed.errors.len(), 1);
+        assert_eq!(mixed.errors["tempo"], "returned the asset without a USD quote");
+    }
+
+    #[tokio::test]
     async fn test_gem_price_batch_keeps_supported_assets_after_invalid_id() {
         use gem_client::testkit::MockClient;
 
         let client = GemApiClient::new(MockClient::new().with_post(|path, body| {
             assert_eq!(path, "/v1/assets?currency=USD");
             let ids: Vec<String> = serde_json::from_slice(body).unwrap();
-            assert!(!ids.iter().any(|id| id == "bitcoinblake2b"));
-            if let Some(index) = ids.iter().position(|id| id == "bittensor") {
+            if let Some(index) = ids.iter().position(|id| id == "ethereum_unknown") {
                 return Err(ClientError::Response {
                     status: 422,
                     message: format!("Failed to deserialize the JSON body into the target type: [{index}]: Invalid AssetId at line 1 column 13"),
@@ -1601,13 +1605,13 @@ mod tests {
             quote.price = Some(Price::new(120.0, 0.0, DateTime::now(), PriceProvider::Coingecko));
             Ok(serde_json::to_vec(&[quote]).unwrap())
         }));
-        let ids = [Chain::Bittensor, Chain::Solana, Chain::BitcoinBlake2b].map(|chain| chain.as_asset_id()).to_vec();
+        let ids = vec![Chain::Solana.as_asset_id(), AssetId::from_token(Chain::Ethereum, "unknown")];
 
         let outcome = fetch_gem_usd_prices(&client, ids).await;
 
         assert_eq!(outcome.prices["solana"].price, 120.0);
         assert_eq!(outcome.errors.len(), 1);
-        assert_eq!(outcome.errors["bittensor"], "HTTP 422 · Asset ID rejected by Gem API");
+        assert_eq!(outcome.errors["ethereum_unknown"], "HTTP 422 · Asset ID rejected by Gem API");
     }
 
     #[test]

@@ -318,7 +318,7 @@ impl WalletNetwork {
                     transaction.transaction_type, input.value, assets.0.id, input.confirm.input.from.address, destination
                 )),
             )?;
-            let hash = match provider.transaction_broadcast(transaction.data.clone(), input.broadcast_options()).await {
+            let hash = match crate::debug_log::during_broadcast(provider.transaction_broadcast(transaction.data.clone(), input.broadcast_options())).await {
                 Ok(hash) if !hash.trim().is_empty() => hash,
                 Ok(_) => return Err("No transaction hash returned. Check before retrying.".into()),
                 Err(error) if hashes.is_empty() => return Err(format!("Swap broadcast failed: {error}")),

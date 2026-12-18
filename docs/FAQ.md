@@ -43,7 +43,7 @@ A notice means the available balance rose since the last observation. Check [tra
 
 **How do I check a network error?**
 
-Press `0` to open [Debug](development/SETTINGS.md#debug) and `e` to filter errors. Use `N` to inspect the selected node. Press `?` on a page for its shortcuts.
+Start with `DEBUG=1 gw`, then press `0` to open [Debug](development/SETTINGS.md#debug) and `e` to filter errors. Use `N` to inspect the selected node. Press `?` on a page for its shortcuts.
 
 **Is there a support team?**
 

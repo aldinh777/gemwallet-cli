@@ -63,7 +63,7 @@ On Linux, type the wallet password, press `Tab` to focus **Remember me for 24 ho
 | `L` | [Lock the wallet and clear remembered access](#unlock-and-lock) |
 | `q` | Quit |
 
-Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. Use `N` for Nodes, `S` for Statistics, `P` for Contacts and `0` for [Debug](development/SETTINGS.md#debug). Press `c` in Wallets, Portfolio overview or Statistics to choose a [display currency](development/SETTINGS.md#display-currency).
+Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. Use `N` for Nodes, `S` for Statistics and `P` for Contacts. Start with `DEBUG=1 gw` to enable `0` for [Debug](development/SETTINGS.md#debug). Press `c` in Wallets, Portfolio overview or Statistics to choose a [display currency](development/SETTINGS.md#display-currency).
 
 In Wallets, use `a` to add a wallet, `g` for groups, `m` to move a wallet, `r` to rename and `e` for [export](#export-keys-and-recovery-phrases) or [messages](#sign-and-verify-messages). See [wallet actions](development/PORTFOLIO.md#cli-wallet-actions) and [deriving another wallet](development/SETUP.md#derive-a-wallet-from-an-existing-wallet).
 

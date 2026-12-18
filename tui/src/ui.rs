@@ -19,7 +19,7 @@ use crate::app::{
     enabled_chain_set, market_pnl_24h, market_totals, monero_portfolio_index, monero_usd_value, network_label, private_key_options, signing_accounts, total_asset_quantity,
 };
 use crate::contacts::{ContactEditor, ContactField, contact_addresses};
-use crate::debug_log::{DebugLog, LogLevel};
+use crate::debug_log::{DebugLog, LogEntry, LogLevel};
 use crate::message::MessageFormat;
 use crate::network::{ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY};
 use crate::statistics::{History, PnlRange, SortMetric, StatisticsAsset};
@@ -31,11 +31,18 @@ const WARN: Color = Color::Yellow;
 const DANGER: Color = Color::Red;
 const MUTED: Color = Color::DarkGray;
 const CONVERSION: Color = Color::Rgb(130, 170, 255);
-const PAGE_SHORTCUTS: &str = "[N] Nodes  [S] Statistics  [P] Contacts  [0] Debug";
 const APP_SHORTCUTS: &str = "[?] Help  [q] Quit";
 const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 const MASK: &str = "****";
+
+fn page_shortcuts(app: &App) -> &'static str {
+    if app.debug_log.enabled {
+        "[N] Nodes  [S] Statistics  [P] Contacts  [0] Debug"
+    } else {
+        "[N] Nodes  [S] Statistics  [P] Contacts"
+    }
+}
 
 pub(crate) fn balance_text(hidden: bool, format: impl FnOnce() -> String) -> String {
     if hidden { MASK.into() } else { format() }
@@ -48,7 +55,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         return;
     }
 
-    let footer_height = if usize::from(area.width) < PAGE_SHORTCUTS.len() + APP_SHORTCUTS.len() + 2 { 3 } else { 2 };
+    let footer_height = if usize::from(area.width) < page_shortcuts(app).len() + APP_SHORTCUTS.len() + 2 { 3 } else { 2 };
     let [header, body, footer] = Layout::vertical([Constraint::Length(3), Constraint::Min(10), Constraint::Length(footer_height)]).areas(area);
     render_header(frame, header, app);
 
@@ -217,7 +224,7 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
         frame.render_widget(Paragraph::new(shortcut_hints(&hints)).wrap(Wrap { trim: true }), shortcuts);
         return;
     }
-    let mut pages = shortcut_hints(PAGE_SHORTCUTS);
+    let mut pages = shortcut_hints(page_shortcuts(app));
     let mut controls = shortcut_hints(APP_SHORTCUTS);
     if shortcuts.height > 1 || pages.width() + toggle.len() + controls.width() + 4 <= usize::from(shortcuts.width) {
         let mut hints = shortcut_hints(toggle);
@@ -243,7 +250,166 @@ fn render_action_bar(frame: &mut Frame, area: Rect, bar: Paragraph<'_>) -> Rect 
     body
 }
 
+fn debug_field(line: &str, payload: bool) -> Line<'_> {
+    if let Some((key, value)) = line.split_once(": ") {
+        let value_style = if payload && value.starts_with('"') { Style::default().fg(SUCCESS) } else { Style::default() };
+        Line::from(vec![Span::styled(key, Style::default().fg(CONVERSION)), Span::raw(": "), Span::styled(value, value_style)])
+    } else if payload && line.trim_start().starts_with('"') {
+        Line::styled(line, Style::default().fg(SUCCESS))
+    } else {
+        Line::raw(line)
+    }
+}
+
+fn http_status_color(status: u16) -> Color {
+    match status {
+        200..=299 => SUCCESS,
+        300..=399 => ACCENT,
+        400..=499 => WARN,
+        500..=599 => DANGER,
+        _ => MUTED,
+    }
+}
+
+fn elapsed_color(ms: u128) -> Color {
+    let ms = ms.min(1500) as u32;
+    if ms <= 500 {
+        Color::Rgb((70 + ms * 175 / 500) as u8, 210, 100)
+    } else {
+        Color::Rgb(245, (210 - (ms - 500) * 135 / 1000) as u8, 100)
+    }
+}
+
+fn http_method_line(text: &str) -> Line<'_> {
+    let Some((method, rest)) = text.split_once(' ') else { return Line::raw(text) };
+    let color = match method {
+        "GET" => SUCCESS,
+        "POST" => ACCENT,
+        "PUT" => WARN,
+        "PATCH" => Color::Magenta,
+        "DELETE" => DANGER,
+        "HEAD" => CONVERSION,
+        "OPTIONS" => Color::LightMagenta,
+        _ => Color::Reset,
+    };
+    Line::from(vec![Span::styled(method, Style::default().fg(color).add_modifier(Modifier::BOLD)), Span::raw(" "), Span::raw(rest)])
+}
+
+fn debug_summary(entry: &LogEntry, show_level: bool) -> Line<'_> {
+    let (label, color) = match entry.level {
+        LogLevel::Info => ("INFO  ", ACCENT),
+        LogLevel::Error => ("ERROR ", DANGER),
+    };
+    let mut line = Line::from(vec![Span::styled(entry.timestamp.as_str(), Style::default().fg(CONVERSION)), Span::raw("  ")]);
+    if show_level {
+        line.push_span(Span::styled(label, Style::default().fg(color)));
+    }
+    let Some(request) = &entry.request else {
+        line.push_span(entry.message.as_str());
+        return line;
+    };
+    let (endpoint, methods) = entry.message.split_once(" · ").unwrap_or((&entry.message, ""));
+    line.spans.extend(http_method_line(endpoint).spans);
+    if !methods.is_empty() {
+        line.push_span(" · ");
+        line.push_span(Span::styled(methods, Style::default().fg(Color::LightMagenta)));
+    }
+    if let Some(status) = request.status {
+        line.push_span(" · ");
+        line.push_span(Span::styled(format!("HTTP {status}"), Style::default().fg(http_status_color(status)).add_modifier(Modifier::BOLD)));
+    }
+    if let Some(note) = &request.note {
+        line.push_span(" · ");
+        line.push_span(Span::styled(note.as_str(), Style::default().fg(color)));
+    }
+    line.push_span(" · ");
+    line.push_span(Span::styled(format!("{} ms", request.elapsed_ms), Style::default().fg(elapsed_color(request.elapsed_ms))));
+    line
+}
+
+fn debug_sections(entry: &LogEntry, hide_response: bool) -> Vec<(&'static str, Text<'_>)> {
+    let summary = debug_summary(entry, false);
+    let Some(request) = &entry.request else { return vec![("Log details", Text::from(summary))] };
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let mut request_lines = Vec::new();
+    let mut response_lines = vec![summary];
+    let mut lines = &mut request_lines;
+    let mut payload = false;
+    for (index, line) in request.text.lines().enumerate() {
+        if line == "Response headers" {
+            lines.pop_if(|line: &mut Line<'_>| line.width() == 0);
+            lines = &mut response_lines;
+            lines.push(Line::default());
+        }
+        let row = if index == 0 {
+            http_method_line(line).style(bold)
+        } else if matches!(line, "Query parameters" | "Request headers" | "Payload" | "Response headers") {
+            payload = line == "Payload";
+            Line::styled(format!("── {line} "), bold.fg(ACCENT))
+        } else if line.starts_with('(') || line == "<redacted>" {
+            Line::styled(line, Style::default().fg(MUTED))
+        } else {
+            debug_field(line, payload)
+        };
+        lines.push(row);
+    }
+    if let Some(body) = entry.response.as_ref().filter(|_| !hide_response) {
+        response_lines.push(Line::default());
+        response_lines.push(Line::styled("── Response data", bold.fg(ACCENT)));
+        response_lines.extend(body.lines().map(|line| debug_field(line, true)));
+    }
+    vec![("Request", Text::from(request_lines)), ("Response", Text::from(response_lines))]
+}
+
 fn render_debug(frame: &mut Frame, area: Rect, debug: &mut DebugLog) {
+    if let Some(detail) = &debug.detail {
+        let mut actions = shortcut_hints("[↑/↓ or wheel] Scroll  [PgUp/PgDn] Page");
+        if detail.response.is_some() {
+            actions.spans.extend(shortcut_hints(if debug.hide_response { "  [b] Show body" } else { "  [b] Hide body" }).spans);
+        }
+        actions.spans.extend(shortcut_hints("  [h/Esc] Back").spans);
+        let logs = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title("Debug Actions")));
+        let sections = debug_sections(detail, debug.hide_response)
+            .into_iter()
+            .map(|(title, text)| {
+                let body = Paragraph::new(text).wrap(Wrap { trim: false });
+                let height = body.line_count(logs.width.saturating_sub(2)).saturating_add(2);
+                (title, body, height)
+            })
+            .collect::<Vec<_>>();
+        let total = sections.iter().map(|(_, _, height)| height).sum::<usize>();
+        let max = total.saturating_sub(usize::from(logs.height));
+        debug.detail_scroll = debug.detail_scroll.min(u16::try_from(max).unwrap_or(u16::MAX));
+        let mut skip = usize::from(debug.detail_scroll);
+        let mut remaining = logs;
+        for (title, body, height) in sections {
+            if skip >= height {
+                skip -= height;
+                continue;
+            }
+            let visible = (height - skip).min(usize::from(remaining.height)) as u16;
+            if visible == 0 {
+                break;
+            }
+            let mut borders = Borders::LEFT | Borders::RIGHT;
+            if skip == 0 {
+                borders |= Borders::TOP;
+            }
+            if skip + usize::from(visible) == height {
+                borders |= Borders::BOTTOM;
+            }
+            let mut block = Block::default().borders(borders);
+            if skip == 0 {
+                block = block.title(title);
+            }
+            let rect = Rect { height: visible, ..remaining };
+            frame.render_widget(body.block(block).scroll((skip.saturating_sub(1) as u16, 0)), rect);
+            remaining.y += visible;
+            remaining.height -= visible;
+            skip = 0;
+        }
+        return;
+    }
     let filter_labels = [(None, "[a] All"), (Some(LogLevel::Info), "[i] Info"), (Some(LogLevel::Error), "[e] Errors")];
     let mut actions = shortcut_hints("[↑/↓ or wheel] Scroll  [←/→] Pan");
     for (filter, label) in filter_labels {
@@ -251,24 +417,29 @@ fn render_debug(frame: &mut Frame, area: Rect, debug: &mut DebugLog) {
         actions.push_span(Span::raw("  "));
         actions.spans.extend(shortcut_hints(label).spans.into_iter().map(|span| span.patch_style(style)));
     }
-    actions.spans.extend(shortcut_hints("  [h/Esc] Back").spans);
+    actions.spans.extend(shortcut_hints("  [Enter] Open  [h/Esc] Back").spans);
     let logs = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title("Debug Actions")));
 
-    let visible_rows = usize::from(logs.height.saturating_sub(2));
-    debug.offset = debug.offset.min(debug.entries().count().saturating_sub(visible_rows));
+    let block = Block::bordered().title("Session logs");
+    debug.list_area = block.inner(logs);
+    let visible_rows = usize::from(debug.list_area.height).max(1);
+    let count = debug.entries().count();
+    debug.selected = debug.selected.min(count.saturating_sub(1));
+    debug.offset = debug.offset.min(count.saturating_sub(visible_rows)).min(debug.selected).max((debug.selected + 1).saturating_sub(visible_rows));
     let entries: Vec<_> = debug
         .entries()
+        .enumerate()
         .skip(debug.offset)
         .take(visible_rows)
-        .map(|entry| {
-            let (label, color) = match entry.level {
-                LogLevel::Info => ("INFO  ", ACCENT),
-                LogLevel::Error => ("ERROR ", DANGER),
-            };
-            Line::from(vec![Span::styled(label, Style::default().fg(color)), Span::raw(entry.message.as_str())])
+        .map(|(index, entry)| {
+            let line = debug_summary(entry, true);
+            if index == debug.selected {
+                line.style(Style::default().bg(Color::DarkGray).add_modifier(Modifier::BOLD))
+            } else {
+                line
+            }
         })
         .collect();
-    let block = Block::default().borders(Borders::ALL).title("Session logs");
     if entries.is_empty() {
         frame.render_widget(Paragraph::new("No logs for this filter").block(block), logs);
     } else {
@@ -296,6 +467,18 @@ pub fn handle_mouse(app: &mut App, mouse: MouseEvent) {
     }
     if !matches!(app.tab, Tab::Statistics | Tab::Debug) || app.modal.is_some() || app.onboarding.is_some() {
         return;
+    }
+    if app.tab == Tab::Debug && app.debug_log.detail.is_none() {
+        let debug = &mut app.debug_log;
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) if debug.list_area.contains(Position::new(mouse.column, mouse.row)) => {
+                debug.open(debug.offset + usize::from(mouse.row - debug.list_area.y));
+                return;
+            }
+            MouseEventKind::ScrollDown => debug.offset += 1,
+            MouseEventKind::ScrollUp => debug.offset = debug.offset.saturating_sub(1),
+            _ => {}
+        }
     }
     match mouse.kind {
         MouseEventKind::Down(MouseButton::Left) if app.tab == Tab::Statistics => {
@@ -2815,7 +2998,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     _ => "j/k Select address · y Copy · s Send · r Refresh · Esc Back",
                 },
                 Tab::Contacts => "n New contact · e Edit · d Remove address · Esc Back",
-                Tab::Debug => "↑/↓ Scroll · ←/→ Pan · a All · i Info · e Errors",
+                Tab::Debug if app.debug_log.detail.is_some() => "↑/↓ Scroll · PgUp/PgDn Page · b Toggle body · Esc Back",
+                Tab::Debug => "↑/↓ Select · Enter Open · ←/→ Pan · a All · i Info · e Errors",
                 Tab::Nodes => "/ Filter · ↑/↓ Select · Enter Open · Esc Back",
                 Tab::Statistics if app.statistics.detail.is_some() => "t/T Range · c Currency · ↑/↓ Scroll · Esc Assets",
                 Tab::Statistics => "t/T Range · s/S Sort · d Direction · g Groups · c Currency · ↑/↓ Scroll · Esc Back",
@@ -2825,7 +3009,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from(tips.replace('\n', "  ")),
                 Line::from(""),
-                shortcut_hints(PAGE_SHORTCUTS),
+                shortcut_hints(page_shortcuts(app)),
                 shortcut_hints("[Ctrl+F] Find  [V] Toggle balances  [U] Unresolved send"),
                 shortcut_hints("[L] Lock  [u] Unlock  [q] Quit"),
                 shortcut_hints("[Esc / Enter] Close"),
@@ -3655,6 +3839,19 @@ mod tests {
         let active_wallet_id = app.active_wallet.as_ref().unwrap().id.clone();
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
 
+        app.debug_log.record(LogLevel::Info, "disabled");
+        assert_eq!(app.debug_log.entries().count(), 0);
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let normal = buffer_text(terminal.backend().buffer());
+        assert!(normal.contains("[P] Contacts"));
+        assert!(!normal.contains("[0] Debug"));
+        app.handle_key(KeyEvent::from(KeyCode::Char('?')));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let help = buffer_text(terminal.backend().buffer());
+        assert!(matches!(app.modal, Some(Modal::Help)));
+        assert!(!help.contains("[0] Debug"));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        app.debug_log.enabled = true;
         app.handle_key(KeyEvent::new(KeyCode::Char('S'), KeyModifiers::NONE));
         assert_eq!(app.tab, Tab::Statistics);
         app.set_status("Statistics status", false);
@@ -3774,7 +3971,7 @@ mod tests {
         let mut narrow = Terminal::new(TestBackend::new(65, 32)).unwrap();
         narrow.draw(|frame| render(frame, &mut app)).unwrap();
         let stacked = buffer_text(narrow.backend().buffer());
-        assert!(stacked.lines().rev().nth(1).unwrap().ends_with(PAGE_SHORTCUTS));
+        assert!(stacked.lines().rev().nth(1).unwrap().ends_with(page_shortcuts(&app)));
         assert!(stacked.lines().last().unwrap().ends_with(APP_SHORTCUTS));
         assert!(stacked.contains("[s/S] Sort  [d] Direction"));
         assert!(stacked.lines().any(|line| line.starts_with("┌Statistics Summary")));
@@ -3961,6 +4158,20 @@ mod tests {
         handle_mouse(&mut app, MouseEvent { kind: MouseEventKind::ScrollUp, ..wheel });
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert!(buffer_text(terminal.backend().buffer()).contains("Scroll test entry 19"));
+
+        let row = app.debug_log.list_area.y + 1;
+        handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                row,
+                ..wheel
+            },
+        );
+        assert_eq!(app.debug_log.detail.as_ref().map(|detail| detail.message.as_str()), Some("Scroll test entry 18"));
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.debug_log.detail.is_none());
+        assert_eq!(app.tab, Tab::Debug);
 
         let refresh_count = |app: &App| app.debug_log.entries().filter(|entry| entry.message == "Statistics refresh started").count();
         app.handle_key(KeyEvent::from(KeyCode::Char('S')));
@@ -5156,6 +5367,100 @@ mod tests {
         assert!(modal_text.contains("Review Activation"), "expected modal block title in:\n{modal_text}");
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn debug_status_and_latency_colors() {
+        for (code, color) in [(200, SUCCESS), (299, SUCCESS), (300, ACCENT), (399, ACCENT), (400, WARN), (499, WARN), (500, DANGER), (599, DANGER)] {
+            assert_eq!(http_status_color(code), color);
+        }
+        assert_eq!(elapsed_color(0), Color::Rgb(70, 210, 100));
+        assert_eq!(elapsed_color(500), Color::Rgb(245, 210, 100));
+        assert_eq!(elapsed_color(1500), Color::Rgb(245, 75, 100));
+        assert_eq!(elapsed_color(u128::MAX), elapsed_color(1500));
+    }
+
+    #[test]
+    fn debug_opens_rpc_request() {
+        let mut receiver = crate::debug_log::request_logs();
+        let target = gem_jsonrpc::Target {
+            url: "https://test-rpc.example/private?network=chain%20one".into(),
+            method: gem_jsonrpc::HttpMethod::Post,
+            headers: Some([("Content-Type".into(), "application/json".into()), ("Authorization".into(), "Bearer example".into())].into()),
+            body: Some(br#"{"method":"eth_getBalance","params":["0x1234","latest"]}"#.to_vec()),
+        };
+        let request = crate::debug_log::RequestLog::start(&target).unwrap();
+        request.finish(&Ok(gem_jsonrpc::RpcResponse {
+            status: Some(429),
+            headers: [("Retry-After".into(), "60".into()), ("Set-Cookie".into(), "session=example".into())].into(),
+            data: br#"{"error":"rate limited"}"#.to_vec(),
+        }));
+        let mut debug = DebugLog::default();
+        debug.enabled = true;
+        while let Ok(entry) = receiver.try_recv() {
+            if entry.message.contains("test-rpc.example") {
+                debug.push(entry);
+            }
+        }
+        debug.handle_key(crossterm::event::KeyCode::Char('e'));
+        let mut terminal = Terminal::new(TestBackend::new(120, 38)).unwrap();
+        terminal.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("ERROR POST test-rpc.example · eth_getBalance · HTTP 429"));
+        let timestamp = &debug.entries().next().unwrap().timestamp;
+        assert!(text.contains(timestamp));
+        assert!(chrono::NaiveTime::parse_from_str(timestamp, "%H:%M:%S%.3fZ").is_ok());
+        assert!(!text.contains("Bearer example"));
+        debug.handle_key(KeyCode::Enter);
+        debug.record(LogLevel::Error, "new failure");
+        terminal.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        for expected in [
+            "Content-Type: application/json",
+            "Payload",
+            "0x1234",
+            "latest",
+            "Retry-After: 60",
+            "Authorization: Bearer example",
+            "Set-Cookie: session=example",
+            "https://test-rpc.example/private",
+        ] {
+            assert!(text.contains(expected), "{text}");
+        }
+        for title in ["┌Request", "┌Response"] {
+            assert!(text.lines().any(|line| line.starts_with(title) && line.ends_with('┐')), "{text}");
+        }
+        assert!(text.contains("── Query parameters"));
+        assert!(text.contains("network: chain one"));
+        assert!(!text.contains("?network="));
+        assert!(text.contains("── Request headers"));
+        assert!(text.contains("── Response headers"));
+        let buffer = terminal.backend().buffer();
+        let status_row = text.lines().position(|line| line.contains("HTTP 429")).unwrap() as u16;
+        let row = text.lines().nth(status_row as usize).unwrap();
+        let color_at = |needle: &str| buffer[(row[..row.find(needle).unwrap()].chars().count() as u16, status_row)].fg;
+        assert_eq!(color_at("POST"), ACCENT);
+        assert_eq!(color_at("HTTP 429"), WARN);
+        assert_eq!(color_at(" ms"), elapsed_color(debug.detail.as_ref().unwrap().request.as_ref().unwrap().elapsed_ms));
+        assert!(text.contains("── Response data") && text.contains("rate limited"));
+        debug.handle_key(KeyCode::Char('b'));
+        terminal.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
+        let hidden = buffer_text(terminal.backend().buffer());
+        assert!(!hidden.contains("rate limited") && hidden.contains("Retry-After: 60") && hidden.contains("Show body"));
+        let mut narrow = Terminal::new(TestBackend::new(38, 12)).unwrap();
+        debug.handle_key(KeyCode::End);
+        narrow.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
+        assert!(buffer_text(narrow.backend().buffer()).contains("Set-Cookie: session=example"));
+        debug.handle_key(KeyCode::Char('b'));
+        debug.handle_key(KeyCode::End);
+        narrow.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
+        assert!(buffer_text(narrow.backend().buffer()).contains("rate limited"));
+        debug.handle_key(KeyCode::Home);
+        narrow.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
+        let top = buffer_text(narrow.backend().buffer());
+        assert!(top.contains("┌Request") && top.contains("POST") && top.contains("https://test-rpc.example/private"), "{top}");
+        debug.handle_key(KeyCode::Esc);
+        assert!(debug.entries().nth(debug.selected).unwrap().message.contains("test-rpc.example"));
     }
 
     fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {

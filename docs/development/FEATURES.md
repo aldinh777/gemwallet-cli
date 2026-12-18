@@ -34,7 +34,7 @@ For a specific network, start with [address types and import formats](../CHAINS.
 
 ## Prices and history
 
-- [Portfolio](PORTFOLIO.md#prices-and-balances) uses current market prices and a 24-hour change. Gem API supplies prices, with DefiLlama as a fallback for missing token quotes.
+- [Portfolio](PORTFOLIO.md#prices-and-balances) uses current market prices and a 24-hour change. The CLI uses Gem API, CoinGecko and XBT Live for native prices, with DefiLlama as a fallback for supported tokens.
 - [Statistics](PORTFOLIO.md#cli-statistics) uses [historical market data](../../tui/src/network/history.rs) from DefiLlama, Hyperliquid spot candles and XBT Live. Missing history can leave the change unavailable even when the current price is known.
 - [Display currency](SETTINGS.md#display-currency) uses USD prices for crypto units and Frankfurter reference rates for EUR, IDR and JPY. Display precision does not change the amount signed.
 

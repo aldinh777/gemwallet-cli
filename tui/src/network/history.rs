@@ -3,11 +3,10 @@ use std::collections::{BTreeSet, HashMap};
 use futures::{StreamExt, stream};
 use gem_client::{Client, ClientExt};
 use gem_hypercore::{models::spot::SpotPriceLeg, rpc::client::HyperCoreClient};
-use gem_reqwest::{ReqwestClient, reqwest_client};
 use primitives::{Chain, DateTime};
 use serde::Deserialize;
 
-use super::{WalletNetwork, XBT_LIVE_API_URL, XbtLiveSeriesResponse};
+use super::{WalletNetwork, XBT_LIVE_API_URL, XbtLiveSeriesResponse, http_client};
 
 #[derive(Debug, Default)]
 pub struct ReferenceMarkets {
@@ -88,13 +87,13 @@ impl WalletNetwork {
             if !include_xbt {
                 return None;
             }
-            xbt_reference(&ReqwestClient::new(XBT_LIVE_API_URL.into(), reqwest_client()), cutoff).await
+            xbt_reference(&http_client(XBT_LIVE_API_URL.into()), cutoff).await
         };
         let defi = async {
             if paths.is_empty() {
                 return HashMap::new();
             }
-            let client = HyperCoreClient::new(ReqwestClient::new(self.active_url(Chain::HyperCore), reqwest_client()));
+            let client = HyperCoreClient::new(http_client(self.active_url(Chain::HyperCore)));
             defi_prices(&client, paths, cutoff).await
         };
         let (defi, xbt) = tokio::join!(defi, xbt);
@@ -146,7 +145,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires public Hyperliquid market data"]
     async fn live_hypercore_reference() {
-        let client = HyperCoreClient::new(ReqwestClient::new("https://api.hyperliquid.xyz".into(), reqwest_client()));
+        let client = HyperCoreClient::new(http_client("https://api.hyperliquid.xyz".into()));
         let markets = client.get_spot_meta_and_asset_contexts().await.unwrap();
         let quotes = markets.usdc_quotes();
         let paths: HashMap<_, _> = [150, 197].into_iter().map(|i| (i64::from(i), quotes[&i].path.clone())).collect();
@@ -164,7 +163,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires XBT Live public price data"]
     async fn live_xbt_reference() {
-        let client = ReqwestClient::new(XBT_LIVE_API_URL.into(), reqwest_client());
+        let client = http_client(XBT_LIVE_API_URL.into());
         let quote = super::super::fetch_xbt_usd_price(&client).await.unwrap();
         assert!(quote.price > 0.0 && quote.price_change_percentage_24h.is_finite());
         for days in [7, 30, 90] {

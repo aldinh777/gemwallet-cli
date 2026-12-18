@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · **Settings** · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-Use `N` for endpoints, `c` for display currency and `0` for session diagnostics.
+Use `N` for endpoints and `c` for display currency.
 
 ## Nodes and explorers
 
@@ -32,6 +32,12 @@ The CLI rounds IDR estimates of one rupiah or more to whole rupiah and uses a co
 
 ## Debug
 
-Press `0` to open Debug. Press `a` for all session logs, `i` for informational logs, or `e` for errors. Use the mouse wheel or up and down arrows to scroll and the left and right arrows to read long lines. Statistics logs identify the network and operation that failed. Price errors identify the pricing provider and whether the request failed or the provider omitted the quote. Provider errors include HTTP status or JSON-RPC code when available. Logs are kept in memory for the current session.
+Start with `DEBUG=1 gw` and press `0` to open Debug. Otherwise the shortcut is hidden and inactive, and session logging is off. Debug keeps the latest 1,000 entries in memory. Press `a` for all entries, `i` for information or `e` for errors. Use the arrows to select a row or pan across long lines. Press Enter or click a row to open it. Scroll with the wheel, arrows or Page Up and Page Down. Press Escape or `h` to return.
+
+Each row shows the log time in UTC with milliseconds. Request rows show the HTTP method, host, up to six RPC methods, status and elapsed time. HTTP status colors are green for 2xx, cyan for 3xx, yellow for 4xx and red for 5xx. Request time shifts from green through yellow at 500 ms to red at 1,500 ms.
+
+Open a row to see the endpoint, decoded query parameters in request order, app-supplied request headers, formatted JSON or URL-encoded form payload and response headers and data when available. Empty sections are skipped. Press `b` to hide or show response data across requests. This changes visibility only. **Request details show provider credentials in plain text**, including API keys, URL passwords, authorization headers, cookies and JSON credentials. Keep this screen out of recordings and shared screenshots.
+
+Debug masks wallet signing fields and signed broadcast payloads. It displays formatted JSON and text responses. Binary responses and bodies over 64 KiB show their size. Formatted request details and response data are each capped at 64 KiB. Statistics and price errors identify the network or provider and include HTTP or JSON-RPC codes when available.
 
 See [directory and backup options](../CLI.md#protect-and-restore-your-wallets) and [refresh settings](../CLI.md#portfolio-and-statistics) for configuration outside the interface.

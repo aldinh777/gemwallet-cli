@@ -54,7 +54,7 @@ Select Monero (monero) to import a standard deterministic mainnet wallet using i
 
 ### CLI wallet actions
 
-From Portfolio overview, press `h` or Escape to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. The footer shows `N` for Nodes, `S` for Statistics, `P` for Contacts and `0` for Debug. From the top level of these pages, `h` or Escape returns to the main page you came from. If the selected group is empty, Back opens Wallets.
+From Portfolio overview, press `h` or Escape to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. The footer shows `N` for Nodes, `S` for Statistics and `P` for Contacts. Starting with `DEBUG=1 gw` adds `0` for Debug. From the top level of these pages, `h` or Escape returns to the main page you came from. If the selected group is empty, Back opens Wallets.
 
 In the Wallets table, **Type** shows **Multichain** or **Singlechain**. **Derived From** shows **Seed Phrase**, **Address**, or the network followed by **Private Key**, such as **Bitcoin Private Key** or **TON Private Key**. A sibling wallet shows the source wallet name and account number there.
 
@@ -82,7 +82,9 @@ In Portfolio, **Add Token** is gray when the selected row has no network that su
 
 ### Prices and balances
 
-Portfolio and Statistics use Gem API prices first. When a token has no usable USD quote, the CLI requests its price and 24-hour change from DefiLlama by network and contract address. If a provider returns only a current price, the CLI still shows the balance value. A nonzero priced holding with missing history makes the combined change unavailable.
+Portfolio and Statistics skip Gem API for Axelar, Bittensor, Internet Computer, Kaspa, Kusama, Monero and Starknet. CoinGecko supplies their native prices. Bitcoin Blake2b uses XBT Live. For other networks, the CLI tries Gem API first and checks CoinGecko for missing native prices where available.
+
+When a token has no usable USD quote, the CLI requests its price and 24-hour change from DefiLlama where the network has a provider mapping. If a provider returns only a current price, the CLI still shows the balance value. A nonzero priced holding with missing history makes the combined change unavailable.
 
 Portfolio and Statistics count spot HYPE only in Native Assets, using the native price and its change over the selected period. Hyperliquid DeFi shows only Earn for HYPE and combines Spot and Earn for other tokens. The table appears below Native Assets and Contract Tokens when any of those DeFi balances is nonzero. Each DeFi token shows its balance, the current Hyperliquid price, and the balance value. When a reference price is available for the period, the price shows the percentage change and the balance value shows the change in the selected display currency. The portfolio total counts each spot balance once and includes Earn supply.
 
