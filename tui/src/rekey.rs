@@ -1,13 +1,13 @@
-use std::fs::{self, File};
+use std::fs;
 use std::path::Path;
 
 use gem_keystore::{FileKeystore, Keystore};
 
 use crate::storage::LocalStore;
 
-fn sync_dir(path: &Path) -> std::io::Result<()> {
+fn sync_dir(_path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
-    File::open(path)?.sync_all()?;
+    fs::File::open(_path)?.sync_all()?;
     Ok(())
 }
 

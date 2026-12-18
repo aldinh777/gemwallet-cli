@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, EventStream, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
+use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, EventStream, KeyEventKind, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
 use crossterm::execute;
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement};
 use futures::StreamExt;
@@ -199,7 +199,7 @@ async fn main() {
         tokio::select! {
             maybe_event = reader.next() => {
                 match maybe_event {
-                    Some(Ok(Event::Key(key))) => app.handle_key(key),
+                    Some(Ok(Event::Key(key))) if key.kind != KeyEventKind::Release => app.handle_key(key),
                     Some(Ok(Event::Mouse(mouse))) if mouse_capture => ui::handle_mouse(&mut app, mouse),
                     Some(Ok(Event::Paste(text))) => app.handle_paste(&zeroize::Zeroizing::new(text)),
                     Some(Ok(Event::Resize(_, _))) => {}
