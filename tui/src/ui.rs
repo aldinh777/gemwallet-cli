@@ -82,7 +82,8 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         if app.monero_enabled() {
             enabled.insert(Chain::Monero);
         }
-        render_manage_chains_modal(frame, area, filter, *filtering, *selected, &chains, &enabled, &mut app.scroll.manage_chains);
+        let rows = render_manage_chains_modal(frame, area, filter, *filtering, *selected, &chains, &enabled, &mut app.scroll.manage_chains);
+        app.scroll.visible_rows.set(rows);
     } else if let Some(modal) = &app.modal {
         render_modal(frame, area, app, modal);
     }
@@ -369,6 +370,7 @@ fn render_debug(frame: &mut Frame, area: Rect, debug: &mut DebugLog) {
         }
         actions.spans.extend(shortcut_hints("  [h/Esc] Back").spans);
         let logs = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title("Debug Actions")));
+        debug.detail_height = logs.height;
         let sections = debug_sections(detail, debug.hide_response)
             .into_iter()
             .map(|(title, text)| {
@@ -566,6 +568,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
             .header(Row::new(["Wallet".into(), "Balance".into(), format!("{} Value", rate.currency.symbol())]).style(Style::default().fg(ACCENT)))
             .block(Block::default().borders(Borders::ALL).title(wallet_title))
             .row_highlight_style(Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD));
+        statistics.visible_rows = wallets.height.saturating_sub(3);
         render_stateful_table(frame, wallets, table, Some(statistics.wallet_selected.min(len.saturating_sub(1))), len, &mut statistics.wallet_scroll);
         return;
     }
@@ -622,6 +625,9 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         .collect();
     statistics.range_click_targets = targets;
     for (ids, table, area, start) in sections {
+        if (start..start + ids.len()).contains(&selected) {
+            statistics.visible_rows = area.height.saturating_sub(3);
+        }
         let is_native = ids[0].is_native();
         let scroll = if is_native { &mut statistics.native_scroll } else { &mut statistics.token_scroll };
         render_stateful_table(frame, area, table, selected.checked_sub(start), ids.len(), scroll);
@@ -632,6 +638,9 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         }
     }
     if let Some((area, table)) = defi {
+        if selected >= asset_count {
+            statistics.visible_rows = area.height.saturating_sub(3);
+        }
         render_stateful_table(frame, area, table, selected.checked_sub(asset_count), defi_count, &mut statistics.defi_scroll);
     }
 }
@@ -961,6 +970,9 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         let table = hyperliquid_defi_table(rate, hidden, None, app.filtered_hypercore_tokens(), app.hypercore_balances.as_ref(), defi.width, |token| {
             app.portfolio_pins.contains(&format!("defi:{}", token.index))
         });
+        if app.portfolio_selected >= total_count {
+            app.scroll.visible_rows.set(defi.height.saturating_sub(3));
+        }
         render_stateful_table(frame, defi, table, app.portfolio_selected.checked_sub(total_count), defi_count, &mut app.scroll.portfolio_defi);
         if total_count == 0 {
             return;
@@ -969,6 +981,9 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     } else {
         tables
     };
+    if app.portfolio_selected < total_count {
+        app.scroll.visible_rows.set(asset_area.height.saturating_sub(3));
+    }
     let selected_native = (app.portfolio_selected < native_group_count).then_some(app.portfolio_selected);
     let selected_token = app.portfolio_selected.checked_sub(native_group_count);
     let token_rows = rows.split_off(native_group_count);
@@ -995,6 +1010,9 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
                 [Constraint::Percentage(native_percent), Constraint::Percentage(100 - native_percent)]
             };
             let sections = Layout::vertical(constraints).split(asset_area);
+            if app.portfolio_selected < total_count {
+                app.scroll.visible_rows.set(sections[usize::from(selected_native.is_none())].height.saturating_sub(3));
+            }
             render_stateful_table(frame, sections[0], native_table, selected_native, native_count, &mut app.scroll.portfolio_native);
             render_stateful_table(frame, sections[1], token_table, selected_token, token_count, &mut app.scroll.portfolio_tokens);
         }
@@ -1449,6 +1467,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     };
 
     let chunks = render_receive_layout(frame, area, symbol, action_bar);
+    app.scroll.visible_rows.set(chunks[0].height.saturating_sub(2));
 
     let holding_len = holdings.len();
     let multi_same_chain = holdings.iter().any(|h| holdings.iter().filter(|other| other.asset.chain() == h.asset.chain()).count() > 1);
@@ -1776,6 +1795,7 @@ fn render_contacts(frame: &mut Frame, area: Rect, app: &mut App) {
         .iter()
         .map(|(contact, address)| ListItem::new(format!("{} · {} · {}", contact.contact.name, ChainAsset::from_chain(address.chain).network_name, shorten_mid(&address.address, 8, 6))));
     let list = List::new(items).block(Block::bordered()).highlight_style(Style::default().fg(Color::Black).bg(ACCENT));
+    app.scroll.visible_rows.set(list_area.height.saturating_sub(2));
     render_stateful_list(frame, list_area, list, selected, rows.len(), &mut app.scroll.contacts);
 
     let (entry, address) = rows[selected];
@@ -1889,6 +1909,12 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
         if focused { Style::default().fg(ACCENT).add_modifier(Modifier::BOLD) } else { Style::default() }
     };
 
+    let focused = match app.node_focus {
+        NodeFocus::RpcList => right_chunks[0],
+        NodeFocus::ExplorerList => right_chunks[1],
+        _ => chunks[0],
+    };
+    app.scroll.visible_rows.set(focused.height.saturating_sub(2));
     let chain_len = chain_items.len();
     render_stateful_list(
         frame,
@@ -2008,6 +2034,7 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
         .header(header)
         .column_spacing(1)
         .block(Block::default().borders(Borders::ALL).title(format!("Wallets ({wallet_len})  |  Data: {}", app.store.data_dir().display())));
+    app.scroll.visible_rows.set(body.height.saturating_sub(3));
     render_stateful_table(frame, body, table, Some(app.wallets_selected), wallet_len, &mut app.scroll.wallets);
 }
 
@@ -2880,6 +2907,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         centered_rect(72, 72, area)
     };
     frame.render_widget(Clear, box_area);
+    app.scroll.visible_rows.set(box_area.height.saturating_sub(3));
 
     match modal {
         Modal::Swap(form) => {
@@ -2942,6 +2970,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let content = Paragraph::new(lines).wrap(Wrap { trim: false });
             let height = content.line_count(details.width);
             let scroll_end = u16::try_from(height).unwrap_or(u16::MAX).saturating_sub(details.height);
+            app.scroll.visible_rows.set(details.height);
             form.scroll_end.set(scroll_end);
             frame.render_widget(block, box_area);
             frame.render_widget(content.scroll((scroll.min(scroll_end), 0)), details);
@@ -2971,6 +3000,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 items.push(ListItem::new(format!("  {}", currency.label())));
             }
             let shortcuts = if *searching { "[Enter/Esc] Done" } else { "[j/k ↑/↓] Move  [/] Search  [Enter] Select  [Esc] Cancel" };
+            app.scroll.visible_rows.set(list.height.saturating_sub(3));
             render_picker_options(frame, list, "Global Display Currency", items, selected_row, shortcuts, "No matching currencies");
         }
         Modal::CheckingSend(_) => {
@@ -2998,7 +3028,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     _ => "j/k Select address · y Copy · s Send · r Refresh · Esc Back",
                 },
                 Tab::Contacts => "n New contact · e Edit · d Remove address · Esc Back",
-                Tab::Debug if app.debug_log.detail.is_some() => "↑/↓ Scroll · PgUp/PgDn Page · b Toggle body · Esc Back",
+                Tab::Debug if app.debug_log.detail.is_some() => "↑/↓ Scroll · Ctrl+U/D Half page · b Toggle body · Esc Back",
                 Tab::Debug => "↑/↓ Select · Enter Open · ←/→ Pan · a All · i Info · e Errors",
                 Tab::Nodes => "/ Filter · ↑/↓ Select · Enter Open · Esc Back",
                 Tab::Statistics if app.statistics.detail.is_some() => "t/T Range · c Currency · ↑/↓ Scroll · Esc Assets",
@@ -3009,6 +3039,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from(tips.replace('\n', "  ")),
                 Line::from(""),
+                shortcut_hints("[Ctrl+U/D] Half page up/down in lists"),
                 shortcut_hints(page_shortcuts(app)),
                 shortcut_hints("[Ctrl+F] Find  [V] Toggle balances  [U] Unresolved send"),
                 shortcut_hints("[L] Lock  [u] Unlock  [q] Quit"),
@@ -3256,7 +3287,10 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Monero Node")), box_area);
         }
         Modal::ManageChains { .. } => {}
-        Modal::AddToken { picker: Some(picker), .. } => render_token_picker(frame, box_area, picker),
+        Modal::AddToken { picker: Some(picker), .. } => {
+            app.scroll.visible_rows.set(box_area.height.saturating_sub(5));
+            render_token_picker(frame, box_area, picker);
+        }
         Modal::AddToken {
             picker: None,
             chain_index,
@@ -3319,6 +3353,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(shortcut_hints("[↑/↓] Select  [l/Enter] Open  [h/Esc] Close")).style(Style::default().fg(MUTED)), help);
         }
         Modal::PickPrivateKey { wallet, selected } => {
+            app.scroll.visible_rows.set(box_area.height.saturating_sub(2));
             let items = private_key_options(wallet, &app.store)
                 .filter_map(|option| match option {
                     WalletSecret::PrivateKey(account) => Some(ListItem::new(format!("{}  {}", ChainAsset::from_chain(account.chain).network_name, account.address))),
@@ -3403,9 +3438,12 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 summary_lines.push(Line::from(format!("Format: {}", format.label())));
             }
             frame.render_widget(Paragraph::new(summary_lines).wrap(Wrap { trim: false }), summary);
+            app.scroll.visible_rows.set(text.height);
             let quoted = format!("\"{}\"", message.escape_default());
             let rows = quoted.as_bytes().chunks(usize::from(text.width.max(1)));
-            let offset = usize::from(*scroll).min(rows.len().saturating_sub(usize::from(text.height)));
+            let end = rows.len().saturating_sub(usize::from(text.height));
+            app.scroll.review_end.set(u16::try_from(end).unwrap_or(u16::MAX));
+            let offset = usize::from(*scroll).min(end);
             let lines = rows
                 .skip(offset)
                 .take(usize::from(text.height))
@@ -3702,7 +3740,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     }
 }
 
-fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filtering: bool, selected: usize, chains: &[Chain], enabled: &std::collections::HashSet<Chain>, scroll_state: &mut ListState) {
+fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filtering: bool, selected: usize, chains: &[Chain], enabled: &std::collections::HashSet<Chain>, scroll_state: &mut ListState) -> u16 {
     let box_area = centered_rect(72, 72, area);
     frame.render_widget(Clear, box_area);
 
@@ -3734,6 +3772,7 @@ fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filte
         })
         .collect();
     render_stateful_list(frame, chunks[1], List::new(items).block(Block::default().borders(Borders::ALL)), selected, chain_len, scroll_state);
+    chunks[1].height.saturating_sub(2)
 }
 
 fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
@@ -4159,6 +4198,13 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert!(buffer_text(terminal.backend().buffer()).contains("Scroll test entry 19"));
 
+        let half = usize::from(app.debug_log.list_area.height / 2);
+        app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert_eq!((app.debug_log.selected, app.debug_log.offset), (half, half));
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert_eq!((app.debug_log.selected, app.debug_log.offset), (0, 0));
         let row = app.debug_log.list_area.y + 1;
         handle_mouse(
             &mut app,
@@ -4451,6 +4497,10 @@ mod tests {
         let modal_text: String = (0..buffer.area.height).map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n");
         assert!(modal_text.contains(&last_label), "expected scrolled modal to render '{last_label}'");
         assert!(app.scroll.manage_chains.offset() > 0);
+        let half = usize::from(app.scroll.visible_rows.get() / 2);
+        assert!(half > 1);
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert!(matches!(app.modal,Some(Modal::ManageChains {selected,..}) if selected == last_index - half));
 
         app.modal = None;
         app.tab = Tab::Nodes;
@@ -4472,6 +4522,17 @@ mod tests {
         let nodes_text: String = (0..buffer.area.height).map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n");
         assert!(nodes_text.contains(&last_label), "expected scrolled Nodes list to render '{last_label}'");
         assert!(app.scroll.node_chains.offset() > 0);
+        let last = app.node_chain_index;
+        let half = usize::from(app.scroll.visible_rows.get() / 2);
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.node_chain_index, last - half);
+        app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        assert_eq!(app.node_chain_index, last);
+        assert!(app.modal.is_none());
+        app.handle_key(KeyCode::Char('/').into());
+        app.handle_key(KeyCode::Char('a').into());
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert!(app.node_filtering && app.node_filter.is_empty());
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -5402,7 +5463,7 @@ mod tests {
                 debug.push(entry);
             }
         }
-        debug.handle_key(crossterm::event::KeyCode::Char('e'));
+        debug.handle_key(crossterm::event::KeyCode::Char('e').into());
         let mut terminal = Terminal::new(TestBackend::new(120, 38)).unwrap();
         terminal.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
         let text = buffer_text(terminal.backend().buffer());
@@ -5411,7 +5472,7 @@ mod tests {
         assert!(text.contains(timestamp));
         assert!(chrono::NaiveTime::parse_from_str(timestamp, "%H:%M:%S%.3fZ").is_ok());
         assert!(!text.contains("Bearer example"));
-        debug.handle_key(KeyCode::Enter);
+        debug.handle_key(KeyCode::Enter.into());
         debug.record(LogLevel::Error, "new failure");
         terminal.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
         let text = buffer_text(terminal.backend().buffer());
@@ -5443,23 +5504,27 @@ mod tests {
         assert_eq!(color_at("HTTP 429"), WARN);
         assert_eq!(color_at(" ms"), elapsed_color(debug.detail.as_ref().unwrap().request.as_ref().unwrap().elapsed_ms));
         assert!(text.contains("── Response data") && text.contains("rate limited"));
-        debug.handle_key(KeyCode::Char('b'));
+        debug.handle_key(KeyCode::Char('b').into());
         terminal.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
         let hidden = buffer_text(terminal.backend().buffer());
         assert!(!hidden.contains("rate limited") && hidden.contains("Retry-After: 60") && hidden.contains("Show body"));
         let mut narrow = Terminal::new(TestBackend::new(38, 12)).unwrap();
-        debug.handle_key(KeyCode::End);
+        debug.handle_key(KeyCode::End.into());
         narrow.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
         assert!(buffer_text(narrow.backend().buffer()).contains("Set-Cookie: session=example"));
-        debug.handle_key(KeyCode::Char('b'));
-        debug.handle_key(KeyCode::End);
+        debug.handle_key(KeyCode::Char('b').into());
+        debug.handle_key(KeyCode::End.into());
         narrow.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
         assert!(buffer_text(narrow.backend().buffer()).contains("rate limited"));
-        debug.handle_key(KeyCode::Home);
+        debug.handle_key(KeyCode::Home.into());
         narrow.draw(|frame| render_debug(frame, frame.area(), &mut debug)).unwrap();
         let top = buffer_text(narrow.backend().buffer());
+        debug.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        assert_eq!(debug.detail_scroll, debug.detail_height / 2);
+        debug.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(debug.detail_scroll, 0);
         assert!(top.contains("┌Request") && top.contains("POST") && top.contains("https://test-rpc.example/private"), "{top}");
-        debug.handle_key(KeyCode::Esc);
+        debug.handle_key(KeyCode::Esc.into());
         assert!(debug.entries().nth(debug.selected).unwrap().message.contains("test-rpc.example"));
     }
 

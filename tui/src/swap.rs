@@ -473,15 +473,16 @@ impl SwapForm {
 
     fn handle_picker_key(&mut self, app: &mut App, key: KeyEvent, mut picker: SwapPicker) {
         let searching = picker.search.is_some();
-        match key.code {
+        let (code, step) = if searching { (key.code, 1) } else { crate::app::navigation_key(key, app.scroll.visible_rows.get()) };
+        match code {
             KeyCode::Esc if searching => {
                 picker.search = None;
                 picker.selected = 0;
             }
             KeyCode::Esc | KeyCode::Char('h') if !searching => return,
-            KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
+            KeyCode::Up => picker.selected = picker.selected.saturating_sub(step),
             KeyCode::Char('k') if !searching => picker.selected = picker.selected.saturating_sub(1),
-            KeyCode::Down => picker.selected = (picker.selected + 1).min(picker.options().count().saturating_sub(1)),
+            KeyCode::Down => picker.selected = (picker.selected + step).min(picker.options().count().saturating_sub(1)),
             KeyCode::Char('j') if !searching => picker.selected = (picker.selected + 1).min(picker.options().count().saturating_sub(1)),
             KeyCode::Char('/') if !searching => {
                 picker.search = Some(String::new());
@@ -816,6 +817,7 @@ impl App {
             self.modal = Some(Modal::Swap(form));
             return;
         }
+        let (navigation, step) = crate::app::navigation_key(key, self.scroll.visible_rows.get());
         match &form.stage {
             SwapStage::Input => {
                 let field = SwapField::FIELDS[form.field];
@@ -892,9 +894,9 @@ impl App {
                 form.stage = SwapStage::Input;
                 form.change_input(self);
             }
-            SwapStage::Confirm { prepared, loaded_at } => match key.code {
-                KeyCode::Up | KeyCode::Char('k') => form.scroll = form.scroll.saturating_sub(1),
-                KeyCode::Down | KeyCode::Char('j') => form.scroll = form.scroll.saturating_add(1).min(form.scroll_end.get()),
+            SwapStage::Confirm { prepared, loaded_at } => match navigation {
+                KeyCode::Up | KeyCode::Char('k') => form.scroll = form.scroll.saturating_sub(step as u16),
+                KeyCode::Down | KeyCode::Char('j') => form.scroll = form.scroll.saturating_add(step as u16).min(form.scroll_end.get()),
                 KeyCode::Enter if form.scroll < form.scroll_end.get() => form.scroll = form.scroll_end.get(),
                 KeyCode::Esc | KeyCode::Char('h') => {
                     form.stage = SwapStage::Input;

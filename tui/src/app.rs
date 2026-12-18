@@ -1499,6 +1499,8 @@ fn merge_staking_fields(balance: &mut primitives::Balance, staking: primitives::
 
 #[derive(Debug, Default)]
 pub struct UiScrollState {
+    pub visible_rows: std::cell::Cell<u16>,
+    pub review_end: std::cell::Cell<u16>,
     pub portfolio_native: TableState,
     pub portfolio_tokens: TableState,
     pub portfolio_defi: TableState,
@@ -3785,10 +3787,10 @@ impl App {
                 Tab::Wallets => self.handle_wallets_key(key),
                 Tab::Portfolio => self.handle_portfolio_key(key),
                 Tab::Nodes => self.handle_nodes_key(key),
-                Tab::Debug if self.debug_log.detail.is_some() => self.debug_log.handle_key(key.code),
+                Tab::Debug if self.debug_log.detail.is_some() => self.debug_log.handle_key(key),
                 Tab::Contacts | Tab::Debug if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) => self.back_to_main(),
                 Tab::Contacts => self.handle_contacts_key(key),
-                Tab::Debug => self.debug_log.handle_key(key.code),
+                Tab::Debug => self.debug_log.handle_key(key),
                 Tab::Statistics => {
                     if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) && self.statistics.detail.is_none() {
                         self.back_to_main();
@@ -3912,9 +3914,10 @@ impl App {
         let contacts = self.store.contacts();
         let count = contact_addresses(&contacts).count();
         self.contact_selected = self.contact_selected.min(count.saturating_sub(1));
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => self.contact_selected = self.contact_selected.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => self.contact_selected = (self.contact_selected + 1).min(count.saturating_sub(1)),
+        let (code, step) = navigation_key(key, self.scroll.visible_rows.get());
+        match code {
+            KeyCode::Up | KeyCode::Char('k') => self.contact_selected = self.contact_selected.saturating_sub(step),
+            KeyCode::Down | KeyCode::Char('j') => self.contact_selected = (self.contact_selected + step).min(count.saturating_sub(1)),
             KeyCode::Char('n') => self.modal = Some(Modal::ContactEditor(Box::new(ContactEditor::new(None, None, None)))),
             KeyCode::Enter | KeyCode::Char('l' | 'a' | 'd') => {
                 let Some((contact, address)) = contact_addresses(&contacts).nth(self.contact_selected) else { return };
@@ -3990,12 +3993,13 @@ impl App {
         let selected_monero = monero_index == Some(self.portfolio_selected);
         let selected_group_index = self.portfolio_selected - usize::from(monero_index.is_some_and(|index| index < self.portfolio_selected));
         let len = groups.len() + usize::from(monero_index.is_some()) + self.filtered_hypercore_tokens().count();
-        match key.code {
+        let (code, step) = navigation_key(key, self.scroll.visible_rows.get());
+        match code {
             KeyCode::Down | KeyCode::Char('j') if len > 0 => {
-                self.portfolio_selected = (self.portfolio_selected + 1).min(len - 1);
+                self.portfolio_selected = (self.portfolio_selected + step).min(len - 1);
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                self.portfolio_selected = self.portfolio_selected.saturating_sub(1);
+                self.portfolio_selected = self.portfolio_selected.saturating_sub(step);
             }
             KeyCode::Char('r') => {
                 if self.monero_error.is_some() {
@@ -4113,7 +4117,7 @@ impl App {
                 }
                 self.spawn_refresh_prices();
             }
-            KeyCode::Char('d') => {
+            KeyCode::Char('d') if key.modifiers.is_empty() => {
                 if let Some(wallet) = self.active_wallet.clone() {
                     self.toggle_monero(wallet);
                     if !self.monero_enabled() {
@@ -4341,21 +4345,22 @@ impl App {
             return;
         }
 
-        match key.code {
+        let (code, step) = navigation_key(key, self.scroll.visible_rows.get());
+        match code {
             KeyCode::Esc | KeyCode::Char('h') => {
                 self.portfolio_screen = PortfolioScreen::Overview;
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 self.portfolio_screen = PortfolioScreen::AssetReceive {
                     symbol: symbol.to_string(),
-                    chain_index: (current_index + 1).min(count - 1),
+                    chain_index: (current_index + step).min(count - 1),
                 };
                 self.spawn_check_starknet_status(false);
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.portfolio_screen = PortfolioScreen::AssetReceive {
                     symbol: symbol.to_string(),
-                    chain_index: current_index.saturating_sub(1),
+                    chain_index: current_index.saturating_sub(step),
                 };
                 self.spawn_check_starknet_status(false);
             }
@@ -4729,7 +4734,8 @@ impl App {
         let nodes = self.filtered_nodes();
         let selected_monero = matches!(nodes.get(self.node_chain_index), Some(Chain::Monero));
         let filtered_len = nodes.len();
-        match key.code {
+        let (code, step) = navigation_key(key, self.scroll.visible_rows.get());
+        match code {
             KeyCode::Char('/') => self.node_filtering = true,
             KeyCode::Esc if !self.node_filter.is_empty() => {
                 self.node_filter.clear();
@@ -4753,7 +4759,7 @@ impl App {
             },
             KeyCode::Down | KeyCode::Char('j') => match self.node_focus {
                 NodeFocus::Chains if filtered_len > 0 => {
-                    self.node_chain_index = (self.node_chain_index + 1).min(filtered_len - 1);
+                    self.node_chain_index = (self.node_chain_index + step).min(filtered_len - 1);
                     self.node_url_index = 0;
                     self.node_explorer_index = 0;
                 }
@@ -4762,30 +4768,30 @@ impl App {
                     if let Some(overview) = self.selected_node_overview()
                         && !overview.available_nodes.is_empty()
                     {
-                        self.node_url_index = (self.node_url_index + 1).min(overview.available_nodes.len() - 1);
+                        self.node_url_index = (self.node_url_index + step).min(overview.available_nodes.len() - 1);
                     }
                 }
                 NodeFocus::ExplorerList => {
                     if let Some(overview) = self.selected_node_overview()
                         && !overview.available_explorers.is_empty()
                     {
-                        self.node_explorer_index = (self.node_explorer_index + 1).min(overview.available_explorers.len() - 1);
+                        self.node_explorer_index = (self.node_explorer_index + step).min(overview.available_explorers.len() - 1);
                     }
                 }
                 NodeFocus::Chains => {}
             },
             KeyCode::Up | KeyCode::Char('k') => match self.node_focus {
                 NodeFocus::Chains => {
-                    self.node_chain_index = self.node_chain_index.saturating_sub(1);
+                    self.node_chain_index = self.node_chain_index.saturating_sub(step);
                     self.node_url_index = 0;
                     self.node_explorer_index = 0;
                 }
                 NodeFocus::Group(_) => self.node_focus = NodeFocus::Group(NodeGroup::Rpc),
                 NodeFocus::RpcList => {
-                    self.node_url_index = self.node_url_index.saturating_sub(1);
+                    self.node_url_index = self.node_url_index.saturating_sub(step);
                 }
                 NodeFocus::ExplorerList => {
-                    self.node_explorer_index = self.node_explorer_index.saturating_sub(1);
+                    self.node_explorer_index = self.node_explorer_index.saturating_sub(step);
                 }
             },
             KeyCode::Enter => match self.node_focus {
@@ -4937,12 +4943,13 @@ impl App {
 
     fn handle_wallets_key(&mut self, key: KeyEvent) {
         let len = self.wallets.len();
-        match key.code {
+        let (code, step) = navigation_key(key, self.scroll.visible_rows.get());
+        match code {
             KeyCode::Down | KeyCode::Char('j') if len > 0 => {
-                self.wallets_selected = (self.wallets_selected + 1).min(len - 1);
+                self.wallets_selected = (self.wallets_selected + step).min(len - 1);
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                self.wallets_selected = self.wallets_selected.saturating_sub(1);
+                self.wallets_selected = self.wallets_selected.saturating_sub(step);
             }
             KeyCode::Enter | KeyCode::Char('l') => {
                 if let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() {
@@ -5636,6 +5643,7 @@ impl App {
         } else {
             key
         };
+        let (navigation, step) = navigation_key(key, self.scroll.visible_rows.get());
         match &mut modal {
             Modal::Swap(_) => unreachable!(),
             Modal::DisplayCurrency { search, searching, selected, .. } if *searching => {
@@ -5643,11 +5651,11 @@ impl App {
                     *selected = 0;
                 }
             }
-            Modal::DisplayCurrency { choices, selected, search, searching } => match key.code {
+            Modal::DisplayCurrency { choices, selected, search, searching } => match navigation {
                 KeyCode::Esc => return,
                 KeyCode::Char('/') => *searching = true,
-                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
-                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(DisplayCurrency::search(choices, search).len().saturating_sub(1)),
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(step),
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + step).min(DisplayCurrency::search(choices, search).len().saturating_sub(1)),
                 KeyCode::Enter => {
                     if let Some(currency) = DisplayCurrency::search(choices, search).get(*selected) {
                         if let Err(error) = self.select_display_currency((*currency).clone()) {
@@ -5694,10 +5702,10 @@ impl App {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') | KeyCode::Char('q') => return,
                 _ => {}
             },
-            Modal::PickRecipient { network, choices, selected } => match key.code {
+            Modal::PickRecipient { network, choices, selected } => match navigation {
                 KeyCode::Esc | KeyCode::Char('h') => return,
-                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
-                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(choices.len().saturating_sub(1)),
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(step),
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + step).min(choices.len().saturating_sub(1)),
                 KeyCode::Enter | KeyCode::Char('l') => {
                     if let Some(choice) = choices.get(*selected) {
                         if self.send_recipient_network() != Some(*network) {
@@ -5717,10 +5725,10 @@ impl App {
             },
             Modal::SaveToContact { recipient, selected } => {
                 let contacts = self.store.contacts();
-                match key.code {
+                match navigation {
                     KeyCode::Esc | KeyCode::Char('h') => return,
-                    KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
-                    KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(contacts.len().saturating_sub(1)),
+                    KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(step),
+                    KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + step).min(contacts.len().saturating_sub(1)),
                     KeyCode::Char('n') => {
                         self.modal = Some(Modal::ContactEditor(Box::new(ContactEditor::new(None, None, Some(recipient.clone())))));
                         return;
@@ -5944,14 +5952,14 @@ impl App {
                         *selected = 0;
                     }
                 } else {
-                    match key.code {
+                    match navigation {
                         KeyCode::Esc => return,
                         KeyCode::Char('/') => *filtering = true,
                         KeyCode::Down | KeyCode::Char('j') if count > 0 => {
-                            *selected = (*selected + 1).min(count - 1);
+                            *selected = (*selected + step).min(count - 1);
                         }
                         KeyCode::Up | KeyCode::Char('k') => {
-                            *selected = selected.saturating_sub(1);
+                            *selected = selected.saturating_sub(step);
                         }
                         KeyCode::Enter | KeyCode::Char(' ') => {
                             if chains.get(*selected) == Some(&Chain::Monero) {
@@ -6100,10 +6108,10 @@ impl App {
                 }
                 _ => {}
             },
-            Modal::WalletExport { wallet, selected } => match key.code {
+            Modal::WalletExport { wallet, selected } => match navigation {
                 KeyCode::Esc => return,
-                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(WalletAction::options(wallet).len() - 1),
-                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + step).min(WalletAction::options(wallet).len() - 1),
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(step),
                 KeyCode::Enter => {
                     match WalletAction::options(wallet)[*selected] {
                         WalletAction::Seed => self.prompt_secret_export(wallet.clone(), WalletSecret::SeedPhrase, None),
@@ -6120,13 +6128,13 @@ impl App {
                 }
                 _ => {}
             },
-            Modal::PickPrivateKey { wallet, selected } => match key.code {
+            Modal::PickPrivateKey { wallet, selected } => match navigation {
                 KeyCode::Esc => {
                     self.modal = Some(WalletAction::PrivateKey.menu(wallet));
                     return;
                 }
-                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(private_key_options(wallet, &self.store).count().saturating_sub(1)),
-                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + step).min(private_key_options(wallet, &self.store).count().saturating_sub(1)),
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(step),
                 KeyCode::Enter => {
                     if let Some(option) = private_key_options(wallet, &self.store).nth(*selected) {
                         self.prompt_secret_export(wallet.clone(), option, Some(*selected));
@@ -6135,7 +6143,7 @@ impl App {
                 }
                 _ => {}
             },
-            Modal::PickMessageChain { wallet, action, selected } => match key.code {
+            Modal::PickMessageChain { wallet, action, selected } => match navigation {
                 KeyCode::Esc => {
                     let choice = match action {
                         MessageAction::Sign => WalletAction::Sign,
@@ -6144,13 +6152,13 @@ impl App {
                     self.modal = Some(choice.menu(wallet));
                     return;
                 }
-                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(step),
                 KeyCode::Down | KeyCode::Char('j') => {
                     let count = match action {
                         MessageAction::Sign => signing_accounts(wallet).count(),
                         MessageAction::Verify => MessageFormat::verification_chains().count(),
                     };
-                    *selected = (*selected + 1).min(count.saturating_sub(1));
+                    *selected = (*selected + step).min(count.saturating_sub(1));
                 }
                 KeyCode::Enter => {
                     self.modal = match action {
@@ -6235,7 +6243,7 @@ impl App {
                 scroll,
                 near_check,
                 error,
-            } => match key.code {
+            } => match navigation {
                 KeyCode::Esc => {
                     self.modal = Some(Modal::SignMessage {
                         wallet: wallet.clone(),
@@ -6245,8 +6253,8 @@ impl App {
                     });
                     return;
                 }
-                KeyCode::Up | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
-                KeyCode::Down | KeyCode::Char('j') => *scroll = scroll.saturating_add(1),
+                KeyCode::Up | KeyCode::Char('k') => *scroll = (*scroll).min(self.scroll.review_end.get()).saturating_sub(step as u16),
+                KeyCode::Down | KeyCode::Char('j') => *scroll = scroll.saturating_add(step as u16).min(self.scroll.review_end.get()),
                 KeyCode::Enter if account.chain == Chain::Near => {
                     if near_check.is_none() {
                         self.message_key_request = self.message_key_request.wrapping_add(1);
@@ -6433,10 +6441,10 @@ impl App {
                 },
                 _ => {}
             },
-            Modal::WalletGroups { names, selected, wallet } => match key.code {
+            Modal::WalletGroups { names, selected, wallet } => match navigation {
                 KeyCode::Esc => return,
-                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(names.len() - 1),
-                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + step).min(names.len() - 1),
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(step),
                 KeyCode::Char('d') if key.modifiers.is_empty() => {
                     let name = &names[*selected];
                     let change = GroupChange::Delete(*selected);
@@ -6630,9 +6638,10 @@ impl App {
         if results.tokens.is_empty() {
             return false;
         }
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => picker.selected = picker.selected.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => picker.selected = (picker.selected + 1).min(results.tokens.len() - 1),
+        let (code, step) = navigation_key(key, self.scroll.visible_rows.get());
+        match code {
+            KeyCode::Up | KeyCode::Char('k') => picker.selected = picker.selected.saturating_sub(step),
+            KeyCode::Down | KeyCode::Char('j') => picker.selected = (picker.selected + step).min(results.tokens.len() - 1),
             KeyCode::Char(' ') => {
                 if !picker.checked.insert(picker.selected) {
                     picker.checked.remove(&picker.selected);
@@ -7116,6 +7125,18 @@ fn filtered_chains(filter: &str) -> Vec<Chain> {
 
 fn is_lock_shortcut(key: KeyEvent) -> bool {
     key.code == KeyCode::Char('L') && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT)
+}
+
+pub(crate) fn navigation_key(key: KeyEvent, visible_rows: u16) -> (KeyCode, usize) {
+    if key.modifiers == KeyModifiers::CONTROL {
+        let step = usize::from((visible_rows / 2).max(1));
+        match key.code {
+            KeyCode::Char('u') => return (KeyCode::Up, step),
+            KeyCode::Char('d') => return (KeyCode::Down, step),
+            _ => {}
+        }
+    }
+    (key.code, 1)
 }
 
 fn is_ctrl_u(key: KeyEvent) -> bool {
@@ -9422,7 +9443,7 @@ mod tests {
         app.portfolio_selected = groups.iter().position(|group| group.pin_key == "token:SOL").unwrap();
         let toggle = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE);
         app.handle_portfolio_overview_key(toggle);
-        assert_eq!(app.portfolio_selected, 1);
+        assert_eq!(app.filtered_portfolio_groups()[app.portfolio_selected].pin_key, "token:SOL");
         app.portfolio_filter.clear();
         let groups = app.filtered_portfolio_groups();
         assert_eq!(groups[first_token_group].pin_key, "token:SOL");

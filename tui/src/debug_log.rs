@@ -3,7 +3,7 @@ use std::fmt::Write;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent};
 use gem_client::ClientError;
 use gem_jsonrpc::types::JsonRpcError;
 use gem_jsonrpc::{RpcResponse, Target};
@@ -50,6 +50,7 @@ pub struct DebugLog {
     pub list_area: Rect,
     pub detail: Option<Arc<LogEntry>>,
     pub detail_scroll: u16,
+    pub detail_height: u16,
     pub hide_response: bool,
     pub column: u16,
 }
@@ -98,13 +99,15 @@ impl DebugLog {
         self.detail_scroll = 0;
     }
 
-    pub fn handle_key(&mut self, key: KeyCode) {
+    pub fn handle_key(&mut self, event: KeyEvent) {
+        let height = if self.detail.is_some() { self.detail_height } else { self.list_area.height };
+        let (key, step) = crate::app::navigation_key(event, height);
         if let Some(entry) = &self.detail {
             match key {
                 KeyCode::Char('b') if entry.response.is_some() => self.hide_response = !self.hide_response,
                 KeyCode::Esc | KeyCode::Char('h') => self.detail = None,
-                KeyCode::Char('j') | KeyCode::Down => self.detail_scroll = self.detail_scroll.saturating_add(1),
-                KeyCode::Char('k') | KeyCode::Up => self.detail_scroll = self.detail_scroll.saturating_sub(1),
+                KeyCode::Char('j') | KeyCode::Down => self.detail_scroll = self.detail_scroll.saturating_add(step as u16),
+                KeyCode::Char('k') | KeyCode::Up => self.detail_scroll = self.detail_scroll.saturating_sub(step as u16),
                 KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(10),
                 KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(10),
                 KeyCode::Home => self.detail_scroll = 0,
@@ -123,11 +126,17 @@ impl DebugLog {
             }
             KeyCode::Char('j') | KeyCode::Down => {
                 let last = self.entries().count().saturating_sub(1);
-                self.selected = (self.selected + 1).min(last);
+                self.selected = (self.selected + step).min(last);
+                if event.code != key {
+                    self.offset = (self.offset + step).min(last.saturating_add(1).saturating_sub(usize::from(height)));
+                }
                 return;
             }
             KeyCode::Char('k') | KeyCode::Up => {
-                self.selected = self.selected.saturating_sub(1);
+                self.selected = self.selected.saturating_sub(step);
+                if event.code != key {
+                    self.offset = self.offset.saturating_sub(step);
+                }
                 return;
             }
             KeyCode::Left => {

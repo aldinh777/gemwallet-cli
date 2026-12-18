@@ -101,6 +101,7 @@ pub struct Statistics {
     pub selected: usize,
     pub detail: Option<AssetId>,
     pub wallet_selected: usize,
+    pub visible_rows: u16,
     pub native_scroll: TableState,
     pub token_scroll: TableState,
     pub defi_scroll: TableState,
@@ -601,23 +602,24 @@ impl Statistics {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, wallets: &[Wallet], rate: &DisplayRate) {
-        if matches!(key.code, KeyCode::Char('t' | 'T')) {
-            self.history.select(self.history.range.cycle(key.code == KeyCode::Char('t')));
+        let (code, step) = crate::app::navigation_key(key, self.visible_rows);
+        if matches!(code, KeyCode::Char('t' | 'T')) {
+            self.history.select(self.history.range.cycle(code == KeyCode::Char('t')));
             return;
         }
         if let Some(id) = self.detail.as_ref().filter(|id| self.asset(id).is_some()) {
             let len = self.wallet_rows(id, wallets).len();
-            match key.code {
+            match code {
                 KeyCode::Char('h') | KeyCode::Left | KeyCode::Esc => self.detail = None,
-                KeyCode::Char('j') | KeyCode::Down => self.wallet_selected = (self.wallet_selected + 1).min(len.saturating_sub(1)),
-                KeyCode::Char('k') | KeyCode::Up => self.wallet_selected = self.wallet_selected.saturating_sub(1),
+                KeyCode::Char('j') | KeyCode::Down => self.wallet_selected = (self.wallet_selected + step).min(len.saturating_sub(1)),
+                KeyCode::Char('k') | KeyCode::Up => self.wallet_selected = self.wallet_selected.saturating_sub(step),
                 _ => {}
             }
         } else {
-            if matches!(key.code, KeyCode::Char('s' | 'S' | 'd')) {
-                match key.code {
+            if matches!(code, KeyCode::Char('s' | 'S' | 'd')) {
+                match code {
                     KeyCode::Char('d') => self.ascending = !self.ascending,
-                    _ => self.sort_metric = self.sort_metric.cycle(key.code == KeyCode::Char('s')),
+                    _ => self.sort_metric = self.sort_metric.cycle(code == KeyCode::Char('s')),
                 }
                 self.selected = 0;
                 self.native_scroll = TableState::default();
@@ -627,9 +629,9 @@ impl Statistics {
             }
             let rows = self.rows(rate);
             let count = rows.len() + self.hypercore_balances.iter().flat_map(HypercoreBalances::tokens_with_balance).count();
-            match key.code {
-                KeyCode::Char('j') | KeyCode::Down => self.selected = (self.selected + 1).min(count.saturating_sub(1)),
-                KeyCode::Char('k') | KeyCode::Up => self.selected = self.selected.min(count).saturating_sub(1),
+            match code {
+                KeyCode::Char('j') | KeyCode::Down => self.selected = (self.selected + step).min(count.saturating_sub(1)),
+                KeyCode::Char('k') | KeyCode::Up => self.selected = self.selected.min(count).saturating_sub(step),
                 KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => {
                     if let Some(row) = rows.get(self.selected.min(count.saturating_sub(1))) {
                         self.open_asset(row.id.clone());
@@ -842,6 +844,14 @@ mod tests {
         statistics.handle_key(KeyEvent::from(KeyCode::Enter), &[], &eth_rate);
         assert_eq!(statistics.detail.take(), Some(eth.clone()));
         statistics.sort_metric = SortMetric::Value;
+
+        statistics.visible_rows = 5;
+        let sorting = statistics.sorting();
+        statistics.handle_key(KeyEvent::new(KeyCode::Char('d'), crossterm::event::KeyModifiers::CONTROL), &[], &rate);
+        assert_eq!(statistics.selected, 2);
+        assert_eq!(statistics.sorting(), sorting);
+        statistics.handle_key(KeyEvent::new(KeyCode::Char('u'), crossterm::event::KeyModifiers::CONTROL), &[], &rate);
+        assert_eq!(statistics.selected, 0);
 
         for (key, metric, expected) in [
             ('S', SortMetric::PnlAmount, ["HYPE", "ETH", "TEST"]),
