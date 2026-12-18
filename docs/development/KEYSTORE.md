@@ -45,7 +45,7 @@ A [CLI archive](../../tui/src/backup.rs) packages local state and both stores in
 
 ## Core ownership
 
-- `gem_keystore`: BIP-39, Algorand Native, Monero and TON Native mnemonic helpers, v4 encrypted file format, v3 WalletCore reader, raw secret storage. The `Keystore` trait is the backend-neutral contract (import, decrypt, verify, change password, list, delete); `FileKeystore` is its unix file backend (owner-only files, atomic rename, process-global lock). Sealing and opening a v4 secret lives in [storage/secret.rs](../../core/crates/gem_keystore/src/storage/secret.rs). `open`, `import_v3` and `delete_v3` are file-backend-only.
+- `gem_keystore`: BIP-39, Algorand Native, Monero and TON Native mnemonic helpers, v4 encrypted file format, v3 WalletCore reader, raw secret storage. The `Keystore` trait is the backend-neutral contract (import, decrypt, verify, change password, list, delete); `FileKeystore` is its file backend for Unix and Windows (Windows requires persistent file ACLs) (owner-only files, atomic rename, process-global lock). Sealing and opening a v4 secret lives in [storage/secret.rs](../../core/crates/gem_keystore/src/storage/secret.rs). `open`, `import_v3` and `delete_v3` are file-backend-only.
 - `gem_derivation`: wallet id derivation, account derivation, private-key import validation, chain address creation, account public keys (`Account.extended_public_key`).
 - `gem_auth`: shared device-auth header format (Ed25519 build + verify), used by both the client and the backend.
 - `gemstone`: Rust service layer over `gem_keystore` and `gem_derivation`, plus keystore-internal signing (`GemKeystore.sign`/`sign_auth`, `MessageSigner.sign_with_keystore`) routed over the per-chain `gem_*` signer crates, and the client device-auth wrappers.

@@ -6,7 +6,7 @@ edition = { workspace = true }
 [features]
 default = ["mnemonic"]
 mnemonic = ["dep:crc32fast", "dep:curve25519-dalek", "dep:pbkdf2", "dep:sha2", "dep:bip39", "dep:gem_crypto", "gem_crypto/random", "gem_crypto/pbkdf", "dep:gem_hash", "dep:zeroize"]
-storage = ["mnemonic", "dep:aes-gcm", "dep:argon2", "dep:gem_encoding", "dep:serde", "dep:serde_json", "dep:strum", "dep:gem_uuid", "dep:zeroize"]
+storage = ["mnemonic", "dep:windows-sys", "dep:aes-gcm", "dep:argon2", "dep:gem_encoding", "dep:serde", "dep:serde_json", "dep:strum", "dep:gem_uuid", "dep:zeroize"]
 v3 = ["storage", "dep:aes", "dep:ctr", "dep:scrypt", "dep:gem_hash"]
 
 [dependencies]
@@ -28,6 +28,9 @@ serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 strum = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_SystemServices", "Win32_System_Threading"] }
 
 [dev-dependencies]
 gem_keystore = { path = ".", features = ["mnemonic", "storage", "v3"] }

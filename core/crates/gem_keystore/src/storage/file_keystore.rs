@@ -12,7 +12,7 @@ use crate::{AlgorandMnemonic, KeystoreError, KeystoreId, MoneroMnemonic, TonMnem
 
 use super::{
     constants::{FILE_EXTENSION, WHOLE_FILE_CAP},
-    file_io::{new_secret_file_options, read_capped, set_owner_read_write, sync_directory},
+    file_io::{create_secret_file, prepare_secret_file, publish_secret_file, read_capped, sync_directory},
     format::{meta_from_header, parse_v4, validate_v4_password},
     keystore::Keystore,
     queue,
@@ -145,13 +145,13 @@ impl FileKeystore {
             return Err(KeystoreError::AlreadyExists);
         }
         let temp_path = self.base_dir.join(format!("{}.{FILE_EXTENSION}.tmp.{}", id.as_str(), KeystoreId::new()));
-        let options = new_secret_file_options()?;
+        let mut file = create_secret_file(&temp_path)?;
         let write_result = (|| -> Result<(), KeystoreError> {
-            let mut file = options.open(&temp_path)?;
-            set_owner_read_write(&temp_path)?;
+            prepare_secret_file(&file)?;
             file.write_all(bytes)?;
             file.sync_all()?;
-            fs::rename(&temp_path, &path)?;
+            drop(file);
+            publish_secret_file(&temp_path, &path)?;
             sync_directory(&self.base_dir)?;
             Ok(())
         })();

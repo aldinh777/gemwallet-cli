@@ -1,6 +1,6 @@
+use std::fs::File;
 #[cfg(unix)]
-use std::fs;
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{Read, Take};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -10,7 +10,7 @@ use crate::KeystoreError;
 
 #[cfg(unix)]
 const OWNER_READ_WRITE: u32 = 0o600;
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 const UNSUPPORTED_SECRET_FILES: &str = "owner-only secret files";
 
 pub(crate) fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, KeystoreError> {
@@ -24,30 +24,43 @@ pub(crate) fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, KeystoreEr
     Ok(bytes)
 }
 
-#[cfg(unix)]
-pub(super) fn new_secret_file_options() -> Result<OpenOptions, KeystoreError> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true).mode(OWNER_READ_WRITE);
-    Ok(options)
-}
-
-#[cfg(not(unix))]
-pub(super) fn new_secret_file_options() -> Result<OpenOptions, KeystoreError> {
-    Err(KeystoreError::unsupported(UNSUPPORTED_SECRET_FILES))
-}
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(super) use windows::{create_secret_file, prepare_secret_file, publish_secret_file};
 
 #[cfg(unix)]
-pub(super) fn set_owner_read_write(path: &Path) -> Result<(), KeystoreError> {
-    fs::set_permissions(path, fs::Permissions::from_mode(OWNER_READ_WRITE))?;
+pub(super) fn create_secret_file(path: &Path) -> Result<File, KeystoreError> {
+    let file = OpenOptions::new().write(true).create_new(true).mode(OWNER_READ_WRITE).open(path)?;
+    Ok(file)
+}
+
+#[cfg(unix)]
+pub(super) fn prepare_secret_file(file: &File) -> Result<(), KeystoreError> {
+    file.set_permissions(std::fs::Permissions::from_mode(OWNER_READ_WRITE))?;
     Ok(())
 }
 
-#[cfg(not(unix))]
-pub(super) fn set_owner_read_write(_path: &Path) -> Result<(), KeystoreError> {
+#[cfg(not(any(unix, windows)))]
+pub(super) fn create_secret_file(_path: &Path) -> Result<File, KeystoreError> {
     Err(KeystoreError::unsupported(UNSUPPORTED_SECRET_FILES))
 }
 
+#[cfg(not(any(unix, windows)))]
+pub(super) fn prepare_secret_file(_file: &File) -> Result<(), KeystoreError> {
+    Err(KeystoreError::unsupported(UNSUPPORTED_SECRET_FILES))
+}
+
+#[cfg(not(windows))]
+pub(super) fn publish_secret_file(temp: &Path, path: &Path) -> Result<(), KeystoreError> {
+    std::fs::rename(temp, path)?;
+    Ok(())
+}
+
 pub(super) fn sync_directory(path: &Path) -> Result<(), KeystoreError> {
+    #[cfg(not(windows))]
     File::open(path)?.sync_all()?;
+    #[cfg(windows)]
+    let _ = path;
     Ok(())
 }
