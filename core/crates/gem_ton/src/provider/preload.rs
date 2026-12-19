@@ -11,6 +11,7 @@ use std::error::Error;
 
 use crate::address::base64_to_hex_address;
 use crate::constants::NFT_TRANSFER_ATTACHMENT;
+use crate::models::AccountStatus;
 use crate::rpc::client::TonClient;
 
 const TON_BASE_FEE: u64 = 10_000_000;
@@ -78,6 +79,24 @@ fn transfer_fee(asset_subtype: AssetSubtype, memo: Option<&str>, recipient_token
 #[async_trait]
 impl<C: Client> ChainTransactionLoad for TonClient<C> {
     async fn get_transaction_preload(&self, input: TransactionPreloadInput) -> Result<TransactionLoadMetadata, Box<dyn Error + Sync + Send>> {
+        if let TransactionInputType::Account { .. } = &input.input_type {
+            let account = self.get_address_information(input.sender_address).await?;
+            match account.status {
+                AccountStatus::Active => return Err("TON account is already deployed".into()),
+                AccountStatus::Frozen => return Err("Frozen TON accounts cannot be activated here".into()),
+                AccountStatus::Nonexist => return Err("Fund this TON address with GRAM before activation".into()),
+                AccountStatus::Uninit => {}
+            }
+            if account.balance < BigUint::from(TON_BASE_FEE) {
+                return Err("Insufficient GRAM for the estimated deployment fee".into());
+            }
+            return Ok(TransactionLoadMetadata::Ton {
+                sender_token_address: None,
+                recipient_token_address: None,
+                sequence: 0,
+                block_timestamp: 0,
+            });
+        }
         let (wallet_info, master_head, (sender_token_address, recipient_token_address)) = futures::try_join!(self.get_wallet_information(input.sender_address.clone()), self.get_master_head(), self.jetton_wallet_addresses(&input))?;
         Ok(TransactionLoadMetadata::Ton {
             sender_token_address,
@@ -136,7 +155,31 @@ fn get_recipient_jetton_wallet(input: &TransactionPreloadInput) -> Option<&str> 
 mod tests {
     use super::*;
     use num_bigint::BigInt;
-    use primitives::{Asset, Chain, NFTAsset, SwapProvider, TransactionPreloadInput, swap::SwapData};
+    use primitives::{AccountDataType, Asset, Chain, NFTAsset, SwapProvider, TransactionPreloadInput, swap::SwapData};
+
+    #[tokio::test]
+    async fn test_activation_preload() {
+        let input = TransactionPreloadInput {
+            input_type: TransactionInputType::Account {
+                asset: Asset::from_chain(Chain::Ton),
+                account_type: AccountDataType::Activate,
+            },
+            sender_address: "account".into(),
+            destination_address: "account".into(),
+            references: vec![],
+        };
+        let path = "/api/v3/addressInformation?address=account";
+        let client = TonClient::mock_with_get(path, br#"{"balance":"10000000","status":"uninit"}"#);
+        assert_eq!(client.get_transaction_preload(input.clone()).await.unwrap().get_sequence().unwrap(), 0);
+        for response in [
+            br#"{"balance":"10000000","status":"active"}"#.as_slice(),
+            br#"{"balance":"10000000","status":"frozen"}"#,
+            br#"{"balance":"0","status":"nonexist"}"#,
+            br#"{"balance":"9999999","status":"uninit"}"#,
+        ] {
+            assert!(TonClient::mock_with_get(path, response).get_transaction_preload(input.clone()).await.is_err());
+        }
+    }
 
     #[test]
     fn test_native_ton() {
