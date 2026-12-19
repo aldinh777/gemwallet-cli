@@ -14,7 +14,7 @@ Credit for the original wallet and shared Rust Core belongs to the Gem Wallet te
 | Area | Upstream | This fork |
 | --- | --- | --- |
 | Interface | iOS and Android apps | [Rust terminal client](../tui/) with [keyboard navigation](CLI.md#navigation-and-shortcuts) |
-| Wallet management | Mobile device workflows | [Local data directories and encrypted archives](CLI.md#protect-and-restore-your-wallets), [optional Linux keyring access](CLI.md#unlock-and-lock) |
+| Wallet management | Mobile device workflows | [Local data directories and encrypted archives](CLI.md#protect-and-restore-your-wallets), [optional remembered access on Linux and Windows](CLI.md#unlock-and-lock) |
 | Network code | Upstream registry at `6852456` | [Modified Core registry](../core/crates/primitives/src/chain.rs) and [CLI feature coverage](CHAINS.md#feature-coverage) |
 
 ### Network differences

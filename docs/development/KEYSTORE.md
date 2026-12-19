@@ -39,7 +39,7 @@ The [local store](../../tui/src/storage.rs) manages a single data directory per 
 | `keystore/` | Encrypted recovery phrases and imported keys for signing wallets. Watch-only accounts have no signing secret. |
 | `bip39_keystore/` | Optional BIP-39 passphrases encrypted separately under the corresponding keystore IDs. |
 
-The user chooses a wallet password. [Remembered access](../CLI.md#unlock-and-lock) can cache it in the Linux user keyring. A BIP-39 passphrase affects derivation and remains separate from this password. [Password changes](../../tui/src/rekey.rs) cover both stores.
+The user chooses a wallet password. [Remembered access](../CLI.md#unlock-and-lock) can cache it in the Linux user keyring or Windows Credential Manager for up to 24 hours of access. A BIP-39 passphrase affects derivation and remains separate from this password. [Password changes](../../tui/src/rekey.rs) cover both stores.
 
 A [CLI archive](../../tui/src/backup.rs) packages local state and both stores in an encrypted backup. A single v4 JSON file cannot restore every account setting. See [backup and restore](../CLI.md#protect-and-restore-your-wallets).
 

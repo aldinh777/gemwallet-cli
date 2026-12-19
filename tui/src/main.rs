@@ -12,7 +12,8 @@ mod statistics;
 mod storage;
 mod swap;
 mod ui;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+#[cfg_attr(windows, path = "unlock_cache_windows.rs")]
 mod unlock_cache;
 mod wallet_service;
 

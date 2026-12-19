@@ -39,7 +39,7 @@ Press `?` for shortcuts on the current page. A key can do different things depen
 The wallet password protects local signing material. A [BIP-39 passphrase](../CLI.md#import-a-wallet) changes the derived account. Keep a separate offline recovery record. Before exporting, consider terminal scrollback, session recording, screen sharing and clipboard managers.
 
 - `V` masks balances. Addresses, payment amounts and fees stay visible.
-- `L` locks the wallet and clears remembered access. [Remember me](../CLI.md#unlock-and-lock) is optional on Linux.
+- `L` locks the wallet and clears remembered access. [Remember me](../CLI.md#unlock-and-lock) is optional on Linux and Windows.
 - [Encrypted archives](../CLI.md#protect-and-restore-your-wallets) include local settings and contacts. Restoring a phrase alone cannot reconstruct those preferences.
 
 ## Feature availability

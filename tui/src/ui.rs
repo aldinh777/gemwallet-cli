@@ -3112,7 +3112,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     } else if matches!(modal, Modal::AddToken { picker: Some(_), .. }) {
         centered_rect(94, 84, area)
     } else if let Modal::Unlock { error, .. } = modal {
-        centered_dialog(area, 40, 6 + u16::from(cfg!(target_os = "linux")) + u16::from(error.is_some()))
+        centered_dialog(area, 40, 6 + u16::from(cfg!(any(target_os = "linux", windows))) + u16::from(error.is_some()))
     } else if matches!(modal, Modal::ContactEditor(_)) {
         centered_dialog(area, 84, 18)
     } else if matches!(
@@ -3302,7 +3302,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             passphrase,
             error,
             remember_focused,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             remember,
             ..
         } => {
@@ -3312,7 +3312,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     Span::styled("Lock Password: ", field_style(!*remember_focused)),
                     Span::styled("*".repeat(passphrase.len()), Style::default().add_modifier(Modifier::BOLD)),
                 ]),
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", windows))]
                 Line::styled(format!("{} Remember me for 24 hours", if *remember { "[x]" } else { "[ ]" }), field_style(*remember_focused)),
                 Line::from(""),
                 shortcut_hints("[Enter] Unlock   [Esc] Browse Locked").style(Style::default().fg(MUTED)),
@@ -4714,7 +4714,7 @@ mod tests {
         let unlock_text = buffer_text(terminal.backend().buffer());
         let title = unlock_text.lines().find_map(|line| line.split_once("┌ Unlock Wallet ")).unwrap().1;
         assert!(title.starts_with(&format!("{}┐", "─".repeat(23))));
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
             assert!(unlock_text.contains("[ ] Remember me for 24 hours"));
             app.handle_key(KeyEvent::from(KeyCode::Tab));

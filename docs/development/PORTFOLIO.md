@@ -58,7 +58,9 @@ From Portfolio overview, press `h` or Escape to open Wallets. Press Enter or `l`
 
 In the Wallets table, **Type** shows **Multichain** or **Singlechain**. **Derived From** shows **Seed Phrase**, **Address**, or the network followed by **Private Key**, such as **Bitcoin Private Key** or **TON Private Key**. A sibling wallet shows the source wallet name and account number there.
 
-On Linux, type the wallet password, press `Tab` to focus **Remember me for 24 hours**, then press `Space` to check it and `Enter` to unlock. Reopening the CLI does not extend the deadline. The Linux user keyring holds the password in memory. Other processes running as your user can read it, so use this only on a trusted account. Press uppercase `L` on a main screen to lock and forget it early. While editing text, `L` types a letter. Leave the box unchecked to unlock only for the current run.
+On Linux or Windows, type the wallet password, press `Tab` to focus **Remember me for 24 hours**, then press `Space` to check it and `Enter` to unlock. Reopening the CLI does not extend the deadline. Press uppercase `L` on a main screen to lock and forget it early. While editing text, `L` types a letter. Leave the box unchecked to unlock only for the current run.
+
+Use this option only on a trusted account. Other programs running as your user may read the saved password. Linux uses the user keyring. Windows uses Credential Manager for the current sign-in session. Signing out clears the entry. If the CLI is closed when the 24 hours end, it rejects the expired entry and tries to delete it on the next launch.
 
 The Wallets tab opens with the active wallet highlighted in its current position. The Wallets tab puts seed phrase and account private-key export under Export. The user re-enters the wallet password before either secret is revealed. Account export uses the selected account's derivation path and shows the network, address, and any other wallet networks that share the key.
 

@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::message::MessageFormat;
 use crate::storage::{DerivedWalletOrigin, LocalStore};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use crate::unlock_cache::UnlockKey;
 
 pub fn is_bitcoin_address_chain(chain: Chain) -> bool {
@@ -93,7 +93,7 @@ pub struct ExportedSecret {
 
 struct Session {
     password: Zeroizing<Vec<u8>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     key: Option<UnlockKey>,
 }
 
@@ -101,13 +101,13 @@ impl Session {
     fn local(password: Zeroizing<Vec<u8>>) -> Self {
         Self {
             password,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             key: None,
         }
     }
 
     fn active(&self) -> bool {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(key) = self.key {
             return key.active();
         }
@@ -137,10 +137,9 @@ impl WalletService {
             store,
             session: Mutex::new(None),
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if service.store.has_keys()
-            && let Some(key) = UnlockKey::find(service.store.keystore_dir())
-            && let Some(password) = key.password()
+            && let Some((key, password)) = UnlockKey::restore(service.store.keystore_dir())
             && service.check_password(&password).is_ok()
             && key.active()
         {
@@ -168,13 +167,16 @@ impl WalletService {
     }
 
     fn forget_unlock(&self) -> bool {
+        #[cfg(windows)]
+        {
+            UnlockKey::forget(self.store.keystore_dir())
+        }
         #[cfg(target_os = "linux")]
         {
             let saved = self.session().as_ref().and_then(|session| session.key);
-            if let Some(key) = saved.or_else(|| UnlockKey::find(self.store.keystore_dir())) {
-                return key.revoke();
-            }
+            saved.or_else(|| UnlockKey::find(self.store.keystore_dir())).is_none_or(UnlockKey::revoke)
         }
+        #[cfg(not(any(target_os = "linux", windows)))]
         true
     }
 
@@ -185,14 +187,14 @@ impl WalletService {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn remember_unlock(&self, passphrase: Zeroizing<String>) -> Result<(), String> {
         let password = Zeroizing::new(passphrase.as_bytes().to_vec());
         self.check_password(&password)?;
         if !self.store.has_keys() {
             return Err("No wallet to unlock".into());
         }
-        let key = UnlockKey::remember(self.store.keystore_dir(), &password).ok_or("Keyring unavailable. Uncheck the box.")?;
+        let key = UnlockKey::remember(self.store.keystore_dir(), &password).ok_or("Cannot save unlock. Uncheck the box.")?;
         *self.session() = Some(Session { password, key: Some(key) });
         Ok(())
     }

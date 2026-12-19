@@ -18,6 +18,11 @@ fn description(directory: &Path) -> Option<CString> {
 }
 
 impl UnlockKey {
+    pub fn restore(directory: &Path) -> Option<(Self, Zeroizing<Vec<u8>>)> {
+        let key = Self::find(directory)?;
+        Some((key, key.password()?))
+    }
+
     pub fn find(directory: &Path) -> Option<Self> {
         let name = description(directory)?;
         let id = unsafe { syscall(SYS_keyctl, libc::KEYCTL_SEARCH, KEY_SPEC_USER_KEYRING, c"user".as_ptr(), name.as_ptr(), 0) };

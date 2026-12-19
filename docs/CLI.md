@@ -14,7 +14,7 @@ Start with [installation](../README.md#quick-start), then choose a task.
 | Transact | [Receive](#receive-funds) · [Contacts and transfers](#contacts-and-transfers) · [Swaps](#swaps) · [Sign messages](#sign-and-verify-messages) |
 | Recover | [Backups](#protect-and-restore-your-wallets) · [Account paths](#single-chain-recovery) · [Private keys](#private-key-import) · [Export](#export-keys-and-recovery-phrases) · [Monero](#monero-preview) |
 
-When using SSH, wallet data and the Linux keyring belong to the remote account running `gw`. Use a host you trust.
+When using SSH, wallet data and remembered access belong to the remote account running `gw`. Use a host you trust.
 
 To run directly with Cargo from the repository root, use `cargo run --manifest-path tui/Cargo.toml`.
 
@@ -46,7 +46,9 @@ Choose **Watch Public Address** to monitor a public address without storing sign
 
 ## Unlock and lock
 
-On Linux, type the wallet password, press `Tab` to focus **Remember me for 24 hours**, then press `Space` to check it and `Enter` to unlock. Reopening the CLI does not extend the deadline. The Linux user keyring holds the password in memory. Other processes running as your user can read it, so use this only on a trusted account. Press uppercase `L` on a main screen to lock and forget it early. While editing text, `L` types a letter. Leave the box unchecked to unlock only for the current run.
+On Linux or Windows, type the wallet password, press `Tab` to focus **Remember me for 24 hours**, then press `Space` to check it and `Enter` to unlock. Reopening the CLI does not extend the deadline. Press uppercase `L` on a main screen to lock and forget it early. While editing text, `L` types a letter. Leave the box unchecked to unlock only for the current run.
+
+Use this option only on a trusted account. Other programs running as your user may read the saved password. Linux uses the user keyring. Windows uses Credential Manager for the current sign-in session. Signing out clears the entry. If the CLI is closed when the 24 hours end, it rejects the expired entry and tries to delete it on the next launch.
 
 [Session and data protection](development/PORTFOLIO.md#cli-session-and-data-protection) · [Backup and restore](#protect-and-restore-your-wallets)
 

@@ -1246,7 +1246,7 @@ pub enum Modal {
     },
     Unlock {
         remember_focused: bool,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         remember: bool,
         passphrase: Zeroizing<String>,
         error: Option<String>,
@@ -1996,7 +1996,7 @@ impl Modal {
     fn unlock(error: Option<String>, pending_action: Option<UnlockAction>) -> Self {
         Self::Unlock {
             remember_focused: false,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             remember: false,
             passphrase: Zeroizing::default(),
             error,
@@ -5902,12 +5902,12 @@ impl App {
                 error,
                 pending_action,
                 remember_focused,
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", windows))]
                 remember,
             } => match key.code {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", windows))]
                 KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => *remember_focused = !*remember_focused,
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", windows))]
                 KeyCode::Char(' ') if *remember_focused => *remember = !*remember,
                 KeyCode::Esc => {
                     *passphrase = Zeroizing::new(String::new());
@@ -5923,9 +5923,9 @@ impl App {
                 KeyCode::Enter => {
                     let attempt = std::mem::take(passphrase);
                     *remember_focused = false;
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", windows))]
                     let result = if *remember { self.wallet_service.remember_unlock(attempt) } else { self.wallet_service.unlock(attempt) };
-                    #[cfg(not(target_os = "linux"))]
+                    #[cfg(not(any(target_os = "linux", windows)))]
                     let result = self.wallet_service.unlock(attempt);
                     match result {
                         Ok(()) => {
@@ -8926,9 +8926,9 @@ mod tests {
         assert!(!btc.contains(&Chain::Ethereum));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[tokio::test]
-    #[ignore = "requires a writable Linux user keyring"]
+    #[ignore = "requires a writable Linux user keyring or Windows Credential Manager"]
     async fn test_remembered_unlock() {
         let (mut app, dir) = test_app("remember_unlock");
         let password = Zeroizing::new("wallet-test-password".to_string());
@@ -8962,14 +8962,24 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
         app.handle_key(enter);
         assert!(app.wallet_service.is_unlocked());
-        crate::unlock_cache::UnlockKey::find(store.keystore_dir()).unwrap().expire_soon();
-        let reopened = WalletService::new(store.clone()).unwrap();
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        assert!(!reopened.is_unlocked());
-        assert!(!WalletService::new(store).unwrap().is_unlocked());
-        assert!(app.wallet_service.current_passphrase().is_none());
-        app.on_tick();
-        assert!(matches!(app.modal, Some(Modal::Unlock { .. })));
+        #[cfg(target_os = "linux")]
+        {
+            crate::unlock_cache::UnlockKey::find(store.keystore_dir()).unwrap().expire_soon();
+            let reopened = WalletService::new(store.clone()).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            assert!(!reopened.is_unlocked());
+            assert!(!WalletService::new(store).unwrap().is_unlocked());
+            assert!(app.wallet_service.current_passphrase().is_none());
+            app.on_tick();
+            assert!(matches!(app.modal, Some(Modal::Unlock { .. })));
+        }
+        #[cfg(windows)]
+        {
+            assert!(crate::unlock_cache::UnlockKey::restore(&dir).is_none());
+            app.wallet_service.change_lock_password(password, Zeroizing::new("changed-test-password".into())).unwrap();
+            assert!(crate::unlock_cache::UnlockKey::restore(store.keystore_dir()).is_none());
+            assert!(!WalletService::new(store).unwrap().is_unlocked());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
