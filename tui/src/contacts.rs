@@ -186,10 +186,10 @@ impl ContactEditor {
                     self.select_network(chains[(current + step) % chains.len()]);
                 }
             }
-            (None, KeyCode::Down | KeyCode::Enter | KeyCode::Up) => {
+            (None, KeyCode::Down | KeyCode::Enter | KeyCode::Up | KeyCode::Tab | KeyCode::BackTab) => {
                 let fields: Vec<_> = self.fields().collect();
                 let current = fields.iter().position(|field| *field == self.field).unwrap_or_default();
-                let step = if key.code == KeyCode::Up { fields.len() - 1 } else { 1 };
+                let step = if matches!(key.code, KeyCode::Up | KeyCode::BackTab) { fields.len() - 1 } else { 1 };
                 self.field = fields[(current + step) % fields.len()];
             }
             (_, KeyCode::Char('u')) if key.modifiers == KeyModifiers::CONTROL => {

@@ -4663,11 +4663,11 @@ impl App {
         }
 
         match key.code {
-            KeyCode::Down => {
+            KeyCode::Down | KeyCode::Tab => {
                 self.send.focused = next(self.send.focused);
                 true
             }
-            KeyCode::Up => {
+            KeyCode::Up | KeyCode::BackTab => {
                 self.send.focused = prev(self.send.focused);
                 true
             }
@@ -5317,6 +5317,15 @@ impl App {
             }
             OnboardingMode::ImportMnemonic if state.reviewing_address && key.code != KeyCode::Enter => {}
             OnboardingMode::CreateWallet | OnboardingMode::ImportMnemonic => match key.code {
+                KeyCode::Tab if state.mnemonic_field == ImportMnemonicField::PhraseGrid && state.phrase_cell + 1 < state.active_word_count() => state.phrase_cell += 1,
+                KeyCode::BackTab if state.mnemonic_field == ImportMnemonicField::PhraseGrid && state.phrase_cell > 0 => state.phrase_cell -= 1,
+                KeyCode::Tab | KeyCode::BackTab => {
+                    let forward = key.code == KeyCode::Tab;
+                    state.move_mnemonic_field(forward);
+                    if state.mnemonic_field == ImportMnemonicField::PhraseGrid {
+                        state.phrase_cell = if forward { 0 } else { state.active_word_count() - 1 };
+                    }
+                }
                 KeyCode::Down if state.mnemonic_field != ImportMnemonicField::PhraseGrid => {
                     state.move_mnemonic_field(true);
                 }
@@ -5491,8 +5500,8 @@ impl App {
                 _ => {}
             },
             OnboardingMode::ImportPrivateKey => match key.code {
-                KeyCode::Down => state.move_key_field(true),
-                KeyCode::Up => state.move_key_field(false),
+                KeyCode::Down | KeyCode::Tab => state.move_key_field(true),
+                KeyCode::Up | KeyCode::BackTab => state.move_key_field(false),
                 KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if state.key_field == ImportKeyField::Chain => {
                     let networks: Vec<_> = OnboardingState::key_networks().collect();
                     let index = networks.iter().position(|network| *network == state.key_network).unwrap_or_default();
@@ -5582,7 +5591,7 @@ impl App {
                 _ => {}
             },
             OnboardingMode::LockPassword(action) => match key.code {
-                KeyCode::Down | KeyCode::Up if pw_req == LockPasswordRequirement::CreateNew => {
+                KeyCode::Down | KeyCode::Up | KeyCode::Tab | KeyCode::BackTab if pw_req == LockPasswordRequirement::CreateNew => {
                     state.lock_field = match state.lock_field {
                         LockPasswordField::Password => LockPasswordField::ConfirmPassword,
                         LockPasswordField::ConfirmPassword => LockPasswordField::Password,
@@ -6085,7 +6094,7 @@ impl App {
                         }
                     }
                     KeyCode::Esc => return,
-                    KeyCode::Up | KeyCode::Down => *focus_address = !*focus_address,
+                    KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => *focus_address = !*focus_address,
                     KeyCode::Left if !*focus_address => {
                         *chain_index = (*chain_index + token_chains.len() - 1) % token_chains.len();
                     }
@@ -6241,6 +6250,7 @@ impl App {
                 }
                 KeyCode::Up => *field = MessageField::Message,
                 KeyCode::Down => *field = MessageField::Submit,
+                KeyCode::Tab | KeyCode::BackTab => *field = if *field == MessageField::Message { MessageField::Submit } else { MessageField::Message },
                 KeyCode::Enter if *field == MessageField::Submit => {
                     if message.is_empty() {
                         self.set_status("Enter a message to sign", true);
@@ -6331,14 +6341,16 @@ impl App {
                     });
                     return;
                 }
-                KeyCode::Up => {
+                KeyCode::BackTab if form.field == MessageField::Address => form.field = MessageField::Submit,
+                KeyCode::Tab if form.field == MessageField::Submit => form.field = MessageField::Address,
+                KeyCode::Up | KeyCode::BackTab => {
                     form.field = match form.field {
                         MessageField::Address | MessageField::Message => MessageField::Address,
                         MessageField::Signature => MessageField::Message,
                         MessageField::Submit => MessageField::Signature,
                     }
                 }
-                KeyCode::Down => {
+                KeyCode::Down | KeyCode::Tab => {
                     form.field = match form.field {
                         MessageField::Address => MessageField::Message,
                         MessageField::Message => MessageField::Signature,
@@ -6583,14 +6595,14 @@ impl App {
                     *confirm_password = Zeroizing::new(String::new());
                     return;
                 }
-                KeyCode::Down => {
+                KeyCode::Down | KeyCode::Tab => {
                     *focus = match focus {
                         ChangePasswordField::Current => ChangePasswordField::New,
                         ChangePasswordField::New => ChangePasswordField::Confirm,
                         ChangePasswordField::Confirm => ChangePasswordField::Current,
                     };
                 }
-                KeyCode::Up => {
+                KeyCode::Up | KeyCode::BackTab => {
                     *focus = match focus {
                         ChangePasswordField::Current => ChangePasswordField::Confirm,
                         ChangePasswordField::New => ChangePasswordField::Current,
@@ -7301,7 +7313,7 @@ mod tests {
             assert!(rows.iter().any(|row| row.contains("[Enter] Lookup & Add  [Esc] Cancel  [Ctrl+F] Find tokens")));
             for key in [KeyCode::Tab, KeyCode::BackTab, KeyCode::Down, KeyCode::Up] {
                 app.handle_key(KeyEvent::from(key));
-                assert!(matches!(&app.modal, Some(Modal::AddToken { focus_address, .. }) if *focus_address == (key == KeyCode::Down)));
+                assert!(matches!(&app.modal, Some(Modal::AddToken { focus_address, .. }) if *focus_address == matches!(key, KeyCode::Down | KeyCode::Tab)));
             }
             for (key, expected) in [("[Ctrl+F]", color), ("Find tokens", label), ("[Enter]", Color::Cyan), ("Cancel", Color::White)] {
                 let (row, prefix) = rows.iter().enumerate().find_map(|(row, line)| line.split_once(key).map(|(prefix, _)| (row, prefix))).unwrap();
@@ -7436,6 +7448,9 @@ mod tests {
         let market_price = |price| Price::new(price, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko);
         app.prices.insert(pay.id.to_string(), market_price(2000.0));
         app.prices.insert(receive.id.to_string(), market_price(100.0));
+        for code in [KeyCode::Up, KeyCode::BackTab, KeyCode::Tab, KeyCode::Tab] {
+            app.handle_key(code.into());
+        }
         app.handle_key(KeyCode::Char('f').into());
         app.handle_paste("200");
         let generation = app.swap_request;
@@ -7656,6 +7671,11 @@ mod tests {
         app.tab = Tab::Portfolio;
         app.portfolio_screen = PortfolioScreen::MoneroSend;
 
+        for field in [SendField::Amount, SendField::Submit, SendField::Recipient] {
+            app.handle_key(KeyCode::Tab.into());
+            assert_eq!(app.send.focused, field);
+            assert!(app.modal.is_none());
+        }
         app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
         let Some(Modal::PickRecipient { choices, .. }) = &app.modal else { panic!("expected recipient picker") };
         assert_eq!(choices.iter().map(|choice| choice.name.as_str()).collect::<Vec<_>>(), ["Monero savings"]);
@@ -7693,9 +7713,9 @@ mod tests {
         key(&mut app, KeyCode::Char('P'));
         key(&mut app, KeyCode::Char('n'));
         app.handle_paste("Exchange");
-        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Tab);
         app.handle_paste("Deposit account");
-        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Tab);
         key(&mut app, KeyCode::Char('/'));
         app.handle_paste("no-such-network");
         key(&mut app, KeyCode::Enter);
@@ -8181,12 +8201,16 @@ mod tests {
         app.handle_paste("xmr");
         app.handle_key(KeyCode::Enter.into());
         app.handle_paste("spend");
-        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
         app.handle_paste("view");
-        app.handle_key(KeyEvent::from(KeyCode::Down));
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
         app.handle_paste("100");
         app.handle_key(KeyCode::Enter.into());
         assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword(PendingOnboardingAction::ImportPrivateKey));
+        for field in [LockPasswordField::ConfirmPassword, LockPasswordField::Password] {
+            app.handle_key(KeyCode::Tab.into());
+            assert_eq!(app.onboarding.as_ref().unwrap().lock_field, field);
+        }
         app.handle_key(KeyCode::Esc.into());
         let state = app.onboarding.as_ref().unwrap();
         assert_eq!(state.mode, OnboardingMode::ImportPrivateKey);
@@ -8383,6 +8407,8 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         app.handle_paste(&message[2..]);
         app.handle_key(KeyEvent::from(KeyCode::Tab));
+        assert!(matches!(&app.modal, Some(Modal::SignMessage { field: MessageField::Submit, .. })));
+        app.handle_key(KeyEvent::from(KeyCode::Tab));
         assert!(matches!(&app.modal, Some(Modal::SignMessage { field: MessageField::Message, .. })));
         app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
@@ -8419,7 +8445,11 @@ mod tests {
         app.handle_paste(&message[2..]);
         app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_paste(&signature);
-        app.handle_key(KeyEvent::from(KeyCode::Down));
+        for field in [MessageField::Submit, MessageField::Address] {
+            app.handle_key(KeyCode::Tab.into());
+            assert!(matches!(&app.modal, Some(Modal::VerifyMessage { form, .. }) if form.field == field && form.result.is_none()));
+        }
+        app.handle_key(KeyCode::BackTab.into());
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         assert!(matches!(&app.modal, Some(Modal::VerifyMessage { form, .. }) if form.result == Some(Ok(true))));
         assert!(!app.wallet_service.is_unlocked());
@@ -10767,6 +10797,26 @@ mod tests {
         assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, 0);
 
         assert_eq!(app.onboarding.as_ref().unwrap().grid_columns(), 4);
+
+        for cell in 1..12 {
+            app.handle_key(KeyCode::Tab.into());
+            assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, cell);
+        }
+        app.handle_key(KeyCode::Tab.into());
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Bip39Passphrase);
+        app.handle_key(KeyCode::BackTab.into());
+        assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, 11);
+        for field in [
+            ImportMnemonicField::Bip39Passphrase,
+            ImportMnemonicField::Name,
+            ImportMnemonicField::Kind,
+            ImportMnemonicField::WordCount,
+            ImportMnemonicField::PhraseGrid,
+        ] {
+            app.handle_key(KeyCode::Tab.into());
+            assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, field);
+        }
+        assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, 0);
 
         // Type words separated by Space -> each Space advances to the next cell
         for (idx, word) in words.iter().enumerate() {

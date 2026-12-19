@@ -878,6 +878,8 @@ impl App {
                 let field = SwapField::FIELDS[form.field];
                 match key.code {
                     KeyCode::Esc | KeyCode::Char('h') => return,
+                    KeyCode::Tab => form.field = (form.field + 1) % SwapField::FIELDS.len(),
+                    KeyCode::BackTab => form.field = (form.field + SwapField::FIELDS.len() - 1) % SwapField::FIELDS.len(),
                     KeyCode::Down | KeyCode::Char('j') => form.field = (form.field + 1).min(SwapField::FIELDS.len() - 1),
                     KeyCode::Up | KeyCode::Char('k') => form.field = form.field.saturating_sub(1),
                     KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
