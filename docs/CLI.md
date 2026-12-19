@@ -26,7 +26,7 @@ Choose **Create Wallet** during setup or press `a` in Wallets to open the menu. 
 
 Press Enter to generate a fresh phrase. Back up the words in order and record the network and phrase type. Enter the three requested words from your written copy before saving. Press Esc during verification to see the phrase again. Keep any optional BIP-39 passphrase separately. For Monero, record the restore height too. The default of 0 scans from the beginning, which can take a long time.
 
-The [15 default networks](../tui/src/wallet_service.rs) for a new Multichain wallet are Bitcoin, Ethereum, Solana, BNB Chain, Polygon, Arbitrum, Optimism, Base, Avalanche, TRON, Sui, Cosmos, XRP, Litecoin and Dogecoin. Press `a` in Portfolio to add more [supported networks](CHAINS.md).
+A new Multichain wallet starts with [five networks](../tui/src/wallet_service.rs) — Bitcoin, Ethereum, Solana, BNB Smart Chain and TRON. Press `a` in Portfolio to add more [supported networks](CHAINS.md).
 
 See [creation settings](development/SETUP.md#cli-wallet-creation) and [phrase types by network](CHAINS.md#import-formats).
 
@@ -34,7 +34,7 @@ See [creation settings](development/SETUP.md#cli-wallet-creation) and [phrase ty
 
 In the setup menu, match the [format you backed up](CHAINS.md#import-formats). For a recovery phrase, choose **Import Recovery Phrase**.
 
-- **Multichain** uses one BIP-39 phrase across networks. The preview shows the Ethereum address used to identify the wallet. After import, check the detected networks and use `a` in Portfolio to add missing ones. [Monero needs a restore point](#add-monero-to-a-multichain-wallet).
+- **Multichain** uses one BIP-39 phrase across networks. Before importing, compare the Ethereum (EVM), Bitcoin (Native SegWit) and Solana addresses with your original wallet. After import, check the detected networks and use `a` in Portfolio to add missing ones. [Monero needs a restore point](#add-monero-to-a-multichain-wallet).
 - **[Singlechain](#single-chain-recovery)** lets you match the original network, phrase type and account settings. Use it for native phrases or custom paths.
 - For an individual account key, use [private-key import](#private-key-import). For a `.gwb` file, [restore the archive](#protect-and-restore-your-wallets) from the shell.
 

@@ -39,23 +39,7 @@ fn sibling_wallet_account_index(wallet: &Wallet) -> Option<u32> {
 
 pub const MULTICOIN_IDENTITY_CHAIN: Chain = Chain::Ethereum;
 
-pub const DEFAULT_MULTICOIN_CHAINS: &[Chain] = &[
-    Chain::Bitcoin,
-    Chain::Ethereum,
-    Chain::Solana,
-    Chain::SmartChain,
-    Chain::Polygon,
-    Chain::Arbitrum,
-    Chain::Optimism,
-    Chain::Base,
-    Chain::AvalancheC,
-    Chain::Tron,
-    Chain::Sui,
-    Chain::Cosmos,
-    Chain::Xrp,
-    Chain::Litecoin,
-    Chain::Doge,
-];
+const DEFAULT_MULTICOIN_CHAINS: &[Chain] = &[Chain::Bitcoin, Chain::Ethereum, Chain::Solana, Chain::SmartChain, Chain::Tron];
 
 pub enum WalletImportKind {
     MulticoinPhrase {

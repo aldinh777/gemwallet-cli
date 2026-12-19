@@ -14,9 +14,9 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
-    App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, MnemonicScheme, Modal, MoneroSendState,
-    NodeFocus, NodeGroup, OnboardingChoice, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret, asset_usd_value,
-    enabled_chain_set, market_pnl_24h, market_totals, monero_portfolio_index, monero_usd_value, network_label, private_key_options, signing_accounts, total_asset_quantity,
+    AddressPreview, App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, MnemonicScheme, Modal,
+    MoneroSendState, NodeFocus, NodeGroup, OnboardingChoice, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret,
+    asset_usd_value, enabled_chain_set, market_pnl_24h, market_totals, monero_portfolio_index, monero_usd_value, network_label, private_key_options, signing_accounts, total_asset_quantity,
 };
 use crate::contacts::{ContactEditor, ContactField, contact_addresses};
 use crate::debug_log::{DebugLog, LogEntry, LogLevel};
@@ -2548,7 +2548,9 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     let monero = state.monero_phrase();
     let bip39 = state.phrase_type == PhraseType::Bip39;
     let address = state.preview_address();
-    let label = if state.multicoin {
+    let label = if state.multicoin && state.reviewing_address {
+        " Multichain addresses "
+    } else if state.multicoin {
         " Ethereum address · Multichain "
     } else if state.custom_contract() && network == Chain::Ton {
         " Contract address from code and data · Verify ownership "
@@ -2556,9 +2558,24 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         " Derived address "
     };
     let style = Style::default().fg(Color::LightMagenta);
-    let content = match address {
-        Some(value) => Line::styled(value, style.add_modifier(Modifier::BOLD)),
-        None => Line::styled("Waiting for valid import details…", Style::default().fg(MUTED)),
+    let address_style = style.add_modifier(Modifier::BOLD);
+    let content = if state.reviewing_address
+        && let Some(AddressPreview::Multichain { ethereum, bitcoin, solana }) = state.preview()
+    {
+        Text::from(vec![
+            Line::from("Ethereum (EVM)"),
+            Line::styled(ethereum.as_str(), address_style),
+            Line::from(""),
+            Line::from("Bitcoin (Native SegWit)"),
+            Line::styled(bitcoin.as_str(), address_style),
+            Line::from(""),
+            Line::from("Solana"),
+            Line::styled(solana.as_str(), address_style),
+        ])
+    } else if let Some(value) = address {
+        Text::styled(value, address_style)
+    } else {
+        Text::styled("Waiting for valid import details…", Style::default().fg(MUTED))
     };
     let panel = Paragraph::new(content)
         .block(Block::bordered().border_type(BorderType::Rounded).border_style(style).title(Span::styled(label, style)))
@@ -2568,7 +2585,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     if state.reviewing_address && address.is_some() {
         let mut text = Text::default();
         if state.multicoin {
-            text.push_line(Line::styled("Verify the Ethereum address for this multichain wallet", Style::default().fg(ACCENT)));
+            text.push_line(Line::styled("Verify your receiving addresses", Style::default().fg(ACCENT)));
         } else {
             text.push_line(Line::styled(format!("Verify the receiving address for {}", network_label(network)), Style::default().fg(ACCENT)));
             if monero {
@@ -2596,7 +2613,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         let mut text = Text::default();
         text.push_line("");
         if state.multicoin {
-            text.push_line("Other networks use their own receiving addresses.");
+            text.push_line("Compare each address with your original wallet.");
         } else if monero {
             text.push_line("Choose a block at or before the first payment to avoid missing funds.");
             text.push_line(if bip39 {
@@ -4117,6 +4134,7 @@ mod tests {
                 Some(Zeroizing::new("passphrase123".to_string())),
             )
             .unwrap();
+        let first = wallet_service.enable_chain(&first, Chain::Base).unwrap();
         let (second, _, _) = wallet_service.create_sibling_wallet(&first).unwrap();
         let id = Chain::Ethereum.as_asset_id();
         for (wallet, chain, available, staked) in [(&first, Chain::Ethereum, 1_000_000_000_000_000_001u128, 500_000_000_000_000_000u128), (&second, Chain::Base, 2_000_000_000_000_000_000u128, 0)] {
@@ -4749,6 +4767,8 @@ mod tests {
             .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("passphrase123".to_string())))
             .unwrap();
         let wallet = wallet_service.enable_chain(&wallet, Chain::Arbitrum).unwrap();
+        let wallet = wallet_service.enable_chain(&wallet, Chain::Optimism).unwrap();
+        let wallet = wallet_service.enable_chain(&wallet, Chain::Base).unwrap();
 
         let eth_bal = primitives::AssetBalance::new_balance(
             Chain::Ethereum.as_asset_id(),

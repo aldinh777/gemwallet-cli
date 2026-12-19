@@ -51,7 +51,7 @@ For [Multichain import](../CLI.md#import-a-wallet), use the original BIP-39 phra
 
 In CLI private-key import, focus Chain and press Enter or `/` to search by network name or ticker. Use the arrow keys to highlight a match and press Enter to select it. Esc returns to the form with the previous selection.
 
-The address box stays visible throughout phrase entry. The CLI previews the receiving address locally once the phrase passes its checksum and the derivation settings are valid. Editing the phrase, BIP-39 passphrase, network, path or contract clears the previous address. Multichain import previews the Ethereum address used to identify the wallet. Press Enter to review the address, then Enter to continue or Esc to edit. Previewing never saves the wallet or starts a network scan.
+The address box stays visible throughout phrase entry. The CLI previews the receiving address locally once the phrase passes its checksum and the derivation settings are valid. Editing the phrase, BIP-39 passphrase, network, path or contract clears the preview. Multichain import shows the Ethereum address used to identify the wallet during entry. Press Enter to review it alongside the Bitcoin Native SegWit and Solana addresses. Press Enter again to continue or Esc to edit. Previewing never saves the wallet or starts a network scan.
 
 ### Monero single-chain phrase import
 

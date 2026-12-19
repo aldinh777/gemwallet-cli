@@ -332,6 +332,11 @@ pub enum OnboardingChoice<'a> {
     Derive(&'a Wallet),
 }
 
+pub enum AddressPreview {
+    Single(String),
+    Multichain { ethereum: String, bitcoin: String, solana: String },
+}
+
 pub struct OnboardingState {
     pub mode: OnboardingMode,
     pub menu_index: usize,
@@ -350,7 +355,7 @@ pub struct OnboardingState {
     pub contract_data: String,
     pub mnemonic_path: String,
     pub mnemonic_scheme: Option<MnemonicScheme>,
-    address_preview: Option<Result<String, String>>,
+    address_preview: Option<Result<AddressPreview, String>>,
     pub reviewing_address: bool,
     path_input_invalid: bool,
     pub mnemonic_network: Chain,
@@ -846,8 +851,14 @@ impl OnboardingState {
         Zeroizing::new(self.phrase_words.iter().take(self.active_word_count()).map(|word| word.trim()).collect::<Vec<_>>().join(" "))
     }
 
+    pub fn preview(&self) -> Option<&AddressPreview> {
+        self.address_preview.as_ref()?.as_ref().ok()
+    }
+
     pub fn preview_address(&self) -> Option<&str> {
-        self.address_preview.as_ref()?.as_deref().ok()
+        match self.preview()? {
+            AddressPreview::Single(address) | AddressPreview::Multichain { ethereum: address, .. } => Some(address),
+        }
     }
 
     fn mnemonic_import(&self) -> Result<WalletImportKind, String> {
@@ -887,24 +898,29 @@ impl OnboardingState {
         }
     }
 
-    fn derive_preview(&self) -> Result<String, String> {
-        let (chain, path) = if self.multicoin {
-            (MULTICOIN_IDENTITY_CHAIN, gem_derivation::default_derivation_path(MULTICOIN_IDENTITY_CHAIN))
-        } else if self.mnemonic_network != Chain::Monero {
-            let chain = self.mnemonic_network;
+    fn derive_preview(&self) -> Result<AddressPreview, String> {
+        if !self.multicoin {
             self.validate_mnemonic_path()?;
-            (chain, self.mnemonic_account_path())
-        } else {
-            self.validate_mnemonic_path()?;
-            let key = self.monero_derivation()?.derive_key(&self.joined_phrase(), &self.bip39_passphrase).map_err(|error| error.to_string())?;
-            return gem_monero::mainnet_address_from_bip32_key(&key).ok_or_else(|| "Invalid Monero key".into());
-        };
-        let contract = self.wallet_contract()?;
+            if self.mnemonic_network == Chain::Monero {
+                let key = self.monero_derivation()?.derive_key(&self.joined_phrase(), &self.bip39_passphrase).map_err(|error| error.to_string())?;
+                return gem_monero::mainnet_address_from_bip32_key(&key).map(AddressPreview::Single).ok_or_else(|| "Invalid Monero key".into());
+            }
+        }
         let phrase = self.joined_phrase();
         if self.phrase_type == PhraseType::Bip39 && !Mnemonic::is_valid(&phrase) {
             return Err("Invalid recovery phrase word or checksum".into());
         }
-        WalletService::custom_path_account(&phrase, &self.bip39_passphrase, chain, path, contract.as_ref()).map(|account| account.address)
+        if self.multicoin {
+            let accounts = gem_derivation::derive_accounts_from_mnemonic_with_passphrase(&phrase, &self.bip39_passphrase, vec![MULTICOIN_IDENTITY_CHAIN, Chain::Bitcoin, Chain::Solana]).map_err(|error| error.to_string())?;
+            let address = |chain| accounts.iter().find(|account| account.chain == chain).map(|account| account.address.clone()).ok_or_else(|| format!("Missing {chain} address"));
+            return Ok(AddressPreview::Multichain {
+                ethereum: address(MULTICOIN_IDENTITY_CHAIN)?,
+                bitcoin: address(Chain::Bitcoin)?,
+                solana: address(Chain::Solana)?,
+            });
+        }
+        let contract = self.wallet_contract()?;
+        WalletService::custom_path_account(&phrase, &self.bip39_passphrase, self.mnemonic_network, self.mnemonic_account_path(), contract.as_ref()).map(|account| AddressPreview::Single(account.address))
     }
 
     fn refresh_preview(&mut self) {
@@ -8467,6 +8483,7 @@ mod tests {
             .wallet_service
             .create_wallet("Signers".into(), app.wallet_service.generate_mnemonic(12).unwrap(), Zeroizing::new(String::new()), Some(Zeroizing::new("test-password".into())))
             .unwrap();
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Xrp).unwrap();
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Stellar).unwrap();
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Near).unwrap();
         app.onboarding = None;
@@ -9636,6 +9653,8 @@ mod tests {
             .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
             .unwrap();
         app.onboarding = None;
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Arbitrum).unwrap();
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Optimism).unwrap();
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Base).unwrap();
 
         let eth_bal = AssetBalance::new(Chain::Ethereum.as_asset_id(), 1_000_000_000_000_000_000u128.into());
@@ -9861,7 +9880,8 @@ mod tests {
             .create_wallet("Created".to_string(), words.clone(), Zeroizing::new(String::new()), Some(Zeroizing::new("secret123".to_string())))
             .unwrap();
         app.finish_onboarding_success(&mut create_state, format!("Created wallet '{}'", created.name));
-        assert_eq!(app.ordered_wallet_chains().len(), crate::wallet_service::DEFAULT_MULTICOIN_CHAINS.len());
+        let defaults = [Chain::Bitcoin, Chain::Ethereum, Chain::Solana, Chain::SmartChain, Chain::Tron];
+        assert_eq!(app.ordered_wallet_chains(), defaults);
         assert_eq!(app.busy_label.as_deref(), Some("Checking TON wallet addresses..."));
         assert!(created.account(Chain::Ton).is_none());
 
@@ -9882,6 +9902,7 @@ mod tests {
         assert_eq!(app.busy_label.as_deref(), Some("Scanning all chains for balances..."));
 
         let all_accounts = app.wallet_service.derive_all_chain_accounts(&imported).unwrap();
+        assert!(all_accounts.iter().any(|account| account.chain == Chain::Polygon));
         let monad = all_accounts.iter().find(|acc| acc.chain == Chain::Monad).unwrap().clone();
         let solana = all_accounts.iter().find(|acc| acc.chain == Chain::Solana).unwrap().clone();
         let eth = all_accounts.iter().find(|acc| acc.chain == Chain::Ethereum).unwrap().clone();
@@ -9930,7 +9951,7 @@ mod tests {
             price_errors: HashMap::new(),
             errors: Vec::new(),
         });
-        assert_eq!(app.ordered_wallet_chains().len(), crate::wallet_service::DEFAULT_MULTICOIN_CHAINS.len());
+        assert_eq!(app.ordered_wallet_chains(), defaults);
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -10837,9 +10858,33 @@ mod tests {
         assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, 11);
 
         app.on_tick();
-        let address = app.onboarding.as_ref().unwrap().preview_address().unwrap().to_owned();
+        let original = app.onboarding.as_ref().unwrap().preview_address().unwrap().to_owned();
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert!(app.onboarding.as_ref().unwrap().reviewing_address);
+        app.handle_key(KeyCode::Esc.into());
+        app.handle_key(KeyCode::Tab.into());
+        assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Bip39Passphrase);
+        app.handle_paste("preview-test");
+        app.handle_key(KeyCode::Enter.into());
+        let state = app.onboarding.as_ref().unwrap();
+        assert!(state.reviewing_address);
+        let address = state.preview_address().unwrap().to_owned();
+        assert_ne!(address, original);
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let review = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(review.contains("Ethereum (EVM)") && review.contains("Bitcoin (Native SegWit)") && review.contains("Solana"));
+        assert!(review.contains("[Enter] Continue") && review.contains("[Esc] Edit"));
+        assert!(!review.contains(&original) && !review.contains("preview-test"));
+        let mut narrow = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 24)).unwrap();
+        narrow.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let cells = &narrow.backend().buffer().content;
+        let wrapped = cells
+            .iter()
+            .filter(|cell| cell.fg == ratatui::style::Color::LightMagenta && cell.modifier.contains(ratatui::style::Modifier::BOLD))
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(cells.iter().map(|cell| cell.symbol()).collect::<String>().contains("[Esc] Edit"));
         assert!(!app.store.has_wallets());
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::LockPassword(PendingOnboardingAction::ImportMnemonic));
@@ -10854,6 +10899,12 @@ mod tests {
         assert_eq!(ob.mode, OnboardingMode::ScanningChains);
         let imported_id = ob.scan.as_ref().unwrap().wallet_id.clone();
         assert_eq!(imported_id.address(), address);
+
+        let imported = app.active_wallet.as_ref().unwrap();
+        for chain in [Chain::Ethereum, Chain::Bitcoin, Chain::Solana] {
+            let expected = &imported.account(chain).unwrap().address;
+            assert!(review.contains(expected) && wrapped.contains(expected), "Missing {chain} address");
+        }
 
         // Live per-chain progress updates the scan grid
         app.handle_background(BackgroundEvent::WalletChainProgress {
