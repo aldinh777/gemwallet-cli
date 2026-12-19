@@ -90,6 +90,8 @@ Press `N` and filter networks with `/`. Press Enter to open a network or select 
 
 ## Receive funds
 
+For TON, select the V4R2 or W5 address you funded. Press `A` to review deployment without sending funds. Check the account and estimated fee in GRAM, then confirm or press Esc to cancel. Deployment is optional before your first send. Press `r` to refresh the contract status.
+
 Select an asset in Portfolio and press Enter. Confirm the [network and address type](CHAINS.md) before sharing the QR code or copying the address with `y`. Where supported, `f` fetches additional addresses.
 
 **Balance** includes funds that may be staked, locked or frozen. Check **Available** in the breakdown when planning a payment and allow for fees. Press `s` to send or `w` to [swap](#swaps).

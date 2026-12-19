@@ -1635,7 +1635,13 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             .iter()
             .any(|h| is_bitcoin_address_chain(h.asset.chain()) || supports_legacy_substrate_derivation(h.asset.chain()) || matches!(h.asset.chain(), Chain::Near | Chain::Ton))
     };
-    let show_activate = can_manage_starknet && selected_starknet.is_some_and(|h| !matches!(app.starknet_status.get(&h.address), Some(Ok(true))));
+    let show_activate = !watching
+        && !unsupported_contract
+        && selected_holding.is_some_and(|holding| match holding.asset.chain() {
+            Chain::Starknet => can_manage_starknet && !matches!(app.starknet_status.get(&holding.address), Some(Ok(true))),
+            Chain::Ton => holding.asset.id.is_native() && !app.ton_account_active(holding),
+            _ => false,
+        });
 
     let can_swap = !unsupported_contract && selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address));
     let mut actions = if watching {
@@ -1777,6 +1783,18 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             && let Some(id) = app.store.ton_wallet_id(&wallet.id, &holding.address)
         {
             lines.push(Line::from(vec![Span::styled("Wallet ID: ", Style::default().fg(MUTED)), Span::raw(id.to_string())]));
+        }
+        if chain == Chain::Ton && asset.id.is_native() {
+            let (status, color) = match (&balance_status, balance) {
+                (FetchStatus::Success, Some(balance)) if balance.is_active => ("Active", SUCCESS),
+                (FetchStatus::Success, Some(_)) => ("Inactive", WARN),
+                (FetchStatus::Pending, _) => ("Checking...", MUTED),
+                _ => ("Unknown — [r] Refresh", MUTED),
+            };
+            lines.push(Line::from(vec![Span::styled("Status  : ", Style::default().fg(MUTED)), Span::styled(status, Style::default().fg(color))]));
+            if show_activate {
+                lines.push(Line::from("Deploy now or on first send. Fees apply."));
+            }
         }
         if chain == Chain::Starknet {
             let kind = type_label.map(|label| format!(" ({label})")).unwrap_or_default();
@@ -3321,7 +3339,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             } else {
                 (format!("{fee_value} atomic units ({fee_id})"), Span::default())
             };
-            let fee_line = Line::from(vec![Span::raw(format!("Fee     : {fee}")), fee_estimate, Span::raw(format!(" ({:?})", prepared.fee_priority))]);
+            let fee_label = if prepared.chain == Chain::Ton { "Est. fee" } else { "Fee     " };
+            let fee_line = Line::from(vec![Span::raw(format!("{fee_label}: {fee}")), fee_estimate, Span::raw(format!(" ({:?})", prepared.fee_priority))]);
             let (title, mut lines) = if matches!(prepared.load_input.input_type, TransactionInputType::Account { .. }) {
                 let account_type = address_type_label(app, prepared.chain, &prepared.from_address).map(|label| format!("{label} ")).unwrap_or_default();
                 (
@@ -3331,7 +3350,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                         Line::from(""),
                         Line::from(format!("Chain   : {}", prepared.chain)),
                         Line::from(format!("Account : {}", prepared.from_address)),
-                        Line::from(format!("Action  : Deploy {account_type}Account")),
+                        Line::from(format!("Action  : Deploy {account_type}Account{}", if prepared.chain == Chain::Ton { " (no transfer)" } else { "" })),
                         fee_line,
                     ],
                 )
@@ -5478,7 +5497,23 @@ mod tests {
             assert!(receive.contains("V4R2 (") && receive.contains("W5 ("), "{receive}");
             let holding = &app.group_holdings(&symbol)[index];
             assert!(receive.contains(&holding.address), "{receive}");
-            assert!(receive.contains("[f] Fetch Addresses") && !receive.contains("[A] Activate"), "{receive}");
+            assert!(receive.contains("[f] Fetch Addresses") && receive.contains("[A] Activate"), "{receive}");
+            assert!(receive.contains("Status  : Unknown"), "{receive}");
+            let address = holding.address.clone();
+            let mut balance = primitives::AssetBalance::new_zero_balance(Chain::Ton.as_asset_id());
+            balance.is_active = index == 1;
+            let key = balance.asset_id.to_string();
+            app.account_balances.entry(address.clone()).or_default().insert(key.clone(), balance);
+            app.balance_statuses.insert((key, address), FetchStatus::Success);
+            terminal.draw(|frame| render(frame, &mut app)).unwrap();
+            let receive = buffer_text(terminal.backend().buffer());
+            assert!(receive.contains(if index == 1 { "Status  : Active" } else { "Inactive" }), "{receive}");
+            assert_eq!(receive.contains("first send"), index == 0, "{receive}");
+            assert_eq!(receive.contains("[A] Activate"), index == 0, "{receive}");
+            if index == 1 {
+                app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
+                assert_eq!(app.status_message.as_ref().map(|(message, _)| message.as_str()), Some("TON account is already deployed"));
+            }
         }
 
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Polkadot).unwrap();

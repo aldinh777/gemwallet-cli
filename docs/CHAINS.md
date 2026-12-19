@@ -145,7 +145,7 @@ Multichain uses the Sr25519 root for all three. For [Singlechain recovery](CLI.m
 
 - **Cardano** requires both `addr_xsk1…` (payment) and `stake_xsk1…` (stake). Phrase recovery derives the stake key at `2/0` under the same account.
 - **NEAR** can also use named accounts. Use Fetch Addresses (`f`) on Receive to look for them.
-- **[TON](development/SETUP.md#ton-single-chain-phrase-import)** supports V4R2 (default), W5 and Custom. Preserve the wallet ID and contract version. TON Native requires a phrase without a separate mnemonic password.
+- **[TON](development/SETUP.md#ton-single-chain-phrase-import)** supports V4R2 (default), W5 and Custom. V4R2 and W5 support [manual deployment from Receive](development/TRANSACTIONS.md#receive) and automatic deployment on first send. Preserve the wallet ID and contract version. TON Native requires a phrase without a separate mnemonic password.
 - **[Starknet](development/SETUP.md#starknet-single-chain-phrase-import)** offers OpenZeppelin (default), Argent, Braavos, OKX and Custom. For both TON and Starknet, a custom address can have limited signing support.
 - **[Monero preview](CLI.md#monero-preview)** requires a restore height at or before the first payment. For direct import, both secret keys must be 64 hex digits and form a deterministic pair.
 

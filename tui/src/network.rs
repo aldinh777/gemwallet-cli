@@ -1055,14 +1055,19 @@ impl WalletNetwork {
         }
     }
 
-    pub async fn prepare_starknet_activation(&self, wallet: &Wallet, from_address: Option<&str>, priority: FeePriority) -> Result<PreparedTransfer, String> {
+    pub async fn prepare_activation(&self, wallet: &Wallet, chain: Chain, from_address: &str, priority: FeePriority) -> Result<PreparedTransfer, String> {
         let account = wallet
             .accounts
             .iter()
-            .find(|acc| acc.chain == Chain::Starknet && from_address.is_none_or(|addr| acc.address == addr))
-            .ok_or_else(|| "wallet has no account for Starknet".to_string())?;
-        let provider = self.provider(Chain::Starknet)?;
-        let asset = Asset::from_chain(Chain::Starknet);
+            .find(|acc| acc.chain == chain && acc.address == from_address)
+            .ok_or_else(|| format!("wallet has no matching account for {chain}"))?;
+        let references = match chain {
+            Chain::Starknet => starknet_public_key_references(account),
+            Chain::Ton => Vec::new(),
+            _ => return Err("Unsupported activation network".into()),
+        };
+        let provider = self.provider(chain)?;
+        let asset = Asset::from_chain(chain);
         let input_type = TransactionInputType::Account {
             asset: asset.clone(),
             account_type: AccountDataType::Activate,
@@ -1073,14 +1078,20 @@ impl WalletNetwork {
             input_type: input_type.clone(),
             sender_address: account.address.clone(),
             destination_address: account.address.clone(),
-            references: starknet_public_key_references(account),
+            references,
         };
-        let (preload_res, balance_res) = tokio::join!(provider.get_transaction_preload(preload_input), provider.get_balance_coin(account.address.clone()));
-        let metadata = preload_res.map_err(|error| format!("failed to preload Starknet activation: {error}"))?;
+        let preload = provider.get_transaction_preload(preload_input);
+        let (metadata, coin_balance) = if chain == Chain::Starknet {
+            let (preload_res, balance_res) = tokio::join!(preload, provider.get_balance_coin(account.address.clone()));
+            let balance = balance_res.map_err(|error| format!("failed to fetch Starknet balance: {error}"))?;
+            (preload_res, Some(balance.balance.available))
+        } else {
+            (preload.await, None)
+        };
+        let metadata = metadata.map_err(|error| format!("failed to preload {chain} activation: {error}"))?;
         if matches!(metadata, TransactionLoadMetadata::Starknet { is_deployed: true, .. }) {
             return Err("Starknet account is already deployed".to_string());
         }
-        let coin_balance = balance_res.map_err(|error| format!("failed to fetch Starknet balance: {error}"))?.balance.available;
 
         let mut load_input = TransactionLoadInput {
             input_type,
@@ -1093,7 +1104,7 @@ impl WalletNetwork {
             metadata,
         };
         let load_data = provider.get_transaction_load(load_input.clone()).await.map_err(|error| format!("failed to load activation fee/data: {error}"))?;
-        if BigInt::from(coin_balance) < load_data.fee.fee {
+        if coin_balance.is_some_and(|balance| BigInt::from(balance) < load_data.fee.fee) {
             let required = BigNumberFormatter::plain_value(big_int_to_uint(&load_data.fee.fee), asset.decimals).unwrap_or_else(|_| load_data.fee.fee.to_string());
             return Err(format!("Insufficient STRK balance to activate ({required} STRK required for deploy fee)"));
         }
@@ -1102,7 +1113,7 @@ impl WalletNetwork {
         load_input.gas_price = load_data.fee.gas_price_type.clone();
 
         Ok(PreparedTransfer {
-            chain: Chain::Starknet,
+            chain,
             asset,
             from_address: account.address.clone(),
             to_address: account.address.clone(),
@@ -1116,7 +1127,7 @@ impl WalletNetwork {
 
     pub async fn recheck_transfer(&self, wallet: &Wallet, review: &PreparedTransfer) -> Result<PreparedTransfer, String> {
         match review.load_input.input_type {
-            TransactionInputType::Account { .. } => self.prepare_starknet_activation(wallet, Some(&review.from_address), review.fee_priority).await,
+            TransactionInputType::Account { .. } => self.prepare_activation(wallet, review.chain, &review.from_address, review.fee_priority).await,
             TransactionInputType::Transfer { .. } => {
                 self.prepare_transfer(
                     wallet,

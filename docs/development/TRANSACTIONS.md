@@ -35,6 +35,8 @@ Contacts are shared across wallets in the same data directory and included in [e
 
 On Receive, the chain list and address details show the total of available, staked, frozen and locked funds for each address. When any funds are staked, frozen or locked, the details show the available amount and each nonzero component on separate rows, with the token amount and its value in the selected currency. Press `s` to open Send with the selected address and network. Send uses only the available amount. Enter and `l` stay on Receive.
 
+TON Receive shows the selected address's contract status from the latest native GRAM balance refresh. Press `r` to check again. New V4R2 and W5 wallets can receive GRAM at their non-bounceable address before deployment. Fund the selected address with enough GRAM for the payment and fees. Press `A` to review a separate deployment with no outgoing transfer, or let the first send deploy automatically. The fee is an estimate. Inactive can also mean frozen. The CLI checks the selected address before review and again before signing, and refuses deployment for active, frozen or unfunded addresses.
+
 Starknet Receive lists OpenZeppelin, Argent, Braavos and OKX accounts derived from the wallet's Starknet key. For an existing wallet, `f` adds any missing Starknet addresses. Each account has its own balance and activation status. `A` reviews activation for the selected account. The CLI uses a single Stark signer for these accounts.
 
 The CLI labels the implicit NEAR address and the Polkadot and Kusama Ed25519 addresses `Legacy` in Receive. The Kusama Substrate address is the primary address for mnemonic wallets. Use **Fetch Addresses** in KSM Receive to add the Legacy address to an existing mnemonic wallet.

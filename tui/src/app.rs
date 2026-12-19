@@ -3413,7 +3413,7 @@ impl App {
                             self.send.is_max = false;
                         }
                         self.modal = Some(Modal::SendResult { chain: prepared.chain, hashes, explorer_url });
-                        self.set_status(if is_activation { "Starknet activation broadcast" } else { "Transaction broadcast" }, false);
+                        self.set_status(if is_activation { "Account activation broadcast" } else { "Transaction broadcast" }, false);
                         self.spawn_refresh_balances();
                     }
                     Err(error) => self.set_status(error, true),
@@ -4402,7 +4402,7 @@ impl App {
                 self.spawn_refresh_balances();
                 self.spawn_check_starknet_status(true);
             }
-            KeyCode::Char('A') => self.handle_activate_starknet(&holdings[current_index]),
+            KeyCode::Char('A') => self.handle_activate_account(&holdings[current_index]),
             KeyCode::Char('f') if key.modifiers.is_empty() => self.handle_add_receive_addresses(&holdings, current_index),
             KeyCode::Char('y') => {
                 let selected = &holdings[current_index];
@@ -4451,28 +4451,31 @@ impl App {
         });
     }
 
-    fn handle_activate_starknet(&mut self, holding: &ChainHolding) {
-        if holding.asset.chain() != Chain::Starknet {
-            return;
-        }
+    pub fn ton_account_active(&self, holding: &ChainHolding) -> bool {
+        matches!(self.holding_balance_status(&holding.asset, &holding.address), FetchStatus::Success) && self.holding_balance(&holding.asset, &holding.address).is_some_and(|balance| balance.is_active)
+    }
+
+    fn handle_activate_account(&mut self, holding: &ChainHolding) {
+        let chain = holding.asset.chain();
+        let (name, deployed) = match chain {
+            Chain::Starknet => ("Starknet", matches!(self.starknet_status.get(&holding.address), Some(Ok(true)))),
+            Chain::Ton if holding.asset.id.is_native() => ("TON", self.ton_account_active(holding)),
+            _ => return,
+        };
         let Some(wallet) = self.active_wallet.clone() else {
             return;
         };
-        if wallet.wallet_type == WalletType::View {
-            self.set_status("Watch-only wallets cannot activate Starknet accounts", true);
-            return;
-        }
-        if matches!(self.starknet_status.get(&holding.address), Some(Ok(true))) {
-            self.set_status("Starknet account is already deployed", false);
+        if deployed {
+            self.set_status(format!("{name} account is already deployed"), false);
             return;
         }
         let network = self.network.clone();
         let tx = self.event_tx.clone();
         let from_address = holding.address.clone();
         let priority = self.send.priority;
-        self.busy_label = Some("Preparing Starknet activation...".to_string());
+        self.busy_label = Some(format!("Preparing {name} activation..."));
         tokio::spawn(async move {
-            let result = network.prepare_starknet_activation(&wallet, Some(&from_address), priority).await;
+            let result = network.prepare_activation(&wallet, chain, &from_address, priority).await;
             let _ = tx.send(BackgroundEvent::TransferPrepared(result));
         });
     }
@@ -9957,6 +9960,34 @@ mod tests {
             primitives::TransactionLoadMetadata::mock_ton(0, 1_760_000_000),
         );
         assert_eq!(app.wallet_service.sign_transaction(&wallet, Chain::Ton, input).unwrap().len(), 1);
+
+        let asset = Asset::from_chain(Chain::Ton);
+        let action = TransactionInputType::Account {
+            asset: asset.clone(),
+            account_type: primitives::AccountDataType::Activate,
+        };
+        let input = primitives::SignerInput::mock_with_input_type(action, w5_address, w5_address, "0", primitives::TransactionLoadMetadata::mock_ton(0, 0));
+        let fee = primitives::TransactionFee::new_from_fee(10_000_000.into(), asset.id.clone());
+        let prepared = PreparedTransfer {
+            chain: Chain::Ton,
+            asset,
+            from_address: w5_address.into(),
+            to_address: w5_address.into(),
+            value: num_bigint::BigUint::ZERO,
+            memo: None,
+            fee_priority: FeePriority::Normal,
+            load_data: primitives::TransactionLoadData { fee, metadata: input.metadata.clone() },
+            load_input: input.input,
+        };
+        let records = app.wallet_service.sign_transaction_records(&wallet, Chain::Ton, prepared.signer_input()).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].transaction_type, primitives::TransactionType::AssetActivation);
+        app.handle_background(BackgroundEvent::TransferPrepared(Ok(prepared)));
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let review = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(review.contains(w5_address) && review.contains("Deploy W5 Account (no transfer)") && review.contains("Est. fee: 0.01 GRAM"), "{review}");
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.modal.is_none());
 
         app.store.replace_wallet_accounts(Wallet { accounts: Vec::new(), ..wallet.clone() }).unwrap();
         app.reload_active_wallet_data();
