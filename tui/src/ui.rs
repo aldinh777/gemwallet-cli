@@ -3128,6 +3128,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         area
     } else if matches!(modal, Modal::AddToken { picker: Some(_), .. }) {
         centered_rect(94, 84, area)
+    } else if matches!(modal, Modal::UnlockSaveWarning { .. }) {
+        centered_dialog(area, 42, 6)
     } else if let Modal::Unlock { error, .. } = modal {
         centered_dialog(area, 40, 6 + u16::from(cfg!(any(target_os = "linux", windows))) + u16::from(error.is_some()))
     } else if matches!(modal, Modal::ContactEditor(_)) {
@@ -3314,6 +3316,16 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     .block(Block::bordered().title("Remove Contact Address")),
                 box_area,
             );
+        }
+        Modal::UnlockSaveWarning { .. } => {
+            let lines = vec![
+                Line::from("Unlocked for this session only."),
+                Line::from("Enter your password next time."),
+                Line::from(""),
+                shortcut_hints("[Enter/Esc] Continue"),
+            ];
+            let block = Block::bordered().title(" Remember me unavailable ").border_style(Style::default().fg(WARN));
+            frame.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: true }), box_area);
         }
         Modal::Unlock {
             passphrase,

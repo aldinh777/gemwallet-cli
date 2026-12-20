@@ -1260,6 +1260,9 @@ pub enum Modal {
         url: String,
         error: Option<String>,
     },
+    UnlockSaveWarning {
+        pending_action: Option<UnlockAction>,
+    },
     Unlock {
         remember_focused: bool,
         #[cfg(any(target_os = "linux", windows))]
@@ -5652,6 +5655,21 @@ impl App {
         self.onboarding = Some(state);
     }
 
+    fn finish_unlock(&mut self, pending_action: Option<UnlockAction>) {
+        match pending_action {
+            Some(UnlockAction::Send(prepared)) => self.recheck_send(*prepared),
+            Some(UnlockAction::SignMessage { wallet, account }) => {
+                self.modal = Some(Modal::SignMessage {
+                    wallet: *wallet,
+                    account,
+                    message: String::new(),
+                    field: MessageField::Message,
+                });
+            }
+            None => self.spawn_refresh_balances(),
+        }
+    }
+
     fn handle_modal_key(&mut self, key: KeyEvent) {
         let Some(mut modal) = self.modal.take() else {
             return;
@@ -5660,7 +5678,7 @@ impl App {
         if is_lock_shortcut(key)
             && matches!(
                 modal,
-                Modal::ExportSecretReveal { .. } | Modal::SignMessage { field: MessageField::Submit, .. } | Modal::ReviewMessage { .. } | Modal::MessageSignature { .. } | Modal::PickRecipient { .. }
+                Modal::UnlockSaveWarning { .. } | Modal::ExportSecretReveal { .. } | Modal::SignMessage { field: MessageField::Submit, .. } | Modal::ReviewMessage { .. } | Modal::MessageSignature { .. } | Modal::PickRecipient { .. }
             )
         {
             self.lock_wallet();
@@ -5922,6 +5940,12 @@ impl App {
                 },
                 _ => {}
             },
+            Modal::UnlockSaveWarning { pending_action } => {
+                if matches!(key.code, KeyCode::Enter | KeyCode::Esc) {
+                    self.finish_unlock(pending_action.take());
+                    return;
+                }
+            }
             Modal::Unlock {
                 passphrase,
                 error,
@@ -5949,23 +5973,20 @@ impl App {
                     let attempt = std::mem::take(passphrase);
                     *remember_focused = false;
                     #[cfg(any(target_os = "linux", windows))]
-                    let result = if *remember { self.wallet_service.remember_unlock(attempt) } else { self.wallet_service.unlock(attempt) };
+                    let result = if *remember {
+                        self.wallet_service.remember_unlock(attempt).map(|saved| !saved)
+                    } else {
+                        self.wallet_service.unlock(attempt).map(|()| false)
+                    };
                     #[cfg(not(any(target_os = "linux", windows)))]
-                    let result = self.wallet_service.unlock(attempt);
+                    let result = self.wallet_service.unlock(attempt).map(|()| false);
                     match result {
-                        Ok(()) => {
-                            self.set_status("Wallet unlocked", false);
-                            match pending_action.take() {
-                                Some(UnlockAction::Send(prepared)) => self.recheck_send(*prepared),
-                                Some(UnlockAction::SignMessage { wallet, account }) => {
-                                    self.modal = Some(Modal::SignMessage {
-                                        wallet: *wallet,
-                                        account,
-                                        message: String::new(),
-                                        field: MessageField::Message,
-                                    });
-                                }
-                                None => self.spawn_refresh_balances(),
+                        Ok(save_failed) => {
+                            if save_failed {
+                                self.modal = Some(Modal::UnlockSaveWarning { pending_action: pending_action.take() });
+                            } else {
+                                self.set_status("Wallet unlocked", false);
+                                self.finish_unlock(pending_action.take());
                             }
                             return;
                         }
@@ -8971,6 +8992,44 @@ mod tests {
         let btc = filtered_chains("bitcoin");
         assert!(btc.contains(&Chain::Bitcoin));
         assert!(!btc.contains(&Chain::Ethereum));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn unlock_without_saving_when_credential_is_too_large() {
+        use ratatui::{Terminal, backend::TestBackend};
+        use windows_sys::Win32::Security::Credentials::CRED_MAX_CREDENTIAL_BLOB_SIZE;
+
+        let (mut app, dir) = test_app("local_unlock");
+        let password = Zeroizing::new("a".repeat(CRED_MAX_CREDENTIAL_BLOB_SIZE as usize));
+        app.wallet_service
+            .create_wallet("Test".into(), app.wallet_service.generate_mnemonic(12).unwrap(), Zeroizing::default(), Some(password.clone()))
+            .unwrap();
+        app.onboarding = None;
+        app.lock_wallet();
+        app.handle_paste("wrong");
+        for code in [KeyCode::Down, KeyCode::Char(' '), KeyCode::Enter] {
+            app.handle_key(KeyEvent::from(code));
+        }
+        assert!(!app.wallet_service.is_unlocked());
+        app.handle_paste(&password);
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.wallet_service.is_unlocked());
+        app.set_status("Balances refreshed", false);
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        assert!(matches!(app.modal, Some(Modal::UnlockSaveWarning { .. })));
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let screen: String = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect();
+        assert!(screen.contains("Remember me unavailable"));
+        assert!(screen.contains("Unlocked for this session only."));
+        assert!(screen.contains("[Enter/Esc] Continue"));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.modal.is_none());
+        assert!(app.wallet_service.is_unlocked());
+        assert!(!WalletService::new(app.store.clone()).unwrap().is_unlocked());
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(any(target_os = "linux", windows))]

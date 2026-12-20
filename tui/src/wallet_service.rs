@@ -172,15 +172,15 @@ impl WalletService {
     }
 
     #[cfg(any(target_os = "linux", windows))]
-    pub fn remember_unlock(&self, passphrase: Zeroizing<String>) -> Result<(), String> {
+    pub fn remember_unlock(&self, passphrase: Zeroizing<String>) -> Result<bool, String> {
         let password = Zeroizing::new(passphrase.as_bytes().to_vec());
         self.check_password(&password)?;
         if !self.store.has_keys() {
             return Err("No wallet to unlock".into());
         }
-        let key = UnlockKey::remember(self.store.keystore_dir(), &password).ok_or("Cannot save unlock. Uncheck the box.")?;
-        *self.session() = Some(Session { password, key: Some(key) });
-        Ok(())
+        let key = UnlockKey::remember(self.store.keystore_dir(), &password);
+        *self.session() = Some(Session { password, key });
+        Ok(key.is_some())
     }
 
     fn check_password(&self, password: &[u8]) -> Result<(), String> {
