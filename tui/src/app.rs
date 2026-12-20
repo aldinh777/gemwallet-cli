@@ -337,6 +337,8 @@ pub enum AddressPreview {
     Multichain { ethereum: String, bitcoin: String, solana: String },
 }
 
+pub const PHRASE_COLUMNS: usize = 4;
+
 pub struct OnboardingState {
     pub mode: OnboardingMode,
     pub menu_index: usize,
@@ -823,10 +825,6 @@ impl OnboardingState {
         }
     }
 
-    pub fn grid_columns(&self) -> usize {
-        4
-    }
-
     pub fn active_phrase_words(&self) -> Vec<String> {
         self.phrase_words.iter().take(self.active_word_count()).map(|word| word.trim().to_string()).collect()
     }
@@ -1187,6 +1185,7 @@ pub enum UnlockAction {
 #[derive(Clone, Copy, Default)]
 pub struct SecretTargets {
     pub keys: [ratatui::layout::Rect; 2],
+    pub visibility: ratatui::layout::Rect,
     pub copy: ratatui::layout::Rect,
 }
 
@@ -1342,6 +1341,7 @@ pub enum Modal {
         wallet: Wallet,
         chain_selection: Option<usize>,
         selected: usize,
+        seed_visible: bool,
         copy_status: SecretCopy,
         targets: std::cell::Cell<SecretTargets>,
         kind: WalletSecret,
@@ -5410,7 +5410,7 @@ impl App {
                     state.phrase_cell = state.phrase_cell.saturating_sub(1);
                 }
                 KeyCode::Down if state.mnemonic_field == ImportMnemonicField::PhraseGrid => {
-                    let cols = state.grid_columns();
+                    let cols = PHRASE_COLUMNS;
                     let last = state.active_word_count() - 1;
                     if state.phrase_cell / cols < last / cols {
                         state.phrase_cell = (state.phrase_cell + cols).min(last);
@@ -5419,7 +5419,7 @@ impl App {
                     }
                 }
                 KeyCode::Up if state.mnemonic_field == ImportMnemonicField::PhraseGrid => {
-                    let cols = state.grid_columns();
+                    let cols = PHRASE_COLUMNS;
                     if state.phrase_cell >= cols {
                         state.phrase_cell -= cols;
                     } else {
@@ -6450,6 +6450,7 @@ impl App {
                                 wallet: wallet.clone(),
                                 chain_selection: *chain_selection,
                                 selected: 0,
+                                seed_visible: false,
                                 copy_status: SecretCopy::Idle,
                                 targets: Default::default(),
                                 shared_networks: match kind {
@@ -6478,6 +6479,7 @@ impl App {
                 kind,
                 secret,
                 selected,
+                seed_visible,
                 copy_status,
                 ..
             } => {
@@ -6500,6 +6502,7 @@ impl App {
                         *selected = selected.saturating_sub(1);
                         *copy_status = SecretCopy::Idle;
                     }
+                    KeyCode::Char('s') if key.modifiers.is_empty() && matches!(kind, WalletSecret::SeedPhrase) => *seed_visible = !*seed_visible,
                     KeyCode::Char('y') if key.modifiers.is_empty() && (matches!(kind, WalletSecret::SeedPhrase) || !keys.is_empty()) => *copy_status = SecretCopy::Requested,
                     _ => {}
                 }
@@ -8359,12 +8362,59 @@ mod tests {
         assert!(matches!(app.modal, Some(Modal::ExportSecretPrompt { kind: WalletSecret::SeedPhrase, .. })));
         app.handle_paste(password);
         app.handle_key(KeyEvent::from(KeyCode::Enter));
-        app.copy_requested_secret(|_| panic!("reveal must not copy"));
-        app.handle_key(KeyEvent::from(KeyCode::Char('y')));
-        app.copy_requested_secret(|value| {
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        let mut render = |app: &mut App| {
+            terminal.draw(|frame| crate::ui::render(frame, app)).unwrap();
+            Zeroizing::new(terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>())
+        };
+        let masked = render(&mut app);
+        assert!(masked.contains("[s] Show") && masked.matches("********").count() == 13);
+        assert!(!masked.contains("test-bip39-passphrase"));
+        let row = |label: &str| masked[..masked.find(label).unwrap()].chars().count() / 80;
+        assert_eq!(row(" 1. ********"), row(" 4. ********"));
+        assert_eq!(row(" 5. ********"), row(" 1. ********") + 1);
+        let check_copy = |value: &str| {
             assert!(value.split(' ').eq(mnemonic.iter().map(String::as_str)));
             "copied"
-        });
+        };
+        app.copy_requested_secret(|_| panic!("opening export must not copy"));
+        app.handle_key(KeyEvent::from(KeyCode::Char('y')));
+        app.copy_requested_secret(check_copy);
+        let Some(Modal::ExportSecretReveal {
+            targets,
+            copy_status: SecretCopy::Status("copied"),
+            ..
+        }) = &app.modal
+        else {
+            panic!("expected masked copy");
+        };
+        let targets = targets.get();
+        let click = |app: &mut App, area: ratatui::layout::Rect| {
+            assert!(!area.is_empty());
+            crate::ui::handle_mouse(
+                app,
+                crossterm::event::MouseEvent {
+                    kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                    column: area.x,
+                    row: area.y,
+                    modifiers: KeyModifiers::NONE,
+                },
+            );
+        };
+        click(&mut app, targets.visibility);
+        let shown = render(&mut app);
+        assert!(shown.contains("[s] Hide") && shown.contains("test-bip39-passphrase"));
+        for (index, word) in mnemonic.iter().enumerate() {
+            let label = format!("{:>2}. ", index + 1);
+            assert!(shown.split_once(&label).is_some_and(|(_, rest)| rest.starts_with(word)));
+        }
+        drop(shown);
+        app.copy_requested_secret(|_| panic!("show must not copy"));
+        click(&mut app, targets.copy);
+        app.copy_requested_secret(check_copy);
+        app.handle_key(KeyEvent::from(KeyCode::Char('s')));
+        let hidden = render(&mut app);
+        assert!(hidden.matches("********").count() == 13 && !hidden.contains("test-bip39-passphrase"));
         assert!(matches!(
             &app.modal,
             Some(Modal::ExportSecretReveal {
@@ -10876,7 +10926,10 @@ mod tests {
         assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::PhraseGrid);
         assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, 0);
 
-        assert_eq!(app.onboarding.as_ref().unwrap().grid_columns(), 4);
+        app.handle_key(KeyCode::Down.into());
+        assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, 4);
+        app.handle_key(KeyCode::Up.into());
+        assert_eq!(app.onboarding.as_ref().unwrap().phrase_cell, 0);
 
         for cell in 1..12 {
             app.handle_key(KeyCode::Tab.into());

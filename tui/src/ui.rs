@@ -454,12 +454,21 @@ fn render_debug(frame: &mut Frame, area: Rect, debug: &mut DebugLog) {
 }
 
 pub fn handle_mouse(app: &mut App, mouse: MouseEvent) {
-    if let Some(Modal::ExportSecretReveal { targets, selected, copy_status, .. }) = &mut app.modal {
+    if let Some(Modal::ExportSecretReveal {
+        targets,
+        selected,
+        seed_visible,
+        copy_status,
+        ..
+    }) = &mut app.modal
+    {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             let position = Position::new(mouse.column, mouse.row);
             let targets = targets.get();
             if targets.copy.contains(position) {
                 *copy_status = SecretCopy::Requested;
+            } else if targets.visibility.contains(position) {
+                *seed_visible = !*seed_visible;
             } else if let Some(index) = targets.keys.iter().position(|area| area.contains(position)) {
                 *selected = index;
                 *copy_status = SecretCopy::Idle;
@@ -2728,7 +2737,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     frame.render_widget(Paragraph::new(meta_lines), meta);
 
     let active_count = state.active_word_count();
-    let cols = state.grid_columns();
+    let cols = crate::app::PHRASE_COLUMNS;
     let rows_count = active_count.div_ceil(cols);
     let filled = state.filled_word_count();
     let valid_words = state.valid_word_count();
@@ -3123,6 +3132,38 @@ fn centered_dialog(area: Rect, width: u16, height: u16) -> Rect {
     Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height)
 }
 
+fn render_seed_grid(frame: &mut Frame, area: Rect, secret: &str, passphrase: Option<&str>, visible: bool) {
+    const MASK: &str = "********";
+    let words = secret.split_whitespace().collect::<Vec<_>>();
+    let word_width = if visible { words.iter().map(|word| Span::raw(*word).width()).max().unwrap_or_default() } else { MASK.len() };
+    let cell_width = (word_width + 6).max(16);
+    let columns = (usize::from(area.width.saturating_sub(2)) / cell_width).clamp(1, crate::app::PHRASE_COLUMNS);
+    let height = words.len().div_ceil(columns) as u16 + 2;
+    let [grid, extra] = Layout::vertical([Constraint::Length(height), Constraint::Fill(1)]).areas(area);
+    let passphrase = passphrase.map(|value| {
+        Paragraph::new(Line::from(vec![
+            Span::styled(" BIP-39 Passphrase: ", Style::default().fg(WARN).add_modifier(Modifier::BOLD)),
+            Span::raw(if visible { value } else { MASK }),
+        ]))
+        .wrap(Wrap { trim: false })
+    });
+    if grid.height < height || usize::from(grid.width) < cell_width + 2 || passphrase.as_ref().is_some_and(|text| text.line_count(extra.width) > usize::from(extra.height)) {
+        frame.render_widget(Paragraph::new("Enlarge the terminal to see the full backup.").wrap(Wrap { trim: false }), area);
+        return;
+    }
+    let rows = words.chunks(columns).enumerate().map(|(row, chunk)| {
+        Row::new(chunk.iter().enumerate().map(move |(column, word)| {
+            let number = row * columns + column + 1;
+            Cell::from(Line::from(vec![Span::styled(format!(" {number:>2}. "), Style::default().fg(ACCENT)), Span::raw(if visible { *word } else { MASK })]))
+        }))
+    });
+    let block = Block::bordered().border_style(Style::default().fg(MUTED)).title(format!(" Recovery Words ({}) ", words.len()));
+    frame.render_widget(Table::new(rows, vec![Constraint::Fill(1); columns]).block(block), grid);
+    if let Some(text) = passphrase {
+        frame.render_widget(text, extra);
+    }
+}
+
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     let box_area = if area.width < 72 || area.height < 22 || matches!(modal, Modal::Search { .. }) {
         area
@@ -3143,6 +3184,21 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             }
     ) {
         area
+    } else if let Modal::ExportSecretReveal {
+        kind: WalletSecret::SeedPhrase,
+        secret,
+        seed_visible,
+        bip39_passphrase,
+        ..
+    } = modal
+    {
+        let rows = secret.split_whitespace().count().div_ceil(crate::app::PHRASE_COLUMNS) as u16;
+        let mut height = rows + 11;
+        if *seed_visible && let Some(value) = bip39_passphrase {
+            let lines = Paragraph::new(value.as_str()).wrap(Wrap { trim: false }).line_count(area.width.min(78) - 4);
+            height = height.saturating_add(lines.saturating_sub(1) as u16);
+        }
+        centered_dialog(area, 78, height)
     } else if matches!(modal, Modal::ExportSecretReveal { kind: WalletSecret::MoneroKeys { .. }, .. }) {
         centered_rect(94, 72, area)
     } else {
@@ -3773,10 +3829,11 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 WalletSecret::MoneroKeys { address } => ("Export Monero Keys", format!("{} · Monero · {address}", wallet.name)),
             };
             let back = if chain_selection.is_some() { "Back to chains" } else { "Cancel" };
-            let shortcuts = format!("[Enter] Reveal   [Esc] {back}");
+            let action = if matches!(kind, WalletSecret::SeedPhrase) { "Continue" } else { "Reveal" };
+            let shortcuts = format!("[Enter] {action}   [Esc] {back}");
             let mut lines = vec![
                 Line::from(Span::styled(target, Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
-                Line::from("Re-enter the lock password to reveal this secret."),
+                Line::from("Re-enter the lock password to continue."),
                 Line::from(format!("Lock Password: {}", "*".repeat(passphrase.len()))),
                 Line::from(""),
                 shortcut_hints(&shortcuts).style(Style::default().fg(MUTED)),
@@ -3792,6 +3849,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             selected,
             chain_selection,
             copy_status,
+            seed_visible,
             targets,
             kind,
             shared_networks,
@@ -3841,13 +3899,12 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                         gem_derivation::MoneroDerivation::Legacy => "Monero · Legacy".into(),
                     }));
                 }
-                lines.extend(secret.lines().map(Line::from));
-                if let Some(bip39) = bip39_passphrase {
-                    lines.push(Line::from(""));
-                    lines.push(Line::from(Span::styled("BIP-39 Passphrase:", Style::default().fg(WARN).add_modifier(Modifier::BOLD))));
-                    lines.push(Line::from(bip39.as_str()));
+                let [header, grid, status] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                frame.render_widget(Paragraph::new(lines), header);
+                render_seed_grid(frame, grid, secret, bip39_passphrase.as_ref().map(|value| value.as_str()), *seed_visible);
+                if let SecretCopy::Status(message) = copy_status {
+                    frame.render_widget(Paragraph::new(*message).style(Style::default().fg(WARN)), status);
                 }
-                frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
             } else {
                 let header = Paragraph::new(lines).wrap(Wrap { trim: false });
                 let height = header.line_count(body.width) as u16;
@@ -3879,7 +3936,14 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 hits.copy = copy_area;
                 frame.render_widget(Paragraph::new(copy).style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)), copy_area);
             }
-            if let SecretCopy::Status(message) = copy_status {
+            if seed {
+                let toggle = if *seed_visible { " [s] Hide " } else { " [s] Show " };
+                let [_, button] = Layout::horizontal([Constraint::Length(1), Constraint::Length(toggle.len() as u16)]).flex(ratatui::layout::Flex::Start).areas(status);
+                if button.width == toggle.len() as u16 {
+                    hits.visibility = button;
+                    frame.render_widget(Paragraph::new(toggle).style(Style::default().fg(Color::Black).bg(WARN).add_modifier(Modifier::BOLD)), button);
+                }
+            } else if let SecretCopy::Status(message) = copy_status {
                 frame.render_widget(Paragraph::new(format!(" {message}")).style(Style::default().fg(WARN)), status);
             }
             let mut actions = if seed {

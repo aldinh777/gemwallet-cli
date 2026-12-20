@@ -157,7 +157,11 @@ Choose **Import Singlechain Private Key**, search for the network with Enter or 
 
 ## Export keys and recovery phrases
 
-In Wallets, select a wallet and press `e` to export the seed phrase or choose an account for private-key export. Re-enter the wallet password to reveal the secret. Use ↑/↓ or `j`/`k` to select a key and `y` to copy it. Press `h` or Escape to return to the chain list. Cardano uses separate payment and stake keys for both export and import.
+In Wallets, select a wallet and press `e` to export the seed phrase or choose an account for private-key export. Re-enter the wallet password to continue.
+
+The seed phrase opens as a numbered, masked grid. Click Show or press `s` to reveal the words and any separate BIP-39 passphrase. Click Hide or press `s` again to mask them. Click Copy seed phrase or press `y` in either state to copy the words in order, separated by spaces, without the passphrase.
+
+For private keys, use ↑/↓ or `j`/`k` to select a key and `y` to copy it. Press `h` or Escape to return to the chain list. Cardano uses separate payment and stake keys for both export and import.
 
 Seed phrase and private-key copying require a local Wayland session with `wl-copy` and GNU `timeout`. The clipboard owner serves one paste for up to 60 seconds. Disable clipboard history and sync before copying. Clipboard managers can retain sensitive content.
 
