@@ -109,3 +109,7 @@ path = "fuzz_targets/zcash_transaction.rs"
 
 [profile.release]
 debug = 1
+
+[[bin]]
+name = "execution"
+path = "fuzz_targets/execution.rs"

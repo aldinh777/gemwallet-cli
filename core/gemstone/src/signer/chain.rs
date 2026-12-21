@@ -1,3 +1,4 @@
+use crate::execution::{accepts_value, execution_details, validate_execution};
 use crate::{GemstoneError, models::transaction::GemSignedTransaction};
 use gem_algorand::AlgorandChainSigner;
 use gem_aptos::AptosChainSigner;
@@ -20,7 +21,7 @@ use gem_tron::signer::TronChainSigner;
 use gem_xrp::signer::XrpChainSigner;
 use gem_zcash::ZcashChainSigner;
 use primitives::swap::{ApprovalData, SwapData, SwapQuoteDataType};
-use primitives::{Asset, BitcoinChain, Chain, ChainSigner, ChainType, SignerError, SignerInput, TransactionInputType, TransactionLoadInput, TransactionType, TransferDataOutputType, UtxoPlan};
+use primitives::{ApplicationMetadataSource, Asset, BitcoinChain, Chain, ChainSigner, ChainType, SignerError, SignerInput, TransactionInputType, TransactionLoadInput, TransactionType, TransferDataOutputType, UtxoPlan};
 use zeroize::Zeroizing;
 
 struct LocalScanSigner;
@@ -81,6 +82,25 @@ impl ChainTransactionSigner {
 
     fn route(&self, input: &SignerInput, private_key: &[u8]) -> Result<Vec<GemSignedTransaction>, GemstoneError> {
         let transaction_type = input.input_type.transaction_type();
+        let local = matches!(&input.input_type, TransactionInputType::Generic { metadata, .. } if metadata.source == ApplicationMetadataSource::Local);
+        if let Ok(extra) = input.get_data_extra()
+            && self.chain.chain_type() != ChainType::Ethereum
+        {
+            if local {
+                if input.input_type.get_asset().id != self.chain.as_asset_id() || extra.to != input.destination_address || (!accepts_value(self.chain) && input.value != 0u32.into()) {
+                    return Err(SignerError::invalid_input("Execution context mismatch").into());
+                }
+                validate_execution(self.chain, &extra.to, extra.data.as_deref().unwrap_or_default()).map_err(SignerError::invalid_input)?;
+                if self.chain == Chain::Sui {
+                    execution_details(&input.input).map_err(SignerError::invalid_input)?;
+                }
+            } else if matches!(
+                self.chain.chain_type(),
+                ChainType::Cosmos | ChainType::Polkadot | ChainType::Algorand | ChainType::Cardano | ChainType::Stellar | ChainType::Xrp | ChainType::Starknet | ChainType::Near | ChainType::InternetComputer
+            ) {
+                return Err(unsupported_error(self.chain, "external data"));
+            }
+        }
         match &input.input.input_type {
             TransactionInputType::Withdrawal { .. } => self.one(input, private_key, transaction_type, "withdrawal", |signer, i, key| signer.sign_withdrawal(i, key)),
             TransactionInputType::Deposit { .. } => self.one(input, private_key, transaction_type, "deposit", |signer, i, key| signer.sign_deposit(i, key)),
