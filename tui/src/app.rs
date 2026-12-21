@@ -7813,7 +7813,7 @@ mod tests {
             task.id()
         };
         app.handle_key(KeyCode::Enter.into());
-        assert!(render(&mut app).contains("[c] UTXOs"));
+        assert!(render(&mut app).contains("[c] Coin Control"));
         app.handle_key(KeyCode::Char('c').into());
         let canceled = request(&app);
         app.handle_key(KeyCode::Char('r').into());
@@ -9365,7 +9365,7 @@ mod tests {
         assert!(rendered.contains("├─ Available : 0 XMR | $0.00"));
         assert!(rendered.contains("╰─ Locked    : 1 XMR | $297.00"));
         assert_eq!(rendered.matches("[s] Send").count(), 1);
-        assert!(rendered.contains("[c] UTXOs"));
+        assert!(rendered.contains("[c] Coin Control"));
         app.handle_key(KeyCode::Char('c').into());
         app.handle_key(KeyCode::Char(' ').into());
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();

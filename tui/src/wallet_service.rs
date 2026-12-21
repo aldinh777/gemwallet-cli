@@ -854,19 +854,12 @@ impl WalletService {
             Vec::with_capacity(discovered.len())
         };
         for account in discovered {
-            let accounts = if account.chain == Chain::Starknet && account.extended_public_key.is_some() {
-                starknet_wallet_accounts(&account).map(Vec::from).map_err(|error| error.to_string())?
-            } else {
-                vec![account]
-            };
-            for account in accounts {
-                if let Some(existing) = unique_accounts.iter_mut().find(|existing| existing.chain == account.chain && existing.address == account.address) {
-                    if account.chain == Chain::Starknet && existing.extended_public_key.is_none() {
-                        existing.extended_public_key = account.extended_public_key;
-                    }
-                } else {
-                    unique_accounts.push(account);
+            if let Some(existing) = unique_accounts.iter_mut().find(|existing| existing.chain == account.chain && existing.address == account.address) {
+                if account.chain == Chain::Starknet && existing.extended_public_key.is_none() {
+                    existing.extended_public_key = account.extended_public_key;
                 }
+            } else {
+                unique_accounts.push(account);
             }
         }
 
@@ -1527,9 +1520,14 @@ mod tests {
         assert_eq!(stored_assets, vec![Chain::Solana, Chain::Monad]);
 
         let starknet: Vec<_> = all_accounts.into_iter().filter(|account| account.chain == Chain::Starknet).collect();
-        let updated = service.apply_discovered_accounts(&wallet.id, vec![starknet[3].clone()]).unwrap().unwrap();
-        assert_eq!(updated.accounts, starknet);
+        let found = vec![starknet[3].clone()];
+        let updated = service.apply_discovered_accounts(&wallet.id, found.clone()).unwrap().unwrap();
+        assert_eq!(updated.accounts, found);
+        assert_eq!(store.wallets()[0].accounts, found);
         assert_eq!(store.wallet_assets(&wallet.id), vec![Asset::from_chain(Chain::Starknet)]);
+        let (expanded, added) = service.add_missing_starknet_addresses(&updated).unwrap();
+        assert_eq!(added, 3);
+        assert!(starknet.iter().all(|account| expanded.accounts.contains(account)));
 
         let _ = fs::remove_dir_all(dir);
     }

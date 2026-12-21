@@ -1539,7 +1539,9 @@ fn portfolio_title(rate: &DisplayRate, hidden: bool, groups: &[PortfolioGroup], 
 }
 
 fn render_receive_layout<'a>(frame: &mut Frame, area: Rect, symbol: &str, mut actions: Line<'a>, footer: Line<'a>) -> [Rect; 2] {
-    let action_bar = if actions.width() + footer.width() + 4 > usize::from(area.width) {
+    let action_bar = if actions.spans.is_empty() {
+        Text::from(footer)
+    } else if actions.width() + footer.width() + 4 > usize::from(area.width) {
         Text::from(vec![actions, footer])
     } else {
         actions.push_span("  ");
@@ -1555,12 +1557,30 @@ fn render_receive_layout<'a>(frame: &mut Frame, area: Rect, symbol: &str, mut ac
     }
 }
 
+fn receive_address_actions(width: u16, actions: &[&'static str]) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::default()];
+    let label = Style::default().fg(Color::LightMagenta);
+    let mut row = shortcut_hints("[y] Copy Address").style(label);
+    for action in actions {
+        let hint = shortcut_hints(action).style(label);
+        if row.width() + 2 + hint.width() > usize::from(width.saturating_sub(2)) {
+            lines.push(row);
+            row = hint;
+        } else {
+            row.push_span("  ");
+            row.spans.extend(hint.spans);
+        }
+    }
+    lines.push(row);
+    lines
+}
+
 fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
     let display = app.display_rate();
     let hidden = app.balances_hidden;
     let rate = &display;
-    let actions = shortcut_hints("[s] Send  [y] Copy Address  [c] UTXOs");
-    let mut footer = shortcut_hints("[r] Refresh  [R] Rescan");
+    let actions = shortcut_hints("[s] Send");
+    let mut footer = shortcut_hints("[r] Refresh");
     if !app.monero_only() {
         footer.spans.extend(shortcut_hints("  [d] Remove").spans);
     }
@@ -1572,8 +1592,7 @@ fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
     let balance = scan.map(|value| value.total);
     let units = balance.map_or_else(|| "-".into(), |balance| balance_text(hidden, || format_unit_amount(Some(&balance.into()), 12)));
     let usd = balance_text(hidden, || monero_usd_value(balance, price).map_or_else(|| "-".into(), |v| rate.balance(v)));
-    let list = List::new([ListItem::new(format!("   Monero  {units} XMR ({usd})")).style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))])
-        .block(Block::default().borders(Borders::ALL).title(shortcut_hints("Chains (1) [j/k]")));
+    let list = List::new([ListItem::new(format!("   Monero  {units} XMR ({usd})")).style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))]).block(Block::bordered().title("Chains (1)"));
     render_stateful_list(frame, chains, list, 0, 1, &mut app.scroll.receive_chains);
 
     let balance_status = match &app.monero_error {
@@ -1599,8 +1618,8 @@ fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
             Span::styled("Address : ", Style::default().fg(MUTED)),
             Span::styled(wallet.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
         ]),
-        Line::from(""),
     ]);
+    lines.extend(receive_address_actions(details.width, &["[c] Coin Control", "[R] Rescan"]));
     lines.extend(crate::qr::render_qr_lines(&wallet.address).unwrap_or_default().into_iter().map(Line::from));
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Address, Balance & QR")), details);
 }
@@ -1716,21 +1735,15 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         });
 
     let can_swap = !unsupported_contract && selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address));
-    let mut actions = if watching {
-        vec![("[y]", " Copy Address", true)]
+    let actions = if watching {
+        Line::default()
     } else {
-        vec![("[s]", " Send", !unsupported_contract), ("[w]", " Swap", can_swap), ("[y]", " Copy Address", true)]
+        let mut actions = vec![("[s]", " Send", !unsupported_contract), ("[w]", " Swap", can_swap)];
+        if supports_fetch_addresses {
+            actions.push(("[f]", " Fetch Addresses", true));
+        }
+        action_shortcuts(&actions)
     };
-    if selected_holding.is_some_and(crate::app::ChainHolding::supports_outputs) {
-        actions.push(("[c]", " UTXOs", true));
-    }
-    if show_activate {
-        actions.push(("[A]", " Activate", true));
-    }
-    if supports_fetch_addresses {
-        actions.push(("[f]", " Fetch Addresses", true));
-    }
-    let actions = action_shortcuts(&actions);
     let footer = action_shortcuts(&[("[r]", " Refresh", true), ("[d]", " Remove", true), ("[h/Esc]", " Back", true)]);
     let chunks = render_receive_layout(frame, area, symbol, actions, footer);
     app.scroll.visible_rows.set(chunks[0].height.saturating_sub(2));
@@ -1778,11 +1791,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     render_stateful_list(
         frame,
         chunks[0],
-        List::new(items).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(Line::from(vec![Span::raw(format!("Chains ({holding_len}) ")), Span::styled("[j/k]", Style::default().fg(ACCENT))])),
-        ),
+        List::new(items).block(Block::bordered().title(format!("Chains ({holding_len})"))),
         selected_idx,
         holding_len,
         &mut app.scroll.receive_chains,
@@ -1835,16 +1844,12 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
                 _ => ("Unknown — [r] Refresh", MUTED),
             };
             lines.push(Line::from(vec![Span::styled("Status  : ", Style::default().fg(MUTED)), Span::styled(status, Style::default().fg(color))]));
-            if show_activate {
-                lines.push(Line::from("Deploy now or on first send. Fees apply."));
-            }
         }
         if chain == Chain::Starknet {
             let kind = type_label.map(|label| format!(" ({label})")).unwrap_or_default();
-            let activate_hint = if show_activate { " — press [A] to activate" } else { "" };
             let status_span = match app.starknet_status.get(&holding.address) {
                 Some(Ok(true)) => Span::styled(format!("Active{kind}"), Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD)),
-                Some(Ok(false)) => Span::styled(format!("Not Deployed{kind}{activate_hint}"), Style::default().fg(WARN).add_modifier(Modifier::BOLD)),
+                Some(Ok(false)) => Span::styled(format!("Not Deployed{kind}"), Style::default().fg(WARN).add_modifier(Modifier::BOLD)),
                 Some(Err(err)) => Span::styled(format!("Unknown ({err})"), Style::default().fg(MUTED)),
                 None => Span::styled("Checking...", Style::default().fg(MUTED)),
             };
@@ -1857,7 +1862,14 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             let warning = if chain == Chain::Ton { "Signing disabled" } else { "Signing and activation disabled" };
             lines.push(Line::from(Span::styled(warning, Style::default().fg(WARN))));
         }
-        lines.push(Line::from(""));
+        let mut address_actions = Vec::new();
+        if holding.supports_outputs() {
+            address_actions.push("[c] Coin Control");
+        }
+        if show_activate {
+            address_actions.push("[A] Activate");
+        }
+        lines.extend(receive_address_actions(chunks[1].width, &address_actions));
         for qr_line in app.receive_qr_lines() {
             lines.push(Line::from(qr_line));
         }
@@ -5776,7 +5788,7 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let receive_text = buffer_text(terminal.backend().buffer());
 
-        assert!(!receive_text.contains("[c] UTXOs"));
+        assert!(!receive_text.contains("[c] Coin Control"));
         assert!(receive_text.contains("✗ (RPC timeout)"), "expected failed balance error detail:\n{receive_text}");
         assert!(receive_text.contains("Price   : $100.00 (+1.00%) ✓"), "expected success price indicator:\n{receive_text}");
 
@@ -5789,12 +5801,21 @@ mod tests {
         assert!(btc_receive_text.contains("Legacy-SegWit"), "expected Legacy-SegWit in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Legacy ("), "expected Legacy in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Taproot"), "expected Taproot in:\n{btc_receive_text}");
-        assert!(btc_receive_text.contains("[f] Fetch Addresses"), "expected [f] Fetch Addresses action in:\n{btc_receive_text}");
 
         let mut narrow = Terminal::new(TestBackend::new(80, 24)).unwrap();
         narrow.draw(|frame| render(frame, &mut app)).unwrap();
         let narrow_receive = buffer_text(narrow.backend().buffer());
-        assert!(narrow_receive.contains("[s] Send  [w] Swap  [y] Copy Address  [c] UTXOs"));
+        assert!(narrow_receive.contains("[s] Send  [w] Swap"));
+        for screen in [&btc_receive_text, &narrow_receive] {
+            let (header, details) = screen.split_once("Address, Balance & QR").unwrap();
+            let (before_qr, _) = details.split_once('▄').unwrap();
+            assert!(header.contains("[f] Fetch Addresses"));
+            assert!(!details.contains("[f] Fetch Addresses"));
+            for action in ["[y] Copy Address", "[c] Coin Control"] {
+                assert!(!header.contains(action));
+                assert!(before_qr.contains(action), "{screen}");
+            }
+        }
         assert!(narrow_receive.contains("[d] Remove  [h/Esc] Back"));
 
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Bittensor).unwrap();
@@ -5834,7 +5855,7 @@ mod tests {
             terminal.draw(|frame| render(frame, &mut app)).unwrap();
             let receive = buffer_text(terminal.backend().buffer());
             assert!(receive.contains(if index == 1 { "Status  : Active" } else { "Inactive" }), "{receive}");
-            assert_eq!(receive.contains("first send"), index == 0, "{receive}");
+            assert!(!receive.contains("Deploy now or on first send"), "{receive}");
             assert_eq!(receive.contains("[A] Activate"), index == 0, "{receive}");
             if index == 1 {
                 app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));

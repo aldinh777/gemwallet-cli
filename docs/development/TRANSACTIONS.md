@@ -35,6 +35,8 @@ Contacts are shared across wallets in the same data directory and included in [e
 
 On Receive, the chain list and address details show the total of available, staked, frozen and locked funds for each address. When any funds are staked, frozen or locked, the details show the available amount and each nonzero component on separate rows, with the token amount and its value in the selected currency. Press `s` to open Send with the selected address and network. Send uses only the available amount. Enter and `l` stay on Receive.
 
+The address panel shows `y` Copy Address above the QR code. Depending on the network and wallet, it also shows `c` Coin Control, `A` Activate or `R` Rescan. The top bar shows `f` Fetch Addresses on supported networks.
+
 On Bitcoin, Bitcoin Blake2b, Bitcoin Cash, Litecoin, Dogecoin, Dash, Zcash, Cardano and Kaspa, press `c` on Receive to list the selected address’s unspent outputs. Use the arrow keys or `j` and `k` to select a transaction ID and output index. Space or Enter freezes or unfreezes that output immediately. Press `r` to refresh the list or Esc to return.
 
 For Monero, unlock the wallet and let it sync, then press `c` on Receive. The list comes from the local scan. Freezing a locked XMR output moves its value from Locked to Frozen. Unfreezing it leaves the network lock in place. Older scans show a row number when the transaction output index is unavailable. While a signed Monero transfer is pending, wait for it to settle before changing freezes.
@@ -43,7 +45,7 @@ Freezing is local to this data directory and applies to wallets sharing the same
 
 TON Receive shows the selected address's contract status from the latest native GRAM balance refresh. Press `r` to check again. New V4R2 and W5 wallets can receive GRAM at their non-bounceable address before deployment. Fund the selected address with enough GRAM for the payment and fees. Press `A` to review a separate deployment with no outgoing transfer, or let the first send deploy automatically. The fee is an estimate. Inactive can also mean frozen. The CLI checks the selected address before review and again before signing, and refuses deployment for active, frozen or unfunded addresses.
 
-Starknet Receive lists OpenZeppelin, Argent, Braavos and OKX accounts derived from the wallet's Starknet key. For an existing wallet, `f` adds any missing Starknet addresses. Each account has its own balance and activation status. `A` reviews activation for the selected account. The CLI uses a single Stark signer for these accounts.
+Multichain phrase import checks OpenZeppelin, Argent, Braavos and OKX addresses independently and saves only the Starknet addresses where the scan finds a balance. On Receive, press `f` to add the remaining Starknet addresses. Each account has its own balance and activation status. `A` reviews activation for the selected account. The CLI uses a single Stark signer for these accounts.
 
 The CLI labels the implicit NEAR address and the Polkadot and Kusama Ed25519 addresses `Legacy` in Receive. The Kusama Substrate address is the primary address for mnemonic wallets. Use **Fetch Addresses** in KSM Receive to add the Legacy address to an existing mnemonic wallet.
 
