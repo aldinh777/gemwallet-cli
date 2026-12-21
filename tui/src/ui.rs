@@ -1896,38 +1896,13 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     let tab = app.send.tab();
     let recipient = tab.recipient.trim();
     let rate = app.display_rate();
-    let format_available = |balance: Option<&num_bigint::BigUint>, decimals, symbol, asset_id| {
-        let (units, estimate) = if app.balances_hidden {
-            (MASK.to_string(), Span::default())
-        } else {
-            balance.map_or_else(
-                || ("-".into(), Span::default()),
-                |value| {
-                    let units = BigNumberFormatter::plain_value(value, decimals).unwrap_or_else(|_| "0".into());
-                    (units, rate.transaction_estimate(app, value, decimals, asset_id))
-                },
-            )
-        };
-        Line::from(vec![Span::styled(" Available : ", Style::default().fg(MUTED)), Span::raw(format!(" {units} {symbol}")), estimate])
-    };
     let xmr_id = Chain::Monero.as_asset_id();
-    let (symbol, asset_label, available, recipient_valid, decimals, asset_id) = if monero {
+    let (symbol, asset_label, balance, recipient_valid, decimals, asset_id) = if monero {
         let balance = app
             .active_monero_wallet()
-            .filter(|wallet| app.monero_synchronized(wallet))
-            .and_then(|wallet| {
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-                wallet.scan.balance(now).ok()
-            })
+            .and_then(|wallet| app.synchronized_monero_balance(&wallet))
             .map(|balance| num_bigint::BigUint::from(balance.spendable));
-        (
-            "XMR",
-            " XMR (Monero) on monero".into(),
-            format_available(balance.as_ref(), 12, "XMR", &xmr_id),
-            validate_address(recipient, Chain::Monero),
-            12,
-            &xmr_id,
-        )
+        ("XMR", " XMR (Monero) on monero".into(), balance, validate_address(recipient, Chain::Monero), 12, &xmr_id)
     } else if let Some(asset) = app.selected_send_asset() {
         let chain = asset.chain();
         let from_label = if app.send.from_address.is_empty() {
@@ -1942,7 +1917,7 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         (
             asset.symbol.as_str(),
             format!(" {} ({}) on {chain}{from_label}", asset.symbol, asset.name),
-            format_available(app.send_balance(asset), asset.decimals, &asset.symbol, &asset.id),
+            app.send_balance(asset).cloned(),
             validate_address(recipient, chain),
             asset.decimals,
             &asset.id,
@@ -1950,6 +1925,20 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         frame.render_widget(Paragraph::new("No assets available in this wallet.").block(Block::default().borders(Borders::ALL).title("Send")), area);
         return;
+    };
+
+    let total = if tab.is_max { balance.clone().unwrap_or_default() } else { app.send_total(asset_id, decimals) };
+    let over_balance = balance.as_ref().is_some_and(|value| &total > value);
+    let balance_line = |label: &'static str, value: Option<&num_bigint::BigUint>| {
+        let (units, estimate) = if app.balances_hidden {
+            (MASK.to_string(), Span::default())
+        } else if let Some(value) = value {
+            let units = BigNumberFormatter::plain_value(value, decimals).unwrap_or_else(|_| "0".into());
+            (units, rate.transaction_estimate(app, value, decimals, asset_id))
+        } else {
+            ("-".into(), Span::default())
+        };
+        Line::from(vec![Span::styled(label, Style::default().fg(MUTED)), Span::raw(format!("  {units} {symbol}")), estimate])
     };
 
     let recipient_badge = if tab.recipient.trim().is_empty() {
@@ -1993,6 +1982,9 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     };
     let count = app.send.tab_count();
     let mut amount = Line::from(vec![Span::styled(" Amount    :", row_style(SendField::Amount)), Span::raw(amount_text), estimate]);
+    if over_balance {
+        amount.push_span(Span::styled("  Not enough balance", Style::default().fg(DANGER).add_modifier(Modifier::BOLD)));
+    }
     amount.push_span("  ");
     amount.spans.extend(action_shortcuts(&[("[m]", " max", count == 1), ("[f]", if tab.fiat.is_some() { " crypto" } else { " fiat" }, true)]).spans);
     let recipient = app
@@ -2076,7 +2068,12 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         _ => 0,
     };
     frame.render_widget(Paragraph::new(bottom).wrap(wrap).scroll((through.saturating_sub(footer_rows) as u16, 0)), footer);
-    let mut details = vec![Line::styled(asset_label, Style::default().fg(MUTED)), available];
+    let remaining = balance.as_ref().map(|value| value - value.min(&total));
+    let mut details = vec![
+        Line::styled(asset_label, Style::default().fg(MUTED)),
+        balance_line(" Available :", balance.as_ref()),
+        balance_line(" Remaining :", remaining.as_ref()),
+    ];
     if monero {
         details.push(Line::from("Use a trusted Monero node. It supplies funding blocks and decoys."));
     }
@@ -5991,6 +5988,7 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let xmr = buffer_text(terminal.backend().buffer());
         assert!(xmr.contains("25 USD ≈ 0.25 XMR"), "{xmr}");
+        assert!(xmr.contains("Remaining :  - XMR") && !xmr.contains("Not enough balance"));
         app.handle_key(KeyCode::Char('f').into());
         assert!(app.send.tab().amount.is_empty());
 
@@ -6011,6 +6009,7 @@ mod tests {
         assert!(terminal.backend().buffer()[(0, 3)].modifier.contains(Modifier::DIM));
         assert!(send.contains("0.001234 USDC ($0.001234)"));
         assert!(send.contains("Available :  42.123456 USDC ($42.123456)"));
+        assert!(send.contains("Remaining :  42.122222 USDC ($42.122222)"), "{send}");
         let buffer = terminal.backend().buffer();
         assert_eq!(foreground(buffer, &send, "$0.001234"), CONVERSION);
         assert_eq!(foreground(buffer, &send, "$42.123456"), CONVERSION);
@@ -6019,7 +6018,31 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let masked = buffer_text(terminal.backend().buffer());
         assert!(masked.contains("Available :  **** USDC") && !masked.contains("42.123456"));
+        assert!(masked.contains("Remaining :  **** USDC") && !masked.contains("42.122222"));
         assert!(masked.contains("0.001234 USDC ($0.001234)"));
+        app.balances_hidden = false;
+
+        app.send.tab_mut().amount.clear();
+        app.handle_paste("42.12345");
+        app.handle_key(KeyCode::Char('7').into());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let over = buffer_text(terminal.backend().buffer());
+        assert!(over.contains("42.123457 USDC ($42.123457)  Not enough balance"), "{over}");
+        assert_eq!(foreground(terminal.backend().buffer(), &over, "Not enough balance"), DANGER);
+        app.handle_key(KeyCode::Backspace.into());
+        app.handle_key(KeyCode::Char('6').into());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let equal = buffer_text(terminal.backend().buffer());
+        assert!(equal.contains("Remaining :  0 USDC") && !equal.contains("Not enough balance"), "{equal}");
+        app.handle_key(KeyCode::Char('f').into());
+        app.handle_paste("43");
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let fiat = buffer_text(terminal.backend().buffer());
+        assert!(fiat.contains("43 USD ≈ 43 USDC  Not enough balance"), "{fiat}");
+        app.handle_key(KeyCode::Backspace.into());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert!(buffer_text(terminal.backend().buffer()).contains("Remaining :  38.123456 USDC"));
+        app.handle_key(KeyCode::Char('f').into());
 
         let fee = primitives::TransactionFee::new_from_fee(937_500_000_000u64.into(), fee_id.clone());
         let load_input = primitives::TransactionLoadInput {

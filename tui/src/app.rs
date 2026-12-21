@@ -4948,6 +4948,10 @@ impl App {
             .ok_or("Enter a valid positive amount")
     }
 
+    pub(crate) fn send_total(&self, asset: &AssetId, decimals: u32) -> num_bigint::BigUint {
+        self.send.tabs.iter().filter_map(|tab| self.send_value(tab, asset, decimals).ok()).sum()
+    }
+
     fn submit_send_form(&mut self) {
         let payments = match self.send_payments() {
             Ok(payments) => payments,
@@ -7632,6 +7636,10 @@ mod tests {
             "{screen}"
         );
         assert!(screen.contains("Memo/Tag  : <optional>") && screen.contains("Fee Speed : Normal") && screen.contains("[Enter] Review and Prepare"), "{screen}");
+        app.balances.insert(asset.id.to_string(), AssetBalance::new(asset.id.clone(), 4_999_999u64.into()));
+        assert!(render(&mut app).contains("Not enough balance"));
+        app.balances.insert(asset.id.to_string(), AssetBalance::new(asset.id.clone(), 5_000_000u64.into()));
+        assert!(!render(&mut app).contains("Not enough balance"));
         app.handle_key(next);
         assert_eq!(app.send.tab_index(), 2);
         app.handle_key(KeyCode::Up.into());
@@ -7648,6 +7656,16 @@ mod tests {
         assert_eq!(app.send.tab_index(), 2);
         app.handle_key(KeyCode::Char('f').into());
         app.handle_paste("30");
+        app.balances.insert(asset.id.to_string(), AssetBalance::new(asset.id.clone(), 8_000_000u64.into()));
+        let mut summary = |app: &mut App| {
+            wide.draw(|frame| crate::ui::render(frame, app)).unwrap();
+            wide.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>()
+        };
+        let draft = summary(&mut app);
+        assert!(draft.contains("Available :  0.08 BTC ($80.00)") && draft.contains("Remaining :  0.03 BTC ($30.00)"), "{draft}");
+        app.balances_hidden = true;
+        assert!(summary(&mut app).contains("Remaining :  **** BTC"));
+        app.balances_hidden = false;
         app.handle_key(KeyCode::Tab.into());
         assert_eq!(app.send.focused, SendField::Memo);
         app.handle_paste("shared");
@@ -7665,6 +7683,7 @@ mod tests {
         assert_eq!(app.send.tab_index(), 0);
         assert_eq!(app.send.focused, SendField::Amount);
         app.handle_paste("0.01");
+        assert!(summary(&mut app).contains("Remaining :  0.02 BTC ($20.00)"));
         app.handle_key(KeyCode::Up.into());
         app.handle_key(KeyCode::Up.into());
         app.handle_key(next);
@@ -9393,6 +9412,7 @@ mod tests {
         let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
         assert!(rendered.contains("Output: [1] [ctrl+a] Add [ctrl+d] Delete"));
         assert!(rendered.contains("XMR (Monero)"));
+        assert!(rendered.contains("Remaining :  0 XMR ($0.00)"));
         assert!(rendered.contains("[Enter] Review and Prepare"));
         app.handle_paste(&address);
         assert_eq!(app.send.tab().recipient, address);
