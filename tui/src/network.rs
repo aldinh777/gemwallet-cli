@@ -83,6 +83,7 @@ struct FastNearPublicKeyResponse {
 
 #[derive(Debug, Clone)]
 pub struct PreparedTransfer {
+    pub utxo_plan: Option<Box<primitives::UtxoPlan>>,
     pub chain: Chain,
     pub asset: Asset,
     pub from_address: String,
@@ -100,9 +101,11 @@ fn same_fee(a: &primitives::TransactionFee, b: &primitives::TransactionFee) -> b
 
 impl PreparedTransfer {
     pub fn matches_review(&self, other: &Self) -> bool {
-        self.chain == other.chain
+        self.utxo_plan == other.utxo_plan
+            && self.chain == other.chain
             && self.asset.id == other.asset.id
             && self.from_address == other.from_address
+            && self.load_input.metadata.payments() == other.load_input.metadata.payments()
             && self.to_address == other.to_address
             && self.value == other.value
             && self.memo == other.memo
@@ -969,7 +972,18 @@ impl WalletNetwork {
         provider.get_token_data(token_id).await.map_err(|error| error.to_string())
     }
 
-    pub async fn prepare_transfer(&self, wallet: &Wallet, asset: Asset, from_address: Option<&str>, recipient: &str, value: BigUint, memo: Option<String>, is_max_value: bool, priority: FeePriority) -> Result<PreparedTransfer, String> {
+    pub async fn prepare_transfer(
+        &self,
+        wallet: &Wallet,
+        asset: Asset,
+        from_address: Option<&str>,
+        recipient: &str,
+        value: BigUint,
+        memo: Option<String>,
+        is_max_value: bool,
+        priority: FeePriority,
+        payments: Vec<primitives::TransactionUtxoInput>,
+    ) -> Result<PreparedTransfer, String> {
         let chain = asset.chain();
         let account = wallet
             .accounts
@@ -1005,6 +1019,12 @@ impl WalletNetwork {
         });
         let mut metadata = preload_res.map_err(|error| format!("failed to preload transaction: {error}"))?;
         self.store.exclude_frozen(chain, &account.address, &mut metadata)?;
+        if !payments.is_empty() {
+            if payments.iter().any(|p| parse_address(&p.address, chain).as_ref() != Some(&p.address)) {
+                return Err("Invalid recipient address".into());
+            }
+            metadata.set_payments(payments)?;
+        }
         if metadata.is_memo_required() && !memo.as_deref().is_some_and(|memo| memo.trim().parse::<u32>().is_ok()) {
             return Err("The recipient requires a valid XRP destination tag".into());
         }
@@ -1034,11 +1054,24 @@ impl WalletNetwork {
         let load_data = provider.get_transaction_load(load_input.clone()).await.map_err(|error| format!("failed to load transaction fee/data: {error}"))?;
         let final_value = resolve_transfer_amount(&asset, &value, &available_value, &load_data.fee.fee_asset, &coin_balance, &load_data, is_max_value)?;
 
+        if load_input.metadata.payments() != load_data.metadata.payments() || (!load_input.metadata.payments().is_empty() && value != final_value) {
+            return Err("Transfer payments changed during fee estimation".into());
+        }
         load_input.value = final_value.clone();
         load_input.metadata = load_data.metadata.clone();
         load_input.gas_price = load_data.fee.gas_price_type.clone();
 
+        let utxo_plan = if chain.is_utxo() && asset.id.is_native() {
+            let signer = gemstone::signer::ChainTransactionSigner::new(chain);
+            let input = SignerInput::new(load_input.clone(), load_data.fee.clone());
+            let mut plan = signer.utxo_plan(&input).map_err(|e| format!("Cannot review transaction inputs: {e}"))?;
+            plan.balance = plan.balance.min(u64::try_from(&available_value).unwrap_or(u64::MAX));
+            Some(Box::new(plan))
+        } else {
+            None
+        };
         Ok(PreparedTransfer {
+            utxo_plan,
             chain,
             asset,
             from_address: account.address.clone(),
@@ -1127,6 +1160,7 @@ impl WalletNetwork {
         load_input.gas_price = load_data.fee.gas_price_type.clone();
 
         Ok(PreparedTransfer {
+            utxo_plan: None,
             chain,
             asset,
             from_address: account.address.clone(),
@@ -1152,6 +1186,7 @@ impl WalletNetwork {
                     review.memo.clone(),
                     review.load_input.is_max_value,
                     review.fee_priority,
+                    review.load_input.metadata.payments().to_vec(),
                 )
                 .await
             }
@@ -1198,7 +1233,12 @@ impl WalletNetwork {
             None,
             DateTime::now(),
         );
-        tx.direction = if prepared.from_address.eq_ignore_ascii_case(&prepared.to_address) {
+        let payments = prepared.load_input.metadata.payments();
+        tx.direction = if !payments.is_empty() {
+            tx.to.clear();
+            tx.utxo_outputs = Some(payments.to_vec());
+            TransactionDirection::Outgoing
+        } else if prepared.from_address.eq_ignore_ascii_case(&prepared.to_address) {
             TransactionDirection::SelfTransfer
         } else {
             TransactionDirection::Outgoing

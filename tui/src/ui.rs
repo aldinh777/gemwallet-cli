@@ -62,9 +62,8 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     match app.tab {
         Tab::Portfolio => match app.portfolio_screen.clone() {
             PortfolioScreen::Overview => render_portfolio(frame, body, app),
-            PortfolioScreen::MoneroReceive => render_monero_receive(frame, body, app),
-            PortfolioScreen::AssetReceive { symbol, chain_index } => render_receive(frame, body, app, &symbol, chain_index),
-            PortfolioScreen::Send { .. } | PortfolioScreen::MoneroSend => render_send(frame, body, app),
+            PortfolioScreen::MoneroReceive | PortfolioScreen::MoneroSend => render_monero_receive(frame, body, app),
+            PortfolioScreen::AssetReceive { symbol, chain_index } | PortfolioScreen::Send { symbol, return_chain_index: chain_index } => render_receive(frame, body, app, &symbol, chain_index),
         },
         Tab::Nodes => render_nodes(frame, body, app),
         Tab::Contacts => render_contacts(frame, body, app),
@@ -74,6 +73,17 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         Tab::Statistics => {}
     }
 
+    let reviewing = app.modal.as_ref().is_some_and(Modal::is_transfer_review);
+    let popup_area = Rect {
+        height: footer.y.saturating_sub(area.y),
+        ..area
+    };
+    if app.is_in_send_view() || reviewing {
+        frame.buffer_mut().set_style(popup_area, Style::default().fg(MUTED).bg(Color::Reset).add_modifier(Modifier::DIM));
+        if !reviewing {
+            render_send(frame, popup_area, app);
+        }
+    }
     render_footer(frame, footer, app);
 
     if let Some(Modal::ManageChains { filter, filtering, selected }) = &app.modal {
@@ -85,7 +95,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         let rows = render_manage_chains_modal(frame, area, filter, *filtering, *selected, &chains, &enabled, &mut app.scroll.manage_chains);
         app.scroll.visible_rows.set(rows);
     } else if let Some(modal) = &app.modal {
-        render_modal(frame, area, app, modal);
+        render_modal(frame, if reviewing { popup_area } else { area }, app, modal);
     }
 }
 
@@ -1858,9 +1868,33 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Address, Balance & QR")), chunks[1]);
 }
 
+fn transfer_popup(frame: &mut Frame, area: Rect, title: &str, color: Color) -> Rect {
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(color))
+        .title(Line::styled(format!(" {title} "), Style::default().fg(color).add_modifier(Modifier::BOLD)).centered());
+    let inner = block.inner(area);
+    frame.render_widget(Clear, area);
+    frame.render_widget(block, area);
+    inner
+}
+
+fn transfer_bounds(area: Rect, width: u16, height: u16) -> Rect {
+    let inset = if area.width >= 80 { 4 } else { 2 };
+    let width = width.min(area.width.saturating_sub(inset));
+    let height = height.min(area.height.saturating_sub(if area.height >= 20 { 2 } else { 0 }));
+    centered_dialog(area, width, height)
+}
+
 fn render_send(frame: &mut Frame, area: Rect, app: &App) {
+    let mut area = transfer_popup(frame, transfer_bounds(area, 88, 20), "Send", ACCENT);
+    if area.width >= 76 {
+        area.x += 1;
+        area.width -= 2;
+    }
     let monero = app.portfolio_screen == PortfolioScreen::MoneroSend;
-    let recipient = app.send.recipient.trim();
+    let tab = app.send.tab();
+    let recipient = tab.recipient.trim();
     let rate = app.display_rate();
     let format_available = |balance: Option<&num_bigint::BigUint>, decimals, symbol, asset_id| {
         let (units, estimate) = if app.balances_hidden {
@@ -1918,7 +1952,7 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         return;
     };
 
-    let recipient_badge = if app.send.recipient.trim().is_empty() {
+    let recipient_badge = if tab.recipient.trim().is_empty() {
         Span::styled(" (enter address)", Style::default().fg(MUTED))
     } else if recipient_valid {
         Span::styled(" [VALID]", Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD))
@@ -1934,80 +1968,121 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         }
     };
 
-    let amount_text = if let Some(fiat) = &app.send.fiat {
-        format!(" {} {}", app.send.amount, fiat.currency.symbol())
-    } else if monero && app.send.is_max {
+    let amount_text = if let Some(fiat) = &tab.fiat {
+        format!(" {} {}", tab.amount, fiat.currency.symbol())
+    } else if monero && tab.is_max {
         " MAX (network fee deducted at review)".into()
     } else {
-        format!(" {} {symbol}{}", app.send.amount, if app.send.is_max { " [MAX]" } else { "" })
+        format!(" {} {symbol}{}", tab.amount, if tab.is_max { " [MAX]" } else { "" })
     };
-    let estimate = if let Some(fiat) = &app.send.fiat {
-        if app.send.amount.is_empty() {
+    let estimate = if let Some(fiat) = &tab.fiat {
+        if tab.amount.is_empty() {
             Span::default()
         } else {
-            match fiat.crypto_text(app, &app.send.amount, asset_id, decimals) {
+            match fiat.crypto_text(app, &tab.amount, asset_id, decimals) {
                 Ok(value) => Span::styled(format!(" ≈ {value} {symbol}"), Style::default().fg(CONVERSION)),
                 Err(error) => Span::styled(format!("  {error}"), Style::default().fg(WARN)),
             }
         }
-    } else if !app.send.is_max
-        && let Ok(value) = app.send_value(asset_id, decimals)
+    } else if !tab.is_max
+        && let Ok(value) = app.send_value(tab, asset_id, decimals)
     {
         rate.transaction_estimate(app, &value, decimals, asset_id)
     } else {
         Span::default()
     };
-    let amount = vec![
-        Span::styled(" Amount    : ", row_style(SendField::Amount)),
-        Span::raw(amount_text),
-        estimate,
-        Span::raw("   "),
-        Span::styled("[m]", Style::default().fg(ACCENT)),
-        Span::styled(" Max  ", Style::default().fg(MUTED)),
-        Span::styled("[f]", Style::default().fg(ACCENT)),
-        Span::styled(if app.send.fiat.is_some() { " Crypto" } else { " Fiat" }, Style::default().fg(MUTED)),
-    ];
-
-    let shortcuts = "Send Transaction  [Ctrl+P] Pick recipient  [Ctrl+S] Save contact  [Ctrl+U] Clear  [Esc] Back";
+    let count = app.send.tab_count();
+    let mut amount = Line::from(vec![Span::styled(" Amount    :", row_style(SendField::Amount)), Span::raw(amount_text), estimate]);
+    amount.push_span("  ");
+    amount.spans.extend(action_shortcuts(&[("[m]", " max", count == 1), ("[f]", if tab.fiat.is_some() { " crypto" } else { " fiat" }, true)]).spans);
     let recipient = app
         .send_recipient_network()
-        .and_then(|network| app.recipient_name(network, &app.send.recipient, Some(&app.send.memo)))
-        .map_or_else(|| app.send.recipient.clone(), |(_, name)| format!("{name} · {}", app.send.recipient));
-    let mut lines = vec![
-        shortcut_hints(shortcuts).style(Style::default().fg(MUTED)),
-        Line::from(""),
-        Line::from(vec![Span::styled(" Asset     : ", Style::default().fg(MUTED)), Span::raw(asset_label)]),
-        available,
-        Line::from(vec![Span::styled(" Recipient : ", row_style(SendField::Recipient)), Span::raw(format!(" {recipient}")), recipient_badge]),
-        Line::from(""),
-        Line::from(amount),
-        Line::from(""),
-    ];
-    if monero {
-        lines.push(Line::from("Use a trusted Monero node. It supplies funding blocks and decoys."));
-    } else {
-        lines.extend([
-            Line::from(vec![
-                Span::styled(" Memo/Tag  : ", row_style(SendField::Memo)),
-                Span::raw(format!(" {}", if app.send.memo.is_empty() { "<optional>" } else { app.send.memo.as_str() })),
-            ]),
-            Line::from(""),
-            Line::from(vec![Span::styled(" Fee Speed : ", row_style(SendField::Priority)), Span::raw(format!(" {:?}", app.send.priority))]),
-        ]);
-    }
-    lines.extend([
-        Line::from(""),
-        Line::from(Span::styled(
-            " [ Review & Prepare Transaction (Enter) ] ",
-            if app.send.focused == SendField::Submit {
-                Style::default().fg(Color::Black).bg(SUCCESS).add_modifier(Modifier::BOLD)
+        .and_then(|network| app.recipient_name(network, &tab.recipient, Some(&app.send.memo)))
+        .map_or_else(|| tab.recipient.clone(), |(_, name)| format!("{name} · {}", tab.recipient));
+    let address = Line::from(vec![Span::styled(" Recipient :", row_style(SendField::Recipient)), Span::raw(format!(" {recipient}")), recipient_badge]);
+    let outputs = app.supports_payments();
+    let shortcuts = "[ctrl+p] Pick Recipient  [ctrl+s] Save Recipient";
+    let focused = app.send.focused;
+    let mut top = vec![shortcut_hints(shortcuts)];
+    if outputs {
+        let selected = app.send.tab_index();
+        let mut row = Line::from(Span::styled("Output:", row_style(SendField::Output)));
+        let mut actions = shortcut_hints(" [ctrl+a] Add");
+        actions.spans.extend(action_shortcuts(&[(" [ctrl+d]", " Delete", count > 1)]).spans);
+        let width = count.to_string().len() + 3;
+        let slots = (usize::from(area.width).saturating_sub(row.width() + actions.width()) / width).max(1).min(count);
+        let start = selected.saturating_sub(slots / 2).min(count - slots);
+        for index in start..start + slots {
+            let style = if selected == index {
+                Style::default().fg(Color::Black).bg(if focused == SendField::Output { ACCENT } else { SUCCESS }).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD)
-            },
-        )),
-    ]);
-
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Send")), area);
+                Style::default().fg(MUTED)
+            };
+            row.push_span(" ");
+            row.push_span(Span::styled(format!("[{}]", index + 1), style));
+        }
+        row.spans.extend(actions.spans);
+        top.push(row);
+    }
+    let mut bottom = Vec::new();
+    if !monero {
+        bottom.push(Line::from(vec![
+            Span::styled("Memo/Tag  :", row_style(SendField::Memo)),
+            Span::raw(format!(" {}", if app.send.memo.is_empty() { "<optional>" } else { &app.send.memo })),
+        ]));
+        bottom.push(Line::from(vec![Span::styled("Fee Speed :", row_style(SendField::Priority)), Span::raw(format!(" {:?}", app.send.priority))]));
+    }
+    bottom.push(shortcut_hints("[Enter] Review and Prepare").style(if focused == SendField::Submit {
+        Style::default().fg(Color::Black).bg(SUCCESS).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(SUCCESS)
+    }));
+    let wrap = Wrap { trim: false };
+    let inner_width = area.width.saturating_sub(2);
+    let address_height = Paragraph::new(address.clone()).wrap(wrap).line_count(inner_width);
+    let panel = Paragraph::new(vec![address, amount]).wrap(wrap);
+    let panel_height = panel.line_count(inner_width).saturating_add(2);
+    let height = |lines: &[Line<'_>]| Paragraph::new(lines.to_vec()).wrap(wrap).line_count(area.width);
+    let needed = height(&top) + panel_height + height(&bottom);
+    if usize::from(area.height) >= needed + 3 {
+        if outputs {
+            top.insert(1, Line::default());
+        }
+        bottom.insert(0, Line::default());
+        bottom.insert(bottom.len() - 1, Line::default());
+    }
+    let top_height = height(&top);
+    let bottom_height = height(&bottom);
+    let in_footer = matches!(focused, SendField::Memo | SendField::Priority | SendField::Submit);
+    let room = usize::from(area.height);
+    let footer_rows = if in_footer { bottom_height.min(room) } else { bottom_height.min(room.saturating_sub(top_height + panel_height)) };
+    let remaining = room - footer_rows;
+    let header_rows = if focused == SendField::Output {
+        top_height.min(remaining)
+    } else {
+        top_height.min(remaining.saturating_sub(panel_height.min(5)))
+    };
+    let panel_rows = panel_height.min(remaining - header_rows);
+    let [header, fields, footer, context] = Layout::vertical([Constraint::Length(header_rows as u16), Constraint::Length(panel_rows as u16), Constraint::Length(footer_rows as u16), Constraint::Min(0)]).areas(area);
+    frame.render_widget(Paragraph::new(top).wrap(wrap).scroll(((top_height - header_rows) as u16, 0)), header);
+    let through = if focused == SendField::Recipient { address_height } else { panel_height.saturating_sub(2) };
+    let scroll = through.saturating_sub(panel_rows.saturating_sub(2));
+    let border = if matches!(focused, SendField::Recipient | SendField::Amount) { ACCENT } else { MUTED };
+    frame.render_widget(panel.scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0)).block(Block::bordered().border_style(Style::default().fg(border))), fields);
+    let through = match focused {
+        SendField::Memo => height(&bottom[..bottom.len().saturating_sub(2)]),
+        SendField::Priority => height(&bottom[..bottom.len() - 1]),
+        SendField::Submit => bottom_height,
+        _ => 0,
+    };
+    frame.render_widget(Paragraph::new(bottom).wrap(wrap).scroll((through.saturating_sub(footer_rows) as u16, 0)), footer);
+    let mut details = vec![Line::styled(asset_label, Style::default().fg(MUTED)), available];
+    if monero {
+        details.push(Line::from("Use a trusted Monero node. It supplies funding blocks and decoys."));
+    }
+    let info = Paragraph::new(details).wrap(wrap);
+    let [_, summary] = Layout::vertical([Constraint::Min(0), Constraint::Length(info.line_count(context.width) as u16)]).areas(context);
+    frame.render_widget(info, summary);
 }
 
 fn monero_sync_status(app: &App, wallet: &crate::storage::MoneroWalletState) -> Line<'static> {
@@ -3234,8 +3309,110 @@ fn render_seed_grid(frame: &mut Frame, area: Rect, secret: &str, passphrase: Opt
     }
 }
 
+fn render_utxo_review(frame: &mut Frame, area: Rect, app: &App, asset: &Asset, plan: &primitives::UtxoPlan, memo: Option<&str>) {
+    let rate = app.display_rate();
+    let width = usize::from(area.width.saturating_sub(4).max(1));
+    let row = |lines: &mut Vec<Line<'static>>, mut label: String, value: &num_bigint::BigUint| {
+        let units = BigNumberFormatter::plain_value(value, asset.decimals).unwrap_or_else(|_| value.to_string());
+        let amount = Span::styled(format!("  {units} {}", asset.symbol), Style::default().fg(ACCENT));
+        let estimate = rate.transaction_estimate(app, value, asset.decimals, &asset.id);
+        if label.is_ascii() {
+            while label.len() > width {
+                let rest = label.split_off(width);
+                lines.push(Line::from(label));
+                label = rest;
+            }
+        }
+        let mut line = Line::from(label);
+        if line.width() + amount.width() + estimate.width() > width {
+            lines.push(line);
+            line = Line::default();
+        }
+        line.push_span(amount);
+        line.push_span(estimate);
+        lines.push(line);
+    };
+    let mut from = Vec::new();
+    row(&mut from, format!("- {}", plan.sender), &plan.balance.into());
+    let mut inputs = Vec::new();
+    for (index, (outpoint, value)) in plan.inputs.iter().enumerate() {
+        row(&mut inputs, format!("{}: {outpoint}", index + 1), &(*value).into());
+    }
+    let mut outputs = Vec::new();
+    for (index, payment) in plan.outputs.iter().enumerate() {
+        row(&mut outputs, format!("{}: {}", index + 1, payment.address), &payment.value);
+        if let Some((source, name)) = app.recipient_name(asset.chain(), &payment.address, memo) {
+            outputs.push(Line::styled(format!("   {source}: {}", shorten_mid(&name, 24, 8)), Style::default().fg(MUTED)));
+        }
+    }
+    if plan.change > 0 {
+        row(&mut outputs, format!("ch: {}", plan.sender), &plan.change.into());
+    }
+    let amount = plan.outputs.iter().map(|p| &p.value).sum::<num_bigint::BigUint>();
+    let mut summary = Vec::new();
+    row(&mut summary, "Fee:".into(), &plan.fee.into());
+    summary.push(Line::from(format!("Tag/Memo: {}", memo.unwrap_or("-"))));
+    row(&mut summary, "Amount:".into(), &amount);
+    row(&mut summary, "Total:".into(), &(amount + plan.fee));
+    let sections = [("From", from), ("Input", inputs), ("Output", outputs), ("", summary)];
+    let sections = sections.map(|(title, lines)| {
+        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let height = paragraph.line_count(area.width.saturating_sub(4)) + 2;
+        (title, paragraph, height)
+    });
+    let height = sections.iter().map(|s| s.2).sum::<usize>();
+    let title = format!("Review Transfer · {} ({})", asset.name, asset.symbol);
+    let (body, offset) = review_popup(frame, area, app, &title, height);
+    let mut skip = usize::from(offset);
+    let mut remaining = body;
+    for (name, paragraph, height) in sections {
+        if skip >= height {
+            skip -= height;
+            continue;
+        }
+        let visible = (height - skip).min(usize::from(remaining.height)) as u16;
+        if visible == 0 {
+            break;
+        }
+        let mut borders = Borders::LEFT | Borders::RIGHT;
+        if skip == 0 {
+            borders |= Borders::TOP;
+        }
+        if skip + usize::from(visible) == height {
+            borders |= Borders::BOTTOM;
+        }
+        let mut block = Block::default().borders(borders).border_style(Style::default().fg(MUTED));
+        if skip == 0 && !name.is_empty() {
+            block = block.title(Line::styled(format!(" {name} "), Style::default().fg(ACCENT)));
+        }
+        let rect = Rect { height: visible, ..remaining };
+        frame.render_widget(paragraph.block(block).scroll((skip.saturating_sub(1) as u16, 0)), rect);
+        remaining.y += visible;
+        remaining.height -= visible;
+        skip = 0;
+    }
+}
+
+fn review_popup(frame: &mut Frame, area: Rect, app: &App, title: &str, height: usize) -> (Rect, u16) {
+    let bounds = centered_dialog(area, area.width, u16::try_from(height.saturating_add(3)).unwrap_or(u16::MAX));
+    let inner = transfer_popup(frame, bounds, title, WARN);
+    let [body, actions] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(inner);
+    let end = height.saturating_sub(usize::from(body.height));
+    let limit = u16::try_from(end).unwrap_or(u16::MAX);
+    app.scroll.review_end.set(limit);
+    let offset = app.send.review_offset.get().min(limit);
+    app.send.review_offset.set(offset);
+    let complete = usize::from(offset) == end && body.height > 0 && body.width > 3;
+    app.send.review_complete.set(complete);
+    let hints = if complete { "[Enter] Sign and send   [Esc] Back" } else { "[↓] Scroll to review all details   [Esc] Back" };
+    frame.render_widget(Paragraph::new(shortcut_hints(hints)), actions);
+    (body, offset)
+}
+
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
-    let box_area = if area.width < 72 || area.height < 22 || matches!(modal, Modal::Search { .. }) {
+    let box_area = if modal.is_transfer_review() {
+        transfer_bounds(area, 96, 32)
+    } else if area.width < 72 || area.height < 22 || matches!(modal, Modal::Search { .. }) {
         area
     } else if matches!(modal, Modal::Outputs(_) | Modal::AddToken { picker: Some(_), .. }) {
         centered_rect(94, 84, area)
@@ -3274,7 +3451,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     } else {
         centered_rect(72, 72, area)
     };
-    frame.render_widget(Clear, box_area);
+    if !modal.is_transfer_review() {
+        frame.render_widget(Clear, box_area);
+    }
     app.scroll.visible_rows.set(box_area.height.saturating_sub(3));
 
     match modal {
@@ -3393,6 +3572,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Tab::Wallets => "a Add wallet · r Rename · e Export or sign\ng Groups · m Move · K/J Reorder · p Password · d Delete\nSecret copy on local Wayland lasts one paste or 60 seconds",
                 Tab::Portfolio => match app.portfolio_screen {
                     PortfolioScreen::Overview => "Enter Open · / Filter · p Pin · r Refresh\na Chains · t Token · d Remove · w Swap · h Wallets",
+                    PortfolioScreen::Send { .. } | PortfolioScreen::MoneroSend if app.supports_payments() => {
+                        "Ctrl+A Add output · Ctrl+D Delete output\n← / → Switch on Output\nCtrl+P Pick contact or wallet · Ctrl+S Save contact\nCtrl+U Clear field · Esc Back"
+                    }
                     PortfolioScreen::Send { .. } | PortfolioScreen::MoneroSend => "Ctrl+P Pick contact or wallet · Ctrl+S Save contact\nCtrl+U Clear field · Esc Back",
                     _ => "j/k Select address · y Copy · s Send · r Refresh · Esc Back",
                 },
@@ -3480,6 +3662,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(" Unlock Wallet ")), box_area);
         }
         Modal::ConfirmSend { prepared } => {
+            if let Some(plan) = &prepared.utxo_plan {
+                return render_utxo_review(frame, box_area, app, &prepared.asset, plan, prepared.memo.as_deref());
+            }
             let rate = app.display_rate();
             let fee_id = &prepared.load_data.fee.fee_asset;
             let native = Asset::from_chain(fee_id.chain);
@@ -3497,7 +3682,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             };
             let fee_label = if prepared.chain == Chain::Ton { "Est. fee" } else { "Fee     " };
             let fee_line = Line::from(vec![Span::raw(format!("{fee_label}: {fee}")), fee_estimate, Span::raw(format!(" ({:?})", prepared.fee_priority))]);
-            let (title, mut lines) = if matches!(prepared.load_input.input_type, TransactionInputType::Account { .. }) {
+            let (title, lines) = if matches!(prepared.load_input.input_type, TransactionInputType::Account { .. }) {
                 let account_type = address_type_label(app, prepared.chain, &prepared.from_address).map(|label| format!("{label} ")).unwrap_or_default();
                 (
                     "Review Activation",
@@ -3528,10 +3713,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     Line::from(format!("Chain   : {}", prepared.chain)),
                     Line::from(format!("Asset   : {} ({})", prepared.asset.symbol, prepared.asset.name)),
                     Line::from(format!("From    : {}", prepared.from_address)),
-                    Line::from(format!("To      : {}", prepared.to_address)),
-                    Line::from(vec![Span::raw(format!("Amount  : {amount} {}", prepared.asset.symbol)), estimate, Span::raw(max_note)]),
-                    fee_line,
                 ];
+                transfer_lines.push(Line::from(format!("To      : {}", prepared.to_address)));
+                transfer_lines.extend([Line::from(vec![Span::raw(format!("Amount  : {amount} {}", prepared.asset.symbol)), estimate, Span::raw(max_note)]), fee_line]);
                 if &prepared.asset.id == fee_id
                     && let Some(fee_uint) = fee_value.to_biguint()
                 {
@@ -3546,14 +3730,10 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 }
                 ("Review Transfer", transfer_lines)
             };
-            lines.push(Line::from(""));
-            lines.push(shortcut_hints("[Enter / y] Sign & Broadcast   [Esc / n] Cancel").style(Style::default().fg(SUCCESS)));
-            frame.render_widget(
-                Paragraph::new(lines)
-                    .wrap(Wrap { trim: false })
-                    .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(WARN)).title(title)),
-                box_area,
-            );
+            let content = Paragraph::new(lines).wrap(Wrap { trim: false });
+            let height = content.line_count(box_area.width.saturating_sub(2));
+            let (body, offset) = review_popup(frame, box_area, app, title, height);
+            frame.render_widget(content.scroll((offset, 0)), body);
         }
         Modal::SendResult { chain, hashes, explorer_url } => {
             let mut lines = vec![
@@ -3575,27 +3755,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         Modal::MoneroSend(state) => {
             let (title, lines) = match state {
                 MoneroSendState::Preparing { .. } => ("Send XMR", vec![Line::from("Preparing Monero transfer…"), shortcut_hints("[Esc] Cancel")]),
-                MoneroSendState::Confirm { prepared, .. } => {
-                    let rate = app.display_rate();
-                    let xmr = |label, amount: u128| {
-                        let units = BigNumberFormatter::plain_value(amount, 12).unwrap_or_else(|_| amount.to_string());
-                        let estimate = rate.transaction_estimate(app, amount, 12, &Chain::Monero.as_asset_id());
-                        Line::from(vec![Span::raw(format!("{label}: {units} XMR")), estimate])
-                    };
-                    let total = u128::from(prepared.amount()) + u128::from(prepared.fee());
-                    let mut lines = vec![
-                        Line::from("Network: Monero mainnet"),
-                        Line::from(format!("Recipient: {}", prepared.recipient())),
-                        xmr("Amount", prepared.amount().into()),
-                        xmr("Network fee", prepared.fee().into()),
-                        xmr("Total", total),
-                    ];
-                    if let Some((source, name)) = app.recipient_name(Chain::Monero, prepared.recipient(), None) {
-                        lines.push(Line::from(format!("{source}: {}", shorten_mid(&name, 24, 8))));
-                    }
-                    lines.extend([Line::from(""), shortcut_hints("[Enter] Sign and send   [Esc] Back")]);
-                    ("Confirm Monero Send", lines)
-                }
+                MoneroSendState::Confirm { prepared, .. } => return render_utxo_review(frame, box_area, app, &Asset::from_chain(Chain::Monero), prepared.plan(), None),
                 MoneroSendState::Signing { .. } => ("Send XMR", vec![Line::from("Signing Monero transaction locally…"), shortcut_hints("[Esc] Cancel")]),
                 MoneroSendState::Pending { hash, sending, status } => {
                     let mut lines = vec![Line::from(format!("Transaction: {}", gem_encoding::encode_hex(hash)))];
@@ -4049,7 +4209,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let current = app.store.current_group_name();
             let items = names.iter().map(|name| ListItem::new(if *name == current { format!("{name} *") } else { name.clone() })).collect();
             let title = wallet.as_ref().map_or_else(|| "Wallet Groups".to_string(), |w| format!("Move {} to group", w.name));
-            render_picker_options(frame, box_area, &title, items, *selected, "[Enter] Pick [n] New  [r] Rename  [d] Delete [Esc] Back", "");
+            render_picker_options(frame, box_area, &title, items, *selected, "[Enter] Pick [a] Add  [r] Rename  [d] Delete [Esc] Back", "");
         }
         Modal::GroupName { rename, wallet, name, error, .. } => {
             let title = if *rename {
@@ -5819,7 +5979,7 @@ mod tests {
         app.prices.insert(MONERO_PRICE_KEY.to_string(), price(100.0));
         app.onboarding = None;
         app.modal = None;
-        app.send.amount = "2".to_string();
+        app.send.tab_mut().amount = "2".to_string();
         let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
 
         app.portfolio_screen = PortfolioScreen::MoneroSend;
@@ -5832,13 +5992,13 @@ mod tests {
         let xmr = buffer_text(terminal.backend().buffer());
         assert!(xmr.contains("25 USD ≈ 0.25 XMR"), "{xmr}");
         app.handle_key(KeyCode::Char('f').into());
-        assert!(app.send.amount.is_empty());
+        assert!(app.send.tab().amount.is_empty());
 
         app.portfolio_screen = PortfolioScreen::Send {
             symbol: asset.symbol.clone(),
             return_chain_index: 0,
         };
-        app.send.amount = "0.001234".to_string();
+        app.send.tab_mut().amount = "0.001234".to_string();
         app.send.from_address = "sender".to_string();
         app.account_balances
             .entry("sender".to_string())
@@ -5846,6 +6006,9 @@ mod tests {
             .insert(asset.id.to_string(), AssetBalance::new(asset.id.clone(), 42_123_456u32.into()));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let send = buffer_text(terminal.backend().buffer());
+        assert!(send.contains("Receive — USDC") && send.contains("─ Send ─"), "{send}");
+        assert_eq!(terminal.backend().buffer()[(16, 6)].symbol(), "╭");
+        assert!(terminal.backend().buffer()[(0, 3)].modifier.contains(Modifier::DIM));
         assert!(send.contains("0.001234 USDC ($0.001234)"));
         assert!(send.contains("Available :  42.123456 USDC ($42.123456)"));
         let buffer = terminal.backend().buffer();
@@ -5870,6 +6033,7 @@ mod tests {
             metadata: primitives::TransactionLoadMetadata::None,
         };
         app.handle_background(crate::app::BackgroundEvent::TransferPrepared(Ok(crate::network::PreparedTransfer {
+            utxo_plan: None,
             chain: Chain::Ethereum,
             asset,
             from_address: load_input.sender_address.clone(),
@@ -5885,6 +6049,7 @@ mod tests {
         })));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let review = buffer_text(terminal.backend().buffer());
+        assert!(review.contains("Receive — USDC") && review.contains("─ Review Transfer ─") && !review.contains("[ctrl+p] Pick Recipient"), "{review}");
         assert!(review.contains("Amount  : 0.002375 USDC ($0.002375)"));
         assert!(review.contains("Fee     : 0.0000009375 ETH ($0.001875) (Normal)"));
         let buffer = terminal.backend().buffer();
@@ -5972,6 +6137,7 @@ mod tests {
         };
         app.modal = Some(Modal::ConfirmSend {
             prepared: Box::new(crate::network::PreparedTransfer {
+                utxo_plan: None,
                 chain: Chain::Starknet,
                 asset,
                 from_address: sn_addr,

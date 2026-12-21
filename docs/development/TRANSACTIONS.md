@@ -49,6 +49,16 @@ The CLI labels the implicit NEAR address and the Polkadot and Kusama Ed25519 add
 
 ## Send
 
+Send opens in a centered popup over Receive. Review replaces the form in a second popup. Press Escape in Review to return to the draft, or Escape in Send to return to Receive. On small terminals, scroll through the entire review before signing.
+
+For native UTXO coins and Monero, press `Ctrl+A` from any Send field to add a recipient or `Ctrl+D` to delete the selected output. Press Up from Recipient to focus Output, then Left or Right to select an output. At least one output stays open. Adding an output focuses its Recipient field. Press Enter or Down from Output to edit the selected payment.
+
+Repeat an address to split a payment into separate outputs, even with identical amounts. Each output can use crypto or fiat entry. Max requires a single output. Memo and fee speed apply to the whole transaction where supported. Review checks every output and selects the first field that needs attention.
+
+Review shows the sender and spendable balance in From. Input lists the selected coins by transaction ID and output index, with the amount of each. Output lists each payment separately and marks any change returning to the sender with `ch`. The last box shows the fee, memo or tag, payment amount and total including the fee. Change is excluded from the total. Scroll to the end before signing. All payments share one transaction and frozen outputs stay excluded.
+
+If the selected inputs, change or fee change during the network recheck, review the updated transaction before signing. Monero signs the prepared transaction locally after checking that the selected outputs are still spendable.
+
 Check the selected account and network, then press `s` on Receive. Enter the recipient, any required memo or destination tag and the amount. Confirm the full address and fee in Review. A watch-only wallet has no signing key.
 
 Send shows the entered amount and available balance in both the asset's units and the selected display currency. Review shows the final amount and network fee in both units using the price of each asset. USD estimates use up to six decimal places on both screens. If the price or exchange rate is unavailable, the CLI shows the crypto amount alone.

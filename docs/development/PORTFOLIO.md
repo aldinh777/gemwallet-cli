@@ -34,11 +34,11 @@ Wallet groups determine which accounts appear in Statistics. A portfolio shows t
 
 Each CLI wallet belongs to one named group. Existing wallets start in Main and previously inactive wallets start in Inactive. New wallets join the selected group. The selected group and wallet membership persist across restarts. The Wallets list, wallet recipient pickers and Statistics use the same selected group. The global password still covers all stored wallets.
 
-On Wallets or Statistics, press `g` to open the group list. Use the arrows or `j` and `k`, then Enter or `l` to switch. Press `n` to create and switch to a group or `r` to rename the highlighted group. Press Escape while creating or renaming a group to return to the list with the same group highlighted. Saving a rename also returns to the list. Both actions preserve a pending wallet move. Names must be nonempty and unique regardless of case. Escape or `h` closes the list.
+On Wallets or Statistics, press `g` to open the group list. Use the arrows or `j` and `k`, then Enter or `l` to switch. Press `a` to create and switch to a group or `r` to rename the highlighted group. Press Escape while creating or renaming a group to return to the list with the same group highlighted. Saving a rename also returns to the list. Both actions preserve a pending wallet move. Names must be nonempty and unique regardless of case. Escape or `h` closes the list.
 
 Press `d` in the group list to delete the highlighted group immediately. Only empty groups can be deleted, and at least one group must remain. Deleting the current group selects the next group or the previous one if it was last.
 
-On Wallets, press `m` to move the highlighted wallet to another group. Choose a destination or press `n` to create one. The source group stays selected. Moving the current wallet selects the first remaining wallet. An empty group still lets you switch groups or add a wallet.
+On Wallets, press `m` to move the highlighted wallet to another group. Choose a destination or press `a` to create one. The source group stays selected. Moving the current wallet selects the first remaining wallet. An empty group still lets you switch groups or add a wallet.
 
 ### CLI private-key import
 

@@ -18,7 +18,7 @@ use gemstone::services::chain::rules::chain_matches_query;
 use gemstone::services::node::rules::node_url;
 use gemstone::services::preferences::GemPreferencesStore;
 use number_formatter::BigNumberFormatter;
-use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, ChainType, FeePriority, Price, TransactionInputType, Wallet, WalletId, WalletSource, WalletType};
+use primitives::{Account, Asset, AssetBalance, AssetId, Chain, ChainAsset, ChainType, FeePriority, Price, TransactionInputType, TransactionUtxoInput, Wallet, WalletId, WalletSource, WalletType};
 use ratatui::widgets::{ListState, TableState};
 use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
@@ -1006,8 +1006,10 @@ impl OnboardingState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SendField {
+    Output,
+    #[default]
     Recipient,
     Amount,
     Memo,
@@ -1015,65 +1017,94 @@ pub enum SendField {
     Submit,
 }
 
-impl SendField {
-    fn next(self) -> Self {
-        match self {
-            SendField::Recipient => SendField::Amount,
-            SendField::Amount => SendField::Memo,
-            SendField::Memo => SendField::Priority,
-            SendField::Priority => SendField::Submit,
-            SendField::Submit => SendField::Recipient,
-        }
-    }
-
-    fn prev(self) -> Self {
-        match self {
-            SendField::Recipient => SendField::Submit,
-            SendField::Amount => SendField::Recipient,
-            SendField::Memo => SendField::Amount,
-            SendField::Priority => SendField::Memo,
-            SendField::Submit => SendField::Priority,
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct SendFormState {
+    tabs: Vec<SendTab>,
+    selected: usize,
+    pub focused: SendField,
+    pub memo: String,
+    pub review_offset: std::cell::Cell<u16>,
+    pub review_complete: std::cell::Cell<bool>,
     pub asset_index: usize,
     pub from_address: String,
+    pub priority: FeePriority,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SendTab {
     pub recipient: String,
     recipient_source: Option<RecipientSource>,
     pub amount: String,
     pub fiat: Option<FiatInput>,
-    pub memo: String,
-    pub priority: FeePriority,
     pub is_max: bool,
-    pub focused: SendField,
 }
 
 impl Default for SendFormState {
     fn default() -> Self {
         Self {
+            tabs: vec![SendTab::default()],
+            selected: 0,
+            focused: SendField::Recipient,
+            memo: String::new(),
+            review_offset: Default::default(),
+            review_complete: Default::default(),
             asset_index: 0,
             from_address: String::new(),
-            recipient: String::new(),
-            recipient_source: None,
-            amount: String::new(),
-            fiat: None,
-            memo: String::new(),
             priority: FeePriority::Normal,
-            is_max: false,
-            focused: SendField::Recipient,
         }
     }
 }
 
 impl SendFormState {
+    fn reset_review(&self) {
+        self.review_offset.set(0);
+        self.review_complete.set(false);
+    }
+
+    pub fn tab(&self) -> &SendTab {
+        &self.tabs[self.selected]
+    }
+
+    pub fn tab_mut(&mut self) -> &mut SendTab {
+        &mut self.tabs[self.selected]
+    }
+
+    pub fn tab_count(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub fn tab_index(&self) -> usize {
+        self.selected
+    }
+
+    fn reset_tabs(&mut self) {
+        self.tabs = vec![SendTab::default()];
+        self.selected = 0;
+        self.focused = SendField::Recipient;
+        self.memo.clear();
+    }
+
     fn edit_recipient(&mut self) -> &mut String {
-        if self.recipient_source.take().is_some() {
+        if self.tab_mut().recipient_source.take().is_some() && self.tab_count() == 1 {
             self.memo.clear();
         }
-        &mut self.recipient
+        &mut self.tab_mut().recipient
+    }
+
+    fn move_focus(&mut self, forward: bool, outputs: bool, monero: bool) {
+        let fields = [SendField::Output, SendField::Recipient, SendField::Amount, SendField::Memo, SendField::Priority, SendField::Submit];
+        let mut index = fields.iter().position(|field| *field == self.focused).unwrap_or_default();
+        loop {
+            index = (index + if forward { 1 } else { fields.len() - 1 }) % fields.len();
+            match fields[index] {
+                SendField::Output if !outputs => continue,
+                SendField::Memo | SendField::Priority if monero => continue,
+                field => {
+                    self.focused = field;
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -2033,6 +2064,10 @@ fn starknet_account_types(wallet: Option<&Wallet>) -> HashMap<String, Option<Sta
 }
 
 impl Modal {
+    pub fn is_transfer_review(&self) -> bool {
+        matches!(self, Self::ConfirmSend { .. } | Self::MoneroSend(MoneroSendState::Confirm { .. }))
+    }
+
     fn unlock(error: Option<String>, pending_action: Option<UnlockAction>) -> Self {
         Self::Unlock {
             remember_focused: false,
@@ -2974,7 +3009,10 @@ impl App {
                 }
                 self.modal = None;
                 match result {
-                    Ok(prepared) => self.modal = Some(Modal::MoneroSend(MoneroSendState::Confirm { prepared, node_url })),
+                    Ok(prepared) => {
+                        self.send.reset_review();
+                        self.modal = Some(Modal::MoneroSend(MoneroSendState::Confirm { prepared, node_url }));
+                    }
                     Err(error) => self.set_status(error, true),
                 }
             }
@@ -2996,6 +3034,7 @@ impl App {
                 }) {
                     Ok(signed) => {
                         let hash = signed.hash;
+                        self.send = SendFormState::default();
                         self.broadcast_monero_send(wallet_id, signed, node_url);
                         self.modal = Some(Modal::MoneroSend(MoneroSendState::Pending { hash, sending: true, status: None }));
                     }
@@ -3423,8 +3462,9 @@ impl App {
                     Err(e) => self.set_status(e, true),
                     Ok(fresh) if review.matches_review(&fresh) => self.sign_and_broadcast(fresh),
                     Ok(fresh) => {
+                        self.send.reset_review();
                         self.modal = Some(Modal::ConfirmSend { prepared: Box::new(fresh) });
-                        self.set_status("Amount or fee changed. Review again", true);
+                        self.set_status("Transaction details changed. Review again", true);
                     }
                 }
             }
@@ -3439,6 +3479,7 @@ impl App {
                 }
                 match result {
                     Ok(prepared) => {
+                        self.send.reset_review();
                         self.modal = Some(Modal::ConfirmSend { prepared: Box::new(prepared) });
                     }
                     Err(error) => self.set_status(error, true),
@@ -3460,11 +3501,7 @@ impl App {
                         self.reload_active_wallet_data();
                         let explorer_url = hashes.first().and_then(|hash| self.network.explorer_tx_url(prepared.chain, hash));
                         if !is_activation {
-                            self.send.recipient.clear();
-                            self.send.amount.clear();
-                            self.send.fiat = None;
-                            self.send.memo.clear();
-                            self.send.is_max = false;
+                            self.send.reset_tabs();
                         }
                         self.modal = Some(Modal::SendResult { chain: prepared.chain, hashes, explorer_url });
                         self.set_status(if is_activation { "Account activation broadcast" } else { "Transaction broadcast" }, false);
@@ -3712,19 +3749,20 @@ impl App {
             match self.send.focused {
                 SendField::Recipient => self.send.edit_recipient().push_str(sanitized.trim()),
                 SendField::Amount => {
-                    if self.send.fiat.is_some() {
+                    let tab = self.send.tab_mut();
+                    if tab.fiat.is_some() {
                         match FiatInput::paste(text) {
-                            Ok(amount) => self.send.amount = amount,
+                            Ok(amount) => tab.amount = amount,
                             Err(error) => {
-                                self.send.amount.clear();
+                                tab.amount.clear();
                                 self.set_status(error, true);
                             }
                         }
                         return;
                     }
                     let filtered: String = sanitized.chars().filter(|ch| ch.is_ascii_digit() || *ch == '.').collect();
-                    self.send.amount.push_str(&filtered);
-                    self.send.is_max = false;
+                    tab.amount.push_str(&filtered);
+                    tab.is_max = false;
                 }
                 SendField::Memo => self.send.memo.push_str(&sanitized),
                 _ => {}
@@ -3758,7 +3796,8 @@ impl App {
                 entries.push(format!("Asset · {} · {} · {} · {}", asset.symbol, asset.name, w.name, asset.id));
             }
             for tx in self.store.wallet_transactions(&w.id) {
-                entries.push(format!("Transaction · {:?} · {} · {} · {} → {}", tx.state, w.name, tx.id, tx.from, tx.to));
+                let destinations = if tx.to.is_empty() { tx.output_addresses().join(", ") } else { tx.to };
+                entries.push(format!("Transaction · {:?} · {} · {} · {} → {destinations}", tx.state, w.name, tx.id, tx.from));
             }
         }
         for (contact, address) in contact_addresses(&self.store.contacts()) {
@@ -3812,7 +3851,7 @@ impl App {
         }
 
         // Send view text fields capture typing directly before global hotkeys
-        if self.is_in_send_view() && key.code == KeyCode::Char('?') && (matches!(self.send.focused, SendField::Priority | SendField::Submit) || key.modifiers.contains(KeyModifiers::CONTROL)) {
+        if self.is_in_send_view() && key.code == KeyCode::Char('?') && (matches!(self.send.focused, SendField::Output | SendField::Priority | SendField::Submit) || key.modifiers.contains(KeyModifiers::CONTROL)) {
             self.modal = Some(Modal::Help);
             return;
         }
@@ -3950,7 +3989,7 @@ impl App {
     pub fn recipient_name(&self, network: Chain, address: &str, memo: Option<&str>) -> Option<(&'static str, String)> {
         let address = parse_address(address.trim(), network)?;
         let memo = memo.map(str::trim).filter(|memo| !memo.is_empty());
-        if let Some(source @ RecipientSource::Wallet(id)) = &self.send.recipient_source
+        if let Some(source @ RecipientSource::Wallet(id)) = &self.send.tab().recipient_source
             && memo.is_none()
             && let Some(wallet) = self.wallets.iter().find(|wallet| &wallet.id == id)
             && self
@@ -3962,7 +4001,7 @@ impl App {
         }
         let contacts = self.store.contacts();
         let matches_address = |saved: &primitives::ContactAddress| saved.chain == network && saved.address == address && saved.memo.as_deref() == memo;
-        if let Some(source @ RecipientSource::Contact(id)) = &self.send.recipient_source
+        if let Some(source @ RecipientSource::Contact(id)) = &self.send.tab().recipient_source
             && let Some(contact) = contacts.iter().find(|contact| &contact.contact.id == id && contact.addresses.iter().any(matches_address))
         {
             return Some((source.label(), contact.contact.name.clone()));
@@ -4232,19 +4271,21 @@ impl App {
         }
     }
 
-    fn prepare_monero_send(&mut self) -> Result<MoneroSendState, String> {
+    fn prepare_monero_send(&mut self, payments: Vec<TransactionUtxoInput>) -> Result<MoneroSendState, String> {
         let wallet = self.active_wallet.as_ref().ok_or("No active wallet")?;
         if self.store.pending_monero_hash(&wallet.id).is_some() {
             return Err("A previous Monero transaction is still pending for this address".into());
         }
-        let recipient = self.send.recipient.trim().to_owned();
+        let recipient = payments.first().map_or_else(|| self.send.tab().recipient.trim().to_owned(), |p| p.address.clone());
         if !monero_transfer::validate_recipient(&recipient) {
             return Err("Enter a valid Monero mainnet address".into());
         }
-        let amount = if self.send.is_max {
+        let amount = if !payments.is_empty() {
+            monero_transfer::TransferAmount::Batch(payments)
+        } else if self.send.tab().is_max {
             monero_transfer::TransferAmount::Max
         } else {
-            let amount = u64::try_from(self.send_value(&Chain::Monero.as_asset_id(), 12)?).map_err(|_| "Amount exceeds the Monero transfer limit")?;
+            let amount = u64::try_from(self.send_value(self.send.tab(), &Chain::Monero.as_asset_id(), 12)?).map_err(|_| "Amount exceeds the Monero transfer limit")?;
             monero_transfer::TransferAmount::Exact(amount)
         };
         let saved = self.active_monero_wallet().ok_or("No enabled Monero wallet")?;
@@ -4497,12 +4538,15 @@ impl App {
             KeyCode::Char('c') if key.modifiers.is_empty() && holdings[current_index].supports_outputs() => self.open_outputs(&holdings[current_index]),
             KeyCode::Char('s') if key.modifiers.is_empty() => {
                 let selected = &holdings[current_index];
+                if self.send.tab_count() > 1 {
+                    self.send.reset_tabs();
+                }
                 if let Some(index) = self.assets.iter().position(|item| item.id == selected.asset.id) {
-                    if self.send.fiat.take().is_some() {
-                        self.send.amount.clear();
+                    if self.send.tab_mut().fiat.take().is_some() {
+                        self.send.tab_mut().amount.clear();
                     }
                     self.send.asset_index = index;
-                    self.send.is_max = false;
+                    self.send.tab_mut().is_max = false;
                 }
                 self.send.from_address = selected.address.clone();
                 self.send.focused = SendField::Recipient;
@@ -4696,12 +4740,75 @@ impl App {
         }
     }
 
+    pub fn supports_payments(&self) -> bool {
+        self.portfolio_screen == PortfolioScreen::MoneroSend || self.selected_send_asset().is_some_and(|asset| asset.id.is_native() && asset.chain().is_utxo())
+    }
+
+    fn tab_payment(&self, tab: &SendTab) -> Result<TransactionUtxoInput, (SendField, &'static str)> {
+        if tab.is_max {
+            return Err((SendField::Amount, "Enter an exact crypto amount for each payment"));
+        }
+        let raw = tab.recipient.trim();
+        let (address, asset_id, decimals) = if self.portfolio_screen == PortfolioScreen::MoneroSend {
+            if !monero_transfer::validate_recipient(raw) {
+                return Err((SendField::Recipient, "Enter a valid Monero mainnet address"));
+            }
+            (raw.to_owned(), Chain::Monero.as_asset_id(), 12)
+        } else {
+            let asset = self.selected_send_asset().ok_or((SendField::Recipient, "No asset selected"))?;
+            (parse_address(raw, asset.chain()).ok_or((SendField::Recipient, "Invalid recipient address"))?, asset.id.clone(), asset.decimals)
+        };
+        let value = self.send_value(tab, &asset_id, decimals).map_err(|e| (SendField::Amount, e))?;
+        Ok(TransactionUtxoInput::new(address, value))
+    }
+
+    fn send_payments(&mut self) -> Result<Vec<TransactionUtxoInput>, String> {
+        if self.send.tab_count() == 1 {
+            return Ok(Vec::new());
+        }
+        if !self.supports_payments() {
+            return Err("Network does not support multiple recipients".into());
+        }
+        let mut payments = Vec::with_capacity(self.send.tab_count());
+        for (index, tab) in self.send.tabs.iter().enumerate() {
+            match self.tab_payment(tab) {
+                Ok(payment) => payments.push(payment),
+                Err((field, error)) => {
+                    self.send.selected = index;
+                    self.send.focused = field;
+                    return Err(format!("Output {} · {error}", index + 1));
+                }
+            }
+        }
+        Ok(payments)
+    }
+
     fn handle_send_key(&mut self, key: KeyEvent) -> bool {
         let monero = self.portfolio_screen == PortfolioScreen::MoneroSend;
+        let plain_key = key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT;
+        let count = self.send.tab_count();
+        if self.send.focused == SendField::Output && key.modifiers.is_empty() && matches!(key.code, KeyCode::Left | KeyCode::Right) {
+            let step = if key.code == KeyCode::Left { count - 1 } else { 1 };
+            self.send.selected = (self.send.selected + step) % count;
+            return true;
+        }
         if key.modifiers == KeyModifiers::CONTROL
             && let Some(network) = self.send_recipient_network()
         {
             match key.code {
+                KeyCode::Char('a') if self.supports_payments() => {
+                    self.send.tabs.push(SendTab::default());
+                    self.send.selected = count;
+                    self.send.focused = SendField::Recipient;
+                    return true;
+                }
+                KeyCode::Char('d') if self.supports_payments() => {
+                    if count > 1 {
+                        self.send.tabs.remove(self.send.selected);
+                        self.send.selected = self.send.selected.min(count - 2);
+                    }
+                    return true;
+                }
                 KeyCode::Char('p') => {
                     self.modal = Some(Modal::PickRecipient {
                         network,
@@ -4713,7 +4820,7 @@ impl App {
                 KeyCode::Char('s') => {
                     self.open_contact_save(ContactRecipient {
                         chain: network,
-                        address: self.send.recipient.clone(),
+                        address: self.send.tab().recipient.clone(),
                         memo: if monero { String::new() } else { self.send.memo.clone() },
                     });
                     return true;
@@ -4721,16 +4828,13 @@ impl App {
                 _ => {}
             }
         }
-        let next = |field: SendField| if monero && field == SendField::Amount { SendField::Submit } else { field.next() };
-        let prev = |field: SendField| if monero && field == SendField::Submit { SendField::Amount } else { field.prev() };
         let is_text_field = matches!(self.send.focused, SendField::Recipient | SendField::Amount | SendField::Memo);
-        let plain_key = key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT;
         if is_ctrl_u(key) && is_text_field {
             match self.send.focused {
                 SendField::Recipient => self.send.edit_recipient().clear(),
                 SendField::Amount => {
-                    self.send.amount.clear();
-                    self.send.is_max = false;
+                    self.send.tab_mut().amount.clear();
+                    self.send.tab_mut().is_max = false;
                 }
                 SendField::Memo => self.send.memo.clear(),
                 _ => {}
@@ -4746,14 +4850,14 @@ impl App {
                         SendField::Amount => {
                             if ch == 'f' && key.modifiers.is_empty() {
                                 let id = if monero { Some(Chain::Monero.as_asset_id()) } else { self.selected_send_asset().map(|asset| asset.id.clone()) };
-                                self.send.fiat = if self.send.fiat.is_some() { None } else { id.map(|id| FiatInput::new(self, id)) };
-                                self.send.amount.clear();
-                                self.send.is_max = false;
+                                self.send.tab_mut().fiat = if self.send.tab().fiat.is_some() { None } else { id.map(|id| FiatInput::new(self, id)) };
+                                self.send.tab_mut().amount.clear();
+                                self.send.tab_mut().is_max = false;
                             } else if ch == 'm' && key.modifiers.is_empty() {
                                 self.fill_max_send_amount();
-                            } else if ch.is_ascii_digit() || ch == '.' || (self.send.fiat.is_some() && matches!(ch, ',' | '-' | '+' | 'e' | 'E')) {
-                                self.send.amount.push(ch);
-                                self.send.is_max = false;
+                            } else if ch.is_ascii_digit() || ch == '.' || (self.send.tab().fiat.is_some() && matches!(ch, ',' | '-' | '+' | 'e' | 'E')) {
+                                self.send.tab_mut().amount.push(ch);
+                                self.send.tab_mut().is_max = false;
                             }
                         }
                         SendField::Memo => self.send.memo.push(ch),
@@ -4767,8 +4871,8 @@ impl App {
                             self.send.edit_recipient().pop();
                         }
                         SendField::Amount => {
-                            self.send.amount.pop();
-                            self.send.is_max = false;
+                            self.send.tab_mut().amount.pop();
+                            self.send.tab_mut().is_max = false;
                         }
                         SendField::Memo => {
                             self.send.memo.pop();
@@ -4783,11 +4887,11 @@ impl App {
 
         match key.code {
             KeyCode::Down | KeyCode::Tab => {
-                self.send.focused = next(self.send.focused);
+                self.send.move_focus(true, self.supports_payments(), monero);
                 true
             }
             KeyCode::Up | KeyCode::BackTab => {
-                self.send.focused = prev(self.send.focused);
+                self.send.move_focus(false, self.supports_payments(), monero);
                 true
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if self.send.focused == SendField::Priority => {
@@ -4805,7 +4909,7 @@ impl App {
                 if self.send.focused == SendField::Submit {
                     self.submit_send_form();
                 } else {
-                    self.send.focused = next(self.send.focused);
+                    self.send.move_focus(true, self.supports_payments(), monero);
                 }
                 true
             }
@@ -4814,35 +4918,46 @@ impl App {
     }
 
     fn fill_max_send_amount(&mut self) {
+        if self.send.tab_count() > 1 {
+            self.set_status("Max requires a single recipient", true);
+            return;
+        }
         if self.portfolio_screen == PortfolioScreen::MoneroSend {
-            self.send.fiat = None;
-            self.send.amount.clear();
-            self.send.is_max = true;
+            self.send.tab_mut().fiat = None;
+            self.send.tab_mut().amount.clear();
+            self.send.tab_mut().is_max = true;
             return;
         }
         if let Some(asset) = self.selected_send_asset().cloned() {
             let formatted = self.format_send_balance(&asset);
             if formatted != "-" {
-                self.send.fiat = None;
-                self.send.amount = formatted;
-                self.send.is_max = !asset.id.is_token();
+                self.send.tab_mut().fiat = None;
+                self.send.tab_mut().amount = formatted;
+                self.send.tab_mut().is_max = !asset.id.is_token();
             }
         }
     }
 
-    pub(crate) fn send_value(&self, asset: &AssetId, decimals: u32) -> Result<num_bigint::BigUint, &'static str> {
-        if let Some(fiat) = &self.send.fiat {
-            return fiat.value(self, &self.send.amount, asset, decimals);
+    pub(crate) fn send_value(&self, tab: &SendTab, asset: &AssetId, decimals: u32) -> Result<num_bigint::BigUint, &'static str> {
+        if let Some(fiat) = &tab.fiat {
+            return fiat.value(self, &tab.amount, asset, decimals);
         }
-        BigNumberFormatter::value_from_amount_exact(self.send.amount.trim(), decimals)
+        BigNumberFormatter::value_from_amount_exact(tab.amount.trim(), decimals)
             .ok()
             .filter(|value| *value > num_bigint::BigUint::ZERO)
             .ok_or("Enter a valid positive amount")
     }
 
     fn submit_send_form(&mut self) {
+        let payments = match self.send_payments() {
+            Ok(payments) => payments,
+            Err(error) => {
+                self.set_status(error, true);
+                return;
+            }
+        };
         if self.portfolio_screen == PortfolioScreen::MoneroSend {
-            match self.prepare_monero_send() {
+            match self.prepare_monero_send(payments) {
                 Ok(state) => self.modal = Some(Modal::MoneroSend(state)),
                 Err(error) => self.set_status(error, true),
             }
@@ -4856,29 +4971,33 @@ impl App {
             self.set_status("No asset selected", true);
             return;
         };
-        let recipient = self.send.recipient.trim().to_string();
+        let recipient = payments.first().map_or_else(|| self.send.tab().recipient.trim().to_string(), |p| p.address.clone());
         if !validate_address(&recipient, asset.chain()) {
             self.set_status(format!("Invalid {} recipient address", asset.chain()), true);
             return;
         }
-        let value = match self.send_value(&asset.id, asset.decimals) {
-            Ok(value) => value,
-            Err(error) => {
-                self.set_status(error, true);
-                return;
+        let value = if !payments.is_empty() {
+            payments.iter().map(|p| &p.value).sum()
+        } else {
+            match self.send_value(self.send.tab(), &asset.id, asset.decimals) {
+                Ok(value) => value,
+                Err(error) => {
+                    self.set_status(error, true);
+                    return;
+                }
             }
         };
 
         let memo = Some(self.send.memo.trim().to_string()).filter(|text| !text.is_empty());
         let from_address = (!self.send.from_address.is_empty()).then(|| self.send.from_address.clone());
-        let is_max = self.send.is_max;
+        let is_max = self.send.tab().is_max;
         let priority = self.send.priority;
         let network = self.network.clone();
         let tx = self.event_tx.clone();
         self.busy_label = Some(format!("Preparing {} transfer...", asset.symbol));
 
         tokio::spawn(async move {
-            let result = network.prepare_transfer(&wallet, asset, from_address.as_deref(), &recipient, value, memo, is_max, priority).await;
+            let result = network.prepare_transfer(&wallet, asset, from_address.as_deref(), &recipient, value, memo, is_max, priority, payments).await;
             let _ = tx.send(BackgroundEvent::TransferPrepared(result));
         });
     }
@@ -5771,6 +5890,22 @@ impl App {
     }
 
     fn handle_modal_key(&mut self, key: KeyEvent) {
+        if self.modal.as_ref().is_some_and(Modal::is_transfer_review) {
+            let offset = self.send.review_offset.get();
+            match key.code {
+                KeyCode::Up | KeyCode::Char('k') => {
+                    self.send.review_offset.set(offset.saturating_sub(1));
+                    self.send.review_complete.set(false);
+                    return;
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    self.send.review_offset.set(offset.saturating_add(1).min(self.scroll.review_end.get()));
+                    return;
+                }
+                KeyCode::Enter | KeyCode::Char('y') if !self.send.review_complete.get() => return,
+                _ => {}
+            }
+        }
         let Some(mut modal) = self.modal.take() else {
             return;
         };
@@ -5931,9 +6066,14 @@ impl App {
                         if self.send_recipient_network() != Some(*network) {
                             self.set_status("The send network changed. Choose a recipient again.", true);
                         } else if let Some(address) = parse_address(choice.address.trim(), *network) {
-                            self.send.recipient = address;
-                            self.send.memo = choice.memo.clone().unwrap_or_default();
-                            self.send.recipient_source = Some(choice.source.clone());
+                            if self.send.tab_count() == 1 {
+                                self.send.memo = choice.memo.clone().unwrap_or_default();
+                            } else if choice.memo.as_deref().is_some_and(|memo| !memo.is_empty() && memo != self.send.memo) {
+                                self.set_status("This contact requires a different memo. Use a separate transaction.", true);
+                                return;
+                            }
+                            self.send.tab_mut().recipient = address;
+                            self.send.tab_mut().recipient_source = Some(choice.source.clone());
                             self.send.focused = SendField::Amount;
                         } else {
                             self.set_status("Invalid address for the selected network", true);
@@ -6691,7 +6831,7 @@ impl App {
                         Err(error) => self.set_status(error, true),
                     }
                 }
-                KeyCode::Char('n' | 'r') => {
+                KeyCode::Char('a' | 'r') => {
                     let rename = key.code == KeyCode::Char('r');
                     let name = if rename { names[*selected].clone() } else { String::new() };
                     self.modal = Some(Modal::GroupName {
@@ -6924,12 +7064,11 @@ impl App {
             self.set_status("Broadcast unresolved. Press U from the portfolio to review.", true);
             return;
         }
-        if self
-            .store
-            .wallet_transactions(&wallet.id)
-            .iter()
-            .any(|tx| !tx.state.is_completed() && tx.asset_id == prepared.asset.id && tx.from == prepared.from_address && tx.to == prepared.to_address && tx.value == prepared.value && tx.memo == prepared.memo)
-        {
+        let payments = prepared.load_input.metadata.payments();
+        if self.store.wallet_transactions(&wallet.id).iter().any(|tx| {
+            let same_recipients = if payments.is_empty() { tx.to == prepared.to_address } else { tx.utxo_outputs.as_deref() == Some(payments) };
+            !tx.state.is_completed() && tx.asset_id == prepared.asset.id && tx.from == prepared.from_address && same_recipients && tx.value == prepared.value && tx.memo == prepared.memo
+        }) {
             self.set_status("Matching transaction is still pending", true);
             return;
         }
@@ -6965,7 +7104,12 @@ impl App {
             return;
         }
         let amount = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| format!("{} base units", prepared.value));
-        let details = format!("{amount} {} ({}) from {} to {}", prepared.asset.symbol, prepared.asset.id, prepared.from_address, prepared.to_address);
+        let destinations = if prepared.load_input.metadata.payments().is_empty() {
+            prepared.to_address.clone()
+        } else {
+            prepared.load_input.metadata.payments().iter().map(|p| format!("{} ({} base units)", p.address, p.value)).collect::<Vec<_>>().join(", ")
+        };
+        let details = format!("{amount} {} ({}) from {} to {destinations}", prepared.asset.symbol, prepared.asset.id, prepared.from_address);
         if let Err(e) = self.store.mark_send(&wallet_id, Some(details)) {
             self.set_status(e, true);
             return;
@@ -7430,6 +7574,196 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn multi_recipient_send_review() {
+        use primitives::{TransactionFee, TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata};
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = test_app("multi_send");
+        let chain = Chain::Bitcoin;
+        let asset = Asset::from_chain(chain);
+        let sender = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
+        let first = "1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
+        let second = "1BitcoinEaterAddressDontSendf59kuE";
+        app.store.upsert_wallet(Wallet::mock_with_accounts(vec![Account::mock(chain, sender)]), vec![asset.clone()]).unwrap();
+        app.reload_active_wallet_data();
+        app.onboarding = None;
+        app.tab = Tab::Portfolio;
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_key(KeyCode::Char('s').into());
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        let mut render = |app: &mut App| {
+            terminal.draw(|frame| crate::ui::render(frame, app)).unwrap();
+            terminal.backend().buffer().content.iter().map(|c| c.symbol()).collect::<String>()
+        };
+        assert!(app.is_in_send_view());
+        let form = render(&mut app);
+        assert!(form.contains("Output: [1] [ctrl+a] Add [ctrl+d] Delete"), "{form}");
+        let add = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+        let close = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+        app.handle_key(KeyCode::Char('a').into());
+        app.handle_key(KeyCode::Char('d').into());
+        assert_eq!(app.send.tab().recipient, "ad");
+        assert_eq!(app.send.tab_count(), 1);
+        let previous = KeyEvent::from(KeyCode::Left);
+        let next = KeyEvent::from(KeyCode::Right);
+        app.send.tab_mut().recipient = first.into();
+        app.handle_key(close);
+        assert_eq!(app.send.tab().recipient, first);
+        app.handle_key(add);
+        assert_eq!(app.send.focused, SendField::Recipient);
+        assert_eq!(app.send.tab_count(), 2);
+        assert!(app.send.tab().recipient.is_empty());
+        let form = render(&mut app);
+        assert!(form.contains("Output: [1] [2]"), "{form}");
+        app.send.tab_mut().recipient = first.into();
+        app.send.tab_mut().amount = "0.02".into();
+        app.handle_key(KeyCode::Down.into());
+        app.handle_key(add);
+        app.send.tab_mut().recipient = second.into();
+        app.send.tab_mut().amount = "0.03".into();
+        app.prices.insert(asset.id.to_string(), Price::new(1000.0, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        let mut wide = Terminal::new(TestBackend::new(90, 24)).unwrap();
+        wide.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let screen = wide.backend().buffer().content.chunks(90).map(|row| row.iter().map(|c| c.symbol()).collect::<String>()).collect::<Vec<_>>().join("\n");
+        assert!(screen.contains("[ctrl+p] Pick Recipient  [ctrl+s] Save Recipient"), "{screen}");
+        assert!(
+            screen.contains("Output: [1] [2] [3] [ctrl+a] Add [ctrl+d] Delete") && screen.contains("│ Recipient :") && screen.contains("│ Amount    : 0.03 BTC ($30.00)  [m] max  [f] fiat"),
+            "{screen}"
+        );
+        assert!(screen.contains("Memo/Tag  : <optional>") && screen.contains("Fee Speed : Normal") && screen.contains("[Enter] Review and Prepare"), "{screen}");
+        app.handle_key(next);
+        assert_eq!(app.send.tab_index(), 2);
+        app.handle_key(KeyCode::Up.into());
+        assert_eq!(app.send.focused, SendField::Output);
+        app.handle_key(next);
+        assert_eq!(app.send.tab_index(), 0);
+        assert_eq!(app.send.focused, SendField::Output);
+        assert_eq!(app.send.tab().recipient, first);
+        app.handle_key(previous);
+        assert_eq!(app.send.tab().recipient, second);
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_key(KeyCode::Tab.into());
+        app.handle_key(next);
+        assert_eq!(app.send.tab_index(), 2);
+        app.handle_key(KeyCode::Char('f').into());
+        app.handle_paste("30");
+        app.handle_key(KeyCode::Tab.into());
+        assert_eq!(app.send.focused, SendField::Memo);
+        app.handle_paste("shared");
+        app.handle_key(KeyCode::Tab.into());
+        assert_eq!(app.send.focused, SendField::Priority);
+        let priority = app.send.priority;
+        app.handle_key(next);
+        assert_ne!(app.send.priority, priority);
+        assert_eq!(app.send.tab_index(), 2);
+        app.handle_key(previous);
+        app.handle_key(KeyCode::Tab.into());
+        assert_eq!(app.send.focused, SendField::Submit);
+        assert!(render(&mut app).contains("[Enter] Review and Prepare"));
+        app.handle_key(KeyCode::Enter.into());
+        assert_eq!(app.send.tab_index(), 0);
+        assert_eq!(app.send.focused, SendField::Amount);
+        app.handle_paste("0.01");
+        app.handle_key(KeyCode::Up.into());
+        app.handle_key(KeyCode::Up.into());
+        app.handle_key(next);
+        assert_eq!(app.send.memo, "shared");
+        assert_eq!(app.send.tab().amount, "0.02");
+        let payments = app.send_payments().unwrap();
+        app.handle_key(add);
+        assert_eq!(app.send.tab_count(), 4);
+        assert!(render(&mut app).contains("Output: [1] [2] [3] [4]"));
+        app.handle_key(KeyCode::Down.into());
+        assert_eq!(app.send.focused, SendField::Amount);
+        app.handle_key(close);
+        assert_eq!(app.send.tab_count(), 3);
+        assert_eq!(app.send.tab_index(), 2);
+        assert_eq!(app.send_payments().unwrap(), payments);
+        let utxos = [1_000_000u64, 8_000_000]
+            .into_iter()
+            .enumerate()
+            .map(|(i, value)| primitives::UTXO {
+                transaction_id: "ab".repeat(32),
+                vout: i as i32,
+                value: value.into(),
+                address: sender.into(),
+            })
+            .collect();
+        let metadata = TransactionLoadMetadata::Bitcoin { utxos, payments: payments.clone() };
+        let mut fee = TransactionFee::new_from_fee(229.into(), asset.id.clone());
+        fee.gas_price_type = primitives::GasPriceType::regular(10u64);
+        let mut prepared = PreparedTransfer {
+            utxo_plan: None,
+            chain,
+            asset: asset.clone(),
+            from_address: sender.into(),
+            to_address: first.into(),
+            value: 6_000_000u64.into(),
+            memo: Some(app.send.memo.clone()),
+            fee_priority: FeePriority::Normal,
+            load_input: TransactionLoadInput {
+                input_type: TransactionInputType::Transfer { asset },
+                sender_address: sender.into(),
+                destination_address: first.into(),
+                value: 6_000_000u64.into(),
+                gas_price: fee.gas_price_type.clone(),
+                memo: Some(app.send.memo.clone()),
+                is_max_value: false,
+                metadata: metadata.clone(),
+            },
+            load_data: TransactionLoadData { fee, metadata },
+        };
+        let plan = gemstone::signer::ChainTransactionSigner::new(chain).utxo_plan(&prepared.signer_input()).unwrap();
+        assert_eq!(plan.inputs, vec![(format!("{}:1", "ab".repeat(32)), 8_000_000)]);
+        assert_eq!(plan.change, 1_999_771);
+        prepared.utxo_plan = Some(Box::new(plan));
+        assert_eq!(prepared.load_input.utxo_payments().unwrap(), vec![(first, 1_000_000), (first, 2_000_000), (second, 3_000_000)]);
+        let mut different_input = prepared.clone();
+        different_input.utxo_plan.as_mut().unwrap().inputs[0].0.push('2');
+        assert!(!prepared.matches_review(&different_input));
+        let mut changed = prepared.clone();
+        changed
+            .load_input
+            .metadata
+            .set_payments(vec![payments[0].clone(), TransactionUtxoInput::new(sender.into(), payments[1].value.clone()), payments[2].clone()])
+            .unwrap();
+        assert!(!prepared.matches_review(&changed));
+        assert_eq!(app.network.build_local_transaction(&prepared, "test".into()).utxo_outputs, Some(payments));
+        app.handle_background(BackgroundEvent::TransferPrepared(Ok(prepared)));
+        wide.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let popup = wide.backend().buffer().content.iter().map(|c| c.symbol()).collect::<String>();
+        assert!(popup.contains("─ Review Transfer · Bitcoin (BTC) ─") && !popup.contains("[ctrl+p] Pick Recipient"), "{popup}");
+        let mut text = render(&mut app);
+        assert!(text.contains("From") && text.contains(sender) && text.contains("Input") && text.contains("0.09 BTC"), "{text}");
+        app.handle_key(KeyCode::Enter.into());
+        assert!(matches!(app.modal, Some(Modal::ConfirmSend { .. })));
+        for _ in 0..app.scroll.review_end.get() {
+            app.handle_key(KeyCode::Down.into());
+            text.push_str(&render(&mut app));
+        }
+        assert!(
+            text.contains(first)
+                && text.contains(second)
+                && text.contains("Output")
+                && text.contains("0.06000229 BTC")
+                && text.contains("0.02 BTC")
+                && text.contains("ch:")
+                && text.contains("0.01999771 BTC")
+                && text.contains("Tag/Memo: shared")
+                && app.send.review_complete.get(),
+            "{text}"
+        );
+        app.handle_key(KeyCode::Esc.into());
+        assert!(render(&mut app).contains("─ Send ─"));
+        assert_eq!(app.send_payments().unwrap().len(), 3);
+        app.assets = vec![Asset::from_chain(Chain::Ethereum)];
+        app.send = SendFormState::default();
+        assert!(!app.supports_payments());
+        app.handle_key(add);
+        assert_eq!(app.send.tab_count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[tokio::test]
     async fn test_receive_freeze_outputs() {
@@ -7915,7 +8249,7 @@ mod tests {
         assert_eq!(choices.iter().map(|choice| choice.address.as_str()).collect::<Vec<_>>(), [FIRST, SECOND]);
         app.handle_key(KeyEvent::from(KeyCode::Down));
         app.handle_key(KeyEvent::from(KeyCode::Enter));
-        assert_eq!(app.send.recipient, SECOND);
+        assert_eq!(app.send.tab().recipient, SECOND);
         assert!(app.send.memo.is_empty());
         assert_eq!(app.recipient_name(Chain::Xrp, SECOND, None), Some(("Wallet", "Savings".into())));
         assert_eq!(app.recipient_name(Chain::Xrp, SENDER, None), None);
@@ -7961,7 +8295,7 @@ mod tests {
         app.tab = Tab::Portfolio;
         app.portfolio_screen = PortfolioScreen::MoneroSend;
 
-        for field in [SendField::Amount, SendField::Submit, SendField::Recipient] {
+        for field in [SendField::Amount, SendField::Submit, SendField::Output, SendField::Recipient] {
             app.handle_key(KeyCode::Tab.into());
             assert_eq!(app.send.focused, field);
             assert!(app.modal.is_none());
@@ -7970,7 +8304,7 @@ mod tests {
         let Some(Modal::PickRecipient { choices, .. }) = &app.modal else { panic!("expected recipient picker") };
         assert_eq!(choices.iter().map(|choice| choice.name.as_str()).collect::<Vec<_>>(), ["Monero savings"]);
         app.handle_key(KeyEvent::from(KeyCode::Enter));
-        assert_eq!(app.send.recipient, address);
+        assert_eq!(app.send.tab().recipient, address);
         assert_eq!(app.recipient_name(Chain::Monero, &address, None), Some(("Wallet", "Monero savings".into())));
         app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
         assert!(matches!(&app.modal, Some(Modal::ContactEditor(editor)) if editor.recipient.chain == Chain::Monero && editor.recipient.memo.is_empty()));
@@ -8092,7 +8426,7 @@ mod tests {
         let Some(Modal::PickRecipient { choices, .. }) = &app.modal else { panic!("expected recipient picker") };
         assert_eq!(choices.len(), 1);
         key(&mut app, KeyCode::Enter);
-        assert_eq!(app.send.recipient, XRP);
+        assert_eq!(app.send.tab().recipient, XRP);
         assert_eq!(app.send.memo, "12345");
         shortcut(&mut app, 's');
         assert!(matches!(&app.modal, Some(Modal::SaveToContact { recipient, .. }) if recipient.address == XRP && recipient.memo == "12345"));
@@ -8111,6 +8445,7 @@ mod tests {
             metadata: primitives::TransactionLoadMetadata::None,
         };
         app.handle_background(BackgroundEvent::TransferPrepared(Ok(PreparedTransfer {
+            utxo_plan: None,
             chain: Chain::Xrp,
             asset,
             from_address: load_input.sender_address.clone(),
@@ -8132,7 +8467,7 @@ mod tests {
         key(&mut app, KeyCode::Esc);
         key(&mut app, KeyCode::Up);
         shortcut(&mut app, 'u');
-        assert!(app.send.recipient.is_empty() && app.send.memo.is_empty());
+        assert!(app.send.tab().recipient.is_empty() && app.send.memo.is_empty());
 
         app.tab = Tab::Contacts;
         key(&mut app, KeyCode::Down);
@@ -9056,17 +9391,17 @@ mod tests {
         assert!(app.modal.is_none());
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
-        assert!(rendered.contains("Send Transaction"));
+        assert!(rendered.contains("Output: [1] [ctrl+a] Add [ctrl+d] Delete"));
         assert!(rendered.contains("XMR (Monero)"));
-        assert!(rendered.contains("Review & Prepare Transaction"));
+        assert!(rendered.contains("[Enter] Review and Prepare"));
         app.handle_paste(&address);
-        assert_eq!(app.send.recipient, address);
+        assert_eq!(app.send.tab().recipient, address);
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.send.focused, SendField::Amount);
         app.handle_key(KeyEvent::from(KeyCode::Char('m')));
-        assert!(app.send.is_max && app.send.amount.is_empty());
+        assert!(app.send.tab().is_max && app.send.tab().amount.is_empty());
         app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
-        assert!(!app.send.is_max);
+        assert!(!app.send.tab().is_max);
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.send.focused, SendField::Submit);
         app.handle_key(KeyEvent::from(KeyCode::Enter));
@@ -9725,10 +10060,10 @@ mod tests {
         assert!(app.is_in_send_view());
         assert_eq!(app.send.focused, SendField::Recipient);
         app.handle_paste("0x5615e8ab93b9d695b6d4d6545f7792aa59e1069a");
-        assert_eq!(app.send.recipient, "0x5615e8ab93b9d695b6d4d6545f7792aa59e1069a");
+        assert_eq!(app.send.tab().recipient, "0x5615e8ab93b9d695b6d4d6545f7792aa59e1069a");
         app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         app.handle_paste("1.25abc");
-        assert_eq!(app.send.amount, "1.25");
+        assert_eq!(app.send.tab().amount, "1.25");
 
         for _ in 0..3 {
             app.handle_key(KeyEvent::from(KeyCode::Esc));
@@ -10167,7 +10502,7 @@ mod tests {
         for ch in ['N', 'S', 'P'] {
             app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::SHIFT));
         }
-        assert_eq!(app.send.recipient, "0xABNSP");
+        assert_eq!(app.send.tab().recipient, "0xABNSP");
 
         // Moving between fields keeps the selected asset
         app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
@@ -10181,24 +10516,24 @@ mod tests {
         assert_eq!(app.send.focused, SendField::Amount);
         app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
         assert_eq!(app.send.focused, SendField::Amount);
-        assert_eq!(app.send.amount, "2.5");
-        assert!(app.send.is_max);
+        assert_eq!(app.send.tab().amount, "2.5");
+        assert!(app.send.tab().is_max);
         app.handle_key(KeyCode::Char('f').into());
-        assert!(app.send.amount.is_empty() && !app.send.is_max);
+        assert!(app.send.tab().amount.is_empty() && !app.send.tab().is_max);
         app.handle_paste("5,00");
-        assert!(app.send.amount.is_empty() && app.send_value(&initial_asset, 18).is_err());
+        assert!(app.send.tab().amount.is_empty() && app.send_value(app.send.tab(), &initial_asset, 18).is_err());
         app.handle_paste("50");
-        assert_eq!(app.send_value(&initial_asset, 18).unwrap(), num_bigint::BigUint::from(25_000_000_000_000_000u64));
+        assert_eq!(app.send_value(app.send.tab(), &initial_asset, 18).unwrap(), num_bigint::BigUint::from(25_000_000_000_000_000u64));
         app.handle_key(KeyCode::Char('m').into());
-        assert!(app.send.fiat.is_none() && app.send.is_max);
+        assert!(app.send.tab().fiat.is_none() && app.send.tab().is_max);
 
         app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
-        assert!(!app.send.is_max);
-        assert_eq!(app.send.amount, "2.");
+        assert!(!app.send.tab().is_max);
+        assert_eq!(app.send.tab().amount, "2.");
         app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT));
         app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL));
-        assert_eq!(app.send.amount, "2.");
-        assert!(!app.send.is_max);
+        assert_eq!(app.send.tab().amount, "2.");
+        assert!(!app.send.tab().is_max);
         app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert_eq!(app.send.focused, SendField::Memo);
         app.handle_key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
@@ -10426,6 +10761,7 @@ mod tests {
         let input = primitives::SignerInput::mock_with_input_type(action, w5_address, w5_address, "0", primitives::TransactionLoadMetadata::mock_ton(0, 0));
         let fee = primitives::TransactionFee::new_from_fee(10_000_000.into(), asset.id.clone());
         let prepared = PreparedTransfer {
+            utxo_plan: None,
             chain: Chain::Ton,
             asset,
             from_address: w5_address.into(),
@@ -11518,7 +11854,7 @@ mod tests {
         press(&mut app, 'h');
         press(&mut app, 'h');
         press(&mut app, 'm');
-        press(&mut app, 'n');
+        press(&mut app, 'a');
         app.handle_paste("Savings");
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.active_wallet.as_ref().unwrap().id, first.id);
@@ -11546,7 +11882,7 @@ mod tests {
         press(&mut app, 'h');
         press(&mut app, 'm');
         press(&mut app, 'j');
-        press(&mut app, 'n');
+        press(&mut app, 'a');
         app.handle_paste("Draft");
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         assert!(matches!(&app.modal, Some(Modal::WalletGroups { names, selected: 1, wallet: Some(wallet) }) if names.len() == 2 && wallet.id == first.id));
@@ -11580,9 +11916,9 @@ mod tests {
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let text: String = terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect();
         assert!(text.contains("Wallet Groups") && text.contains("Main *") && text.contains("Savings"));
-        assert!(text.contains("[Enter] Pick [n] New  [r] Rename  [d] Delete [Esc] Back"));
+        assert!(text.contains("[Enter] Pick [a] Add  [r] Rename  [d] Delete [Esc] Back"));
         press(&mut app, 'j');
-        press(&mut app, 'n');
+        press(&mut app, 'a');
         app.handle_paste("Draft");
         app.handle_key(KeyEvent::from(KeyCode::Esc));
         assert!(matches!(&app.modal, Some(Modal::WalletGroups { names, selected: 1, wallet: None }) if names.len() == 2));
@@ -12171,6 +12507,7 @@ mod tests {
             l1_data_gas_price: "0xdd6b8386a".to_string(),
         };
         let prepared = PreparedTransfer {
+            utxo_plan: None,
             chain: Chain::Starknet,
             asset: asset.clone(),
             from_address: sn_addr.clone(),
@@ -12331,13 +12668,13 @@ mod tests {
         // In Send text fields, 'h' and 'q' type characters and Ctrl+U clears the field
         app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
-        assert_eq!(app.send.recipient, "hq");
+        assert_eq!(app.send.tab().recipient, "hq");
         assert!(app.is_in_send_view());
         assert!(!app.should_quit);
         app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
-        assert_eq!(app.send.recipient, "h");
+        assert_eq!(app.send.tab().recipient, "h");
         app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
-        assert!(app.send.recipient.is_empty());
+        assert!(app.send.tab().recipient.is_empty());
 
         // Move to non-text field (Priority): Backspace remains input editing; 'h' or Esc returns to Receive
         app.send.focused = SendField::Priority;
@@ -12482,10 +12819,10 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('s')));
         app.send.focused = SendField::Amount;
         app.handle_paste("12.34");
-        app.send.is_max = true;
+        app.send.tab_mut().is_max = true;
         app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
-        assert!(app.send.amount.is_empty());
-        assert!(!app.send.is_max);
+        assert!(app.send.tab().amount.is_empty());
+        assert!(!app.send.tab().is_max);
         app.send.focused = SendField::Memo;
         app.handle_paste("hello");
         app.handle_key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT));
