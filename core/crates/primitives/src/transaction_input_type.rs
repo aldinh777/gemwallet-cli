@@ -179,6 +179,29 @@ impl TransactionLoadInput {
         self.memo.as_deref().non_empty()
     }
 
+    pub fn utxo_payments(&self) -> Result<Vec<(&str, u64)>, SignerError> {
+        let payments = self.metadata.payments();
+        if payments.is_empty() {
+            return Ok(vec![(&self.destination_address, self.value_as_u64()?)]);
+        }
+        if self.is_max_value
+            || !matches!(&self.input_type, TransactionInputType::Transfer {asset} if asset.id.is_native() && asset.chain().is_utxo())
+            || payments.len() < 2
+            || payments[0].address != self.destination_address
+            || payments.iter().map(|p| &p.value).sum::<BigUint>() != self.value
+        {
+            return SignerError::invalid_input_err("invalid UTXO payments");
+        }
+        self.value_as_u64()?;
+        payments
+            .iter()
+            .map(|p| {
+                let amount = p.value.to_u64().filter(|v| *v > 0 && !p.address.is_empty()).ok_or_else(|| SignerError::invalid_input("invalid payment"))?;
+                Ok((p.address.as_str(), amount))
+            })
+            .collect()
+    }
+
     pub fn value_as_u64(&self) -> Result<u64, SignerError> {
         self.value.to_u64().ok_or_else(|| SignerError::invalid_input("transaction amount is too large"))
     }

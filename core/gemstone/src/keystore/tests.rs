@@ -275,7 +275,7 @@ fn test_private_key_restore_and_sign_for_bitcoin_family_and_cardano() {
                 let mut input = mock_funded_transfer_input(BitcoinChain::from_chain(chain).unwrap());
                 input.input.sender_address.clone_from(&sender.address);
                 match &mut input.input.metadata {
-                    TransactionLoadMetadata::Bitcoin { utxos } | TransactionLoadMetadata::Zcash { utxos, .. } => utxos[0].address.clone_from(&sender.address),
+                    TransactionLoadMetadata::Bitcoin { utxos, .. } | TransactionLoadMetadata::Zcash { utxos, .. } => utxos[0].address.clone_from(&sender.address),
                     _ => unreachable!(),
                 }
                 input

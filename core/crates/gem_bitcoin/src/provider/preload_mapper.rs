@@ -5,7 +5,7 @@ use crate::models::BitcoinUTXO;
 
 pub fn map_transaction_preload(utxos: Vec<BitcoinUTXO>, input: TransactionPreloadInput) -> TransactionLoadMetadata {
     let utxos = map_utxos(utxos, input.sender_address);
-    TransactionLoadMetadata::Bitcoin { utxos }
+    TransactionLoadMetadata::Bitcoin { payments: vec![], utxos }
 }
 
 pub fn map_utxos(utxos: Vec<BitcoinUTXO>, address: String) -> Vec<UTXO> {

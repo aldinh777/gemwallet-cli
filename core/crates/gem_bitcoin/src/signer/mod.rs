@@ -104,6 +104,26 @@ mod tests {
     }
 
     #[test]
+    fn signs_separate_outputs_for_repeated_addresses_and_change() {
+        let chain = BitcoinChain::Bitcoin;
+        let mut input = mock_transfer_input(chain);
+        let destination = "1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
+        let payments = vec![
+            primitives::TransactionUtxoInput::new(input.destination_address.clone(), 4_000u64.into()),
+            primitives::TransactionUtxoInput::new(destination.into(), 3_000u64.into()),
+            primitives::TransactionUtxoInput::new(destination.into(), 3_000u64.into()),
+        ];
+        input.input.metadata.set_payments(payments).unwrap();
+        let raw = BitcoinChainSigner::new(chain).sign_transfer(&input, &TEST_PRIVATE_KEY).unwrap();
+        let tx: bitcoin::Transaction = deserialize(&hex::decode(raw).unwrap()).unwrap();
+        assert_eq!(tx.output.len(), 4);
+        assert_eq!(tx.output[0].value.to_sat(), 4000);
+        assert_eq!(tx.output[1].value.to_sat(), 3000);
+        assert_eq!(tx.output[1], tx.output[2]);
+        assert_eq!(tx.output[1].script_pubkey, super::address::script_for_address(chain, destination).unwrap().script_pubkey);
+    }
+
+    #[test]
     fn test_signed_tx_is_rbf_signaled() {
         let raw = BitcoinChainSigner::new(BitcoinChain::Bitcoin).sign_transfer(&mock_transfer_input(BitcoinChain::Bitcoin), &TEST_PRIVATE_KEY).unwrap();
         let transaction: bitcoin::Transaction = deserialize(&hex::decode(&raw).unwrap()).unwrap();
@@ -206,6 +226,7 @@ mod tests {
         p2sh_input.input.sender_address = p2sh_str.clone();
         p2sh_input.input.destination_address = p2sh_str.clone();
         p2sh_input.input.metadata = primitives::TransactionLoadMetadata::Bitcoin {
+            payments: vec![],
             utxos: vec![crate::testkit::signer_mock::mock_utxo_with("0101010101010101010101010101010101010101010101010101010101010101", 0, "100000", &p2sh_str)],
         };
         let raw_p2sh = BitcoinChainSigner::new(BitcoinChain::Bitcoin).sign_transfer(&p2sh_input, &TEST_PRIVATE_KEY).unwrap();
@@ -228,6 +249,7 @@ mod tests {
         p2tr_input.input.sender_address = p2tr_str.clone();
         p2tr_input.input.destination_address = p2tr_str.clone();
         p2tr_input.input.metadata = primitives::TransactionLoadMetadata::Bitcoin {
+            payments: vec![],
             utxos: vec![crate::testkit::signer_mock::mock_utxo_with("0202020202020202020202020202020202020202020202020202020202020202", 0, "100000", &p2tr_str)],
         };
         let raw_p2tr = BitcoinChainSigner::new(BitcoinChain::Bitcoin).sign_transfer(&p2tr_input, &TEST_PRIVATE_KEY).unwrap();

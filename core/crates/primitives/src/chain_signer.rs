@@ -1,6 +1,10 @@
-use crate::{SignerError, SignerInput};
+use crate::{SignerError, SignerInput, UtxoPlan};
 
 pub trait ChainSigner: Send + Sync {
+    fn utxo_plan(&self, _input: &SignerInput) -> Result<UtxoPlan, SignerError> {
+        SignerError::invalid_input_err("unsupported UTXO transfer")
+    }
+
     fn sign_transfer(&self, _input: &SignerInput, _private_key: &[u8]) -> Result<String, SignerError> {
         Err(SignerError::SigningError("sign_transfer not implemented".to_string()))
     }

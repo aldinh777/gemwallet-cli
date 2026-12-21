@@ -19,6 +19,7 @@ pub fn mock_signer_input(sender_address: String, destination_address: String) ->
             memo: None,
             is_max_value: false,
             metadata: TransactionLoadMetadata::Zcash {
+                payments: vec![],
                 branch_id: TEST_ZCASH_BRANCH_ID.to_string(),
                 utxos: vec![UTXO {
                     transaction_id: "0000000000000000000000000000000000000000000000000000000000000001".to_string(),

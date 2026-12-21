@@ -1,4 +1,5 @@
 use bitcoin::{Amount, OutPoint, ScriptBuf};
+use primitives::{SignerError, SignerInput, UtxoPlan};
 
 use crate::signer::{address::UnlockingScript, encoding::varint_len};
 
@@ -35,4 +36,13 @@ pub struct SpendPlan {
     pub inputs: Vec<PlanInput>,
     pub outputs: Vec<PlanOutput>,
     pub fee: u64,
+}
+
+impl SpendPlan {
+    pub fn review(&self, input: &SignerInput) -> Result<UtxoPlan, SignerError> {
+        let inputs = self.inputs.iter().map(|i| (i.previous_output.to_string(), i.value.to_sat())).collect();
+        let payment_count = input.metadata.payments().len().max(1);
+        let change = self.outputs.get(payment_count + usize::from(input.get_memo().is_some())).map_or(0, |output| output.value.to_sat());
+        UtxoPlan::from_transfer(input, inputs, change, self.fee)
+    }
 }

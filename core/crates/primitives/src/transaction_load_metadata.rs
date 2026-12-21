@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use num_bigint::BigUint;
 
-use crate::{UTXO, contract_call_data::ContractCallData, solana_nft::SolanaNftStandard, solana_token_program::SolanaTokenProgramId, stake_type::TronStakeData};
+use crate::{TransactionUtxoInput, UTXO, contract_call_data::ContractCallData, solana_nft::SolanaNftStandard, solana_token_program::SolanaTokenProgramId, stake_type::TronStakeData};
 
 pub struct AgentPrivateKey(String);
 
@@ -66,13 +66,16 @@ pub enum TransactionLoadMetadata {
     },
     Bitcoin {
         utxos: Vec<UTXO>,
+        payments: Vec<TransactionUtxoInput>,
     },
     Zcash {
         utxos: Vec<UTXO>,
+        payments: Vec<TransactionUtxoInput>,
         branch_id: String,
     },
     Cardano {
         utxos: Vec<UTXO>,
+        payments: Vec<TransactionUtxoInput>,
         block_number: u64,
     },
     Evm {
@@ -142,6 +145,20 @@ pub enum TransactionLoadMetadata {
 }
 
 impl TransactionLoadMetadata {
+    pub fn payments(&self) -> &[TransactionUtxoInput] {
+        match self {
+            Self::Bitcoin { payments, .. } | Self::Cardano { payments, .. } | Self::Zcash { payments, .. } => payments,
+            _ => &[],
+        }
+    }
+    pub fn set_payments(&mut self, outputs: Vec<TransactionUtxoInput>) -> Result<(), &'static str> {
+        match self {
+            Self::Bitcoin { payments, .. } | Self::Cardano { payments, .. } | Self::Zcash { payments, .. } => *payments = outputs,
+            _ => return Err("Multiple recipients require a UTXO transfer"),
+        }
+        Ok(())
+    }
+
     pub fn get_sequence(&self) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
         match self {
             TransactionLoadMetadata::Ton { sequence, .. } => Ok(*sequence),
@@ -223,7 +240,7 @@ impl TransactionLoadMetadata {
 
     pub fn get_utxos(&self) -> Result<Vec<crate::UTXO>, Box<dyn std::error::Error + Send + Sync>> {
         match self {
-            TransactionLoadMetadata::Bitcoin { utxos } => Ok(utxos.clone()),
+            TransactionLoadMetadata::Bitcoin { utxos, .. } => Ok(utxos.clone()),
             TransactionLoadMetadata::Zcash { utxos, .. } => Ok(utxos.clone()),
             TransactionLoadMetadata::Cardano { utxos, .. } => Ok(utxos.clone()),
             _ => Err("UTXOs not available for this metadata type".into()),
@@ -232,7 +249,7 @@ impl TransactionLoadMetadata {
 
     pub fn get_utxo_value(&self) -> Option<BigUint> {
         match self {
-            TransactionLoadMetadata::Bitcoin { utxos } | TransactionLoadMetadata::Zcash { utxos, .. } | TransactionLoadMetadata::Cardano { utxos, .. } => Some(utxos.iter().map(|utxo| &utxo.value).sum()),
+            TransactionLoadMetadata::Bitcoin { utxos, .. } | TransactionLoadMetadata::Zcash { utxos, .. } | TransactionLoadMetadata::Cardano { utxos, .. } => Some(utxos.iter().map(|utxo| &utxo.value).sum()),
             TransactionLoadMetadata::None
             | TransactionLoadMetadata::Solana { .. }
             | TransactionLoadMetadata::Ton { .. }

@@ -1,6 +1,6 @@
 use gem_hash::blake2::blake2b_224;
 use primitives::hex;
-use primitives::{ChainSigner, SignerError, SignerInput};
+use primitives::{ChainSigner, SignerError, SignerInput, UtxoPlan};
 
 use crate::{
     address::ShelleyAddress,
@@ -12,6 +12,11 @@ use super::extended_key::CardanoExtendedKeyPair;
 pub struct CardanoChainSigner;
 
 impl ChainSigner for CardanoChainSigner {
+    fn utxo_plan(&self, input: &SignerInput) -> Result<UtxoPlan, SignerError> {
+        let plan = plan_transfer(input)?;
+        UtxoPlan::from_utxos(input, &plan.utxos, plan.change, plan.fee)
+    }
+
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         let plan = plan_transfer(&input.input)?;
         let key_pair = CardanoExtendedKeyPair::from_private_key(private_key)?;

@@ -1,11 +1,11 @@
 use gem_hash::blake2::blake2b_256_keyed;
 use num_traits::ToPrimitive;
-use primitives::{ChainSigner, SignerError, SignerInput, hex};
+use primitives::{ChainSigner, SignerError, SignerInput, UtxoPlan, hex};
 use serde::{Deserialize, Serialize};
 use signer::{secp256k1_sign_schnorr, secp256k1_xonly_public_key};
 
 use crate::address::KaspaAddress;
-use crate::planner::plan_kaspa_transfer;
+use crate::planner::{KaspaTransferPlan, plan_kaspa_transfer};
 
 const SIGHASH_KEY: &[u8] = b"TransactionSigningHash";
 const SIGHASH_ALL: u8 = 0x01;
@@ -14,22 +14,30 @@ const SUBNETWORK_ID_NATIVE_HEX: &str = "0000000000000000000000000000000000000000
 #[derive(Default)]
 pub struct KaspaChainSigner;
 
+fn transfer_plan(input: &SignerInput, payments: &[(u64, Vec<u8>)]) -> Result<KaspaTransferPlan, SignerError> {
+    let utxos = input.metadata.get_utxos()?;
+    let feerate = input.fee.gas_price_type.gas_price().to_u64().unwrap_or(1).max(1);
+    plan_kaspa_transfer(&utxos, payments, feerate, input.is_max_value).map_err(SignerError::from_display)
+}
+
 impl ChainSigner for KaspaChainSigner {
+    fn utxo_plan(&self, input: &SignerInput) -> Result<UtxoPlan, SignerError> {
+        let plan = transfer_plan(input, &crate::planner::payment_scripts(input)?)?;
+        UtxoPlan::from_utxos(input, &plan.inputs, plan.change_amount, plan.fee)
+    }
+
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
-        let utxos = input.input.metadata.get_utxos().map_err(|e| SignerError::invalid_input(e.to_string()))?;
-        let amount = input.value.to_u64().ok_or_else(|| SignerError::invalid_input("Kaspa transfer value overflow"))?;
-        let feerate = input.fee.gas_price_type.gas_price().to_u64().unwrap_or(1).max(1);
         let xonly_pk = secp256k1_xonly_public_key(private_key)?;
         let derived_sender = KaspaAddress::from_xonly_public_key(&xonly_pk);
         let sender_address = KaspaAddress::try_parse(&input.input.sender_address).ok_or_else(|| SignerError::invalid_input("invalid Kaspa sender address"))?;
         if derived_sender != sender_address {
             return Err(SignerError::invalid_input("private key does not match Kaspa sender address"));
         }
-        let recipient_address = KaspaAddress::try_parse(&input.input.destination_address).ok_or_else(|| SignerError::invalid_input("invalid Kaspa destination address"))?;
+        let payments = crate::planner::payment_scripts(input)?;
 
         let sender_spk = sender_address.script_public_key();
-        let recipient_spk = recipient_address.script_public_key();
-        let plan = plan_kaspa_transfer(&utxos, amount, feerate, input.input.is_max_value, recipient_spk.len()).map_err(|e| SignerError::invalid_input(e.to_string()))?;
+
+        let plan = transfer_plan(input, &payments)?;
 
         let mut tx_inputs = Vec::with_capacity(plan.inputs.len());
         let mut utxo_entries = Vec::with_capacity(plan.inputs.len());
@@ -47,10 +55,13 @@ impl ChainSigner for KaspaChainSigner {
             });
         }
 
-        let mut tx_outputs = vec![SigningOutput {
-            amount: plan.send_amount,
-            script_public_key: recipient_spk,
-        }];
+        let mut tx_outputs = payments
+            .into_iter()
+            .map(|(amount, script_public_key)| SigningOutput {
+                amount: if input.is_max_value { plan.send_amount } else { amount },
+                script_public_key,
+            })
+            .collect::<Vec<_>>();
         if plan.change_amount > 0 {
             tx_outputs.push(SigningOutput {
                 amount: plan.change_amount,
@@ -341,6 +352,7 @@ mod tests {
                 memo: None,
                 is_max_value: false,
                 metadata: TransactionLoadMetadata::Bitcoin {
+                    payments: vec![],
                     utxos: vec![UTXO {
                         transaction_id: "880eb9819a31821d9d2399e2f35e2433b72637e393d71ecc9b8d0250f49153c3".to_string(),
                         vout: 0,
@@ -358,6 +370,19 @@ mod tests {
             },
         };
 
+        let mut multi = input.clone();
+        multi
+            .input
+            .metadata
+            .set_payments(vec![
+                primitives::TransactionUtxoInput::new(recipient.into(), 80_000_000u64.into()),
+                primitives::TransactionUtxoInput::new(input.sender_address.clone(), 120_000_000u64.into()),
+            ])
+            .unwrap();
+        let signed: SubmitTxRequestJson = serde_json::from_str(&KaspaChainSigner.sign_transfer(&multi, &priv_key).unwrap()).unwrap();
+        assert_eq!(signed.transaction.outputs.len(), 3);
+        assert_eq!(signed.transaction.outputs[0].amount, 80_000_000);
+        assert_eq!(signed.transaction.outputs[1].amount, 120_000_000);
         let signed_json = KaspaChainSigner.sign_transfer(&input, &priv_key).unwrap();
         let parsed: SubmitTxRequestJson = serde_json::from_str(&signed_json).unwrap();
         assert_eq!(parsed.transaction.outputs.len(), 2);

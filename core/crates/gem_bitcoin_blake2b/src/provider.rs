@@ -58,6 +58,7 @@ impl<C: Client> ChainTransactionLoad for BitcoinBlake2bClient<C> {
     async fn get_transaction_preload(&self, input: TransactionPreloadInput) -> Result<TransactionLoadMetadata, Box<dyn Error + Sync + Send>> {
         let utxos = self.get_utxos(&input.sender_address).await?;
         Ok(TransactionLoadMetadata::Bitcoin {
+            payments: vec![],
             utxos: map_utxos(utxos, input.sender_address),
         })
     }

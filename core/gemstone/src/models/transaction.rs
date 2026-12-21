@@ -44,7 +44,7 @@ mod tests {
     use super::*;
     #[test]
     fn test_metadata_without_a_block_stores_none() {
-        let bitcoin = TransactionLoadMetadata::Bitcoin { utxos: vec![] };
+        let bitcoin = TransactionLoadMetadata::Bitcoin { payments: vec![], utxos: vec![] };
         assert_eq!(transaction_metadata_block_number(&bitcoin), None);
 
         let xrp = TransactionLoadMetadata::Xrp {

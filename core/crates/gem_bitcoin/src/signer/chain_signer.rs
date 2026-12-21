@@ -1,4 +1,4 @@
-use primitives::{BitcoinChain, ChainSigner, SignerError, SignerInput};
+use primitives::{BitcoinChain, ChainSigner, SignerError, SignerInput, UtxoPlan};
 
 use crate::signer::{planner::UtxoPlanner, transaction::sign_plan};
 
@@ -13,6 +13,10 @@ impl BitcoinChainSigner {
 }
 
 impl ChainSigner for BitcoinChainSigner {
+    fn utxo_plan(&self, input: &SignerInput) -> Result<UtxoPlan, SignerError> {
+        UtxoPlanner::transfer(self.chain, input)?.review(input)
+    }
+
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         sign_plan(self.chain, &UtxoPlanner::transfer(self.chain, input)?, private_key)
     }

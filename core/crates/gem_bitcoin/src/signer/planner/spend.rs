@@ -6,7 +6,7 @@ use super::inputs::unfunded_sender_input;
 use super::{
     PlanInput, PlanOutput, SpendFee, SpendPlan, SpendRequest, VirtualSizeFee,
     inputs::spendable_inputs,
-    outputs::{dust_threshold, op_return_output, spend_outputs},
+    outputs::{dust_threshold, spend_outputs},
 };
 use crate::signer::address::script_for_address;
 
@@ -33,9 +33,7 @@ impl UtxoPlanner {
 
     #[cfg(any(test, feature = "rpc"))]
     fn fee_spending_all_inputs(request: SpendRequest, fee: &impl SpendFee) -> Result<u64, SignerError> {
-        let payment_script = script_for_address(request.chain, &request.destination_address)?.script_pubkey;
-        let memo_output = request.memo.as_deref().map(op_return_output).transpose()?;
-        let mut outputs = spend_outputs(request.amount, payment_script, memo_output);
+        let mut outputs = spend_outputs(&request)?;
         if !request.is_max {
             outputs.push(PlanOutput::new(0, script_for_address(request.chain, &request.sender_address)?.script_pubkey));
         }
@@ -52,27 +50,14 @@ impl UtxoPlanner {
             return SignerError::invalid_input_err("invalid transaction amount");
         }
 
-        let payment_script = script_for_address(request.chain, &request.destination_address)?.script_pubkey;
-        if !request.is_max && request.amount < dust_threshold(request.chain, &payment_script) {
-            return Err(SignerError::DustThreshold);
-        }
-
+        let outputs = spend_outputs(&request)?;
         let change_script = script_for_address(request.chain, &request.sender_address)?.script_pubkey;
-        let memo_output = request.memo.as_deref().map(op_return_output).transpose()?;
         let spendable_inputs = spendable_inputs(request.chain, &request.sender_address, request.utxos)?;
         let target = if request.is_max { SpendTarget::Max } else { SpendTarget::Exact(request.amount) };
-        Self::select_inputs_and_build_plan(request.chain, target, fee, payment_script, change_script, memo_output, spendable_inputs)
+        Self::select_inputs_and_build_plan(request.chain, target, fee, outputs, change_script, spendable_inputs)
     }
 
-    fn select_inputs_and_build_plan(
-        chain: BitcoinChain,
-        target: SpendTarget,
-        fee: &impl SpendFee,
-        payment_script: ScriptBuf,
-        change_script: ScriptBuf,
-        memo_output: Option<PlanOutput>,
-        mut spendable_inputs: Vec<PlanInput>,
-    ) -> Result<SpendPlan, SignerError> {
+    fn select_inputs_and_build_plan(chain: BitcoinChain, target: SpendTarget, fee: &impl SpendFee, outputs: Vec<PlanOutput>, change_script: ScriptBuf, mut spendable_inputs: Vec<PlanInput>) -> Result<SpendPlan, SignerError> {
         spendable_inputs.sort_by(|left, right| right.value.cmp(&left.value).then_with(|| left.previous_output.cmp(&right.previous_output)));
 
         let input_count = spendable_inputs.len();
@@ -89,10 +74,10 @@ impl UtxoPlanner {
             let value = match target {
                 // Max spends every input, so only build the plan once all inputs are gathered.
                 SpendTarget::Max if index + 1 < input_count => continue,
-                SpendTarget::Max => return Self::build_max_plan(chain, fee, &payment_script, &memo_output, &selected, selected_amount),
+                SpendTarget::Max => return Self::build_max_plan(chain, fee, outputs, &selected, selected_amount),
                 SpendTarget::Exact(value) => value,
             };
-            if let Some(plan) = Self::build_exact_plan(chain, value, fee, &payment_script, &change_script, &memo_output, &selected, selected_amount)? {
+            if let Some(plan) = Self::build_exact_plan(chain, value, fee, &outputs, &change_script, &selected, selected_amount)? {
                 return Ok(plan);
             }
         }
@@ -100,29 +85,19 @@ impl UtxoPlanner {
         Err(SignerError::InsufficientFunds)
     }
 
-    fn build_max_plan(chain: BitcoinChain, fee: &impl SpendFee, payment_script: &ScriptBuf, memo_output: &Option<PlanOutput>, selected: &[PlanInput], selected_amount: u64) -> Result<SpendPlan, SignerError> {
+    fn build_max_plan(chain: BitcoinChain, fee: &impl SpendFee, mut outputs: Vec<PlanOutput>, selected: &[PlanInput], selected_amount: u64) -> Result<SpendPlan, SignerError> {
         // Output value doesn't affect fee size; size the fee from the output shape, then spend the rest.
-        let mut outputs = spend_outputs(0, payment_script.clone(), memo_output.clone());
         let fee = fee.estimate_fee(selected, &outputs);
         let value = selected_amount.checked_sub(fee).filter(|value| *value > 0).ok_or(SignerError::InsufficientFunds)?;
-        if value < dust_threshold(chain, payment_script) {
+        if value < dust_threshold(chain, &outputs[0].script_pubkey) {
             return Err(SignerError::DustThreshold);
         }
         outputs[0].value = bitcoin::Amount::from_sat(value);
         Ok(SpendPlan { inputs: selected.to_vec(), outputs, fee })
     }
 
-    fn build_exact_plan(
-        chain: BitcoinChain,
-        value: u64,
-        fee: &impl SpendFee,
-        payment_script: &ScriptBuf,
-        change_script: &ScriptBuf,
-        memo_output: &Option<PlanOutput>,
-        selected: &[PlanInput],
-        selected_amount: u64,
-    ) -> Result<Option<SpendPlan>, SignerError> {
-        let mut outputs = spend_outputs(value, payment_script.clone(), memo_output.clone());
+    fn build_exact_plan(chain: BitcoinChain, value: u64, fee: &impl SpendFee, payments: &[PlanOutput], change_script: &ScriptBuf, selected: &[PlanInput], selected_amount: u64) -> Result<Option<SpendPlan>, SignerError> {
+        let mut outputs = payments.to_vec();
         let remainder_after = |fee: u64| selected_amount.checked_sub(value).and_then(|remaining| remaining.checked_sub(fee));
 
         let fee_without_change = fee.estimate_fee(selected, &outputs);
@@ -180,6 +155,56 @@ mod tests {
         assert!(sub_one.fee > 0);
         assert!(sub_one.fee < one_sat.fee);
         assert_eq!(sub_one.outputs[0].value.to_sat(), 5_000);
+    }
+
+    #[test]
+    fn review_uses_only_selected_inputs_and_actual_change() {
+        for amount in ["5000", "19600"] {
+            let mut input = mock_signer_input(amount, false);
+            let plan = UtxoPlanner::transfer(BitcoinChain::Bitcoin, &input).unwrap();
+            input.fee.fee = plan.fee.into();
+            let review = plan.review(&input).unwrap();
+            assert_eq!(review.inputs.len(), 1);
+            assert_eq!(review.inputs[0], (plan.inputs[0].previous_output.to_string(), 20_000));
+            assert!(review.balance > review.inputs[0].1);
+            assert_eq!(review.change, 20_000 - input.value_as_u64().unwrap() - plan.fee);
+            assert_eq!(review.change == 0, amount == "19600");
+            input.fee.fee += 1;
+            assert!(plan.review(&input).is_err());
+        }
+    }
+
+    #[test]
+    fn multiple_payments_price_every_output_and_check_totals() {
+        let mut input = mock_signer_input("22000", false);
+        let fee = transfer_fee(&input).unwrap();
+        let outputs = |amount: u64| {
+            vec![
+                primitives::TransactionUtxoInput::new(input.destination_address.clone(), (22000 - amount).into()),
+                primitives::TransactionUtxoInput::new(input.sender_address.clone(), amount.into()),
+            ]
+        };
+        let valid = outputs(10000);
+        let dust = outputs(1);
+        input.input.metadata.set_payments(valid).unwrap();
+        let plan = UtxoPlanner::transfer(BitcoinChain::Bitcoin, &input).unwrap();
+        assert_eq!(plan.outputs[0].value.to_sat(), 12000);
+        assert_eq!(plan.outputs[1].value.to_sat(), 10000);
+        assert!(plan.outputs[2].script_pubkey.is_op_return());
+        assert!(plan.fee > fee);
+        assert_eq!(plan.fee, transfer_fee(&input).unwrap());
+        input.fee.fee = plan.fee.into();
+        let review = plan.review(&input).unwrap();
+        assert_eq!(review.change, plan.outputs[3].value.to_sat());
+        assert_eq!(review.outputs, input.metadata.payments());
+        assert_eq!(sum_inputs(&plan.inputs).unwrap(), plan.outputs.iter().map(|o| o.value.to_sat()).sum::<u64>() + plan.fee);
+        input.input.is_max_value = true;
+        assert!(UtxoPlanner::transfer(BitcoinChain::Bitcoin, &input).is_err());
+        input.input.is_max_value = false;
+        input.input.metadata.set_payments(dust).unwrap();
+        assert_eq!(UtxoPlanner::transfer(BitcoinChain::Bitcoin, &input).unwrap_err(), SignerError::DustThreshold);
+        input.input.value = 1u64.into();
+        assert!(UtxoPlanner::transfer(BitcoinChain::Bitcoin, &input).is_err());
     }
 
     #[test]

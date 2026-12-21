@@ -9,14 +9,22 @@ use super::PlanOutput;
 
 const MAX_OP_RETURN_BYTES: usize = 80;
 
-// OP_RETURN is placed at output index 1 (after the destination): required by Chainflip's
-// vault-swap scanner, accepted by THORChain which scans all outputs.
-pub(super) fn spend_outputs(amount: u64, payment_script: ScriptBuf, memo_output: Option<PlanOutput>) -> Vec<PlanOutput> {
-    let mut outputs = vec![PlanOutput::new(amount, payment_script)];
-    if let Some(output) = memo_output {
-        outputs.push(output);
+pub(super) fn spend_outputs(request: &super::SpendRequest) -> Result<Vec<PlanOutput>, SignerError> {
+    if request.payments.is_empty() || (request.is_max && request.payments.len() != 1) || request.payments.iter().try_fold(0u64, |sum, (_, v)| sum.checked_add(*v)) != Some(request.amount) {
+        return SignerError::invalid_input_err("invalid transaction amount");
     }
-    outputs
+    let mut outputs = Vec::new();
+    for (address, amount) in &request.payments {
+        let script = crate::signer::address::script_for_address(request.chain, address)?.script_pubkey;
+        if !request.is_max && *amount < dust_threshold(request.chain, &script) {
+            return Err(SignerError::DustThreshold);
+        }
+        outputs.push(PlanOutput::new(*amount, script));
+    }
+    if let Some(data) = &request.memo {
+        outputs.push(op_return_output(data)?);
+    }
+    Ok(outputs)
 }
 
 pub(super) fn op_return_output(data: &[u8]) -> Result<PlanOutput, SignerError> {

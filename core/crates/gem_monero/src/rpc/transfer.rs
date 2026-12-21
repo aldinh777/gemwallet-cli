@@ -1,4 +1,5 @@
 pub use crate::validate_recipient;
+use primitives::{TransactionUtxoInput, UtxoPlan};
 use std::{
     collections::HashMap,
     ops::{Bound, RangeBounds},
@@ -56,9 +57,8 @@ pub enum TransferError {
 
 pub struct PreparedTransfer {
     transaction: SignableTransaction,
-    recipient: String,
+    plan: UtxoPlan,
     amount: u64,
-    fee: u64,
     checkpoint: ScanCheckpoint,
     key_images: Vec<[u8; 32]>,
 }
@@ -70,8 +70,12 @@ impl std::fmt::Debug for PreparedTransfer {
 }
 
 impl PreparedTransfer {
+    pub fn plan(&self) -> &UtxoPlan {
+        &self.plan
+    }
+
     pub fn recipient(&self) -> &str {
-        &self.recipient
+        &self.plan.outputs[0].address
     }
 
     pub fn amount(&self) -> u64 {
@@ -79,7 +83,7 @@ impl PreparedTransfer {
     }
 
     pub fn fee(&self) -> u64 {
-        self.fee
+        self.plan.fee
     }
 
     pub fn sign(self, scanner: &BlockScanner, scan: &ScanState) -> Result<SignedTransfer, TransferError> {
@@ -87,7 +91,7 @@ impl PreparedTransfer {
             return Err(TransferError::Unsynchronized);
         }
         let transaction = scanner.sign_transaction(self.transaction)?;
-        if !matches!(&transaction, Transaction::V2 { proofs: Some(proofs), .. } if proofs.base.fee == self.fee) {
+        if !matches!(&transaction, Transaction::V2 { proofs: Some(proofs), .. } if proofs.base.fee == self.plan.fee) {
             return Err(TransferError::Fee);
         }
         Ok(SignedTransfer {
@@ -129,18 +133,35 @@ impl std::fmt::Debug for SignedTransfer {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum TransferAmount {
+    Batch(Vec<TransactionUtxoInput>),
     Exact(u64),
     Max,
 }
 
 pub async fn prepare_transfer(client: &impl Client, mut scanner: BlockScanner, scan: &ScanState, recipient: String, amount: TransferAmount) -> Result<PreparedTransfer, TransferError> {
     let address = crate::parse_recipient(&recipient).ok_or(TransferError::Recipient)?;
+    let is_max = matches!(amount, TransferAmount::Max);
+    let mut destinations = Vec::new();
+    let mut payments = Vec::new();
     let minimum = match amount {
         TransferAmount::Exact(0) => return Err(TransferError::Amount),
         TransferAmount::Exact(amount) => amount,
         TransferAmount::Max => 1,
+        TransferAmount::Batch(batch) => {
+            if batch.len() < 2 || batch[0].address != recipient {
+                return Err(TransferError::Recipient);
+            }
+            let mut total = 0u64;
+            for payment in &batch {
+                let value = u64::try_from(&payment.value).ok().filter(|v| *v > 0).ok_or(TransferError::Amount)?;
+                total = total.checked_add(value).ok_or(TransferError::Amount)?;
+                destinations.push((crate::parse_recipient(&payment.address).ok_or(TransferError::Recipient)?, value));
+            }
+            payments = batch;
+            total
+        }
     };
     let height = mainnet_height(client).await?;
     let checkpoint = scan.checkpoints().next_back().ok_or(TransferError::Unsynchronized)?;
@@ -163,7 +184,47 @@ pub async fn prepare_transfer(client: &impl Client, mut scanner: BlockScanner, s
     let mut outgoing_key = Zeroizing::new([0; 32]);
     OsRng.try_fill_bytes(outgoing_key.as_mut()).map_err(|_| TransferError::Random)?;
 
-    let build = |inputs, amount| SignableTransaction::new(RctType::ClsagBulletproofPlus, outgoing_key.clone(), inputs, vec![(address, amount)], Change::new(change.clone(), None), Vec::new(), fee_rate);
+    let build = |inputs, amount| {
+        SignableTransaction::new(
+            RctType::ClsagBulletproofPlus,
+            outgoing_key.clone(),
+            inputs,
+            if destinations.is_empty() { vec![(address, amount)] } else { destinations.clone() },
+            Change::new(change.clone(), None),
+            Vec::new(),
+            fee_rate,
+        )
+    };
+    let sender = change.legacy_address(monero_wallet::address::Network::Mainnet).to_string();
+    let balance = scan.balance(chain_time)?.spendable;
+    let finish = |transaction: SignableTransaction, amount: u64, inputs: Vec<(String, u64)>, key_images| {
+        let fee = transaction.necessary_fee();
+        let change = inputs
+            .iter()
+            .try_fold(0u64, |total, (_, value)| total.checked_add(*value))
+            .and_then(|sum| sum.checked_sub(amount))
+            .and_then(|remaining| remaining.checked_sub(fee))
+            .ok_or(TransferError::Fee)?;
+        if payments.is_empty() {
+            payments.push(TransactionUtxoInput::new(recipient, amount.into()));
+        }
+        let plan = UtxoPlan {
+            sender,
+            balance,
+            inputs,
+            outputs: payments,
+            change,
+            fee,
+        };
+        Ok(PreparedTransfer {
+            transaction,
+            amount,
+            plan,
+            checkpoint,
+            key_images,
+        })
+    };
+    let mut selected = Vec::new();
     let mut inputs = Vec::new();
     let mut key_images = Vec::new();
     let mut input_amount = 0u128;
@@ -175,29 +236,24 @@ pub async fn prepare_transfer(client: &impl Client, mut scanner: BlockScanner, s
         };
         let index = received.iter().position(|scanned| scanned.key_image == key_image && scanned.output.commitment().amount == value).ok_or(TransferError::Output)?;
         let output = received.swap_remove(index);
+        selected.push((format!("{}:{}", encode_hex(output.output.transaction()), output.output.index_in_transaction()), value));
         inputs.push(OutputWithDecoys::new(&mut OsRng, &node, RING_SIZE, node.tip, output.output).await?);
         key_images.push(key_image);
         input_amount += u128::from(value);
-        let TransferAmount::Exact(amount) = amount else { continue };
+        if is_max {
+            continue;
+        }
+        let amount = minimum;
         if input_amount <= u128::from(amount) {
             continue;
         }
         match build(inputs.clone(), amount) {
-            Ok(transaction) => {
-                return Ok(PreparedTransfer {
-                    fee: transaction.necessary_fee(),
-                    transaction,
-                    recipient,
-                    amount,
-                    checkpoint,
-                    key_images,
-                });
-            }
+            Ok(transaction) => return finish(transaction, amount, selected, key_images),
             Err(SendError::NotEnoughFunds { .. }) => {}
             Err(error) => return Err(error.into()),
         }
     }
-    if matches!(amount, TransferAmount::Max) {
+    if is_max {
         let estimate = match build(inputs.clone(), minimum) {
             Ok(estimate) => estimate,
             Err(SendError::NotEnoughFunds { .. }) => return Err(TransferError::Insufficient),
@@ -213,14 +269,7 @@ pub async fn prepare_transfer(client: &impl Client, mut scanner: BlockScanner, s
         if transaction.necessary_fee() != fee {
             return Err(TransferError::Fee);
         }
-        return Ok(PreparedTransfer {
-            transaction,
-            recipient,
-            amount,
-            fee,
-            checkpoint,
-            key_images,
-        });
+        return finish(transaction, amount, selected, key_images);
     }
     Err(TransferError::Insufficient)
 }
@@ -497,6 +546,18 @@ mod tests {
         assert!(!validate_recipient(&recipient.view_pair().unwrap().legacy_address(Network::Testnet).to_string()));
         let destination = recipient.view_pair().unwrap().legacy_address(Network::Mainnet).to_string();
         let amount = 1_000_000_000_000;
+        let payments = vec![
+            TransactionUtxoInput::new(destination.clone(), 400_000_000_000u64.into()),
+            TransactionUtxoInput::new(scanner.view_pair().unwrap().legacy_address(Network::Mainnet).to_string(), 600_000_000_000u64.into()),
+        ];
+        let batch = prepare_transfer(&client, scanner.clone(), &scan, destination.clone(), TransferAmount::Batch(payments.clone())).await.unwrap();
+        assert_eq!(batch.plan().outputs, payments);
+        assert_eq!(batch.plan().balance, funded_amount);
+        assert_eq!(batch.plan().inputs.len(), 1);
+        assert_eq!(batch.plan().inputs[0].1, funded_amount);
+        assert_eq!(batch.plan().change + batch.fee() + batch.amount(), funded_amount);
+        assert_eq!(batch.amount(), amount);
+        assert_eq!(batch.sign(&scanner, &scan).unwrap().transaction().unwrap().prefix().outputs.len(), 3);
         let prepared = prepare_transfer(&client, scanner.clone(), &scan, destination.clone(), TransferAmount::Exact(amount)).await.unwrap();
         assert_eq!(prepared.recipient(), destination);
         assert_eq!(prepared.amount(), amount);
@@ -547,6 +608,7 @@ mod tests {
         frozen.toggle_frozen(&frozen.unspent_outputs()[0]).unwrap();
         let max = prepare_transfer(&client, scanner.clone(), &frozen, destination, TransferAmount::Max).await.unwrap();
         assert_eq!(max.amount() + max.fee(), funded_amount);
+        assert_eq!(max.plan().change, 0);
         max.sign(&scanner, &scan).unwrap();
 
         let receiving_block = Block::new(

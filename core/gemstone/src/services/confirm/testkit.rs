@@ -208,6 +208,7 @@ impl GemConfirmData {
             input: GemConfirmInput { transfer, ..data.input },
             fee: TransactionFee { fee: TEST_BITCOIN_FEE.into(), ..data.fee },
             metadata: TransactionLoadMetadata::Bitcoin {
+                payments: vec![],
                 utxos: utxo_values.iter().map(|value| UTXO::mock_with_value(*value)).collect(),
             },
             ..data
@@ -225,6 +226,7 @@ impl GemConfirmData {
             input: GemConfirmInput { transfer, ..data.input },
             fee: TransactionFee { fee: TEST_CARDANO_FEE.into(), ..data.fee },
             metadata: TransactionLoadMetadata::Cardano {
+                payments: vec![],
                 utxos: utxo_values.iter().map(|value| UTXO::mock_with_value(*value)).collect(),
                 block_number: 0,
             },

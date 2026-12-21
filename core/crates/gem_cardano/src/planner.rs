@@ -14,10 +14,10 @@ const FEE_COEFFICIENT_MILLI_LOVELACE: u64 = 44_046;
 const MILLI_LOVELACE: u64 = 1_000;
 
 pub(crate) struct TransactionPlan {
-    utxos: Vec<UTXO>,
+    pub(crate) utxos: Vec<UTXO>,
     amount: u64,
     pub(crate) fee: u64,
-    change: u64,
+    pub(crate) change: u64,
 }
 
 pub(crate) fn plan_transfer(input: &TransactionLoadInput) -> Result<TransactionPlan, SignerError> {
@@ -68,12 +68,24 @@ pub(crate) fn transfer_fee(input: &TransactionLoadInput) -> Result<u64, SignerEr
 }
 
 pub(crate) fn transaction_from_plan(input: &TransactionLoadInput, plan: &TransactionPlan) -> Result<Transaction, SignerError> {
-    let destination = ShelleyAddress::parse(transaction_destination_address(input))?;
     let expiration_block_number = input.metadata.get_block_number()? + CARDANO_EXPIRATION_BLOCK_OFFSET;
-    let mut outputs = vec![TransactionOutput {
-        address: destination.as_bytes().to_vec(),
-        amount: plan.amount,
-    }];
+    let mut outputs = Vec::new();
+    if input.metadata.payments().is_empty() {
+        outputs.push(TransactionOutput {
+            address: ShelleyAddress::parse(transaction_destination_address(input))?.as_bytes().to_vec(),
+            amount: plan.amount,
+        });
+    } else {
+        for (address, amount) in input.utxo_payments()? {
+            if amount < MIN_OUTPUT_LOVELACE {
+                return Err(SignerError::DustThreshold);
+            }
+            outputs.push(TransactionOutput {
+                address: ShelleyAddress::parse(address)?.as_bytes().to_vec(),
+                amount,
+            });
+        }
+    }
 
     if plan.change > 0 {
         let change = ShelleyAddress::parse(&input.sender_address)?;
@@ -243,6 +255,7 @@ mod tests {
     fn test_unaffordable_send_is_insufficient_balance() {
         let input = TransactionLoadInput {
             metadata: TransactionLoadMetadata::Cardano {
+                payments: vec![],
                 block_number: TEST_BLOCK_NUMBER,
                 utxos: vec![UTXO {
                     transaction_id: "f074134aabbfb13b8aec7cf5465b1e5a862bde5cb88532cc7e64619179b3e767".to_string(),
@@ -272,6 +285,7 @@ mod tests {
 
         let input = TransactionLoadInput {
             metadata: TransactionLoadMetadata::Cardano {
+                payments: vec![],
                 block_number: TEST_BLOCK_NUMBER,
                 utxos: vec![],
             },
@@ -287,6 +301,7 @@ mod tests {
         let input = TransactionLoadInput {
             destination_address: address.to_string(),
             metadata: TransactionLoadMetadata::Cardano {
+                payments: vec![],
                 block_number: TEST_BLOCK_NUMBER,
                 utxos: vec![UTXO {
                     address: address.to_string(),
@@ -300,6 +315,21 @@ mod tests {
 
         let plan = plan_transfer(&input).unwrap();
         assert_eq!(plan.fee, 168_567);
+        let mut input = input;
+        input.value = 3_000_000u64.into();
+        input
+            .metadata
+            .set_payments(vec![
+                primitives::TransactionUtxoInput::new(address.to_owned(), 1_000_000u64.into()),
+                primitives::TransactionUtxoInput::new(TO_ADDRESS.to_owned(), 2_000_000u64.into()),
+            ])
+            .unwrap();
+        let multi = plan_transfer(&input).unwrap();
+        let tx = transaction_from_plan(&input, &multi).unwrap();
+        assert_eq!(tx.outputs.len(), 3);
+        assert_eq!(tx.outputs[1].amount, 2_000_000);
+        assert_eq!(tx.outputs[1].address, ShelleyAddress::parse(TO_ADDRESS).unwrap().as_bytes());
+        assert!(multi.fee > plan.fee);
         assert_eq!(plan.change, 7_767_408);
     }
 
@@ -328,6 +358,7 @@ mod tests {
     fn test_plan_transfer_validation() {
         let mut input = TransactionLoadInput::mock_cardano(OWN_ADDRESS_1, "1");
         input.metadata = TransactionLoadMetadata::Cardano {
+            payments: vec![],
             block_number: TEST_BLOCK_NUMBER,
             utxos: vec![UTXO {
                 transaction_id: "zz".to_string(),
@@ -358,6 +389,7 @@ mod tests {
 
         input = TransactionLoadInput::mock_cardano(OWN_ADDRESS_1, "1");
         input.metadata = TransactionLoadMetadata::Cardano {
+            payments: vec![],
             block_number: TEST_BLOCK_NUMBER,
             utxos: vec![UTXO {
                 transaction_id: "f074134aabbfb13b8aec7cf5465b1e5a862bde5cb88532cc7e64619179b3e767".to_string(),

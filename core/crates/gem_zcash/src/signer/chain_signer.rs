@@ -1,11 +1,15 @@
 use gem_bitcoin::signer::{PlanSigningKey, SpendPlan};
-use primitives::{BitcoinChain, ChainSigner, SignerError, SignerInput};
+use primitives::{BitcoinChain, ChainSigner, SignerError, SignerInput, UtxoPlan};
 
 use super::{plan::Plan, signing::Signer};
 
 pub struct ZcashChainSigner;
 
 impl ChainSigner for ZcashChainSigner {
+    fn utxo_plan(&self, input: &SignerInput) -> Result<UtxoPlan, SignerError> {
+        Plan::transfer(input)?.review(input)
+    }
+
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         self.sign_plan(input, &Plan::transfer(input)?, private_key)
     }
@@ -48,7 +52,10 @@ mod tests {
     #[test]
     fn test_sign_requires_branch_id() {
         let mut input = mock_transfer_input(BitcoinChain::Zcash);
-        input.input.metadata = primitives::TransactionLoadMetadata::Bitcoin { utxos: input.metadata.get_utxos().unwrap() };
+        input.input.metadata = primitives::TransactionLoadMetadata::Bitcoin {
+            payments: vec![],
+            utxos: input.metadata.get_utxos().unwrap(),
+        };
         assert_eq!(ZcashChainSigner.sign_transfer(&input, &TEST_PRIVATE_KEY).unwrap_err(), SignerError::invalid_input("missing Zcash branch id"));
     }
 }

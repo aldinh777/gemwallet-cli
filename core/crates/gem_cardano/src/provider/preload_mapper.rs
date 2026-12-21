@@ -7,6 +7,7 @@ use crate::models::utxo::UTXO as CardanoUTXO;
 
 pub(crate) fn map_transaction_preload(utxos: Vec<CardanoUTXO>, block_number: u64) -> TransactionLoadMetadata {
     TransactionLoadMetadata::Cardano {
+        payments: vec![],
         utxos: utxos.into_iter().filter(|utxo| utxo.tokens.is_empty()).map(UTXO::from).collect(),
         block_number,
     }

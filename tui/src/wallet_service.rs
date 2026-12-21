@@ -1722,6 +1722,7 @@ mod tests {
                     memo: None,
                     is_max_value: false,
                     metadata: TransactionLoadMetadata::Bitcoin {
+                        payments: vec![],
                         utxos: vec![UTXO {
                             transaction_id: "0101010101010101010101010101010101010101010101010101010101010101".to_string(),
                             vout: 0,
@@ -1758,6 +1759,7 @@ mod tests {
                 memo: None,
                 is_max_value: false,
                 metadata: TransactionLoadMetadata::Bitcoin {
+                    payments: vec![],
                     utxos: vec![UTXO {
                         transaction_id: "0101010101010101010101010101010101010101010101010101010101010101".to_string(),
                         vout: 0,

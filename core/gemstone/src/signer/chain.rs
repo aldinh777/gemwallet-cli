@@ -20,7 +20,7 @@ use gem_tron::signer::TronChainSigner;
 use gem_xrp::signer::XrpChainSigner;
 use gem_zcash::ZcashChainSigner;
 use primitives::swap::{ApprovalData, SwapData, SwapQuoteDataType};
-use primitives::{Asset, BitcoinChain, Chain, ChainSigner, ChainType, SignerError, SignerInput, TransactionInputType, TransactionLoadInput, TransactionType, TransferDataOutputType};
+use primitives::{Asset, BitcoinChain, Chain, ChainSigner, ChainType, SignerError, SignerInput, TransactionInputType, TransactionLoadInput, TransactionType, TransferDataOutputType, UtxoPlan};
 use zeroize::Zeroizing;
 
 struct LocalScanSigner;
@@ -69,6 +69,10 @@ impl ChainTransactionSigner {
             chain: Chain::Ton,
             signer: Box::new(TonChainSigner { wallet_id }),
         }
+    }
+
+    pub fn utxo_plan(&self, input: &SignerInput) -> Result<UtxoPlan, SignerError> {
+        self.signer.utxo_plan(input)
     }
 
     pub fn sign_input(&self, input: SignerInput, private_key: Zeroizing<Vec<u8>>) -> Result<Vec<GemSignedTransaction>, GemstoneError> {

@@ -123,6 +123,7 @@ mod tests {
         let client = BitcoinClient::new(MockClient::new(), BitcoinChain::BitcoinCash);
         let mut input = mock_transfer_input(BitcoinChain::BitcoinCash).input;
         input.metadata = TransactionLoadMetadata::Bitcoin {
+            payments: vec![],
             utxos: vec![mock_utxo_with("0000000000000000000000000000000000000000000000000000000000000001", 0, "50000", &input.sender_address)],
         };
 

@@ -7508,7 +7508,7 @@ mod tests {
         assert_eq!(refreshed.balance.available, coin.balance.available);
         frozen.split_balance(&mut refreshed, &listed[..1]);
         assert_eq!(refreshed.balance.frozen, 0u32.into());
-        let mut metadata = TransactionLoadMetadata::Bitcoin { utxos: outputs.clone() };
+        let mut metadata = TransactionLoadMetadata::Bitcoin { payments: vec![], utxos: outputs.clone() };
         assert!(store.exclude_frozen(chain, address, &mut metadata).unwrap());
         let load = TransactionLoadData {
             fee: TransactionFee::new_from_fee(1000.into(), asset.id.clone()),
@@ -7522,7 +7522,7 @@ mod tests {
         app.handle_key(KeyCode::Char('c').into());
         app.handle_background(BackgroundEvent::OutputsFound(request(&app), Ok((coin, listed))));
         app.handle_key(KeyCode::Enter.into());
-        assert!(app.store.exclude_frozen(chain, address, &mut TransactionLoadMetadata::Bitcoin { utxos: outputs }).is_err());
+        assert!(app.store.exclude_frozen(chain, address, &mut TransactionLoadMetadata::Bitcoin { payments: vec![], utxos: outputs }).is_err());
         for code in [KeyCode::Enter, KeyCode::Down, KeyCode::Enter, KeyCode::Esc, KeyCode::Esc] {
             app.handle_key(code.into());
         }

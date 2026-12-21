@@ -224,6 +224,7 @@ impl TransactionLoadInput {
             memo: None,
             is_max_value: false,
             metadata: TransactionLoadMetadata::Cardano {
+                payments: vec![],
                 block_number: 189_992_800,
                 utxos: vec![
                     UTXO {

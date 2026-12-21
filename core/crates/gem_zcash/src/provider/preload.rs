@@ -22,6 +22,7 @@ impl<C: Client> ChainTransactionLoad for ZcashProvider<C> {
         let (utxos, node_info) = futures::try_join!(self.client.get_utxos(&input.sender_address), self.client.get_node_info())?;
         let branch_id = node_info.backend.consensus.ok_or("Branch ID not found")?.nextblock;
         Ok(TransactionLoadMetadata::Zcash {
+            payments: vec![],
             utxos: map_utxos(utxos, input.sender_address),
             branch_id,
         })

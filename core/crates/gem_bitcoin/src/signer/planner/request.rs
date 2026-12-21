@@ -8,7 +8,7 @@ use primitives::{Asset, BitcoinChain, SignerError, SignerInput, UTXO};
 pub struct SpendRequest {
     pub chain: BitcoinChain,
     pub sender_address: String,
-    pub destination_address: String,
+    pub payments: Vec<(String, u64)>,
     pub amount: u64,
     pub is_max: bool,
     pub memo: Option<Vec<u8>>,
@@ -22,7 +22,7 @@ impl SpendRequest {
         Ok(Self {
             chain,
             sender_address: input.sender_address.clone(),
-            destination_address: input.destination_address.clone(),
+            payments: input.utxo_payments()?.into_iter().map(|(a, v)| (a.to_owned(), v)).collect(),
             amount: input.value_as_u64()?,
             is_max: input.is_max_value,
             memo: input.get_memo().map(|memo| memo.as_bytes().to_vec()),
@@ -39,11 +39,15 @@ impl SpendRequest {
             SwapQuoteDataType::Contract => return SignerError::invalid_input_err("unsupported Bitcoin contract swap"),
         };
 
+        if !input.metadata.payments().is_empty() {
+            return SignerError::invalid_input_err("unsupported swap payments");
+        }
+        let amount = swap.data.value.to_u64().ok_or_else(|| SignerError::invalid_input(format!("{} swap amount is too large", chain.get_chain())))?;
         Ok(Self {
             chain,
             sender_address: input.sender_address.clone(),
-            destination_address: swap.data.to.clone(),
-            amount: swap.data.value.to_u64().ok_or_else(|| SignerError::invalid_input(format!("{} swap amount is too large", chain.get_chain())))?,
+            payments: vec![(swap.data.to.clone(), amount)],
+            amount,
             is_max: swap.quote.use_max_amount.unwrap_or(input.is_max_value),
             memo,
             utxos: input.metadata.get_utxos()?,

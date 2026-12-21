@@ -17,10 +17,11 @@ pub fn mock_transfer_input(chain: BitcoinChain) -> SignerInput {
 pub fn mock_transfer_input_with_utxos(chain: BitcoinChain, sender_address: &str, destination_address: &str, value: &str, utxos: Vec<UTXO>) -> SignerInput {
     let metadata = match chain {
         BitcoinChain::Zcash => TransactionLoadMetadata::Zcash {
+            payments: vec![],
             branch_id: TEST_ZCASH_BRANCH_ID.to_string(),
             utxos,
         },
-        _ => TransactionLoadMetadata::Bitcoin { utxos },
+        _ => TransactionLoadMetadata::Bitcoin { payments: vec![], utxos },
     };
 
     SignerInput::new(
@@ -50,7 +51,7 @@ pub fn mock_funded_transfer_input(chain: BitcoinChain) -> SignerInput {
         BitcoinChain::Bitcoin | BitcoinChain::BitcoinBlake2b | BitcoinChain::BitcoinCash | BitcoinChain::Litecoin | BitcoinChain::Dash | BitcoinChain::Zcash => {}
     }
     match &mut input.input.metadata {
-        TransactionLoadMetadata::Bitcoin { utxos } | TransactionLoadMetadata::Zcash { utxos, .. } => {
+        TransactionLoadMetadata::Bitcoin { utxos, .. } | TransactionLoadMetadata::Zcash { utxos, .. } => {
             utxos[0].value = BigUint::from(100_000_000u64);
         }
         _ => {}

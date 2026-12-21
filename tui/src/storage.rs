@@ -915,7 +915,7 @@ impl LocalStore {
         }
         let Some(frozen) = self.frozen_outputs(chain, address) else { return Ok(false) };
         let outputs = match metadata {
-            TransactionLoadMetadata::Bitcoin { utxos } | TransactionLoadMetadata::Zcash { utxos, .. } | TransactionLoadMetadata::Cardano { utxos, .. } => utxos,
+            TransactionLoadMetadata::Bitcoin { utxos, .. } | TransactionLoadMetadata::Zcash { utxos, .. } | TransactionLoadMetadata::Cardano { utxos, .. } => utxos,
             _ => return Err("Cannot verify frozen transaction inputs".into()),
         };
         validate_outputs(outputs.iter())?;
@@ -1608,9 +1608,13 @@ mod tests {
             store.toggle_frozen(&wallet, address, coin, &[AccountOutput { utxo: output.clone(), pending: false }], 0).unwrap();
             let utxos = vec![uppercase.clone(), other.clone()];
             let mut metadata = if chain == Chain::Cardano {
-                TransactionLoadMetadata::Cardano { utxos, block_number: 1 }
+                TransactionLoadMetadata::Cardano { payments: vec![], utxos, block_number: 1 }
             } else {
-                TransactionLoadMetadata::Zcash { utxos, branch_id: "branch".into() }
+                TransactionLoadMetadata::Zcash {
+                    payments: vec![],
+                    utxos,
+                    branch_id: "branch".into(),
+                }
             };
             assert!(store.exclude_frozen(chain, address, &mut metadata).unwrap());
             assert_eq!(metadata.get_utxos().unwrap().iter().map(|utxo| utxo.vout).collect::<Vec<_>>(), vec![5]);
@@ -1619,7 +1623,7 @@ mod tests {
                 transaction_id: format!("0x{}", output.transaction_id),
                 ..output.clone()
             };
-            assert!(store.exclude_frozen(chain, address, &mut TransactionLoadMetadata::Bitcoin { utxos: vec![invalid] }).is_err());
+            assert!(store.exclude_frozen(chain, address, &mut TransactionLoadMetadata::Bitcoin { payments: vec![], utxos: vec![invalid] }).is_err());
         }
         fs::remove_dir_all(dir).unwrap();
     }
