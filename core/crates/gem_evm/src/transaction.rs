@@ -32,7 +32,7 @@ pub fn decode_transaction_kind(chain: Chain, to: &str, input: Option<&str>, valu
     }
 }
 
-fn decode_calldata_kind(chain: Chain, to: &str, calldata: &[u8]) -> Result<EvmTransactionKind, String> {
+pub fn decode_calldata_kind(chain: Chain, to: &str, calldata: &[u8]) -> Result<EvmTransactionKind, String> {
     match calldata {
         [] => Ok(EvmTransactionKind::Transfer),
         selector if selector.starts_with(&IERC20::approveCall::SELECTOR) => {

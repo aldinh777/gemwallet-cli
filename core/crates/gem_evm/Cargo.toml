@@ -24,6 +24,8 @@ gem_hash = { path = "../gem_hash" }
 signer = { path = "../signer", optional = true }
 
 futures = { workspace = true, optional = true }
+alloy-dyn-abi = { workspace = true }
+alloy-json-abi = { workspace = true }
 alloy-primitives = { workspace = true }
 alloy-sol-types = { workspace = true, features = ["eip712-serde"] }
 serde = { workspace = true }

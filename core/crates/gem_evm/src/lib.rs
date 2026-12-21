@@ -3,6 +3,7 @@ pub mod across;
 pub mod address;
 pub mod address_deserializer;
 pub mod constants;
+pub mod contract_method;
 pub mod contracts;
 pub mod eip712;
 pub mod encode;

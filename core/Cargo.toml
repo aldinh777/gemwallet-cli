@@ -109,6 +109,8 @@ starknet-crypto = { version = "0.8.1" }
 zeroize = { version = "1.9.0" }
 
 # Blockchain
+alloy-dyn-abi = { version = "1.7.3" }
+alloy-json-abi = { version = "1.7.3" }
 alloy-primitives = { version = "1.7.3", default-features = false, features = ["std"] }
 alloy-sol-types = { version = "1.7.3", features = ["eip712-serde"] }
 bitcoin = { version = "0.32.102" }
