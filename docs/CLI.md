@@ -98,6 +98,8 @@ Select an asset in Portfolio and press Enter. Confirm the [network and address t
 
 **Balance** includes funds that may be staked, locked or frozen. Check **Available** in the breakdown when planning a payment and allow for fees. Press `s` to send or `w` to [swap](#swaps).
 
+On an [EVM network](CHAINS.md#evm), press `e` for [Execute Contract](development/TRANSACTIONS.md#execute-contract) beside Copy Address above the QR code. Enter the contract address and a method signature such as `transfer(address,uint256)`. Press Enter to fill in each argument, or paste raw hex calldata in Method instead. Check the full review before pressing `y` to sign and broadcast. A call can transfer tokens or grant spending permissions even when the native value is zero.
+
 ## Contacts and transfers
 
 Press `P` for Contacts. Use `Ctrl+P` in Send to choose a contact or another wallet’s address on the selected network. Use `Ctrl+S` in Send to save a contact. Review shows the name alongside the full address and any memo or destination tag.

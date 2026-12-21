@@ -83,6 +83,7 @@ struct FastNearPublicKeyResponse {
 
 #[derive(Debug, Clone)]
 pub struct PreparedTransfer {
+    pub contract_method: Option<Box<crate::contract::MethodCall>>,
     pub utxo_plan: Option<Box<primitives::UtxoPlan>>,
     pub chain: Chain,
     pub asset: Asset,
@@ -101,6 +102,15 @@ fn same_fee(a: &primitives::TransactionFee, b: &primitives::TransactionFee) -> b
 
 impl PreparedTransfer {
     pub fn matches_review(&self, other: &Self) -> bool {
+        if let TransactionInputType::Generic { extra, .. } = &self.load_input.input_type {
+            let TransactionInputType::Generic { extra: updated, .. } = &other.load_input.input_type else { return false };
+            let (TransactionLoadMetadata::Evm { nonce, chain_id, .. }, TransactionLoadMetadata::Evm { nonce: fresh_nonce, chain_id: fresh_id, .. }) = (&self.load_input.metadata, &other.load_input.metadata) else {
+                return false;
+            };
+            if nonce != fresh_nonce || chain_id != fresh_id || extra.to != updated.to || extra.data != updated.data {
+                return false;
+            }
+        }
         self.utxo_plan == other.utxo_plan
             && self.chain == other.chain
             && self.asset.id == other.asset.id
@@ -249,6 +259,7 @@ fn sum_hypercore_balances(balances: impl IntoIterator<Item = (i64, String)>) -> 
     Ok(totals)
 }
 
+mod contract;
 mod history;
 pub use history::ReferenceMarkets;
 #[cfg(test)]
@@ -1063,6 +1074,7 @@ impl WalletNetwork {
             None
         };
         Ok(PreparedTransfer {
+            contract_method: None,
             utxo_plan,
             chain,
             asset,
@@ -1152,6 +1164,7 @@ impl WalletNetwork {
         load_input.gas_price = load_data.fee.gas_price_type.clone();
 
         Ok(PreparedTransfer {
+            contract_method: None,
             utxo_plan: None,
             chain,
             asset,
@@ -1167,6 +1180,17 @@ impl WalletNetwork {
 
     pub async fn recheck_transfer(&self, wallet: &Wallet, review: &PreparedTransfer) -> Result<PreparedTransfer, String> {
         match review.load_input.input_type {
+            TransactionInputType::Generic { .. } => {
+                let request = TransactionPreloadInput {
+                    input_type: review.load_input.input_type.clone(),
+                    sender_address: review.from_address.clone(),
+                    destination_address: review.to_address.clone(),
+                    references: Vec::new(),
+                };
+                let mut fresh = self.prepare_contract(wallet, request, review.value.clone(), Some(&review.load_input.gas_price)).await?;
+                fresh.contract_method.clone_from(&review.contract_method);
+                Ok(fresh)
+            }
             TransactionInputType::Account { .. } => self.prepare_activation(wallet, review.chain, &review.from_address, review.fee_priority).await,
             TransactionInputType::Transfer { .. } => {
                 self.prepare_transfer(
@@ -1208,6 +1232,7 @@ impl WalletNetwork {
     pub fn build_local_transaction(&self, prepared: &PreparedTransfer, hash: String) -> Transaction {
         let tx_type = match prepared.load_input.input_type {
             TransactionInputType::Account { .. } => TransactionType::AssetActivation,
+            TransactionInputType::Generic { .. } => TransactionType::SmartContractCall,
             _ => TransactionType::Transfer,
         };
         let mut tx = Transaction::new(

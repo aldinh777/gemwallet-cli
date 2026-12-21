@@ -2,6 +2,7 @@ mod app;
 mod backup;
 mod clipboard;
 mod contacts;
+mod contract;
 mod debug_log;
 mod display_currency;
 mod message;

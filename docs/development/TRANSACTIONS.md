@@ -14,6 +14,7 @@ Follow a payment from recipient selection through review, submission and recover
 
 - [Contacts](#contacts)
 - [Receive](#receive)
+- [Execute Contract](#execute-contract)
 - [Send](#send)
 - [Submission checks](#submission-checks)
 - [Swaps](#swaps)
@@ -48,6 +49,21 @@ TON Receive shows the selected address's contract status from the latest native 
 Multichain phrase import checks OpenZeppelin, Argent, Braavos and OKX addresses independently and saves only the Starknet addresses where the scan finds a balance. On Receive, press `f` to add the remaining Starknet addresses. Each account has its own balance and activation status. `A` reviews activation for the selected account. The CLI uses a single Stark signer for these accounts.
 
 The CLI labels the implicit NEAR address and the Polkadot and Kusama Ed25519 addresses `Legacy` in Receive. The Kusama Substrate address is the primary address for mnemonic wallets. Use **Fetch Addresses** in KSM Receive to add the Legacy address to an existing mnemonic wallet.
+
+## Execute Contract
+
+On Receive for an EVM coin or token in a signing wallet, press `e` beside Copy Address above the QR code. The selected network and sender stay fixed.
+
+1. Enter the target contract address.
+2. In Method, enter a Solidity signature such as `transfer(address,uint256)` and press Enter. Use the exact method name and canonical types without parameter names. A method such as `deposit()` needs no arguments. If you already have calldata, paste complete hex bytes in Method, optionally prefixed with `0x`.
+3. Fill in each argument in order. Use decimal integers in base units, `true` or `false` for booleans, hex for bytes and plain text for strings. Use JSON arrays for arrays and tuples, such as `[1,2,3]` or `["Alice",true]`. Quote large integers inside JSON to preserve precision. Editing Method clears the previous arguments.
+4. Leave Value blank for zero. Value uses the network’s native currency even from a token screen. Tempo always sends zero native value and charges a fee token.
+
+The encoded call can contain up to 32 KiB. The method signature comes from your input. The wallet does not verify it against a published contract ABI.
+
+Press Enter on Review to check the RPC chain ID, deployed code, gas estimate and available funds. The selected node receives the call for estimation. Verify the chain ID, sender, contract, native amount, nonce, gas, fee and full calldata. Review shows recognized approval details where available. Unknown calls and nested operations can transfer assets or grant permissions. Gas estimation does not establish what the call will do.
+
+Scroll to the end and press `y` to sign and broadcast. Escape returns to the form. Before signing, the wallet checks the transaction again. For EIP-1559 calls, it keeps the reviewed fee caps while they cover the current base fee, even if the suggested tip changes. A changed nonce, gas limit or fee requires another review. To request a new fee quote, press Escape and open Review again.
 
 ## Send
 

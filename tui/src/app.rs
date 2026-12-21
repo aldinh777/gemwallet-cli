@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
 
 use crate::contacts::{ContactEditor, ContactField, ContactRecipient, RecipientChoice, RecipientSource, contact_addresses};
+use crate::contract::{ContractField, ContractForm};
 use crate::debug_log::{DebugLog, LogLevel, error_reason};
 use crate::message::MessageFormat;
 use crate::network::{BalanceFetchUpdate, ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, WalletNetwork};
@@ -1281,6 +1282,7 @@ pub enum PickerScan<T> {
 }
 
 pub enum Modal {
+    Contract(Box<ContractForm>),
     Outputs(Box<OutputPicker>),
     DisplayCurrency {
         choices: Vec<DisplayCurrency>,
@@ -1554,6 +1556,7 @@ pub enum BackgroundEvent {
         default_added: usize,
         result: Result<Vec<Account>, String>,
     },
+    ContractPrepared(tokio::task::Id, WalletId, Result<PreparedTransfer, String>),
     TransferPrepared(Result<PreparedTransfer, String>),
     Rechecked(u64, WalletId, Box<PreparedTransfer>, Result<PreparedTransfer, String>),
     TransferBroadcast {
@@ -3523,6 +3526,26 @@ impl App {
                     }
                 }
             }
+            BackgroundEvent::ContractPrepared(id, wallet, result) => {
+                let Some(Modal::Contract(form)) = &mut self.modal else { return };
+                if form.pending.as_ref().is_none_or(|task| task.id() != id) {
+                    return;
+                }
+                if self.active_wallet.as_ref().is_none_or(|w| w.id != wallet) {
+                    self.modal = None;
+                    self.set_status("Wallet changed. Open the contract again.", true);
+                    return;
+                }
+                form.pending = None;
+                match result {
+                    Ok(mut prepared) => {
+                        prepared.contract_method = form.method.take();
+                        self.send.reset_review();
+                        self.modal = Some(Modal::ConfirmSend { prepared: Box::new(prepared) });
+                    }
+                    Err(error) => form.error = Some(error),
+                }
+            }
             BackgroundEvent::TransferPrepared(result) => {
                 self.busy_label = None;
                 if self.tab == Tab::Contacts || matches!(self.modal, Some(Modal::PickRecipient { .. } | Modal::SaveToContact { .. } | Modal::ContactEditor(_) | Modal::RemoveContactAddress { .. })) {
@@ -3650,6 +3673,10 @@ impl App {
             return;
         }
         match &mut self.modal {
+            Some(Modal::Contract(form)) => {
+                form.append(text.trim_end_matches(['\r', '\n']));
+                return;
+            }
             Some(Modal::ContactEditor(editor)) => {
                 let text = text.trim_end_matches(['\r', '\n']);
                 if text.chars().any(char::is_control) {
@@ -4503,7 +4530,7 @@ impl App {
             return;
         };
         let monero = selected.asset.chain() == Chain::Monero;
-        if matches!(key.code, KeyCode::Char('s' | 'w' | 'A' | 'f')) {
+        if matches!(key.code, KeyCode::Char('s' | 'w' | 'A' | 'f' | 'e')) {
             if self.active_wallet.as_ref().is_some_and(|wallet| wallet.wallet_type == WalletType::View) {
                 self.set_status("Watch-only wallet. Signing and derivation are unavailable.", true);
                 return;
@@ -4533,6 +4560,11 @@ impl App {
                 }
             }
             KeyCode::Char('c') if key.modifiers.is_empty() && selected.supports_outputs() => self.open_outputs(&selected.asset, &selected.address),
+            KeyCode::Char('e') if key.modifiers.is_empty() => {
+                if let Some(network) = primitives::EVMChain::from_chain(selected.asset.chain()) {
+                    self.modal = Some(Modal::Contract(Box::new(ContractForm::new(network, selected.address.clone()))));
+                }
+            }
             KeyCode::Char('s') if key.modifiers.is_empty() => self.open_receive_send(selected, current_index),
             KeyCode::Char('w') if !monero && self.can_swap_from(&selected.asset.id, &selected.address) => self.open_swap((selected.asset.id.clone(), selected.address.clone())),
             KeyCode::Char('R') if monero => self.open_monero_rescan(),
@@ -5910,6 +5942,7 @@ impl App {
             && matches!(
                 modal,
                 Modal::Outputs(_)
+                    | Modal::ConfirmSend { .. }
                     | Modal::UnlockSaveWarning { .. }
                     | Modal::ExportSecretReveal { .. }
                     | Modal::SignMessage { field: MessageField::Submit, .. }
@@ -5960,6 +5993,44 @@ impl App {
         let (navigation, step) = navigation_key(key, self.scroll.visible_rows.get());
         match &mut modal {
             Modal::Swap(_) => unreachable!(),
+            Modal::Contract(form) => match key.code {
+                _ if is_lock_shortcut(key) && form.field == ContractField::Review => {
+                    self.lock_wallet();
+                    return;
+                }
+                KeyCode::Esc => {
+                    if let Some(task) = form.pending.take() {
+                        task.abort();
+                    }
+                    return;
+                }
+                _ if form.pending.is_some() => {}
+                KeyCode::Enter if form.field == ContractField::Review => {
+                    let Some(wallet) = self.active_wallet.clone() else { return };
+                    match form.request() {
+                        Ok((request, value)) => {
+                            let network = self.network.clone();
+                            let tx = self.event_tx.clone();
+                            form.error = None;
+                            form.pending = Some(tokio::spawn(async move {
+                                let result = network.prepare_contract(&wallet, request, value, None).await;
+                                let _ = tx.send(BackgroundEvent::ContractPrepared(tokio::task::id(), wallet.id, result));
+                            }));
+                        }
+                        Err(error) => form.error = Some(error),
+                    }
+                }
+                KeyCode::Tab | KeyCode::Down | KeyCode::Enter => form.advance(true),
+                KeyCode::BackTab | KeyCode::Up => form.advance(false),
+                _ if is_erase_key(key) => {
+                    if let Some(input) = form.input() {
+                        backspace_string(input, key);
+                        form.error = None;
+                    }
+                }
+                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => form.append(&ch.to_string()),
+                _ => {}
+            },
             Modal::Outputs(picker) => {
                 if matches!(navigation, KeyCode::Esc | KeyCode::Char('h' | 'r')) {
                     if let OutputSource::Network { scan: PickerScan::Loading(task), .. } = &picker.source {
@@ -6274,9 +6345,14 @@ impl App {
             },
             Modal::ConfirmSend { prepared } => match key.code {
                 KeyCode::Esc | KeyCode::Char('n') => {
-                    self.set_status("Transfer cancelled", false);
+                    if let Some(form) = ContractForm::from_review(prepared) {
+                        self.modal = Some(Modal::Contract(Box::new(form)));
+                    } else {
+                        self.set_status("Transfer cancelled", false);
+                    }
                     return;
                 }
+                KeyCode::Enter if matches!(prepared.load_input.input_type, TransactionInputType::Generic { .. }) => {}
                 KeyCode::Enter | KeyCode::Char('y') => {
                     let prepared = prepared.clone();
                     if self.wallet_service.is_unlocked() {
@@ -7521,6 +7597,114 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[tokio::test]
+    async fn evm_contract_from_token_receive_requires_review() {
+        use primitives::{TransactionFee, TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata};
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = test_app("contract_review");
+        let chain = Chain::Ethereum;
+        let sender = "0x1111111111111111111111111111111111111111";
+        let target = "0x2222222222222222222222222222222222222222";
+        let spender = "0x3333333333333333333333333333333333333333";
+        let data = format!("0x095ea7b3{:0>64}{:064x}", &spender[2..], 42);
+        let wallet = Wallet::mock_with_accounts(vec![Account::mock(chain, sender)]);
+        app.store.upsert_wallet(wallet.clone(), vec![primitives::known_assets::ETHEREUM_USDC.clone()]).unwrap();
+        app.reload_active_wallet_data();
+        app.onboarding = None;
+        app.tab = Tab::Portfolio;
+        app.portfolio_filter = "USDC".into();
+        app.handle_key(KeyCode::Enter.into());
+        let mut terminal = Terminal::new(TestBackend::new(90, 28)).unwrap();
+        let mut render = |app: &mut App| {
+            terminal.draw(|frame| crate::ui::render(frame, app)).unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content
+                .chunks(90)
+                .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let receive = render(&mut app);
+        assert!(receive.contains("[y] Copy Address  [e] Execute Contract"));
+        assert_eq!(receive.matches("[e] Execute Contract").count(), 1);
+        app.handle_key(KeyCode::Char('e').into());
+        app.handle_paste(target);
+        app.handle_key(KeyCode::Tab.into());
+        app.handle_paste("approve(address,uint256)");
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_paste(spender);
+        app.handle_key(KeyCode::Tab.into());
+        app.handle_paste("42");
+        app.handle_key(KeyCode::Enter.into());
+        let form_screen = render(&mut app);
+        assert!(form_screen.contains("Value (ETH)") && form_screen.contains(sender));
+        assert!(form_screen.contains("Arg 1 (address)") && form_screen.contains("Arg 2 (uint256)"));
+        app.handle_key(KeyCode::Enter.into());
+        let Some(Modal::Contract(form)) = &mut app.modal else { panic!() };
+        let (request, value) = form.request().unwrap();
+        assert_eq!(value, num_bigint::BigUint::ZERO);
+        let task = tokio::spawn(async {});
+        let id = task.id();
+        form.pending = Some(task);
+        let metadata = TransactionLoadMetadata::mock_evm(7, 1);
+        let fee = TransactionFee::mock_eip1559(50000);
+        let prepared = PreparedTransfer {
+            contract_method: None,
+            utxo_plan: None,
+            chain,
+            asset: Asset::from_chain(chain),
+            from_address: sender.into(),
+            to_address: target.into(),
+            value: value.clone(),
+            memo: None,
+            fee_priority: FeePriority::Normal,
+            load_input: TransactionLoadInput {
+                input_type: request.input_type,
+                sender_address: request.sender_address,
+                destination_address: request.destination_address,
+                value,
+                gas_price: fee.gas_price_type.clone(),
+                memo: None,
+                is_max_value: false,
+                metadata: metadata.clone(),
+            },
+            load_data: TransactionLoadData { fee, metadata },
+        };
+        app.handle_background(BackgroundEvent::ContractPrepared(id, wallet.id, Ok(prepared)));
+        app.handle_key(KeyCode::Char('y').into());
+        assert!(matches!(app.modal, Some(Modal::ConfirmSend { .. })));
+        let review = render(&mut app);
+        assert!(review.contains("Review Contract Call") && review.contains(target) && review.contains(spender) && review.contains("0x095ea7b3"));
+        assert!(review.contains("approve(address,uint256)") && review.contains("Arg 2 (uint256)"));
+        assert!(review.contains("[y] Sign and execute"));
+        let mut small = Terminal::new(TestBackend::new(54, 12)).unwrap();
+        small.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        assert!(!app.send.review_complete.get());
+        app.handle_key(KeyCode::Char('y').into());
+        assert!(matches!(app.modal, Some(Modal::ConfirmSend { .. })));
+        for _ in 0..app.scroll.review_end.get() {
+            app.handle_key(KeyCode::Down.into());
+        }
+        small.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        assert!(app.send.review_complete.get());
+        app.handle_key(KeyCode::Enter.into());
+        assert!(matches!(app.modal, Some(Modal::ConfirmSend { .. })));
+        app.handle_key(KeyCode::Esc.into());
+        let Some(Modal::Contract(form)) = &app.modal else { panic!() };
+        assert_eq!(form.target, target);
+        assert_eq!(form.data, "approve(address,uint256)");
+        let restored = form.request().unwrap().0;
+        assert_eq!(primitives::hex::encode_with_0x(restored.input_type.get_generic_data().unwrap().data.as_ref().unwrap()), data);
+        app.handle_key(KeyCode::Esc.into());
+        app.active_wallet.as_mut().unwrap().wallet_type = WalletType::View;
+        assert!(!render(&mut app).contains("Execute Contract"));
+        app.handle_key(KeyCode::Char('e').into());
+        assert!(app.modal.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn multi_recipient_send_review() {
         use primitives::{TransactionFee, TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata};
         use ratatui::{Terminal, backend::TestBackend};
@@ -7654,6 +7838,7 @@ mod tests {
         let mut fee = TransactionFee::new_from_fee(229.into(), asset.id.clone());
         fee.gas_price_type = primitives::GasPriceType::regular(10u64);
         let mut prepared = PreparedTransfer {
+            contract_method: None,
             utxo_plan: None,
             chain,
             asset: asset.clone(),
@@ -8437,6 +8622,7 @@ mod tests {
             metadata: primitives::TransactionLoadMetadata::None,
         };
         app.handle_background(BackgroundEvent::TransferPrepared(Ok(PreparedTransfer {
+            contract_method: None,
             utxo_plan: None,
             chain: Chain::Xrp,
             asset,
@@ -10802,6 +10988,7 @@ mod tests {
         let input = primitives::SignerInput::mock_with_input_type(action, w5_address, w5_address, "0", primitives::TransactionLoadMetadata::mock_ton(0, 0));
         let fee = primitives::TransactionFee::new_from_fee(10_000_000.into(), asset.id.clone());
         let prepared = PreparedTransfer {
+            contract_method: None,
             utxo_plan: None,
             chain: Chain::Ton,
             asset,
@@ -12548,6 +12735,7 @@ mod tests {
             l1_data_gas_price: "0xdd6b8386a".to_string(),
         };
         let prepared = PreparedTransfer {
+            contract_method: None,
             utxo_plan: None,
             chain: Chain::Starknet,
             asset: asset.clone(),

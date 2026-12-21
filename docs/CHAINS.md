@@ -155,6 +155,7 @@ The tables describe account support. Providers, available routes and the selecte
 
 | Feature | Networks |
 | --- | --- |
+| [Execute Contract](development/TRANSACTIONS.md#execute-contract) | [EVM networks](#evm) |
 | Add Token | [EVM networks](#evm), Algorand (ASA), Solana (SPL), Starknet (ERC20), TON (Jetton), TRON (TRC20) |
 | Add Token with generic token type | Aptos, Hyperliquid, NEAR, Stellar, Sui, XRP |
 | Staking balance queries | Aptos, BNB Chain, Celestia, Cosmos, Ethereum, Hyperliquid, Injective, Monad, NEAR, Osmosis, Solana, Sui, TRON |

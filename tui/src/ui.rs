@@ -19,6 +19,7 @@ use crate::app::{
     asset_usd_value, combine_fetch_statuses, market_totals, network_label, private_key_options, signing_accounts, total_asset_quantity,
 };
 use crate::contacts::{ContactEditor, ContactField, contact_addresses};
+use crate::contract::{ContractField, ContractForm};
 use crate::debug_log::{DebugLog, LogEntry, LogLevel};
 use crate::message::MessageFormat;
 use crate::network::{ChainScanStatus, HypercoreBalances, HypercoreTokenBalance};
@@ -1726,6 +1727,9 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             lines.push(Line::from(Span::styled(warning, Style::default().fg(WARN))));
         }
         let mut address_actions = Vec::new();
+        if !watching && primitives::EVMChain::from_chain(chain).is_some() {
+            address_actions.push("[e] Execute Contract");
+        }
         if holding.supports_outputs() {
             address_actions.push("[c] Coin Control");
         }
@@ -1815,6 +1819,61 @@ fn transfer_bounds(area: Rect, width: u16, height: u16) -> Rect {
     let width = width.min(area.width.saturating_sub(inset));
     let height = height.min(area.height.saturating_sub(if area.height >= 20 { 2 } else { 0 }));
     centered_dialog(area, width, height)
+}
+
+fn render_contract(frame: &mut Frame, area: Rect, form: &ContractForm) {
+    let body = transfer_popup(frame, area, "Execute Contract", ACCENT);
+    let chain = form.network.to_chain();
+    let [fields, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
+    let mut lines = vec![
+        Line::from(format!(" Network         {chain} (chain ID {})", form.network.chain_id())),
+        Line::from(format!(" From            {}", form.sender)),
+        Line::default(),
+    ];
+    let mut focus = 0;
+    let mut field = |id, label: &str, value: &str, placeholder: &str| {
+        let style = if form.field == id {
+            focus = lines.len();
+            Style::default().bg(ACCENT).fg(Color::Black)
+        } else {
+            Style::default()
+        };
+        let text = if value.is_empty() { placeholder.to_string() } else { shorten_mid(value, 20, 24) };
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {label:<15} "), style),
+            Span::styled(text, Style::default().fg(if value.is_empty() { MUTED } else { Color::White })),
+        ]));
+    };
+    field(ContractField::Address, "Contract", &form.target, "0x…");
+    field(ContractField::Data, "Method", &form.data, "transfer(address,uint256) or 0x… calldata");
+    if let Some(call) = &form.method {
+        for (index, label, value) in call.fields() {
+            field(ContractField::Argument(index), &label, value, "…");
+        }
+    }
+    if chain != Chain::Tempo {
+        field(ContractField::Value, &format!("Value ({})", Asset::from_chain(chain).symbol), &form.value, "0");
+    }
+    field(
+        ContractField::Review,
+        "Review",
+        if form.pending.is_some() { "Checking contract and estimating gas…" } else { "Check contract and estimate gas" },
+        "",
+    );
+    if chain == Chain::Tempo {
+        lines.push(Line::from(" Tempo has no native value. Fees use a token."));
+    }
+    lines.push(Line::default());
+    lines.push(Line::styled(" Calls can move tokens or grant spending access even at zero value.", Style::default().fg(WARN)));
+    if let Some(error) = &form.error {
+        lines.push(Line::styled(error.as_str(), Style::default().fg(DANGER)));
+    }
+    let wrap = Wrap { trim: false };
+    let visible = if form.field == ContractField::Review || form.error.is_some() { lines.len() } else { focus + 1 };
+    let height = Paragraph::new(lines[..visible].to_vec()).wrap(wrap).line_count(fields.width);
+    let offset = height.saturating_sub(usize::from(fields.height)) as u16;
+    frame.render_widget(Paragraph::new(lines).wrap(wrap).scroll((offset, 0)), fields);
+    frame.render_widget(Paragraph::new(shortcut_hints("[↑/↓] Field   [Ctrl+U] Clear   [Enter] Next / Review   [Esc] Cancel")), footer);
 }
 
 fn render_send(frame: &mut Frame, area: Rect, app: &App) {
@@ -3305,7 +3364,13 @@ fn review_popup(frame: &mut Frame, area: Rect, app: &App, title: &str, height: u
     app.send.review_offset.set(offset);
     let complete = usize::from(offset) == end && body.height > 0 && body.width > 3;
     app.send.review_complete.set(complete);
-    let hints = if complete { "[Enter] Sign and send   [Esc] Back" } else { "[↓] Scroll to review all details   [Esc] Back" };
+    let hints = if !complete {
+        "[↓] Scroll to review all details   [Esc] Back"
+    } else if matches!(&app.modal, Some(Modal::ConfirmSend { prepared }) if matches!(prepared.load_input.input_type, TransactionInputType::Generic { .. })) {
+        "[y] Sign and execute   [Esc] Back"
+    } else {
+        "[Enter] Sign and send   [Esc] Back"
+    };
     frame.render_widget(Paragraph::new(shortcut_hints(hints)), actions);
     (body, offset)
 }
@@ -3313,6 +3378,8 @@ fn review_popup(frame: &mut Frame, area: Rect, app: &App, title: &str, height: u
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     let box_area = if modal.is_transfer_review() {
         transfer_bounds(area, 96, 32)
+    } else if let Modal::Contract(form) = modal {
+        transfer_bounds(area, 84, 17 + form.method.as_ref().map_or(0, |call| call.arguments.len() as u16))
     } else if area.width < 72 || area.height < 22 || matches!(modal, Modal::Search { .. }) {
         area
     } else if matches!(modal, Modal::Outputs(_) | Modal::AddToken { picker: Some(_), .. }) {
@@ -3358,6 +3425,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     app.scroll.visible_rows.set(box_area.height.saturating_sub(3));
 
     match modal {
+        Modal::Contract(form) => render_contract(frame, box_area, form),
         Modal::Outputs(picker) => render_output_picker(frame, box_area, app, picker),
         Modal::Swap(form) => {
             if let Some(picker) = &form.picker {
@@ -3581,7 +3649,54 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             };
             let fee_label = if prepared.chain == Chain::Ton { "Est. fee" } else { "Fee     " };
             let fee_line = Line::from(vec![Span::raw(format!("{fee_label}: {fee}")), fee_estimate, Span::raw(format!(" ({:?})", prepared.fee_priority))]);
-            let (title, lines) = if matches!(prepared.load_input.input_type, TransactionInputType::Account { .. }) {
+            let (title, lines) = if let TransactionInputType::Generic { extra, .. } = &prepared.load_input.input_type {
+                let primitives::TransactionLoadMetadata::Evm { nonce, chain_id, .. } = &prepared.load_input.metadata else { return };
+                let Some(data) = &extra.data else { return };
+                let value = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| format!("{} atomic units", prepared.value));
+                let gas = &prepared.load_data.fee;
+                let mut lines = vec![
+                    Line::from(format!("Network    {} (chain ID {chain_id})", prepared.chain)),
+                    Line::from(format!("From       {}", prepared.from_address)),
+                    Line::from(format!("Contract   {}", extra.to)),
+                    Line::from(if prepared.chain == Chain::Tempo {
+                        "Value      0".into()
+                    } else {
+                        format!("Value      {value} {}", prepared.asset.symbol)
+                    }),
+                    Line::from(format!("Nonce      {nonce}")),
+                    Line::from(format!(
+                        "Gas limit  {}   Max per gas {}   Priority {} (base units)",
+                        gas.gas_limit,
+                        gas.gas_price_type.gas_price(),
+                        gas.gas_price_type.priority_fee()
+                    )),
+                    fee_line,
+                ];
+                if fee_id.is_token() {
+                    lines.push(Line::from(format!("Fee asset  {fee_id}")));
+                }
+                if let Some(call) = &prepared.contract_method {
+                    lines.push(Line::styled(format!("Method     {}", call.method.signature()), Style::default().fg(ACCENT)));
+                    for (_, label, value) in call.fields() {
+                        lines.push(Line::from(format!("{label}  {value:?}")));
+                    }
+                }
+                if let Some(approval) = &extra.approval {
+                    let warning = if approval.is_unlimited { "Potentially unlimited approval" } else { "Approval" };
+                    lines.push(Line::styled(format!("{warning}   {} (raw units) for {}", approval.value, approval.token), Style::default().fg(WARN)));
+                    lines.push(Line::styled(format!("Spender    {}", approval.spender), Style::default().fg(WARN)));
+                }
+                if let Some(operator) = gem_evm::transaction::decode_nft_collection_approval_operator(data) {
+                    lines.push(Line::styled(format!("Approve all NFTs for {operator}"), Style::default().fg(WARN)));
+                }
+                if let Some(recipient) = gem_evm::transaction::decode_token_transfer_recipient(data) {
+                    lines.push(Line::from(format!("Token recipient  {recipient}")));
+                }
+                lines.push(Line::from(format!("Calldata ({} bytes)", data.len())));
+                lines.push(Line::from(primitives::hex::encode_with_0x(data)));
+                lines.push(Line::styled("Verify the raw call. Gas estimation cannot guarantee its effects.", Style::default().fg(WARN)));
+                ("Review Contract Call", lines)
+            } else if matches!(prepared.load_input.input_type, TransactionInputType::Account { .. }) {
                 let account_type = address_type_label(app, prepared.chain, &prepared.from_address).map(|label| format!("{label} ")).unwrap_or_default();
                 (
                     "Review Activation",
@@ -5973,6 +6088,7 @@ mod tests {
             metadata: primitives::TransactionLoadMetadata::None,
         };
         app.handle_background(crate::app::BackgroundEvent::TransferPrepared(Ok(crate::network::PreparedTransfer {
+            contract_method: None,
             utxo_plan: None,
             chain: Chain::Ethereum,
             asset,
@@ -6077,6 +6193,7 @@ mod tests {
         };
         app.modal = Some(Modal::ConfirmSend {
             prepared: Box::new(crate::network::PreparedTransfer {
+                contract_method: None,
                 utxo_plan: None,
                 chain: Chain::Starknet,
                 asset,
