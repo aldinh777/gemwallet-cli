@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
+use chain_traits::AccountOutput;
 use gem_derivation::{MoneroDerivation, account_index_from_derivation_path};
 use gemstone::services::assets::GemAssetFilter;
 use gemstone::services::error::GemServiceError;
@@ -12,7 +13,7 @@ use gemstone::services::node::GemNodeStore;
 use gemstone::services::preferences::{GemPreferencesStore, GemSecureStore};
 use gemstone::services::swap::{GemSwapPair, GemSwapStore};
 use primitives::node::Node;
-use primitives::{Asset, AssetBalance, AssetId, Chain, ContactData, DateTime, Price, RecentActivityType, Transaction, TransactionDirection, TransactionType, Wallet, WalletId};
+use primitives::{Asset, AssetBalance, AssetId, Chain, ContactData, DateTime, Price, RecentActivityType, Transaction, TransactionDirection, TransactionLoadMetadata, TransactionType, UTXO, Wallet, WalletId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -57,6 +58,8 @@ pub struct LocalState {
     pub balances: HashMap<String, HashMap<String, AssetBalance>>,
     #[serde(default)]
     pub account_balances: HashMap<String, HashMap<String, HashMap<String, AssetBalance>>>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    frozen_utxos: HashMap<String, FrozenOutputs>,
     #[serde(default)]
     pub transactions: HashMap<String, Vec<Transaction>>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -178,6 +181,13 @@ impl LocalState {
         self.active_wallets().find(|wallet| Some(&wallet.id) == self.current_wallet_id.as_ref()).or_else(|| self.active_wallets().next())
     }
 
+    fn insert_monero_scan(&mut self, key: String, mut wallet: MoneroWalletState) -> Option<MoneroWalletState> {
+        if let Some(previous) = self.monero.values().find(|saved| saved.address == wallet.address) {
+            wallet.scan.copy_freezes_from(&previous.scan);
+        }
+        self.monero.insert(key, wallet)
+    }
+
     fn pending_monero_for_address(&self, address: &str) -> Option<[u8; 32]> {
         self.pending_monero.iter().find_map(|(key, transfer)| {
             let wallet = self.monero.get(key)?;
@@ -198,6 +208,32 @@ pub struct DerivedWalletOrigin {
     pub source_wallet_id: WalletId,
     pub source_wallet_name: String,
     pub account_index: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FrozenOutputs(BTreeSet<(String, i32)>);
+
+pub fn validate_outputs<'a>(outputs: impl Iterator<Item = &'a UTXO>) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for output in outputs {
+        if output.vout < 0 || output.transaction_id.len() != 64 || !output.transaction_id.bytes().all(|byte| byte.is_ascii_hexdigit()) || !seen.insert((output.transaction_id.to_ascii_lowercase(), output.vout)) {
+            return Err("Invalid or duplicate unspent output".into());
+        }
+    }
+    Ok(())
+}
+
+impl FrozenOutputs {
+    pub fn contains(&self, output: &UTXO) -> bool {
+        self.0.contains(&(output.transaction_id.to_ascii_lowercase(), output.vout))
+    }
+
+    pub fn split_balance(&self, coin: &mut AssetBalance, outputs: &[AccountOutput]) {
+        let frozen: num_bigint::BigUint = outputs.iter().filter(|output| !output.pending && self.contains(&output.utxo)).map(|output| &output.utxo.value).sum();
+        let amount = frozen.min(coin.balance.available.clone());
+        coin.balance.available -= &amount;
+        coin.balance.frozen += amount;
+    }
 }
 
 #[derive(Debug)]
@@ -435,12 +471,28 @@ impl LocalStore {
         })
     }
 
+    pub fn toggle_monero_output(&self, wallet_id: &WalletId, address: &str, output: &gem_monero::UnspentOutput) -> Result<(), String> {
+        let mut current = self.lock_state();
+        if current.pending_monero_for_address(address).is_some() {
+            return Err("Wait for the pending Monero transfer to settle before changing outputs.".into());
+        }
+        let mut state = current.clone();
+        let key = wallet_id.id();
+        let mut wallet = state.monero.remove(&key).filter(|wallet| !wallet.disabled && wallet.address == address).ok_or("Monero wallet changed")?;
+        wallet.scan.toggle_frozen(output).map_err(|error| error.to_string())?;
+        for other in state.monero.values_mut().filter(|other| other.address == address) {
+            other.scan.copy_freezes_from(&wallet.scan);
+        }
+        state.monero.insert(key, wallet);
+        self.commit(&mut current, state)
+    }
+
     pub fn cache_monero_wallet(&self, wallet_id: &WalletId, monero: MoneroWalletState) -> Result<(), String> {
         let mut state = self.lock_state();
         if !state.wallets.iter().any(|wallet| wallet.id == *wallet_id) {
             return Err("Wallet no longer exists".into());
         }
-        state.monero.insert(wallet_id.id(), monero);
+        state.insert_monero_scan(wallet_id.id(), monero);
         Ok(())
     }
 
@@ -458,7 +510,7 @@ impl LocalStore {
             return Err("Wallet no longer exists".into());
         }
         let key = wallet_id.id();
-        let previous = state.monero.insert(key.clone(), monero);
+        let previous = state.insert_monero_scan(key.clone(), monero);
         if let Err(error) = self.persist_locked(&state) {
             match previous {
                 Some(previous) => {
@@ -607,7 +659,7 @@ impl LocalStore {
         if let Some(derivation) = derivation {
             updated.monero_derivations.insert(wallet.id.id(), derivation);
         }
-        updated.monero.insert(
+        updated.insert_monero_scan(
             wallet.id.id(),
             MoneroWalletState {
                 address: address.clone(),
@@ -717,6 +769,7 @@ impl LocalStore {
         state.portfolio_pins.clear();
         state.balances.clear();
         state.account_balances.clear();
+        state.frozen_utxos.clear();
         state.transactions.clear();
         state.uncertain_sends.clear();
         state.monero_derivations.clear();
@@ -852,6 +905,59 @@ impl LocalStore {
         self.commit(&mut current, state)
     }
 
+    pub fn frozen_outputs(&self, chain: Chain, address: &str) -> Option<FrozenOutputs> {
+        self.lock_state().frozen_utxos.get(&format!("{chain}:{address}")).cloned()
+    }
+
+    pub fn exclude_frozen(&self, chain: Chain, address: &str, metadata: &mut TransactionLoadMetadata) -> Result<bool, String> {
+        if !chain.is_utxo() {
+            return Ok(false);
+        }
+        let Some(frozen) = self.frozen_outputs(chain, address) else { return Ok(false) };
+        let outputs = match metadata {
+            TransactionLoadMetadata::Bitcoin { utxos } | TransactionLoadMetadata::Zcash { utxos, .. } | TransactionLoadMetadata::Cardano { utxos, .. } => utxos,
+            _ => return Err("Cannot verify frozen transaction inputs".into()),
+        };
+        validate_outputs(outputs.iter())?;
+        let count = outputs.len();
+        outputs.retain(|output| !frozen.contains(output));
+        if outputs.is_empty() {
+            return Err("No unfrozen outputs available".into());
+        }
+        Ok(count != outputs.len())
+    }
+
+    pub fn toggle_frozen(&self, wallet_id: &WalletId, address: &str, mut coin: AssetBalance, outputs: &[AccountOutput], selected: usize) -> Result<(), String> {
+        let output = &outputs.get(selected).ok_or("No output selected")?.utxo;
+        let mut current = self.lock_state();
+        let mut state = current.clone();
+        let chain = coin.asset_id.chain;
+        let key = format!("{chain}:{address}");
+        let frozen = state.frozen_utxos.entry(key.clone()).or_default();
+        let outpoint = (output.transaction_id.to_ascii_lowercase(), output.vout);
+        if !frozen.0.remove(&outpoint) {
+            frozen.0.insert(outpoint);
+        }
+        frozen.split_balance(&mut coin, outputs);
+        if frozen.0.is_empty() {
+            state.frozen_utxos.remove(&key);
+        }
+        let asset = coin.asset_id.to_string();
+        let wallet = wallet_id.id();
+        state.account_balances.entry(wallet.clone()).or_default();
+        let mut affected = Vec::new();
+        for (id, accounts) in &mut state.account_balances {
+            if id == &wallet || accounts.get(address).is_some_and(|balances| balances.contains_key(&asset)) {
+                accounts.entry(address.to_owned()).or_default().insert(asset.clone(), coin.clone());
+                affected.push(id.clone());
+            }
+        }
+        for id in affected {
+            Self::recompute_aggregate_balances(&mut state, &id, std::slice::from_ref(&coin.asset_id));
+        }
+        self.commit(&mut current, state)
+    }
+
     pub fn save_account_balances(&self, wallet_id: &WalletId, updates: Vec<(String, AssetBalance)>) -> Result<(), String> {
         let mut current = self.lock_state();
         let mut state = current.clone();
@@ -878,17 +984,21 @@ impl LocalStore {
         for asset_id in asset_ids {
             let asset_key = asset_id.to_string();
             let mut sum_available = num_bigint::BigUint::from(0u32);
+            let mut sum_frozen = num_bigint::BigUint::ZERO;
             let mut sum_reserved = num_bigint::BigUint::from(0u32);
             let mut found = false;
             for address_map in per_address.values() {
                 if let Some(bal) = address_map.get(&asset_key) {
                     found = true;
                     sum_available += &bal.balance.available;
+                    sum_frozen += &bal.balance.frozen;
                     sum_reserved += &bal.balance.reserved;
                 }
             }
             if found {
-                aggregate.insert(asset_key, AssetBalance::new_balance(asset_id.clone(), primitives::Balance::with_reserved(sum_available, sum_reserved)));
+                let mut balance = primitives::Balance::with_reserved(sum_available, sum_reserved);
+                balance.frozen = sum_frozen;
+                aggregate.insert(asset_key, AssetBalance::new_balance(asset_id.clone(), balance));
             } else {
                 aggregate.remove(&asset_key);
             }
@@ -1473,6 +1583,45 @@ mod tests {
         reopened.clear_wallets().unwrap();
         assert!(archives().is_empty());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_frozen_outpoints_validate_inputs_and_preserve_other_outputs() {
+        let dir = temp_dir("frozen");
+        let store = LocalStore::open(Some(dir.clone())).unwrap();
+        let address = "sender";
+        let output = UTXO {
+            transaction_id: "ab".repeat(32),
+            vout: 4,
+            value: 5000u32.into(),
+            address: address.into(),
+        };
+        let other = UTXO { vout: 5, ..output.clone() };
+        let uppercase = UTXO {
+            transaction_id: output.transaction_id.to_uppercase(),
+            ..output.clone()
+        };
+        assert!(validate_outputs([&output, &uppercase].into_iter()).is_err());
+        for chain in [Chain::Cardano, Chain::Zcash] {
+            let wallet = WalletId::View(chain, address.into());
+            let coin = AssetBalance::new(chain.as_asset_id(), 10000u32.into());
+            store.toggle_frozen(&wallet, address, coin, &[AccountOutput { utxo: output.clone(), pending: false }], 0).unwrap();
+            let utxos = vec![uppercase.clone(), other.clone()];
+            let mut metadata = if chain == Chain::Cardano {
+                TransactionLoadMetadata::Cardano { utxos, block_number: 1 }
+            } else {
+                TransactionLoadMetadata::Zcash { utxos, branch_id: "branch".into() }
+            };
+            assert!(store.exclude_frozen(chain, address, &mut metadata).unwrap());
+            assert_eq!(metadata.get_utxos().unwrap().iter().map(|utxo| utxo.vout).collect::<Vec<_>>(), vec![5]);
+            assert!(store.exclude_frozen(chain, address, &mut TransactionLoadMetadata::None).is_err());
+            let invalid = UTXO {
+                transaction_id: format!("0x{}", output.transaction_id),
+                ..output.clone()
+            };
+            assert!(store.exclude_frozen(chain, address, &mut TransactionLoadMetadata::Bitcoin { utxos: vec![invalid] }).is_err());
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

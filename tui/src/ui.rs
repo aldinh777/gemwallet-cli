@@ -16,7 +16,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Gauge, List, Lis
 use crate::app::{
     AddressPreview, App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, MnemonicScheme, Modal,
     MoneroSendState, NodeFocus, NodeGroup, OnboardingChoice, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret,
-    asset_usd_value, enabled_chain_set, market_pnl_24h, market_totals, monero_portfolio_index, monero_usd_value, network_label, private_key_options, signing_accounts, total_asset_quantity,
+    asset_usd_value, enabled_chain_set, market_pnl_24h, market_totals, monero_balance_components, monero_portfolio_index, monero_usd_value, network_label, private_key_options, signing_accounts, total_asset_quantity,
 };
 use crate::contacts::{ContactEditor, ContactField, contact_addresses};
 use crate::debug_log::{DebugLog, LogEntry, LogLevel};
@@ -1010,7 +1010,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let monero_count = usize::from(monero.is_some());
     let monero_balance = monero.as_ref().and_then(|wallet| app.synchronized_monero_balance(wallet));
     let monero_price = app.prices.get(MONERO_PRICE_KEY);
-    let monero_usd = monero_usd_value(monero_balance, monero_price);
+    let monero_usd = monero_usd_value(monero_balance.map(|balance| balance.total), monero_price);
     let monero_index = monero.as_ref().map(|_| monero_portfolio_index(&groups, monero_usd, app.portfolio_pins.contains(MONERO_PRICE_KEY)));
     let native_group_count = groups.partition_point(PortfolioGroup::is_native) + monero_count;
     let defi_count = app.filtered_hypercore_tokens().count();
@@ -1136,7 +1136,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         let (label, balance) = if app.monero_error.is_some() {
             ("! XMR (Monero)".into(), "Sync paused [r]".into())
         } else if let Some(balance) = monero_balance {
-            ("✓ XMR (Monero)".into(), balance_text(hidden, || format_unit_amount(Some(&balance.into()), 12)))
+            ("✓ XMR (Monero)".into(), balance_text(hidden, || format_unit_amount(Some(&balance.total.into()), 12)))
         } else {
             let progress = match (height, app.monero_tip) {
                 (Ok(next), Some(tip)) => format!("Syncing {} / {}", next.saturating_sub(1), tip.saturating_sub(1)),
@@ -1147,7 +1147,12 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         let label = pinned_asset_label(label, app.portfolio_pins.contains(MONERO_PRICE_KEY));
         let pnl = monero_usd.zip(monero_price).and_then(|(usd, price)| market_pnl_24h(usd, price));
         let usd_balance = portfolio_usd_balance(rate, hidden, monero_usd, pnl, area.width.saturating_sub(6) / 5);
-        let row_height = usd_balance.height() as u16;
+        let mut balance = Text::from(balance);
+        if let Some(scan) = monero_balance.filter(|scan| scan.frozen > 0) {
+            let frozen = balance_text(hidden, || format_unit_amount(Some(&scan.frozen.into()), 12));
+            balance.lines.push(Line::from(Span::styled(format!("Frozen: {frozen}"), Style::default().fg(Color::LightBlue))));
+        }
+        let row_height = usd_balance.height().max(balance.height()) as u16;
         let row = Row::new(if compact {
             vec![Cell::from(label), Cell::from(balance), Cell::from(usd_balance)]
         } else {
@@ -1523,8 +1528,16 @@ fn portfolio_title(rate: &DisplayRate, hidden: bool, groups: &[PortfolioGroup], 
     Line::from(spans)
 }
 
-fn render_receive_layout<'a>(frame: &mut Frame, area: Rect, symbol: &str, actions: impl Into<Text<'a>>) -> [Rect; 2] {
-    let content = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title(format!("Receive — {symbol}"))));
+fn render_receive_layout<'a>(frame: &mut Frame, area: Rect, symbol: &str, mut actions: Line<'a>, footer: Line<'a>) -> [Rect; 2] {
+    let action_bar = if actions.width() + footer.width() + 4 > usize::from(area.width) {
+        Text::from(vec![actions, footer])
+    } else {
+        actions.push_span("  ");
+        actions.spans.extend(footer.spans);
+        Text::from(actions)
+    };
+
+    let content = render_action_bar(frame, area, Paragraph::new(action_bar).block(Block::bordered().title(format!("Receive — {symbol}"))));
     if area.width < 78 {
         Layout::vertical([Constraint::Length(5), Constraint::Fill(1)]).areas(content)
     } else {
@@ -1536,48 +1549,88 @@ fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
     let display = app.display_rate();
     let hidden = app.balances_hidden;
     let rate = &display;
-    let mut actions = shortcut_hints("[s] Send  [y] Copy Address  [r] Refresh  [R] Rescan");
+    let actions = shortcut_hints("[s] Send  [y] Copy Address  [c] UTXOs");
+    let mut footer = shortcut_hints("[r] Refresh  [R] Rescan");
     if !app.monero_only() {
-        actions.spans.extend(shortcut_hints("  [d] Remove").spans);
+        footer.spans.extend(shortcut_hints("  [d] Remove").spans);
     }
-    actions.spans.extend(shortcut_hints("  [h/Esc] Back").spans);
-    let [chains, details] = render_receive_layout(frame, area, "XMR", actions);
+    footer.spans.extend(shortcut_hints("  [h/Esc] Back").spans);
+    let [chains, details] = render_receive_layout(frame, area, "XMR", actions, footer);
     let Some(wallet) = app.active_monero_wallet() else { return };
     let price = app.prices.get(MONERO_PRICE_KEY);
-    let balance = app.synchronized_monero_balance(&wallet);
+    let scan = app.synchronized_monero_balance(&wallet);
+    let balance = scan.map(|value| value.total);
     let units = balance.map_or_else(|| "-".into(), |balance| balance_text(hidden, || format_unit_amount(Some(&balance.into()), 12)));
     let usd = balance_text(hidden, || monero_usd_value(balance, price).map_or_else(|| "-".into(), |v| rate.balance(v)));
     let list = List::new([ListItem::new(format!("   Monero  {units} XMR ({usd})")).style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))])
         .block(Block::default().borders(Borders::ALL).title(shortcut_hints("Chains (1) [j/k]")));
     render_stateful_list(frame, chains, list, 0, 1, &mut app.scroll.receive_chains);
 
-    let mut price_spans = vec![Span::styled("Price   : ", Style::default().fg(MUTED))];
-    price_spans.extend(format_price_spans(rate, price));
-    append_detail_fetch_status(&mut price_spans, &app.monero_price_status(), app.spinner_tick);
-    let mut balance_spans = vec![Span::styled("Balance : ", Style::default().fg(MUTED)), Span::raw(format!("{units} XMR  |  {usd}"))];
     let balance_status = match &app.monero_error {
         Some(error) => FetchStatus::Failed(error.clone()),
         None if balance.is_some() => FetchStatus::Success,
         None => FetchStatus::Pending,
     };
-    append_detail_fetch_status(&mut balance_spans, &balance_status, app.spinner_tick);
-    let lines = [
-        Line::from(Span::styled("Receive XMR on Monero (monero)", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
-        Line::from(""),
-        Line::from(price_spans),
-        Line::from(balance_spans),
+    let asset = Asset::from_chain(Chain::Monero);
+    let balance = scan.map(|scan| AssetBalance::new_balance(asset.id.clone(), monero_balance_components(scan)));
+    let mut lines = vec![Line::from(Span::styled("Receive XMR on Monero (monero)", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)))];
+    lines.extend(receive_balance_lines(
+        app,
+        &asset,
+        (balance.as_ref(), &balance_status),
+        (price, app.monero_price_status()),
+        &usd,
+        rate,
+        details.width.saturating_sub(2),
+    ));
+    lines.extend([
         monero_sync_status(app, &wallet),
         Line::from(vec![
             Span::styled("Address : ", Style::default().fg(MUTED)),
             Span::styled(wallet.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
         ]),
-        shortcut_hints("[s] Send   [y] Copy Address").style(Style::default().fg(SUCCESS)),
         Line::from(""),
-    ]
-    .into_iter()
-    .chain(crate::qr::render_qr_lines(&wallet.address).unwrap_or_default().into_iter().map(Line::from))
-    .collect::<Vec<_>>();
+    ]);
+    lines.extend(crate::qr::render_qr_lines(&wallet.address).unwrap_or_default().into_iter().map(Line::from));
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Address, Balance & QR")), details);
+}
+
+fn receive_balance_lines(
+    app: &App,
+    asset: &Asset,
+    (balance, balance_status): (Option<&AssetBalance>, &FetchStatus),
+    (price, price_status): (Option<&Price>, FetchStatus),
+    usd_text: &str,
+    rate: &DisplayRate,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let hidden = app.balances_hidden;
+    let mut lines = Vec::new();
+    let unit_text = balance_text(hidden, || balance.and_then(|b| BigNumberFormatter::plain_value(total_asset_quantity(b), asset.decimals).ok()).unwrap_or_else(|| "-".into()));
+    let breakdown = balance.map(|b| receive_breakdown(b, asset, price, rate, hidden, width)).unwrap_or_default();
+    if breakdown.is_empty() {
+        lines.push(Line::from(""));
+    }
+
+    let label_width = if breakdown.is_empty() { 7 } else { 12 };
+    let mut price_spans = vec![Span::styled(format!("{:<label_width$} : ", "Price"), Style::default().fg(MUTED))];
+    price_spans.extend(format_price_spans(rate, price));
+    append_detail_fetch_status(&mut price_spans, &price_status, app.spinner_tick);
+    lines.push(Line::from(price_spans));
+
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let mut total = receive_balance_row(
+        Span::styled(format!("{:<label_width$} : ", "Balance"), Style::default().fg(MUTED)),
+        Span::styled(format!("{unit_text} {}", asset.symbol), bold),
+        Span::styled(format!(" | {usd_text}"), bold),
+        width,
+    );
+    if let Some(line) = total.last_mut() {
+        append_detail_fetch_status(&mut line.spans, balance_status, app.spinner_tick);
+    }
+    lines.extend(total);
+    lines.extend(breakdown);
+    lines
 }
 
 fn receive_balance_row(label: Span<'static>, amount: Span<'static>, value: Span<'static>, width: u16) -> Vec<Line<'static>> {
@@ -1658,23 +1711,18 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     } else {
         vec![("[s]", " Send", !unsupported_contract), ("[w]", " Swap", can_swap), ("[y]", " Copy Address", true)]
     };
+    if selected_holding.is_some_and(crate::app::ChainHolding::supports_outputs) {
+        actions.push(("[c]", " UTXOs", true));
+    }
     if show_activate {
         actions.push(("[A]", " Activate", true));
     }
     if supports_fetch_addresses {
         actions.push(("[f]", " Fetch Addresses", true));
     }
-    let mut actions = action_shortcuts(&actions);
+    let actions = action_shortcuts(&actions);
     let footer = action_shortcuts(&[("[r]", " Refresh", true), ("[d]", " Remove", true), ("[h/Esc]", " Back", true)]);
-    let action_bar = if actions.width() + footer.width() + 4 > usize::from(area.width) {
-        Text::from(vec![actions, footer])
-    } else {
-        actions.push_span("  ");
-        actions.spans.extend(footer.spans);
-        Text::from(actions)
-    };
-
-    let chunks = render_receive_layout(frame, area, symbol, action_bar);
+    let chunks = render_receive_layout(frame, area, symbol, actions, footer);
     app.scroll.visible_rows.set(chunks[0].height.saturating_sub(2));
 
     let holding_len = holdings.len();
@@ -1738,12 +1786,9 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         let key = asset.id.to_string();
         let balance = app.holding_balance(asset, &holding.address);
         let price = app.prices.get(&key).or_else(|| app.group_representative_price(symbol));
-        let unit_text = balance_text(hidden, || balance.and_then(|b| BigNumberFormatter::plain_value(total_asset_quantity(b), asset.decimals).ok()).unwrap_or_else(|| "-".into()));
-        let width = chunks[1].width.saturating_sub(2);
-        let breakdown = balance.map(|b| receive_breakdown(b, asset, price, rate, hidden, width)).unwrap_or_default();
-        let usd_text = balance_text(hidden, || asset_usd_value(asset, balance, price).map(|v| rate.balance(v)).unwrap_or_else(|| "-".to_string()));
         let balance_status = app.holding_balance_status(asset, &holding.address);
         let price_status = app.asset_price_status(&asset.id);
+        let usd_text = balance_text(hidden, || asset_usd_value(asset, balance, price).map(|v| rate.balance(v)).unwrap_or_else(|| "-".to_string()));
 
         let type_label = address_type_label(app, chain, &holding.address);
         let header = match type_label {
@@ -1751,28 +1796,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             None => format!("Receive {} on {network_name} ({chain})", asset.symbol),
         };
         lines.push(Line::from(Span::styled(header, Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))));
-        if breakdown.is_empty() {
-            lines.push(Line::from(""));
-        }
-
-        let label_width = if breakdown.is_empty() { 7 } else { 12 };
-        let mut price_spans = vec![Span::styled(format!("{:<label_width$} : ", "Price"), Style::default().fg(MUTED))];
-        price_spans.extend(format_price_spans(rate, price));
-        append_detail_fetch_status(&mut price_spans, &price_status, app.spinner_tick);
-        lines.push(Line::from(price_spans));
-
-        let bold = Style::default().add_modifier(Modifier::BOLD);
-        let mut total = receive_balance_row(
-            Span::styled(format!("{:<label_width$} : ", "Balance"), Style::default().fg(MUTED)),
-            Span::styled(format!("{unit_text} {}", asset.symbol), bold),
-            Span::styled(format!(" | {usd_text}"), bold),
-            width,
-        );
-        if let Some(line) = total.last_mut() {
-            append_detail_fetch_status(&mut line.spans, &balance_status, app.spinner_tick);
-        }
-        lines.extend(total);
-        lines.extend(breakdown);
+        lines.extend(receive_balance_lines(app, asset, (balance, &balance_status), (price, price_status), &usd_text, rate, chunks[1].width.saturating_sub(2)));
         lines.push(Line::from(vec![
             Span::styled("Address : ", Style::default().fg(MUTED)),
             Span::styled(holding.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
@@ -1819,18 +1843,10 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         if let Some(url) = app.network.explorer_address_url(chain, &holding.address) {
             lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
         }
-        let detail_actions = if unsupported_contract {
-            if chain == Chain::Ton {
-                "[y] Copy Address   Signing disabled"
-            } else {
-                "[y] Copy Address   Signing and activation disabled"
-            }
-        } else if show_activate {
-            "[s] Send   [y] Copy Address   [A] Activate"
-        } else {
-            "[s] Send   [y] Copy Address"
-        };
-        lines.push(shortcut_hints(detail_actions).style(Style::default().fg(SUCCESS)));
+        if unsupported_contract {
+            let warning = if chain == Chain::Ton { "Signing disabled" } else { "Signing and activation disabled" };
+            lines.push(Line::from(Span::styled(warning, Style::default().fg(WARN))));
+        }
         lines.push(Line::from(""));
         for qr_line in app.receive_qr_lines() {
             lines.push(Line::from(qr_line));
@@ -3087,8 +3103,62 @@ fn render_picker_options(frame: &mut Frame, area: Rect, title: &str, items: Vec<
     frame.render_widget(Paragraph::new(shortcut_hints(shortcuts)).style(Style::default().fg(MUTED)), help);
 }
 
+fn render_output_picker(frame: &mut Frame, area: Rect, app: &App, picker: &crate::app::OutputPicker) {
+    use crate::app::{OutputSource, PickerScan};
+    let width = usize::from(area.width.saturating_sub(2)).max(1);
+    let rows = 1 + 64usize.div_ceil(width);
+    app.scroll.visible_rows.set(area.height.saturating_sub(3) / rows as u16);
+    let mut items = Vec::new();
+    let mut add = |frozen: bool, label: String, transaction: &str| {
+        let mark = if frozen { "[x] Frozen" } else { "[ ] Open  " };
+        let mut lines = vec![Line::from(format!("{mark}  {label}"))];
+        lines.extend(transaction.as_bytes().chunks(width).map(|part| Line::from(String::from_utf8_lossy(part).into_owned())));
+        items.push(ListItem::new(lines));
+    };
+    let mut message = "No unspent outputs";
+    let (symbol, address) = match &picker.source {
+        OutputSource::Network { holding, scan } => {
+            let asset = &holding.asset;
+            match scan {
+                PickerScan::Loading(_) => message = "Loading unspent outputs…",
+                PickerScan::Finished(Err(error)) => message = error,
+                PickerScan::Finished(Ok((_, outputs))) => {
+                    let frozen = app.store.frozen_outputs(asset.chain(), &holding.address).unwrap_or_default();
+                    for item in outputs {
+                        let output = &item.utxo;
+                        let amount = balance_text(app.balances_hidden, || BigNumberFormatter::plain_value(&output.value, asset.decimals).unwrap_or_else(|_| "—".into()));
+                        let pending = if item.pending { " · Pending" } else { "" };
+                        add(frozen.contains(output), format!("#{:<5}  {amount} {}{pending}", output.vout, asset.symbol), &output.transaction_id);
+                    }
+                }
+            }
+            (asset.symbol.as_str(), &holding.address)
+        }
+        OutputSource::Monero { address, outputs } => {
+            for (position, output) in outputs.iter().enumerate() {
+                let index = output.index.map_or_else(|| format!("Row {}", position + 1), |index| format!("#{index}"));
+                let amount = balance_text(app.balances_hidden, || BigNumberFormatter::plain_value(output.amount, 12).unwrap_or_else(|_| "—".into()));
+                add(output.frozen, format!("{index:<6}  {amount} XMR"), &primitives::hex::encode(output.transaction));
+            }
+            ("XMR", address)
+        }
+    };
+    let mut title = format!(" {symbol} UTXOs · {} ", shorten_mid(address, 10, 8));
+    let shortcuts = if items.is_empty() {
+        "[r] Refresh  [Esc] Back"
+    } else {
+        title.push_str(&format!("· {}/{} ", picker.selected + 1, items.len()));
+        if area.width < 62 {
+            "[Space] Toggle  [r] Reload  [Esc] Back"
+        } else {
+            "[↑/↓] Move  [Space] Freeze/unfreeze  [r] Refresh  [Esc] Back"
+        }
+    };
+    render_picker_options(frame, area, &title, items, picker.selected, shortcuts, message);
+}
+
 fn render_token_picker(frame: &mut Frame, area: Rect, picker: &crate::app::TokenPicker) {
-    use crate::app::TokenScan;
+    use crate::app::PickerScan;
     let title = format!(" Find tokens · {} · {} selected ", ChainAsset::from_chain(picker.chain).network_name, picker.checked.len());
     let block = Block::bordered().title(title);
     let [address, list, notice, help] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(block.inner(area));
@@ -3101,9 +3171,9 @@ fn render_token_picker(frame: &mut Frame, area: Rect, picker: &crate::app::Token
     frame.render_widget(Paragraph::new(source).style(Style::default().fg(ACCENT)), address);
     let mut shortcuts = "[Esc] Back";
     match &picker.scan {
-        TokenScan::Loading(_) => frame.render_widget(Paragraph::new("Finding tokens…"), list),
-        TokenScan::Finished(Err(error)) => frame.render_widget(Paragraph::new(error.as_str()).wrap(Wrap { trim: false }).style(Style::default().fg(DANGER)), list),
-        TokenScan::Finished(Ok(results)) => {
+        PickerScan::Loading(_) => frame.render_widget(Paragraph::new("Finding tokens…"), list),
+        PickerScan::Finished(Err(error)) => frame.render_widget(Paragraph::new(error.as_str()).wrap(Wrap { trim: false }).style(Style::default().fg(DANGER)), list),
+        PickerScan::Finished(Ok(results)) => {
             if results.tokens.is_empty() {
                 let message = if results.failed == 0 { "No new tokens found" } else { "Could not load token details" };
                 frame.render_widget(Paragraph::new(message), list);
@@ -3167,7 +3237,7 @@ fn render_seed_grid(frame: &mut Frame, area: Rect, secret: &str, passphrase: Opt
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     let box_area = if area.width < 72 || area.height < 22 || matches!(modal, Modal::Search { .. }) {
         area
-    } else if matches!(modal, Modal::AddToken { picker: Some(_), .. }) {
+    } else if matches!(modal, Modal::Outputs(_) | Modal::AddToken { picker: Some(_), .. }) {
         centered_rect(94, 84, area)
     } else if matches!(modal, Modal::UnlockSaveWarning { .. }) {
         centered_dialog(area, 42, 6)
@@ -3208,6 +3278,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     app.scroll.visible_rows.set(box_area.height.saturating_sub(3));
 
     match modal {
+        Modal::Outputs(picker) => render_output_picker(frame, box_area, app, picker),
         Modal::Swap(form) => {
             if let Some(picker) = &form.picker {
                 let area = if let Some(search) = &picker.search {
@@ -5548,6 +5619,7 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let receive_text = buffer_text(terminal.backend().buffer());
 
+        assert!(!receive_text.contains("[c] UTXOs"));
         assert!(receive_text.contains("✗ (RPC timeout)"), "expected failed balance error detail:\n{receive_text}");
         assert!(receive_text.contains("Price   : $100.00 (+1.00%) ✓"), "expected success price indicator:\n{receive_text}");
 
@@ -5555,6 +5627,7 @@ mod tests {
         app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "BTC".to_string(), chain_index: 0 };
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let btc_receive_text = buffer_text(terminal.backend().buffer());
+        assert_eq!(btc_receive_text.matches("[s] Send").count(), 1);
         assert!(btc_receive_text.contains("Native SegWit"), "expected Native SegWit in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Legacy-SegWit"), "expected Legacy-SegWit in:\n{btc_receive_text}");
         assert!(btc_receive_text.contains("Legacy ("), "expected Legacy in:\n{btc_receive_text}");
@@ -5564,7 +5637,7 @@ mod tests {
         let mut narrow = Terminal::new(TestBackend::new(80, 24)).unwrap();
         narrow.draw(|frame| render(frame, &mut app)).unwrap();
         let narrow_receive = buffer_text(narrow.backend().buffer());
-        assert!(narrow_receive.contains("[s] Send  [w] Swap  [y] Copy Address"));
+        assert!(narrow_receive.contains("[s] Send  [w] Swap  [y] Copy Address  [c] UTXOs"));
         assert!(narrow_receive.contains("[d] Remove  [h/Esc] Back"));
 
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Bittensor).unwrap();

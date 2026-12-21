@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
+use chain_traits::AccountOutput;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gem_derivation::{BitcoinAddressType, MoneroDerivation, StarknetAccountType, StarknetContract, TonWalletVersion, WalletContract, supports_legacy_substrate_derivation, ton_wallet_version};
 use gem_keystore::{AlgorandMnemonic, Mnemonic, MoneroMnemonic, TonMnemonic};
@@ -78,6 +79,12 @@ pub struct ChainHolding {
     pub asset: Asset,
     pub address: String,
     pub usd_value: Option<f64>,
+}
+
+impl ChainHolding {
+    pub fn supports_outputs(&self) -> bool {
+        self.asset.id.is_native() && self.asset.chain().is_utxo()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1199,18 +1206,30 @@ pub struct TokenPicker {
     pub wallet_id: WalletId,
     pub chain: Chain,
     pub address: String,
-    pub scan: TokenScan,
+    pub scan: PickerScan<crate::network::TokenDiscovery>,
     pub selected: usize,
     pub checked: BTreeSet<usize>,
     pub error: Option<String>,
 }
 
-pub enum TokenScan {
+pub struct OutputPicker {
+    pub wallet_id: WalletId,
+    pub source: OutputSource,
+    pub selected: usize,
+}
+
+pub enum OutputSource {
+    Network { holding: ChainHolding, scan: PickerScan<(Box<AssetBalance>, Vec<AccountOutput>)> },
+    Monero { address: String, outputs: Vec<gem_monero::UnspentOutput> },
+}
+
+pub enum PickerScan<T> {
     Loading(tokio::task::JoinHandle<()>),
-    Finished(Result<crate::network::TokenDiscovery, String>),
+    Finished(Result<T, String>),
 }
 
 pub enum Modal {
+    Outputs(Box<OutputPicker>),
     DisplayCurrency {
         choices: Vec<DisplayCurrency>,
         search: String,
@@ -1472,6 +1491,7 @@ pub enum BackgroundEvent {
         refresh_id: u64,
         outcome: PriceFetchOutcome,
     },
+    OutputsFound(tokio::task::Id, Result<(AssetBalance, Vec<AccountOutput>), String>),
     TokensFound(tokio::task::Id, Result<crate::network::TokenDiscovery, String>),
     TokenAdded {
         wallet_id: WalletId,
@@ -1613,6 +1633,7 @@ pub struct App {
     pub hypercore_balances: Option<HypercoreBalances>,
     hypercore_balance_request: u64,
     pub balance_refresh_id: u64,
+    outputs_changed_during_refresh: HashSet<(Chain, String)>,
     pub price_refresh_id: u64,
     pub last_price_errors: HashMap<String, String>,
 }
@@ -2109,6 +2130,7 @@ impl App {
             hypercore_balances: None,
             hypercore_balance_request: 0,
             balance_refresh_id: 0,
+            outputs_changed_during_refresh: HashSet::new(),
             price_refresh_id: 0,
             last_price_errors: HashMap::new(),
         };
@@ -2207,6 +2229,7 @@ impl App {
     }
 
     fn mark_active_balances_pending(&mut self) {
+        self.outputs_changed_during_refresh.clear();
         self.balance_statuses.clear();
         self.pending_staking_balances.clear();
         let Some(wallet) = &self.active_wallet else {
@@ -2297,6 +2320,9 @@ impl App {
     }
 
     fn save_spendable_balance_updates(&mut self, wallet_id: &WalletId, mut updates: Vec<(String, AssetBalance)>) -> bool {
+        if !self.outputs_changed_during_refresh.is_empty() {
+            updates.retain(|(address, coin)| !coin.asset_id.is_native() || !self.outputs_changed_during_refresh.contains(&(coin.asset_id.chain, address.clone())));
+        }
         if updates.is_empty() {
             return true;
         }
@@ -2716,12 +2742,12 @@ impl App {
         self.monero_error.is_none() && matches!((wallet.scan.next_height(), self.monero_tip), (Ok(next), Some(tip)) if next >= tip)
     }
 
-    pub fn synchronized_monero_balance(&self, wallet: &crate::storage::MoneroWalletState) -> Option<u64> {
+    pub fn synchronized_monero_balance(&self, wallet: &crate::storage::MoneroWalletState) -> Option<gem_monero::MoneroBalance> {
         if !self.monero_synchronized(wallet) {
             return None;
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-        wallet.scan.balance(now).ok().map(|balance| balance.total)
+        wallet.scan.balance(now).ok()
     }
 
     pub fn is_in_send_view(&self) -> bool {
@@ -3311,12 +3337,21 @@ impl App {
                     }
                 }
             }
-            BackgroundEvent::TokensFound(request, result) => {
-                if let Some(Modal::AddToken { picker: Some(picker), .. }) = &mut self.modal
-                    && let TokenScan::Loading(task) = &picker.scan
+            BackgroundEvent::OutputsFound(request, result) => {
+                if let Some(Modal::Outputs(picker)) = &mut self.modal
+                    && let OutputSource::Network { scan, .. } = &mut picker.source
+                    && let PickerScan::Loading(task) = scan
                     && task.id() == request
                 {
-                    picker.scan = TokenScan::Finished(result);
+                    *scan = PickerScan::Finished(result.map(|(coin, outputs)| (Box::new(coin), outputs)));
+                }
+            }
+            BackgroundEvent::TokensFound(request, result) => {
+                if let Some(Modal::AddToken { picker: Some(picker), .. }) = &mut self.modal
+                    && let PickerScan::Loading(task) = &picker.scan
+                    && task.id() == request
+                {
+                    picker.scan = PickerScan::Finished(result);
                 }
             }
             BackgroundEvent::TokenAdded { wallet_id, result } => {
@@ -4017,7 +4052,7 @@ impl App {
 
     fn visible_monero_index(&self, groups: &[PortfolioGroup]) -> Option<usize> {
         self.portfolio_monero_wallet().map(|wallet| {
-            let usd = monero_usd_value(self.synchronized_monero_balance(&wallet), self.prices.get(MONERO_PRICE_KEY));
+            let usd = monero_usd_value(self.synchronized_monero_balance(&wallet).map(|balance| balance.total), self.prices.get(MONERO_PRICE_KEY));
             monero_portfolio_index(groups, usd, self.portfolio_pins.contains(MONERO_PRICE_KEY))
         })
     }
@@ -4118,6 +4153,22 @@ impl App {
         }
     }
 
+    fn open_monero_outputs(&mut self, saved: &crate::storage::MoneroWalletState) {
+        let Some(wallet) = &self.active_wallet else { return };
+        if !self.wallet_service.is_unlocked() || !self.monero_synchronized(saved) {
+            self.set_status("Unlock and sync Monero to view outputs.", true);
+            return;
+        }
+        self.modal = Some(Modal::Outputs(Box::new(OutputPicker {
+            wallet_id: wallet.id.clone(),
+            source: OutputSource::Monero {
+                address: saved.address.clone(),
+                outputs: saved.scan.unspent_outputs(),
+            },
+            selected: 0,
+        })));
+    }
+
     fn handle_monero_receive_key(&mut self, key: KeyEvent) {
         let Some(saved) = self.active_monero_wallet() else {
             self.portfolio_screen = PortfolioScreen::Overview;
@@ -4125,6 +4176,7 @@ impl App {
         };
         match key.code {
             KeyCode::Esc | KeyCode::Char('h') => self.portfolio_screen = PortfolioScreen::Overview,
+            KeyCode::Char('c') if key.modifiers.is_empty() => self.open_monero_outputs(&saved),
             KeyCode::Char('s') if key.modifiers.is_empty() => self.open_monero_send(),
             KeyCode::Char('y') => {
                 self.pending_osc52 = Some(osc52_sequence(&saved.address));
@@ -4353,6 +4405,53 @@ impl App {
         }
     }
 
+    fn toggle_output(&mut self, picker: &mut OutputPicker) -> Result<(), String> {
+        if self.active_wallet.as_ref().is_none_or(|wallet| wallet.id != picker.wallet_id) {
+            return Err("Wallet changed. Reopen UTXOs.".into());
+        }
+        match &mut picker.source {
+            OutputSource::Network {
+                holding,
+                scan: PickerScan::Finished(Ok((coin, outputs))),
+            } => {
+                self.store.toggle_frozen(&picker.wallet_id, &holding.address, coin.as_ref().clone(), outputs, picker.selected)?;
+                self.reload_active_wallet_data();
+                self.outputs_changed_during_refresh.insert((coin.asset_id.chain, holding.address.clone()));
+            }
+            OutputSource::Network { .. } => return Err("Outputs unavailable".into()),
+            OutputSource::Monero { address, outputs } => {
+                if !self.wallet_service.is_unlocked() || !self.active_monero_wallet().is_some_and(|saved| self.monero_synchronized(&saved)) {
+                    return Err("Unlock and sync Monero to change outputs.".into());
+                }
+                let output = outputs.get_mut(picker.selected).ok_or("No output selected")?;
+                self.store.toggle_monero_output(&picker.wallet_id, address, output)?;
+                output.frozen = !output.frozen;
+            }
+        }
+        self.statistics.invalidate_wallets();
+        Ok(())
+    }
+
+    fn open_outputs(&mut self, holding: &ChainHolding) {
+        let Some(wallet) = &self.active_wallet else { return };
+        let network = self.network.clone();
+        let tx = self.event_tx.clone();
+        let address = holding.address.clone();
+        let chain = holding.asset.chain();
+        let task = tokio::spawn(async move {
+            let result = network.fetch_outputs(chain, address).await;
+            let _ = tx.send(BackgroundEvent::OutputsFound(tokio::task::id(), result));
+        });
+        self.modal = Some(Modal::Outputs(Box::new(OutputPicker {
+            wallet_id: wallet.id.clone(),
+            source: OutputSource::Network {
+                holding: holding.clone(),
+                scan: PickerScan::Loading(task),
+            },
+            selected: 0,
+        })));
+    }
+
     fn handle_asset_receive_key(&mut self, key: KeyEvent, symbol: &str, chain_index: usize) {
         let holdings = self.group_holdings(symbol);
         let count = holdings.len();
@@ -4395,6 +4494,7 @@ impl App {
                 };
                 self.spawn_check_starknet_status(false);
             }
+            KeyCode::Char('c') if key.modifiers.is_empty() && holdings[current_index].supports_outputs() => self.open_outputs(&holdings[current_index]),
             KeyCode::Char('s') if key.modifiers.is_empty() => {
                 let selected = &holdings[current_index];
                 if let Some(index) = self.assets.iter().position(|item| item.id == selected.asset.id) {
@@ -5678,7 +5778,13 @@ impl App {
         if is_lock_shortcut(key)
             && matches!(
                 modal,
-                Modal::UnlockSaveWarning { .. } | Modal::ExportSecretReveal { .. } | Modal::SignMessage { field: MessageField::Submit, .. } | Modal::ReviewMessage { .. } | Modal::MessageSignature { .. } | Modal::PickRecipient { .. }
+                Modal::Outputs(_)
+                    | Modal::UnlockSaveWarning { .. }
+                    | Modal::ExportSecretReveal { .. }
+                    | Modal::SignMessage { field: MessageField::Submit, .. }
+                    | Modal::ReviewMessage { .. }
+                    | Modal::MessageSignature { .. }
+                    | Modal::PickRecipient { .. }
             )
         {
             self.lock_wallet();
@@ -5723,6 +5829,43 @@ impl App {
         let (navigation, step) = navigation_key(key, self.scroll.visible_rows.get());
         match &mut modal {
             Modal::Swap(_) => unreachable!(),
+            Modal::Outputs(picker) => {
+                if matches!(navigation, KeyCode::Esc | KeyCode::Char('h' | 'r')) {
+                    if let OutputSource::Network { scan: PickerScan::Loading(task), .. } = &picker.source {
+                        task.abort();
+                    }
+                    if navigation == KeyCode::Char('r') {
+                        match &picker.source {
+                            OutputSource::Network { holding, .. } => self.open_outputs(holding),
+                            OutputSource::Monero { .. } => {
+                                if let Some(saved) = self.active_monero_wallet() {
+                                    self.open_monero_outputs(&saved);
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+                let count = match &picker.source {
+                    OutputSource::Network {
+                        scan: PickerScan::Finished(Ok((_, outputs))),
+                        ..
+                    } => outputs.len(),
+                    OutputSource::Network { .. } => 0,
+                    OutputSource::Monero { outputs, .. } => outputs.len(),
+                };
+                match navigation {
+                    KeyCode::Up | KeyCode::Char('k') => picker.selected = picker.selected.saturating_sub(step),
+                    KeyCode::Down | KeyCode::Char('j') => picker.selected = (picker.selected + step).min(count.saturating_sub(1)),
+                    KeyCode::Enter | KeyCode::Char(' ') if count > 0 => {
+                        if let Err(error) = self.toggle_output(picker) {
+                            self.set_status(error, true);
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Modal::DisplayCurrency { search, searching, selected, .. } if *searching => {
                 if handle_inline_filter_key(search, searching, key) {
                     *selected = 0;
@@ -6077,7 +6220,7 @@ impl App {
             Modal::AddToken { picker: slot @ Some(_), .. } => {
                 if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) {
                     if let Some(picker) = slot.take()
-                        && let TokenScan::Loading(task) = picker.scan
+                        && let PickerScan::Loading(task) = picker.scan
                     {
                         task.abort();
                     }
@@ -6121,7 +6264,7 @@ impl App {
                                 wallet_id: wallet.id.clone(),
                                 chain,
                                 address: account.address.clone(),
-                                scan: TokenScan::Loading(task),
+                                scan: PickerScan::Loading(task),
                                 selected: 0,
                                 checked: BTreeSet::new(),
                                 error: None,
@@ -6720,7 +6863,7 @@ impl App {
     }
 
     fn handle_token_picker(&mut self, key: KeyEvent, picker: &mut TokenPicker) -> bool {
-        let TokenScan::Finished(Ok(results)) = &picker.scan else { return false };
+        let PickerScan::Finished(Ok(results)) = &picker.scan else { return false };
         if results.tokens.is_empty() {
             return false;
         }
@@ -7127,6 +7270,13 @@ pub(crate) fn monero_portfolio_index(groups: &[PortfolioGroup], usd: Option<f64>
     })
 }
 
+pub(crate) fn monero_balance_components(scan: gem_monero::MoneroBalance) -> primitives::Balance {
+    let mut balance = primitives::Balance::coin_balance(scan.spendable.into());
+    balance.frozen = scan.frozen.into();
+    balance.locked = (scan.total - scan.spendable - scan.frozen).into();
+    balance
+}
+
 pub(crate) fn monero_usd_value(balance: Option<u64>, price: Option<&Price>) -> Option<f64> {
     let price = price?.price;
     if !price.is_finite() || price <= 0.0 {
@@ -7282,6 +7432,106 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[tokio::test]
+    async fn test_receive_freeze_outputs() {
+        use primitives::{TransactionFee, TransactionLoadData, TransactionLoadMetadata, UTXO};
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = test_app("freeze");
+        let address = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
+        let chain = Chain::Bitcoin;
+        let wallet = app.wallet_service.watch_address("Savings", chain, address).unwrap();
+        app.reload_active_wallet_data();
+        app.onboarding = None;
+        app.tab = Tab::Portfolio;
+        let mut terminal = Terminal::new(TestBackend::new(100, 28)).unwrap();
+        let mut render = |app: &mut App| {
+            terminal.draw(|frame| crate::ui::render(frame, app)).unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content
+                .chunks(100)
+                .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let request = |app: &App| {
+            let Some(Modal::Outputs(picker)) = &app.modal else { panic!("expected output picker") };
+            let OutputSource::Network { scan: PickerScan::Loading(task), .. } = &picker.source else { panic!("expected request") };
+            task.id()
+        };
+        app.handle_key(KeyCode::Enter.into());
+        assert!(render(&mut app).contains("[c] UTXOs"));
+        app.handle_key(KeyCode::Char('c').into());
+        let canceled = request(&app);
+        app.handle_key(KeyCode::Char('r').into());
+        let current = request(&app);
+        app.handle_background(BackgroundEvent::OutputsFound(canceled, Err("stale".into())));
+        assert_eq!(request(&app), current);
+        let outputs: Vec<_> = [100_000_000u64, 25_000_000]
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| UTXO {
+                transaction_id: "ab".repeat(32),
+                vout: index as i32,
+                value: value.into(),
+                address: address.into(),
+            })
+            .collect();
+        let listed: Vec<_> = outputs.iter().cloned().map(|utxo| AccountOutput { utxo, pending: false }).collect();
+        let coin = AssetBalance::new(chain.as_asset_id(), 125_000_000u64.into());
+        app.handle_background(BackgroundEvent::OutputsFound(current, Ok((coin.clone(), listed.clone()))));
+        app.handle_key(KeyCode::Down.into());
+        app.handle_key(KeyCode::Char(' ').into());
+        let picker = render(&mut app);
+        assert!(picker.contains("[x] Frozen  #1") && picker.contains("0.25 BTC"), "{picker}");
+        app.balances_hidden = true;
+        assert!(!render(&mut app).contains("0.25"));
+        app.balances_hidden = false;
+        app.handle_key(KeyCode::Esc.into());
+        let asset = Asset::from_chain(chain);
+        let balance = app.holding_balance(&asset, address).unwrap();
+        assert_eq!(balance.balance.available, 100_000_000u64.into());
+        assert_eq!(total_asset_quantity(balance), coin.balance.available);
+        app.handle_key(KeyCode::Esc.into());
+        let overview = render(&mut app);
+        assert!(overview.contains("Frozen: 0.25"), "{overview}");
+        app.save_spendable_balance_updates(&wallet.id, vec![(address.into(), coin.clone())]);
+        let store = LocalStore::open(Some(dir.clone())).unwrap();
+        assert_eq!(store.wallet_balances(&wallet.id)["bitcoin"].balance.frozen, 25_000_000u64.into());
+        assert!(store.frozen_outputs(Chain::Litecoin, address).is_none());
+        assert!(store.frozen_outputs(chain, "other").is_none());
+        let frozen = store.frozen_outputs(chain, address).unwrap();
+        let mut pending = listed.clone();
+        pending[1].pending = true;
+        let mut refreshed = coin.clone();
+        frozen.split_balance(&mut refreshed, &pending);
+        assert_eq!(refreshed.balance.available, coin.balance.available);
+        frozen.split_balance(&mut refreshed, &listed[..1]);
+        assert_eq!(refreshed.balance.frozen, 0u32.into());
+        let mut metadata = TransactionLoadMetadata::Bitcoin { utxos: outputs.clone() };
+        assert!(store.exclude_frozen(chain, address, &mut metadata).unwrap());
+        let load = TransactionLoadData {
+            fee: TransactionFee::new_from_fee(1000.into(), asset.id.clone()),
+            metadata,
+        };
+        let total = &coin.balance.available;
+        let amount = crate::network::resolve_transfer_amount(&asset, total, total, &asset.id, total, &load, true).unwrap();
+        assert_eq!(amount, 99_999_000u64.into());
+        assert!(crate::network::resolve_transfer_amount(&asset, total, total, &asset.id, total, &load, false).is_err());
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_key(KeyCode::Char('c').into());
+        app.handle_background(BackgroundEvent::OutputsFound(request(&app), Ok((coin, listed))));
+        app.handle_key(KeyCode::Enter.into());
+        assert!(app.store.exclude_frozen(chain, address, &mut TransactionLoadMetadata::Bitcoin { utxos: outputs }).is_err());
+        for code in [KeyCode::Enter, KeyCode::Down, KeyCode::Enter, KeyCode::Esc, KeyCode::Esc] {
+            app.handle_key(code.into());
+        }
+        assert!(app.store.frozen_outputs(chain, address).is_none());
+        assert!(!render(&mut app).contains("Frozen:"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn test_portfolio_token_picker() {
         use ratatui::{Terminal, backend::TestBackend};
         let (mut app, dir) = test_app("token_picker");
@@ -7293,7 +7543,7 @@ mod tests {
         let find = KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL);
         let request = |app: &App| {
             let Some(Modal::AddToken { picker: Some(picker), .. }) = &app.modal else { panic!("expected picker") };
-            let TokenScan::Loading(task) = &picker.scan else { panic!("expected scan") };
+            let PickerScan::Loading(task) = &picker.scan else { panic!("expected scan") };
             task.id()
         };
         app.handle_key(KeyCode::Char('t').into());
@@ -8758,6 +9008,43 @@ mod tests {
         assert!(rendered.contains("Address, Balance & QR"));
         assert!(rendered.contains("✓ Synced"));
         assert!(rendered.contains("[R] Rescan"));
+        assert!(rendered.contains("├─ Available : 0 XMR | $0.00"));
+        assert!(rendered.contains("╰─ Locked    : 1 XMR | $297.00"));
+        assert_eq!(rendered.matches("[s] Send").count(), 1);
+        assert!(rendered.contains("[c] UTXOs"));
+        app.handle_key(KeyCode::Char('c').into());
+        app.handle_key(KeyCode::Char(' ').into());
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let picker = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(picker.contains("[x] Frozen") && picker.contains("1 XMR"));
+        assert!(!picker.contains(&"04".repeat(32)));
+        app.store.cache_monero_wallet(&wallet.id, saved.clone()).unwrap();
+        app.store.save_monero_wallet(&wallet.id, saved.clone()).unwrap();
+        let persisted = LocalStore::open(Some(dir.clone())).unwrap().monero_wallet(&wallet.id).unwrap();
+        assert_eq!(persisted.scan.balance(0).unwrap().frozen, 1_000_000_000_000);
+        app.handle_key(KeyCode::Esc.into());
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let frozen = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(frozen.contains("Balance      : 1 XMR | $297.00"));
+        assert!(frozen.contains("╰─ Frozen    : 1 XMR | $297.00"));
+        assert!(!frozen.contains("╰─ Locked"));
+        app.balances_hidden = true;
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let masked = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(masked.contains("├─ Available : **** XMR | ****") && masked.contains("╰─ Frozen    : **** XMR | ****"));
+        app.balances_hidden = false;
+        app.handle_key(KeyCode::Esc.into());
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let portfolio = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(portfolio.contains("Frozen: 1"));
+        app.handle_key(KeyCode::Char('c').into());
+        assert!(matches!(app.modal, Some(Modal::DisplayCurrency { .. })));
+        app.handle_key(KeyCode::Esc.into());
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_key(KeyCode::Char('c').into());
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_key(KeyCode::Esc.into());
+        assert_eq!(app.active_monero_wallet().unwrap().scan.balance(0).unwrap().frozen, 0);
         assert!(rendered.contains(&address));
         assert!(rendered.contains("▀"));
         app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));

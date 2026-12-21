@@ -1085,10 +1085,13 @@ impl WalletService {
         primitives::hex::decode_hex(&signature).map_err(|error| error.to_string())
     }
 
-    pub(crate) fn sign_transaction_records(&self, wallet: &Wallet, chain: Chain, input: SignerInput) -> Result<Vec<GemSignedTransaction>, String> {
+    pub(crate) fn sign_transaction_records(&self, wallet: &Wallet, chain: Chain, mut input: SignerInput) -> Result<Vec<GemSignedTransaction>, String> {
         let password = self.current_passphrase().ok_or_else(|| "wallet is locked; unlock before signing".to_string())?;
         if wallet.wallet_type == WalletType::View {
             return Err("Watch-only wallets cannot sign".into());
+        }
+        if self.store.exclude_frozen(chain, &input.input.sender_address, &mut input.input.metadata)? {
+            return Err("A transaction input was frozen. Review the transaction again.".into());
         }
         if wallet.wallet_type == WalletType::Single {
             let account = wallet
@@ -1729,6 +1732,11 @@ mod tests {
                 },
                 fee: TransactionFee::new_from_fee(BigInt::from(2000), Chain::Bitcoin.as_asset_id()),
             };
+            let outputs = input.input.metadata.get_utxos().unwrap().into_iter().map(|utxo| chain_traits::AccountOutput { utxo, pending: false }).collect::<Vec<_>>();
+            let coin = primitives::AssetBalance::new(Chain::Bitcoin.as_asset_id(), 50_000u64.into());
+            service.store.toggle_frozen(&wallet.id, addr, coin.clone(), &outputs, 0).unwrap();
+            assert_eq!(service.sign_transaction(wallet, Chain::Bitcoin, input.clone()).unwrap_err(), "No unfrozen outputs available");
+            service.store.toggle_frozen(&wallet.id, addr, coin, &outputs, 0).unwrap();
             let signed = service.sign_transaction(wallet, Chain::Bitcoin, input).unwrap();
             assert_eq!(signed.len(), 1);
             assert!(!signed[0].is_empty());

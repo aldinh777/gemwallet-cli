@@ -3,7 +3,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use block_explorers::{get_block_explorer, get_block_explorers};
-use chain_traits::ChainTraits;
+use chain_traits::{AccountOutput, ChainTraits};
 use coingecko::{client::CoinGeckoClient, get_coingecko_market_id_for_chain};
 use futures::future::try_join_all;
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -38,7 +38,7 @@ use serde::Deserialize;
 use tokio::sync::mpsc;
 
 use crate::debug_log::{client_error_reason, error_reason, provider_error_reason};
-use crate::storage::LocalStore;
+use crate::storage::{LocalStore, validate_outputs};
 
 const FASTNEAR_API_URL: &str = "https://api.fastnear.com";
 const FASTNEAR_TRANSFERS_URL: &str = "https://transfers.main.fastnear.com";
@@ -667,6 +667,11 @@ impl WalletNetwork {
         (active_accounts, balances, errors)
     }
 
+    pub async fn fetch_outputs(&self, chain: Chain, address: String) -> Result<(AssetBalance, Vec<AccountOutput>), String> {
+        let provider = self.provider(chain)?;
+        account_outputs(provider.as_ref(), address).await
+    }
+
     async fn fetch_single_account_balance(&self, account: Account, token_ids: Vec<String>, per_chain_timeout: Option<Duration>) -> AccountBalanceFetchResult {
         let chain = account.chain;
         let address = account.address.clone();
@@ -682,7 +687,15 @@ impl WalletNetwork {
         };
         let query_token_ids = token_ids.clone();
         let query = async move {
-            let coin = provider.get_balance_coin(address.clone()).await.map_err(|error| format!("{chain} ({address}): {error}"))?;
+            let coin = if chain.is_utxo()
+                && let Some(frozen) = self.store.frozen_outputs(chain, &address)
+            {
+                let (mut coin, outputs) = account_outputs(provider.as_ref(), address.clone()).await.map_err(|error| format!("{chain} ({address}): {error}"))?;
+                frozen.split_balance(&mut coin, &outputs);
+                coin
+            } else {
+                provider.get_balance_coin(address.clone()).await.map_err(|error| format!("{chain} ({address}): {error}"))?
+            };
             if query_token_ids.is_empty() {
                 return Ok((coin, Vec::new(), None));
             }
@@ -990,7 +1003,8 @@ impl WalletNetwork {
                 Ok(Vec::new())
             }
         });
-        let metadata = preload_res.map_err(|error| format!("failed to preload transaction: {error}"))?;
+        let mut metadata = preload_res.map_err(|error| format!("failed to preload transaction: {error}"))?;
+        self.store.exclude_frozen(chain, &account.address, &mut metadata)?;
         if metadata.is_memo_required() && !memo.as_deref().is_some_and(|memo| memo.trim().parse::<u32>().is_ok()) {
             return Err("The recipient requires a valid XRP destination tag".into());
         }
@@ -1303,6 +1317,12 @@ pub fn select_transfer_gas_price(chain: Chain, asset: &Asset, is_max_value: bool
     } else {
         gas_price_type.with_base_fee_increase(100)
     }
+}
+
+async fn account_outputs(provider: &dyn ChainTraits, address: String) -> Result<(AssetBalance, Vec<AccountOutput>), String> {
+    let (coin, outputs) = tokio::try_join!(provider.get_balance_coin(address.clone()), provider.get_account_outputs(address)).map_err(|error| error.to_string())?;
+    validate_outputs(outputs.iter().map(|output| &output.utxo))?;
+    Ok((coin, outputs))
 }
 
 pub fn resolve_transfer_amount(asset: &Asset, value: &BigUint, available_value: &BigUint, fee_asset: &AssetId, fee_asset_balance: &BigUint, load_data: &TransactionLoadData, is_max_value: bool) -> Result<BigUint, String> {

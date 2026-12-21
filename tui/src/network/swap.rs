@@ -141,7 +141,8 @@ impl WalletNetwork {
             },
             provider.get_balance_coin(sender.address.clone()),
         );
-        let metadata = metadata.map_err(|error| error.to_string())?.with_nonce_after_pending(&nonces);
+        let mut metadata = metadata.map_err(|error| error.to_string())?.with_nonce_after_pending(&nonces);
+        self.store.exclude_frozen(chain, &sender.address, &mut metadata)?;
         if metadata.is_memo_required() && !transfer.recipient.memo.as_deref().is_some_and(|memo| memo.parse::<u32>().is_ok()) {
             return Err("The swap destination requires a valid destination tag".into());
         }

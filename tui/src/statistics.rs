@@ -14,7 +14,7 @@ use ratatui::widgets::TableState;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::app::{BackgroundEvent, FetchStatus, asset_pnl_usd, asset_usd_value, compare_usd_desc, market_totals, merge_staking_balance, total_asset_quantity};
+use crate::app::{BackgroundEvent, FetchStatus, asset_pnl_usd, asset_usd_value, compare_usd_desc, market_totals, merge_staking_balance, monero_balance_components, total_asset_quantity};
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::display_currency::DisplayRate;
 use crate::network::{HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, PriceFetchOutcome, StatisticsAccountBalances, WalletNetwork};
@@ -522,19 +522,11 @@ impl Statistics {
     }
 
     fn monero_row<'a>(&self, scans: impl Iterator<Item = &'a MoneroScanBalance>) -> StatisticsAsset<'_> {
-        let balance = scans
-            .filter_map(|scan| {
-                let scan = scan.balance?;
-                let available = scan.spendable;
-                let mut balance = Balance::coin_balance(available.into());
-                balance.locked = (scan.total - available).into();
-                Some(balance)
-            })
-            .reduce(|mut sum, balance| {
-                add_balance(&mut sum, &balance);
-                sum
-            });
-        let quantity = balance.as_ref().map(|balance| &balance.available + &balance.locked);
+        let balance = scans.filter_map(|scan| scan.balance.map(monero_balance_components)).reduce(|mut sum, balance| {
+            add_balance(&mut sum, &balance);
+            sum
+        });
+        let quantity = balance.as_ref().map(|balance| &balance.available + &balance.locked + &balance.frozen);
         static XMR: LazyLock<Asset> = LazyLock::new(|| Asset::from_chain(Chain::Monero));
         let price = self.market_price(&XMR.id);
         let decimals = XMR.decimals;
@@ -746,11 +738,13 @@ mod tests {
                 MoneroScanBalance {
                     address: address.into(),
                     height: Some(height),
-                    balance: Some(gem_monero::MoneroBalance { total, spendable: total, frozen: 0 }),
+                    balance: Some(gem_monero::MoneroBalance { total, spendable: total - 5, frozen: 5 }),
                 },
             );
         }
-        assert_eq!(stats.asset(&Chain::Monero.as_asset_id()).unwrap().quantity, Some(35u32.into()));
+        let asset = stats.asset(&Chain::Monero.as_asset_id()).unwrap();
+        assert_eq!(asset.quantity, Some(35u32.into()));
+        assert_eq!(asset.balance.unwrap().frozen, 10u32.into());
     }
 
     #[test]
