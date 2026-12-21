@@ -1,7 +1,7 @@
 use std::error::Error;
 
 use async_trait::async_trait;
-use chain_traits::{ChainTransactionLoad, TransactionFeeOperation};
+use chain_traits::{AccountOutput, ChainTransactionLoad, TransactionFeeOperation};
 use gem_bitcoin::{provider::preload_mapper::map_utxos, signer::load_fee};
 use gem_client::Client;
 use num_bigint::BigInt;
@@ -34,6 +34,10 @@ impl<C: Client> ChainTransactionLoad for ZcashProvider<C> {
 
     async fn get_transaction_fee_rates(&self, _input_type: TransactionInputType) -> Result<Vec<FeeRate>, Box<dyn Error + Sync + Send>> {
         Ok(vec![FeeRate::new(FeePriority::Normal, GasPriceType::regular(BigInt::from(FEE_RATE)))])
+    }
+
+    async fn get_account_outputs(&self, address: String) -> Result<Vec<AccountOutput>, Box<dyn Error + Sync + Send>> {
+        self.client.get_account_outputs(address).await
     }
 
     async fn get_utxos(&self, address: String) -> Result<Vec<UTXO>, Box<dyn Error + Sync + Send>> {

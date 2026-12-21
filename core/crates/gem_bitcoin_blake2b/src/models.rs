@@ -17,6 +17,7 @@ pub struct EsploraUtxo {
     pub txid: String,
     pub vout: i32,
     pub value: u64,
+    pub status: Option<EsploraStatus>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

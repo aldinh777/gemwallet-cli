@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chain_traits::{ChainTransactionLoad, TransactionFeeOperation};
+use chain_traits::{AccountOutput, ChainTransactionLoad, TransactionFeeOperation};
 use num_bigint::BigInt;
 use number_formatter::BigNumberFormatter;
 use std::error::Error;
@@ -9,7 +9,7 @@ use primitives::{BitcoinChain, FeePriority, FeeRate, FeeUnitType, GasPriceType, 
 
 use crate::constants::{LEGACY_TRANSACTION_VBYTES, SEGWIT_TRANSACTION_VBYTES};
 use crate::models::Address;
-use crate::provider::preload_mapper::{map_transaction_preload, map_utxos};
+use crate::provider::preload_mapper::{map_account_outputs, map_transaction_preload, map_utxos};
 use crate::rpc::client::BitcoinClient;
 use crate::signer::estimate_transaction_fee;
 
@@ -42,8 +42,15 @@ impl<C: Client> ChainTransactionLoad for BitcoinClient<C> {
     }
 
     async fn get_utxos(&self, address: String) -> Result<Vec<UTXO>, Box<dyn Error + Sync + Send>> {
-        let utxos = BitcoinClient::get_utxos(self, &address).await?;
+        let full_address = Address::new(&address, self.get_chain()).full();
+        let utxos = BitcoinClient::get_utxos(self, &full_address).await?;
         Ok(map_utxos(utxos, address))
+    }
+
+    async fn get_account_outputs(&self, address: String) -> Result<Vec<AccountOutput>, Box<dyn Error + Sync + Send>> {
+        let full_address = Address::new(&address, self.get_chain()).full();
+        let utxos = BitcoinClient::get_utxos(self, &full_address).await?;
+        Ok(map_account_outputs(utxos, address))
     }
 }
 

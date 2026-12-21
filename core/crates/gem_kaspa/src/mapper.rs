@@ -1,3 +1,5 @@
+use std::error::Error;
+
 use num_bigint::BigUint;
 use primitives::{AssetBalance, Chain, DateTime, FeePriority, FeeRate, GasPriceType, Transaction, TransactionState, TransactionType, UTXO, transaction_utxo::TransactionUtxoInput};
 
@@ -9,15 +11,14 @@ pub fn map_balance(response: &KaspaBalanceResponse) -> AssetBalance {
     AssetBalance::new(Chain::Kaspa.as_asset_id(), BigUint::from(response.balance))
 }
 
-pub fn map_utxos(utxos: Vec<KaspaUtxoResponse>, address: &str) -> Vec<UTXO> {
+pub fn map_utxos(utxos: Vec<KaspaUtxoResponse>, address: &str) -> Result<Vec<UTXO>, Box<dyn Error + Send + Sync>> {
     utxos
         .into_iter()
-        .filter_map(|utxo| {
-            let value = utxo.utxo_entry.amount.parse::<BigUint>().ok()?;
-            Some(UTXO {
+        .map(|utxo| {
+            Ok(UTXO {
                 transaction_id: utxo.outpoint.transaction_id,
-                vout: utxo.outpoint.index as i32,
-                value,
+                vout: i32::try_from(utxo.outpoint.index)?,
+                value: utxo.utxo_entry.amount.parse::<u64>()?.into(),
                 address: address.to_string(),
             })
         })
@@ -85,4 +86,30 @@ pub fn map_transaction(tx: KaspaTransactionResponse) -> Option<Transaction> {
         None,
         created_at,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{KaspaOutpoint, KaspaScriptPublicKey, KaspaUtxoEntry};
+
+    #[test]
+    fn test_invalid_output_rejects_the_list() {
+        let output = |amount: &str, index| KaspaUtxoResponse {
+            address: "address".into(),
+            outpoint: KaspaOutpoint { transaction_id: "ab".repeat(32), index },
+            utxo_entry: KaspaUtxoEntry {
+                amount: amount.into(),
+                script_public_key: KaspaScriptPublicKey {
+                    version: 0,
+                    script_public_key: String::new(),
+                },
+                block_daa_score: None,
+                is_coinbase: false,
+            },
+        };
+        assert_eq!(map_utxos(vec![output("5000", 0)], "address").unwrap()[0].value, BigUint::from(5000u32));
+        assert!(map_utxos(vec![output("5000", 0), output("invalid", 1)], "address").is_err());
+        assert!(map_utxos(vec![output("5000", u32::MAX)], "address").is_err());
+    }
 }

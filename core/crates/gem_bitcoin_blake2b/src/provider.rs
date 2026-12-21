@@ -2,7 +2,7 @@ use std::error::Error;
 
 use async_trait::async_trait;
 use chain_traits::{
-    ChainAccount, ChainAddressStatus, ChainBalances, ChainBlockTransactions, ChainPerpetual, ChainProvider, ChainSimulation, ChainStaking, ChainState, ChainToken, ChainTraits, ChainTransaction, ChainTransactionBroadcast,
+    AccountOutput, ChainAccount, ChainAddressStatus, ChainBalances, ChainBlockTransactions, ChainPerpetual, ChainProvider, ChainSimulation, ChainStaking, ChainState, ChainToken, ChainTraits, ChainTransaction, ChainTransactionBroadcast,
     ChainTransactionLoad, ChainTransactionState, ChainTransactions, TransactionFeeOperation, TransactionIdRequest, TransactionsRequest, TransactionsResult,
 };
 use gem_bitcoin::{SEGWIT_TRANSACTION_VBYTES, signer::estimate_transaction_fee};
@@ -13,7 +13,7 @@ use primitives::{
 };
 
 use crate::client::BitcoinBlake2bClient;
-use crate::mapper::{map_balance, map_fee_rates, map_transaction, map_transaction_status, map_transactions, map_utxos};
+use crate::mapper::{map_account_outputs, map_balance, map_fee_rates, map_transaction, map_transaction_status, map_transactions, map_utxos};
 
 impl<C: Client> ChainProvider for BitcoinBlake2bClient<C> {
     fn get_chain(&self) -> Chain {
@@ -70,6 +70,11 @@ impl<C: Client> ChainTransactionLoad for BitcoinBlake2bClient<C> {
     async fn get_transaction_fee_rates(&self, _input_type: TransactionInputType) -> Result<Vec<FeeRate>, Box<dyn Error + Sync + Send>> {
         let fees = self.get_recommended_fees().await?;
         Ok(map_fee_rates(&fees))
+    }
+
+    async fn get_account_outputs(&self, address: String) -> Result<Vec<AccountOutput>, Box<dyn Error + Sync + Send>> {
+        let utxos = BitcoinBlake2bClient::get_utxos(self, &address).await?;
+        Ok(map_account_outputs(utxos, address))
     }
 
     async fn get_utxos(&self, address: String) -> Result<Vec<UTXO>, Box<dyn Error + Sync + Send>> {
@@ -153,6 +158,16 @@ mod tests {
     use super::*;
     use gem_client::{CONTENT_TYPE, ClientError, ContentType, testkit::MockClient};
     use num_bigint::BigUint;
+
+    #[tokio::test]
+    async fn test_account_outputs_mark_unconfirmed_deposits() {
+        let client = BitcoinBlake2bClient::new(MockClient::new().with_get(|path| {
+            assert_eq!(path, "/api/address/bc1qtest/utxo");
+            Ok(br#"[{"txid":"abc","vout":1,"value":500,"status":{"confirmed":false}}]"#.to_vec())
+        }));
+        let outputs = client.get_account_outputs("bc1qtest".into()).await.unwrap();
+        assert_eq!(outputs.iter().map(|item| (item.utxo.vout, item.pending)).collect::<Vec<_>>(), vec![(1, true)]);
+    }
 
     #[tokio::test]
     async fn test_get_balance_coin_and_broadcast() {

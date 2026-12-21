@@ -1,3 +1,4 @@
+use chain_traits::AccountOutput;
 use num_bigint::{BigInt, BigUint};
 use primitives::{AssetBalance, Balance, BitcoinChain, Chain, DateTime, FeePriority, FeeRate, FeeUnitType, GasPriceType, Transaction, TransactionState, TransactionType, TransactionUpdate, UTXO, transaction_utxo::TransactionUtxoInput};
 
@@ -10,15 +11,26 @@ pub fn map_balance(address: &EsploraAddress) -> AssetBalance {
 }
 
 pub fn map_utxos(utxos: Vec<EsploraUtxo>, address: String) -> Vec<UTXO> {
+    utxos.into_iter().map(|output| map_output(output, &address)).collect()
+}
+
+pub fn map_account_outputs(utxos: Vec<EsploraUtxo>, address: String) -> Vec<AccountOutput> {
     utxos
         .into_iter()
-        .map(|utxo| UTXO {
-            transaction_id: utxo.txid,
-            vout: utxo.vout,
-            value: BigUint::from(utxo.value),
-            address: address.clone(),
+        .map(|output| AccountOutput {
+            pending: output.status.as_ref().is_some_and(|status| !status.confirmed),
+            utxo: map_output(output, &address),
         })
         .collect()
+}
+
+fn map_output(utxo: EsploraUtxo, address: &str) -> UTXO {
+    UTXO {
+        transaction_id: utxo.txid,
+        vout: utxo.vout,
+        value: BigUint::from(utxo.value),
+        address: address.to_owned(),
+    }
 }
 
 pub fn map_fee_rates(fees: &EsploraRecommendedFees) -> Vec<FeeRate> {

@@ -75,7 +75,7 @@ impl<C: Client> ChainTransactionLoad for KaspaClient<C> {
     async fn get_transaction_preload(&self, input: TransactionPreloadInput) -> Result<TransactionLoadMetadata, Box<dyn Error + Sync + Send>> {
         let utxos = self.get_utxos(&input.sender_address).await?;
         Ok(TransactionLoadMetadata::Bitcoin {
-            utxos: map_utxos(utxos, &input.sender_address),
+            utxos: map_utxos(utxos, &input.sender_address)?,
         })
     }
 
@@ -103,7 +103,7 @@ impl<C: Client> ChainTransactionLoad for KaspaClient<C> {
 
     async fn get_utxos(&self, address: String) -> Result<Vec<UTXO>, Box<dyn Error + Sync + Send>> {
         let utxos = KaspaClient::get_utxos(self, &address).await?;
-        Ok(map_utxos(utxos, &address))
+        map_utxos(utxos, &address)
     }
 }
 

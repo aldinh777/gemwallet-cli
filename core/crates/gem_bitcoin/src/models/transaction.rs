@@ -34,6 +34,7 @@ pub struct BitcoinUTXO {
     pub value: BigUint,
     #[serde(default)]
     pub coinbase: bool,
+    pub confirmations: Option<u64>,
 }
 
 impl BitcoinUTXO {

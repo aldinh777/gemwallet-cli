@@ -73,6 +73,7 @@ impl ConfirmTestkit {
                 vout: 0,
                 value: (*value).into(),
                 coinbase: false,
+                confirmations: Some(1),
             })
             .collect();
         let utxos = serde_json::to_string(&utxos).unwrap();
