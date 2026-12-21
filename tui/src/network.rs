@@ -104,10 +104,7 @@ impl PreparedTransfer {
     pub fn matches_review(&self, other: &Self) -> bool {
         if let TransactionInputType::Generic { extra, .. } = &self.load_input.input_type {
             let TransactionInputType::Generic { extra: updated, .. } = &other.load_input.input_type else { return false };
-            let (TransactionLoadMetadata::Evm { nonce, chain_id, .. }, TransactionLoadMetadata::Evm { nonce: fresh_nonce, chain_id: fresh_id, .. }) = (&self.load_input.metadata, &other.load_input.metadata) else {
-                return false;
-            };
-            if nonce != fresh_nonce || chain_id != fresh_id || extra.to != updated.to || extra.data != updated.data {
+            if !contract::same_context(&self.load_input.metadata, &other.load_input.metadata) || extra.to != updated.to || extra.data != updated.data {
                 return false;
             }
         }

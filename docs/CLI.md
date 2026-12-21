@@ -100,6 +100,8 @@ Select an asset in Portfolio and press Enter. Confirm the [network and address t
 
 On an [EVM network](CHAINS.md#evm), press `e` for [Execute Contract](development/TRANSACTIONS.md#execute-contract) beside Copy Address above the QR code. Enter the contract address and a method signature such as `transfer(address,uint256)`. Press Enter to fill in each argument, or paste raw hex calldata in Method instead. Check the full review before pressing `y` to sign and broadcast. A call can transfer tokens or grant spending permissions even when the native value is zero.
 
+On [other supported networks](development/TRANSACTIONS.md#execution-on-other-networks), press `e` on Receive for **Execute**. The form changes with the network. Review the target, payload, attached funds, fee and permissions. Only use encoded data you can independently verify. Press Esc to edit or `y` to approve.
+
 ## Contacts and transfers
 
 Press `P` for Contacts. Use `Ctrl+P` in Send to choose a contact or another wallet’s address on the selected network. Use `Ctrl+S` in Send to save a contact. Review shows the name alongside the full address and any memo or destination tag.

@@ -32,6 +32,8 @@ For a specific network, start with [address types and import formats](../CHAINS.
 | Track payments | Resume checks for saved pending hashes on the active wallet. | [Transaction recovery](TRANSACTIONS.md#transaction-status-and-recovery), [local state](../../tui/src/storage.rs) |
 | Sign messages | Choose the chain and format in Wallets → Export. | [Supported formats](../CLI.md#sign-and-verify-messages), [message handler](../../tui/src/message.rs) |
 
+Receive offers [network-specific execution](TRANSACTIONS.md#execution-on-other-networks) through Core transaction providers and signers. See [feature coverage](../CHAINS.md#feature-coverage) for the networks and supported operations.
+
 ## Prices and history
 
 - [Portfolio](PORTFOLIO.md#prices-and-balances) uses current market prices and a 24-hour change. The CLI uses Gem API, CoinGecko and XBT Live for native prices, with DefiLlama as a fallback for supported tokens.

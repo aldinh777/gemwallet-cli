@@ -4561,7 +4561,8 @@ impl App {
             }
             KeyCode::Char('c') if key.modifiers.is_empty() && selected.supports_outputs() => self.open_outputs(&selected.asset, &selected.address),
             KeyCode::Char('e') if key.modifiers.is_empty() => {
-                if let Some(network) = primitives::EVMChain::from_chain(selected.asset.chain()) {
+                let network = selected.asset.chain();
+                if gemstone::execution::supports_execution(network) {
                     self.modal = Some(Modal::Contract(Box::new(ContractForm::new(network, selected.address.clone()))));
                 }
             }
@@ -7597,6 +7598,37 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[tokio::test]
+    async fn execution_near_receive_small_screen() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, _dir) = test_app("near_execution");
+        let account = Account::mock(Chain::Near, "sender.near");
+        let wallet = Wallet::mock_with_accounts(vec![account]);
+        app.store.upsert_wallet(wallet, vec![Asset::from_chain(Chain::Near)]).unwrap();
+        app.reload_active_wallet_data();
+        app.onboarding = None;
+        app.tab = Tab::Portfolio;
+        app.portfolio_filter = "NEAR".into();
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_key(KeyCode::Char('e').into());
+        app.handle_paste("contract.near");
+        app.handle_key(KeyCode::Tab.into());
+        app.handle_paste("claim {}");
+        let mut terminal = Terminal::new(TestBackend::new(65, 20)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let capture = terminal
+            .backend()
+            .buffer()
+            .content
+            .chunks(65)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(capture.contains("contract.near") && capture.contains("claim {}") && capture.contains("Value (NEAR)"), "{capture}");
+        app.handle_key(KeyCode::Esc.into());
+        assert!(app.modal.is_none());
+    }
+
+    #[tokio::test]
     async fn evm_contract_from_token_receive_requires_review() {
         use primitives::{TransactionFee, TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata};
         use ratatui::{Terminal, backend::TestBackend};
@@ -10215,6 +10247,10 @@ mod tests {
     #[tokio::test]
     async fn test_onboarding_create_lock_unlock_and_paste() {
         let (mut app, dir) = test_app("flow");
+        #[cfg(windows)]
+        {
+            Arc::get_mut(&mut app.wallet_service).unwrap().test_revocation = Some(true);
+        }
         assert!(app.onboarding.is_some());
 
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));

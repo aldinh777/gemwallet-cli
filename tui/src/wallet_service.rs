@@ -105,6 +105,8 @@ pub struct WalletService {
     bip39_keystore: FileKeystore,
     store: Arc<LocalStore>,
     session: Mutex<Option<Session>>,
+    #[cfg(all(test, windows))]
+    pub(crate) test_revocation: Option<bool>,
 }
 
 impl WalletService {
@@ -120,6 +122,8 @@ impl WalletService {
             bip39_keystore,
             store,
             session: Mutex::new(None),
+            #[cfg(all(test, windows))]
+            test_revocation: None,
         };
         #[cfg(any(target_os = "linux", windows))]
         if service.store.has_keys()
@@ -151,6 +155,10 @@ impl WalletService {
     }
 
     fn forget_unlock(&self) -> bool {
+        #[cfg(all(test, windows))]
+        if let Some(result) = self.test_revocation {
+            return result;
+        }
         #[cfg(windows)]
         {
             UnlockKey::forget(self.store.keystore_dir())
@@ -1265,6 +1273,8 @@ mod tests {
         let dir = temp_dir("recover_rekey");
         let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
         let service = WalletService::new(store.clone()).unwrap();
+        #[cfg(windows)]
+        let service = WalletService { test_revocation: Some(true), ..service };
         let old = Zeroizing::new("old-test".to_string());
         let new = Zeroizing::new("new-test".to_string());
         let wallet = service.create_wallet("test".into(), service.generate_mnemonic(12).unwrap(), Zeroizing::new("extra".into()), Some(old.clone())).unwrap();
@@ -1296,6 +1306,8 @@ mod tests {
         let dir = temp_dir("lifecycle");
         let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
         let service = WalletService::new(store).unwrap();
+        #[cfg(windows)]
+        let service = WalletService { test_revocation: Some(true), ..service };
         let words = service.generate_mnemonic(12).unwrap();
         let passphrase = Zeroizing::new("hunter2-passphrase".to_string());
 
@@ -1320,6 +1332,15 @@ mod tests {
 
         // Change global lock password updates all wallets atomically
         let new_pass = Zeroizing::new("new-global-pass".to_string());
+        #[cfg(windows)]
+        let service = {
+            let mut service = WalletService { test_revocation: Some(false), ..service };
+            assert!(service.change_lock_password(passphrase.clone(), new_pass.clone()).is_err());
+            assert!(service.reset_all_data().is_err());
+            assert!(service.store.has_keys());
+            service.test_revocation = Some(true);
+            service
+        };
         service.change_lock_password(passphrase, new_pass.clone()).unwrap();
         service.lock();
         service.unlock(new_pass).unwrap();

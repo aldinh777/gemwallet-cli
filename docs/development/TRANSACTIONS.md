@@ -65,6 +65,30 @@ Press Enter on Review to check the RPC chain ID, deployed code, gas estimate and
 
 Scroll to the end and press `y` to sign and broadcast. Escape returns to the form. Before signing, the wallet checks the transaction again. For EIP-1559 calls, it keeps the reviewed fee caps while they cover the current base fee, even if the suggested tip changes. A changed nonce, gas limit or fee requires another review. To request a new fee quote, press Escape and open Review again.
 
+## Execution on other networks
+
+Press `e` on Receive in a signing wallet. The network and sender stay fixed. Enter a target, then a single line of call data. Where Value is available, enter the attached native amount in whole-coin units. Leave it blank for zero. The payload limit is 32 KiB and individual networks can have lower limits.
+
+| Network | Target | Call data |
+| --- | --- | --- |
+| TRON | Base58 contract | Solidity signature and arguments or hex calldata including the selector. Use 20-byte `0x` addresses in ABI arguments. Value is TRX. |
+| Cosmos Hub, Osmosis, Injective, Axelar | Chain-specific Bech32 contract | One execute message such as `{"claim":{"id":1}}`. The RPC must confirm deployed code at this address. Value attaches the native denomination. The gas limit is 2,000,000. |
+| NEAR | Contract account | Method, a space and JSON arguments such as `claim {}`. Value is the deposit. The call uses 30 TGas. |
+| Starknet | Contract address | Hex or decimal selector followed by space-separated field elements. Deploy the sending account first. |
+| TON | User-friendly contract address | Single-root base64 BOC message body. The address determines bounce behavior. |
+| Solana | Program public key | Hex instruction bytes followed by ordered accounts as `r:publicKey` or `w:publicKey`. The payer is the only signer. Use `w:` for the payer. |
+| Aptos | Package address | Entry function JSON with `type` set to `entry_function_payload`, `function` set to `package::module::function`, `type_arguments` and `arguments`. Core must be able to encode the argument types. |
+| Sui | Package address | Version 2 transaction builder JSON with inputs, one MoveCall and no gasData. Core resolves the transaction and gas objects. |
+| Algorand | Application ID | NoOp call with space-separated hexadecimal arguments or `-` for none. No foreign resources. |
+| Internet Computer | Canister ID | Update method followed by hex Candid bytes such as `name 0x4449444c0000`. The request ID confirms submission only. Check the result with the canister. |
+| XRP | Issuer address | TrustSet currency and decimal limit such as `USD 50`. A new line may increase the account reserve. |
+| Stellar | Issuer starting with G | ChangeTrust asset code such as `USD`. This uses the maximum trust limit. |
+| Stellar | Contract starting with C | Base64 unsigned v1 Soroban envelope prepared with resource data, the current sequence and one invocation. Only source-account authorization without sub-invocations is supported. |
+| Polkadot, Kusama, Bittensor | Current runtime spec version | Full hex SCALE call, including pallet and call indices. On Asset Hub this includes encoded Revive calls. The wallet checks the genesis hash and displays both indices. Verify all argument bytes against the current runtime. Bittensor requires a supported Finney runtime. |
+| Cardano | Expected transaction body ID | Unsigned definite-length Conway CBOR in hex, up to 16,200 bytes. Supports a single Plutus input with redeemers, one available ADA collateral output, explicit total collateral, no collateral return and only ADA payouts to the sender in map outputs. Include expiry. Minting, withdrawals, certificates, governance actions and frozen inputs are excluded. |
+
+Use only independently verified call data. Arbitrary operations may spend funds, change permissions or consume collateral. A displayed fee may be an estimate based on a fixed limit. Preparation can send call data to the selected provider and does not guarantee execution or simulate every network. Review the full payload, including any funds encoded inside it. Press `y` to recheck and sign. A change in the reviewed transaction or fee requires another review.
+
 ## Send
 
 Send opens in a centered popup over Receive. Review replaces the form in a second popup. Press Escape in Review to return to the draft, or Escape in Send to return to Receive. On small terminals, scroll through the entire review before signing.

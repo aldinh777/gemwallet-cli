@@ -155,7 +155,8 @@ The tables describe account support. Providers, available routes and the selecte
 
 | Feature | Networks |
 | --- | --- |
-| [Execute Contract](development/TRANSACTIONS.md#execute-contract) | [EVM networks](#evm) |
+| [Execute Contract](development/TRANSACTIONS.md#execute-contract) | [EVM networks](#evm), TRON, NEAR, Starknet, Cosmos Hub, Osmosis, Injective, Axelar, Aptos, Sui, TON, Solana, Algorand, Internet Computer, Stellar (Soroban), Cardano (restricted Plutus spends) |
+| [Execute](development/TRANSACTIONS.md#execution-on-other-networks) | XRP and Stellar trustlines, Polkadot and Kusama Asset Hub runtime calls including Revive, Bittensor runtime calls |
 | Add Token | [EVM networks](#evm), Algorand (ASA), Solana (SPL), Starknet (ERC20), TON (Jetton), TRON (TRC20) |
 | Add Token with generic token type | Aptos, Hyperliquid, NEAR, Stellar, Sui, XRP |
 | Staking balance queries | Aptos, BNB Chain, Celestia, Cosmos, Ethereum, Hyperliquid, Injective, Monad, NEAR, Osmosis, Solana, Sui, TRON |

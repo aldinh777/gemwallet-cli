@@ -19,12 +19,13 @@ use crate::app::{
     asset_usd_value, combine_fetch_statuses, market_totals, network_label, private_key_options, signing_accounts, total_asset_quantity,
 };
 use crate::contacts::{ContactEditor, ContactField, contact_addresses};
-use crate::contract::{ContractField, ContractForm};
+use crate::contract::{ContractField, ContractForm, execution_labels};
 use crate::debug_log::{DebugLog, LogEntry, LogLevel};
 use crate::message::MessageFormat;
 use crate::network::{ChainScanStatus, HypercoreBalances, HypercoreTokenBalance};
 use crate::statistics::{History, PnlRange, SortMetric, StatisticsAsset};
 use crate::wallet_service::is_bitcoin_address_chain;
+use gemstone::execution::{accepts_value, supports_execution, uses_hex};
 
 const ACCENT: Color = Color::Cyan;
 const SUCCESS: Color = Color::Green;
@@ -1727,8 +1728,8 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             lines.push(Line::from(Span::styled(warning, Style::default().fg(WARN))));
         }
         let mut address_actions = Vec::new();
-        if !watching && primitives::EVMChain::from_chain(chain).is_some() {
-            address_actions.push("[e] Execute Contract");
+        if !watching && supports_execution(chain) {
+            address_actions.push(if primitives::EVMChain::from_chain(chain).is_some() { "[e] Execute Contract" } else { "[e] Execute" });
         }
         if holding.supports_outputs() {
             address_actions.push("[c] Coin Control");
@@ -1822,11 +1823,13 @@ fn transfer_bounds(area: Rect, width: u16, height: u16) -> Rect {
 }
 
 fn render_contract(frame: &mut Frame, area: Rect, form: &ContractForm) {
-    let body = transfer_popup(frame, area, "Execute Contract", ACCENT);
-    let chain = form.network.to_chain();
+    let chain = form.network;
+    let network = primitives::EVMChain::from_chain(chain);
+    let body = transfer_popup(frame, area, if network.is_some() { "Execute Contract" } else { "Execute" }, ACCENT);
+    let (target, action, hint) = execution_labels(chain);
     let [fields, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
     let mut lines = vec![
-        Line::from(format!(" Network         {chain} (chain ID {})", form.network.chain_id())),
+        Line::from(network.map_or_else(|| format!(" Network         {chain}"), |network| format!(" Network         {chain} (chain ID {})", network.chain_id()))),
         Line::from(format!(" From            {}", form.sender)),
         Line::default(),
     ];
@@ -1844,20 +1847,26 @@ fn render_contract(frame: &mut Frame, area: Rect, form: &ContractForm) {
             Span::styled(text, Style::default().fg(if value.is_empty() { MUTED } else { Color::White })),
         ]));
     };
-    field(ContractField::Address, "Contract", &form.target, "0x…");
-    field(ContractField::Data, "Method", &form.data, "transfer(address,uint256) or 0x… calldata");
+    field(ContractField::Address, target, &form.target, if network.is_some() { "0x…" } else { "…" });
+    field(ContractField::Data, action, &form.data, hint);
     if let Some(call) = &form.method {
         for (index, label, value) in call.fields() {
             field(ContractField::Argument(index), &label, value, "…");
         }
     }
-    if chain != Chain::Tempo {
+    if accepts_value(chain) {
         field(ContractField::Value, &format!("Value ({})", Asset::from_chain(chain).symbol), &form.value, "0");
     }
     field(
         ContractField::Review,
         "Review",
-        if form.pending.is_some() { "Checking contract and estimating gas…" } else { "Check contract and estimate gas" },
+        if form.pending.is_some() {
+            "Checking fees…"
+        } else if network.is_some() {
+            "Check contract and estimate gas"
+        } else {
+            "Prepare transaction"
+        },
         "",
     );
     if chain == Chain::Tempo {
@@ -3649,7 +3658,64 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             };
             let fee_label = if prepared.chain == Chain::Ton { "Est. fee" } else { "Fee     " };
             let fee_line = Line::from(vec![Span::raw(format!("{fee_label}: {fee}")), fee_estimate, Span::raw(format!(" ({:?})", prepared.fee_priority))]);
-            let (title, lines) = if let TransactionInputType::Generic { extra, .. } = &prepared.load_input.input_type {
+            let (title, lines) = if let TransactionInputType::Generic { extra, .. } = &prepared.load_input.input_type
+                && primitives::EVMChain::from_chain(prepared.chain).is_none()
+            {
+                let (target, action, _) = execution_labels(prepared.chain);
+                let Some(data) = extra.data.as_ref() else { return };
+                let payload = if uses_hex(prepared.chain) {
+                    primitives::hex::encode_with_0x(data)
+                } else {
+                    format!("{:?}", String::from_utf8_lossy(data))
+                };
+                let mut lines = vec![
+                    Line::from(format!("Network    {}", prepared.chain)),
+                    Line::from(format!("Sender     {}", prepared.from_address)),
+                    Line::from(format!("{target}   {}", extra.to)),
+                    fee_line,
+                ];
+                if accepts_value(prepared.chain) {
+                    lines.push(Line::from(format!("Attached   {} {} (base units)", prepared.value, prepared.asset.symbol)));
+                }
+                let metadata = &prepared.load_input.metadata;
+                if let Ok(sequence) = metadata.get_sequence() {
+                    lines.push(Line::from(format!("Sequence / round   {sequence}")));
+                }
+                if let Ok(id) = metadata.get_chain_id() {
+                    lines.push(Line::from(format!("Chain ID   {id}")));
+                }
+                if let primitives::TransactionLoadMetadata::Polkadot { genesis_hash, transaction_version, .. } = metadata {
+                    lines.push(Line::from(format!("Genesis {genesis_hash} / transaction version {transaction_version}")));
+                }
+                if let Some(call) = &prepared.contract_method {
+                    lines.push(Line::from(format!("{} {:?}", call.method.signature(), call.arguments)));
+                }
+                let Ok(details) = gemstone::execution::execution_details(&prepared.load_input) else { return };
+                lines.extend(details.into_iter().map(Line::from));
+                if prepared.load_data.fee.gas_limit > 1u32.into() {
+                    let unit = match prepared.chain {
+                        Chain::Tron => "Fee limit (SUN)",
+                        Chain::Sui => "Estimated gas budget (MIST)",
+                        Chain::Solana => "Compute units",
+                        _ => "Gas / resource limit",
+                    };
+                    lines.push(Line::from(format!("{unit} {}", prepared.load_data.fee.gas_limit)));
+                }
+                lines.push(Line::from(format!("{action} ({} bytes)", data.len())));
+                lines.push(Line::from(payload));
+                let warning = match prepared.chain {
+                    Chain::Stellar if extra.to.starts_with('C') => "Verify Soroban invocation, arguments and authorized operations.",
+                    Chain::Stellar => "Maximum trust limit. A new trustline increases the reserve.",
+                    Chain::Tron if data.starts_with(&[0x09, 0x5e, 0xa7, 0xb3]) => "Possible token approval. Verify spender and allowance before signing.",
+                    Chain::Xrp => "A new trustline can increase the account reserve.",
+                    Chain::Polkadot | Chain::Kusama | Chain::Bittensor => "Undecoded SCALE. Verify every byte, including transfers and permissions.",
+                    Chain::InternetComputer => "Canister fees may apply. A request ID only confirms submission.",
+                    Chain::Solana => "The fee payer is a writable signer. Check account order and permissions.",
+                    _ => "Check the entire call. Fees are estimates. Calls may move assets or grant permissions.",
+                };
+                lines.push(Line::styled(warning, Style::default().fg(WARN)));
+                ("Review Execution", lines)
+            } else if let TransactionInputType::Generic { extra, .. } = &prepared.load_input.input_type {
                 let primitives::TransactionLoadMetadata::Evm { nonce, chain_id, .. } = &prepared.load_input.metadata else { return };
                 let Some(data) = &extra.data else { return };
                 let value = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| format!("{} atomic units", prepared.value));
