@@ -83,7 +83,7 @@ impl PreparedTransfer {
     }
 
     pub fn sign(self, scanner: &BlockScanner, scan: &ScanState) -> Result<SignedTransfer, TransferError> {
-        if !scan.checkpoints().any(|checkpoint| checkpoint == self.checkpoint) || !self.key_images.iter().all(|image| scan.is_unspent(*image)) {
+        if !scan.checkpoints().any(|checkpoint| checkpoint == self.checkpoint) || !self.key_images.iter().all(|image| scan.can_spend(*image)) {
             return Err(TransferError::Unsynchronized);
         }
         let transaction = scanner.sign_transaction(self.transaction)?;
@@ -117,7 +117,7 @@ impl SignedTransfer {
     pub fn spends_unspent_outputs(&self, scan: &ScanState) -> Result<bool, ScanRpcError> {
         let transaction = self.transaction()?;
         Ok(transaction.prefix().inputs.iter().all(|input| match input {
-            Input::ToKey { key_image, .. } => scan.is_unspent(key_image.to_bytes()),
+            Input::ToKey { key_image, .. } => scan.can_spend(key_image.to_bytes()),
             Input::Gen(_) => false,
         }))
     }
@@ -536,7 +536,16 @@ mod tests {
             .collect();
         clsags[0].verify(ring, key_image, &pseudo_outs[0], &transaction.signature_hash().unwrap()).unwrap();
 
-        let max = prepare_transfer(&client, scanner.clone(), &scan, destination, TransferAmount::Max).await.unwrap();
+        let mut frozen = scan.clone();
+        frozen.toggle_frozen(&scan.unspent_outputs()[0]).unwrap();
+        assert_eq!(frozen.balance(0).unwrap().frozen, funded_amount);
+        assert_eq!(frozen.balance(0).unwrap().spendable, 0);
+        assert!(!signed.spends_unspent_outputs(&frozen).unwrap());
+        assert!(matches!(prepare_transfer(&client, scanner.clone(), &frozen, destination.clone(), TransferAmount::Max).await, Err(TransferError::Insufficient)));
+        let stale = prepare_transfer(&client, scanner.clone(), &scan, destination.clone(), TransferAmount::Max).await.unwrap();
+        assert!(matches!(stale.sign(&scanner, &frozen), Err(TransferError::Unsynchronized)));
+        frozen.toggle_frozen(&frozen.unspent_outputs()[0]).unwrap();
+        let max = prepare_transfer(&client, scanner.clone(), &frozen, destination, TransferAmount::Max).await.unwrap();
         assert_eq!(max.amount() + max.fee(), funded_amount);
         max.sign(&scanner, &scan).unwrap();
 

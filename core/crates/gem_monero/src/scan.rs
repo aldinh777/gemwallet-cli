@@ -252,7 +252,7 @@ mod tests {
         let first_hash = scanned.hash;
         let mut state = ScanState::new(100);
         state.apply_block(scanned).unwrap();
-        assert_eq!(state.balance(0).unwrap(), MoneroBalance { total: 123, spendable: 0 });
+        assert_eq!(state.balance(0).unwrap(), MoneroBalance { total: 123, spendable: 0, frozen: 0 });
 
         let mut resumed: ScanState = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
         assert_eq!(resumed.next_height().unwrap(), 101);
@@ -283,7 +283,7 @@ mod tests {
                 .unwrap();
             previous_hash = hash;
         }
-        assert_eq!(resumed.balance(0).unwrap(), MoneroBalance { total: 123, spendable: 123 });
+        assert_eq!(resumed.balance(0).unwrap(), MoneroBalance { total: 123, spendable: 123, frozen: 0 });
 
         let spend_transaction = [5; 32];
         resumed
@@ -295,7 +295,7 @@ mod tests {
                 spent: vec![(key_image, spend_transaction)],
             })
             .unwrap();
-        assert_eq!(resumed.balance(0).unwrap(), MoneroBalance { total: 0, spendable: 0 });
+        assert_eq!(resumed.balance(0).unwrap(), MoneroBalance { total: 0, spendable: 0, frozen: 0 });
         assert_eq!(
             resumed.history().unwrap(),
             [
@@ -316,7 +316,7 @@ mod tests {
 
         resumed.rewind(checkpoint).unwrap();
         assert_eq!(resumed.next_height().unwrap(), 101);
-        assert_eq!(resumed.balance(0).unwrap(), MoneroBalance { total: 123, spendable: 0 });
+        assert_eq!(resumed.balance(0).unwrap(), MoneroBalance { total: 123, spendable: 0, frozen: 0 });
         assert_eq!(
             resumed.history().unwrap(),
             [WalletTransfer {

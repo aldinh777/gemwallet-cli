@@ -24,6 +24,12 @@ pub use transaction_fee::{TransactionFeeEstimate, TransactionFeeEstimates, Trans
 #[cfg(any(test, debug_assertions))]
 pub mod testkit;
 
+#[derive(Debug, Clone)]
+pub struct AccountOutput {
+    pub utxo: UTXO,
+    pub pending: bool,
+}
+
 pub enum TransactionsResult {
     Transactions(Vec<Transaction>),
     TransactionRequests(Vec<TransactionIdRequest>),
@@ -301,6 +307,10 @@ pub trait ChainTransactionLoad: Send + Sync {
 
     fn transaction_fee_estimate_units(&self, _operation: TransactionFeeOperation) -> Option<u64> {
         None
+    }
+
+    async fn get_account_outputs(&self, address: String) -> Result<Vec<AccountOutput>, Box<dyn Error + Sync + Send>> {
+        Ok(self.get_utxos(address).await?.into_iter().map(|utxo| AccountOutput { utxo, pending: false }).collect())
     }
 
     async fn get_utxos(&self, _address: String) -> Result<Vec<UTXO>, Box<dyn Error + Sync + Send>> {

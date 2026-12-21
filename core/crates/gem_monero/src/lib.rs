@@ -3,7 +3,7 @@ pub mod rpc;
 
 mod scan;
 mod sync_state;
-pub use sync_state::{MoneroBalance, ScanCheckpoint, ScanState, ScanStateError, WalletTransfer};
+pub use sync_state::{MoneroBalance, ScanCheckpoint, ScanState, ScanStateError, UnspentOutput, WalletTransfer};
 
 pub use monero_wallet::address::SubaddressIndex;
 pub use scan::{BlockScanError, BlockScanner, ScannedBlock, ScannedOutput};

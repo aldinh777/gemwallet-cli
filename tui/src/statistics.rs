@@ -746,7 +746,7 @@ mod tests {
                 MoneroScanBalance {
                     address: address.into(),
                     height: Some(height),
-                    balance: Some(gem_monero::MoneroBalance { total, spendable: total }),
+                    balance: Some(gem_monero::MoneroBalance { total, spendable: total, frozen: 0 }),
                 },
             );
         }

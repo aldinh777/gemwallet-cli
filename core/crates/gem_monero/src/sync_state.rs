@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use monero_wallet::transaction::Timelock;
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,15 @@ pub struct ScanCheckpoint {
 pub struct MoneroBalance {
     pub total: u64,
     pub spendable: u64,
+    pub frozen: u64,
+}
+
+pub struct UnspentOutput {
+    pub transaction: [u8; 32],
+    pub index: Option<u64>,
+    pub amount: u64,
+    pub frozen: bool,
+    key_image: [u8; 32],
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -37,6 +46,8 @@ pub enum ScanStateError {
     WrongParent,
     #[error("Monero checkpoint is outside the retained reorg window")]
     UnknownCheckpoint,
+    #[error("Monero output changed. Refresh the output list.")]
+    OutputChanged,
     #[error("Monero height or amount overflow")]
     Overflow,
 }
@@ -45,6 +56,7 @@ pub enum ScanStateError {
 struct WalletOutput {
     height: usize,
     transaction: [u8; 32],
+    index: Option<u64>,
     key_image: [u8; 32],
     amount: u64,
     unlock: OutputUnlock,
@@ -80,6 +92,8 @@ pub struct ScanState {
     restore_height: usize,
     blocks: VecDeque<ScanCheckpoint>,
     outputs: Vec<WalletOutput>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    frozen: BTreeSet<[u8; 32]>,
 }
 
 impl ScanState {
@@ -88,6 +102,7 @@ impl ScanState {
             restore_height,
             blocks: VecDeque::new(),
             outputs: Vec::new(),
+            frozen: BTreeSet::new(),
         }
     }
 
@@ -97,6 +112,36 @@ impl ScanState {
 
     pub fn next_height(&self) -> Result<usize, ScanStateError> {
         self.blocks.back().map_or(Ok(self.restore_height), |tip| tip.height.checked_add(1).ok_or(ScanStateError::Overflow))
+    }
+
+    pub fn unspent_outputs(&self) -> Vec<UnspentOutput> {
+        self.outputs
+            .iter()
+            .filter(|output| output.spent.is_none())
+            .map(|output| UnspentOutput {
+                transaction: output.transaction,
+                index: output.index,
+                amount: output.amount,
+                frozen: self.frozen.contains(&output.key_image),
+                key_image: output.key_image,
+            })
+            .collect()
+    }
+
+    pub fn toggle_frozen(&mut self, selected: &UnspentOutput) -> Result<(), ScanStateError> {
+        if self.frozen.contains(&selected.key_image) != selected.frozen || !self.outputs.iter().any(|output| output.key_image == selected.key_image && output.spent.is_none()) {
+            return Err(ScanStateError::OutputChanged);
+        }
+        if selected.frozen {
+            self.frozen.remove(&selected.key_image);
+        } else {
+            self.frozen.insert(selected.key_image);
+        }
+        Ok(())
+    }
+
+    pub fn copy_freezes_from(&mut self, previous: &Self) {
+        self.frozen.clone_from(&previous.frozen);
     }
 
     pub fn activity_counts(&self) -> (usize, usize) {
@@ -124,6 +169,7 @@ impl ScanState {
             self.outputs.push(WalletOutput {
                 height: block.height,
                 transaction: received.output.transaction(),
+                index: Some(received.output.index_in_transaction()),
                 key_image: received.key_image,
                 amount: received.output.commitment().amount,
                 unlock,
@@ -168,7 +214,7 @@ impl ScanState {
         let mut outputs: Vec<_> = self
             .outputs
             .iter()
-            .filter(|output| output.spent.is_none() && output.is_unlocked(height, chain_time))
+            .filter(|output| output.spent.is_none() && !self.frozen.contains(&output.key_image) && output.is_unlocked(height, chain_time))
             .map(|output| (output.height, output.key_image, output.amount))
             .collect();
         outputs.sort_by_key(|(_, _, amount)| std::cmp::Reverse(*amount));
@@ -185,16 +231,18 @@ impl ScanState {
     }
 
     #[cfg(feature = "rpc")]
-    pub(crate) fn is_unspent(&self, key_image: [u8; 32]) -> bool {
-        self.outputs.iter().any(|output| output.key_image == key_image && output.spent.is_none())
+    pub(crate) fn can_spend(&self, key_image: [u8; 32]) -> bool {
+        !self.frozen.contains(&key_image) && self.outputs.iter().any(|output| output.key_image == key_image && output.spent.is_none())
     }
 
     pub fn balance(&self, chain_time: u64) -> Result<MoneroBalance, ScanStateError> {
         let height = self.next_height()?;
-        let mut balance = MoneroBalance { total: 0, spendable: 0 };
+        let mut balance = MoneroBalance { total: 0, spendable: 0, frozen: 0 };
         for output in self.outputs.iter().filter(|output| output.spent.is_none()) {
             balance.total = balance.total.checked_add(output.amount).ok_or(ScanStateError::Overflow)?;
-            if output.is_unlocked(height, chain_time) {
+            if self.frozen.contains(&output.key_image) {
+                balance.frozen = balance.frozen.checked_add(output.amount).ok_or(ScanStateError::Overflow)?;
+            } else if output.is_unlocked(height, chain_time) {
                 balance.spendable = balance.spendable.checked_add(output.amount).ok_or(ScanStateError::Overflow)?;
             }
         }
