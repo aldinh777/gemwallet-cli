@@ -87,6 +87,7 @@ pub struct MoneroWalletState {
 pub struct MoneroScanBalance {
     pub address: String,
     pub height: Option<usize>,
+    pub next_height: Option<usize>,
     pub balance: Option<gem_monero::MoneroBalance>,
 }
 
@@ -467,6 +468,7 @@ impl LocalStore {
         Some(MoneroScanBalance {
             balance: wallet.scan.balance(now).ok(),
             address: wallet.address.clone(),
+            next_height: wallet.scan.next_height().ok(),
             height: wallet.scan.checkpoints().next_back().map(|block| block.height),
         })
     }

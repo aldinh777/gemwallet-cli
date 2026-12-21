@@ -182,9 +182,6 @@ impl Statistics {
         }
         self.history.snapshots.remove(&range);
         let mut coins = self.assets.keys().filter_map(coin).collect::<BTreeSet<_>>();
-        if !self.monero_balances.is_empty() {
-            coins.extend(coin(&Chain::Monero.as_asset_id()));
-        }
         if hypercore {
             coins.extend(coin(&HYPERCORE_SPOT_USDC_ASSET_ID));
             coins.extend(coin(&HYPERCORE_SPOT_HYPE_ASSET_ID));

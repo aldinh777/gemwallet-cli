@@ -14,14 +14,14 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
-    AddressPreview, App, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MONERO_EXPLORER_URL, MessageAction, MessageField, MnemonicScheme, Modal,
+    AddressPreview, App, ChainHolding, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MessageAction, MessageField, MnemonicScheme, Modal,
     MoneroSendState, NodeFocus, NodeGroup, OnboardingChoice, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret,
-    asset_usd_value, enabled_chain_set, market_pnl_24h, market_totals, monero_balance_components, monero_portfolio_index, monero_usd_value, network_label, private_key_options, signing_accounts, total_asset_quantity,
+    asset_usd_value, combine_fetch_statuses, market_totals, network_label, private_key_options, signing_accounts, total_asset_quantity,
 };
 use crate::contacts::{ContactEditor, ContactField, contact_addresses};
 use crate::debug_log::{DebugLog, LogEntry, LogLevel};
 use crate::message::MessageFormat;
-use crate::network::{ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY};
+use crate::network::{ChainScanStatus, HypercoreBalances, HypercoreTokenBalance};
 use crate::statistics::{History, PnlRange, SortMetric, StatisticsAsset};
 use crate::wallet_service::is_bitcoin_address_chain;
 
@@ -62,8 +62,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     match app.tab {
         Tab::Portfolio => match app.portfolio_screen.clone() {
             PortfolioScreen::Overview => render_portfolio(frame, body, app),
-            PortfolioScreen::MoneroReceive | PortfolioScreen::MoneroSend => render_monero_receive(frame, body, app),
-            PortfolioScreen::AssetReceive { symbol, chain_index } | PortfolioScreen::Send { symbol, return_chain_index: chain_index } => render_receive(frame, body, app, &symbol, chain_index),
+            PortfolioScreen::AssetReceive { symbol, chain_index } | PortfolioScreen::Send { symbol, return_chain_index: chain_index, .. } => render_receive(frame, body, app, &symbol, chain_index),
         },
         Tab::Nodes => render_nodes(frame, body, app),
         Tab::Contacts => render_contacts(frame, body, app),
@@ -88,10 +87,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 
     if let Some(Modal::ManageChains { filter, filtering, selected }) = &app.modal {
         let chains = app.manage_chains_list(filter);
-        let mut enabled = enabled_chain_set(app.active_wallet.as_ref());
-        if app.monero_enabled() {
-            enabled.insert(Chain::Monero);
-        }
+        let enabled = app.active_wallet_chains();
         let rows = render_manage_chains_modal(frame, area, filter, *filtering, *selected, &chains, &enabled, &mut app.scroll.manage_chains);
         app.scroll.visible_rows.set(rows);
     } else if let Some(modal) = &app.modal {
@@ -1016,17 +1012,11 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     let hidden = app.balances_hidden;
     let rate = &display;
     let groups = app.filtered_portfolio_groups();
-    let monero = app.portfolio_monero_wallet();
-    let monero_count = usize::from(monero.is_some());
-    let monero_balance = monero.as_ref().and_then(|wallet| app.synchronized_monero_balance(wallet));
-    let monero_price = app.prices.get(MONERO_PRICE_KEY);
-    let monero_usd = monero_usd_value(monero_balance.map(|balance| balance.total), monero_price);
-    let monero_index = monero.as_ref().map(|_| monero_portfolio_index(&groups, monero_usd, app.portfolio_pins.contains(MONERO_PRICE_KEY)));
-    let native_group_count = groups.partition_point(PortfolioGroup::is_native) + monero_count;
+    let native_group_count = groups.partition_point(PortfolioGroup::is_native);
     let defi_count = app.filtered_hypercore_tokens().count();
     let show_defi = defi_count > 0;
     let defi_value = show_defi.then(|| app.hypercore_portfolio_value(&groups)).flatten();
-    let total_count = groups.len() + monero_count;
+    let total_count = groups.len();
 
     let filtered = !app.portfolio_filter.is_empty();
     let (title, actions) = if app.portfolio_filtering {
@@ -1040,8 +1030,8 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         } else {
             "Portfolio Actions".to_string()
         };
-        let can_swap = app.portfolio_swap_holding(&groups, monero_index).is_some();
-        let can_add_token = app.portfolio_add_token_chain_index(&groups, monero_index).is_some();
+        let can_swap = app.portfolio_swap_holding(&groups).is_some();
+        let can_add_token = app.portfolio_add_token_chain_index(&groups).is_some();
         let mut tools = vec![("[/]", " Filter", true)];
         if filtered {
             tools.push(("[Esc]", " Clear", true));
@@ -1074,7 +1064,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
     };
     let bar = Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title(title));
     let content = render_action_bar(frame, area, bar);
-    let mut lines = vec![portfolio_title(rate, hidden, &groups, monero_count, monero_usd.zip(monero_price), defi_value)];
+    let mut lines = vec![portfolio_title(rate, hidden, &groups, defi_value)];
     lines.extend(fiat_reference(app));
     let [summary, tables] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Min(2)]).areas(content);
     frame.render_widget(Paragraph::new(lines), summary);
@@ -1083,7 +1073,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         .iter()
         .enumerate()
         .map(|(index, group)| {
-            let row_index = index + usize::from(monero_index.is_some_and(|monero_index| index >= monero_index));
+            let row_index = index;
             let first_chain = group.holdings[0].asset.chain();
             let same_chain = group.holdings.iter().all(|holding| holding.asset.chain() == first_chain);
             let chain_label = if group.holdings.len() == 1 {
@@ -1099,7 +1089,8 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             });
             let balance_status = app.group_balance_status(group);
             let price_status = app.group_price_status(group);
-            let asset_status = app.group_fetch_status(group);
+            let local_scan = first_chain.requires_local_scan();
+            let asset_status = if local_scan { balance_status.clone() } else { app.group_fetch_status(group) };
             let (staked_amount, frozen_amount, locked_amount, component_decimals) = app.combined_holdings_balance_components(&group.holdings);
 
             let indicator = fetch_status_span(&asset_status, app.spinner_tick).unwrap_or_else(|| Span::raw(" "));
@@ -1108,7 +1099,9 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             let asset_cell = Cell::from(asset_label);
 
             let mut balance_spans = vec![Span::raw(units)];
-            if let Some(indicator) = fetch_status_span(&balance_status, app.spinner_tick) {
+            if local_scan && group.holdings[0].balance.is_none() {
+                balance_spans = scan_status(app, &group.holdings[0]).spans;
+            } else if let Some(indicator) = fetch_status_span(&balance_status, app.spinner_tick) {
                 balance_spans.push(Span::raw(" "));
                 balance_spans.push(indicator);
             }
@@ -1141,47 +1134,6 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
             Row::new(cells).height(row_height).style(style)
         })
         .collect();
-    if let Some((wallet, index)) = monero.zip(monero_index) {
-        let height = wallet.scan.next_height();
-        let (label, balance) = if app.monero_error.is_some() {
-            ("! XMR (Monero)".into(), "Sync paused [r]".into())
-        } else if let Some(balance) = monero_balance {
-            ("✓ XMR (Monero)".into(), balance_text(hidden, || format_unit_amount(Some(&balance.total.into()), 12)))
-        } else {
-            let progress = match (height, app.monero_tip) {
-                (Ok(next), Some(tip)) => format!("Syncing {} / {}", next.saturating_sub(1), tip.saturating_sub(1)),
-                _ => "Syncing…".into(),
-            };
-            (format!("{} XMR (Monero)", spinner_glyph(app.spinner_tick)), progress)
-        };
-        let label = pinned_asset_label(label, app.portfolio_pins.contains(MONERO_PRICE_KEY));
-        let pnl = monero_usd.zip(monero_price).and_then(|(usd, price)| market_pnl_24h(usd, price));
-        let usd_balance = portfolio_usd_balance(rate, hidden, monero_usd, pnl, area.width.saturating_sub(6) / 5);
-        let mut balance = Text::from(balance);
-        if let Some(scan) = monero_balance.filter(|scan| scan.frozen > 0) {
-            let frozen = balance_text(hidden, || format_unit_amount(Some(&scan.frozen.into()), 12));
-            balance.lines.push(Line::from(Span::styled(format!("Frozen: {frozen}"), Style::default().fg(Color::LightBlue))));
-        }
-        let row_height = usd_balance.height().max(balance.height()) as u16;
-        let row = Row::new(if compact {
-            vec![Cell::from(label), Cell::from(balance), Cell::from(usd_balance)]
-        } else {
-            vec![
-                Cell::from(label),
-                Cell::from("Monero"),
-                Cell::from(balance),
-                format_usd_price_cell(rate, monero_price, &app.monero_price_status(), app.spinner_tick),
-                Cell::from(usd_balance),
-            ]
-        })
-        .height(row_height);
-        let row = if app.portfolio_selected == index {
-            row.style(Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD))
-        } else {
-            row
-        };
-        rows.insert(index, row);
-    }
     let asset_area = if show_defi {
         let [assets, defi] = hyperliquid_defi_areas(tables, total_count, defi_count);
         let table = hyperliquid_defi_table(rate, hidden, None, app.filtered_hypercore_tokens(), app.hypercore_balances.as_ref(), defi.width, |token| {
@@ -1521,15 +1473,14 @@ fn format_pnl_amount(rate: &DisplayRate, amount: f64, pct: f64) -> (String, Colo
     (signed, color)
 }
 
-fn portfolio_title(rate: &DisplayRate, hidden: bool, groups: &[PortfolioGroup], monero_count: usize, monero: Option<(f64, &Price)>, defi: Option<(f64, Option<f64>)>) -> Line<'static> {
-    let mut spans = vec![Span::raw(format!("Assets ({})", groups.len() + monero_count))];
+fn portfolio_title(rate: &DisplayRate, hidden: bool, groups: &[PortfolioGroup], defi: Option<(f64, Option<f64>)>) -> Line<'static> {
+    let mut spans = vec![Span::raw(format!("Assets ({})", groups.len()))];
     if hidden {
         spans.push(Span::raw(format!("  |  Total: {MASK}")));
         return Line::from(spans);
     }
     let assets = groups.iter().filter_map(|group| Some((group.total_usd?, group.pnl_24h_usd)));
-    let xmr = monero.map(|(usd, price)| (usd, market_pnl_24h(usd, price)));
-    if let Some((total_usd, total_pnl)) = market_totals(assets.chain(xmr).chain(defi)) {
+    if let Some((total_usd, total_pnl)) = market_totals(assets.chain(defi)) {
         let total_text = rate.balance(total_usd);
         let (pnl_text, pnl_color) = total_pnl.and_then(|pnl| rate.pnl(total_usd, pnl)).map_or(("(—)".into(), MUTED), |(amount, pct)| format_pnl_span_parts(rate, amount, pct));
         spans.push(Span::raw(format!("  |  Total: {total_text} ")));
@@ -1573,55 +1524,6 @@ fn receive_address_actions(width: u16, actions: &[&'static str]) -> Vec<Line<'st
     }
     lines.push(row);
     lines
-}
-
-fn render_monero_receive(frame: &mut Frame, area: Rect, app: &mut App) {
-    let display = app.display_rate();
-    let hidden = app.balances_hidden;
-    let rate = &display;
-    let actions = shortcut_hints("[s] Send");
-    let mut footer = shortcut_hints("[r] Refresh");
-    if !app.monero_only() {
-        footer.spans.extend(shortcut_hints("  [d] Remove").spans);
-    }
-    footer.spans.extend(shortcut_hints("  [h/Esc] Back").spans);
-    let [chains, details] = render_receive_layout(frame, area, "XMR", actions, footer);
-    let Some(wallet) = app.active_monero_wallet() else { return };
-    let price = app.prices.get(MONERO_PRICE_KEY);
-    let scan = app.synchronized_monero_balance(&wallet);
-    let balance = scan.map(|value| value.total);
-    let units = balance.map_or_else(|| "-".into(), |balance| balance_text(hidden, || format_unit_amount(Some(&balance.into()), 12)));
-    let usd = balance_text(hidden, || monero_usd_value(balance, price).map_or_else(|| "-".into(), |v| rate.balance(v)));
-    let list = List::new([ListItem::new(format!("   Monero  {units} XMR ({usd})")).style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))]).block(Block::bordered().title("Chains (1)"));
-    render_stateful_list(frame, chains, list, 0, 1, &mut app.scroll.receive_chains);
-
-    let balance_status = match &app.monero_error {
-        Some(error) => FetchStatus::Failed(error.clone()),
-        None if balance.is_some() => FetchStatus::Success,
-        None => FetchStatus::Pending,
-    };
-    let asset = Asset::from_chain(Chain::Monero);
-    let balance = scan.map(|scan| AssetBalance::new_balance(asset.id.clone(), monero_balance_components(scan)));
-    let mut lines = vec![Line::from(Span::styled("Receive XMR on Monero (monero)", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)))];
-    lines.extend(receive_balance_lines(
-        app,
-        &asset,
-        (balance.as_ref(), &balance_status),
-        (price, app.monero_price_status()),
-        &usd,
-        rate,
-        details.width.saturating_sub(2),
-    ));
-    lines.extend([
-        monero_sync_status(app, &wallet),
-        Line::from(vec![
-            Span::styled("Address : ", Style::default().fg(MUTED)),
-            Span::styled(wallet.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
-        ]),
-    ]);
-    lines.extend(receive_address_actions(details.width, &["[c] Coin Control", "[R] Rescan"]));
-    lines.extend(crate::qr::render_qr_lines(&wallet.address).unwrap_or_default().into_iter().map(Line::from));
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Address, Balance & QR")), details);
 }
 
 fn receive_balance_lines(
@@ -1713,6 +1615,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     let holdings = app.group_holdings(symbol);
     let selected_idx = chain_index.min(holdings.len().saturating_sub(1));
     let selected_holding = holdings.get(selected_idx);
+    let local_scan = selected_holding.is_some_and(|holding| holding.asset.chain().requires_local_scan());
     let selected_starknet = selected_holding.filter(|holding| holding.asset.chain() == Chain::Starknet);
     let unsupported_contract = selected_holding.is_some_and(|holding| app.unsupported_contract(holding));
     let can_manage_starknet = !unsupported_contract && selected_starknet.is_some() && app.active_wallet.as_ref().is_some_and(|wallet| wallet.wallet_type != primitives::WalletType::View);
@@ -1734,129 +1637,89 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             _ => false,
         });
 
-    let can_swap = !unsupported_contract && selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address));
     let actions = if watching {
         Line::default()
     } else {
-        let mut actions = vec![("[s]", " Send", !unsupported_contract), ("[w]", " Swap", can_swap)];
+        let mut actions = vec![("[s]", " Send", !unsupported_contract)];
+        if !local_scan {
+            let can_swap = !unsupported_contract && selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address));
+            actions.push(("[w]", " Swap", can_swap));
+        }
         if supports_fetch_addresses {
             actions.push(("[f]", " Fetch Addresses", true));
         }
         action_shortcuts(&actions)
     };
-    let footer = action_shortcuts(&[("[r]", " Refresh", true), ("[d]", " Remove", true), ("[h/Esc]", " Back", true)]);
+    let mut footer = shortcut_hints("[r] Refresh");
+    if !local_scan || !app.monero_only() {
+        footer.spans.extend(shortcut_hints("  [d] Remove").spans);
+    }
+    footer.spans.extend(shortcut_hints("  [h/Esc] Back").spans);
     let chunks = render_receive_layout(frame, area, symbol, actions, footer);
     app.scroll.visible_rows.set(chunks[0].height.saturating_sub(2));
 
     let holding_len = holdings.len();
     let multi_same_chain = holdings.iter().any(|h| holdings.iter().filter(|other| other.asset.chain() == h.asset.chain()).count() > 1);
 
-    let items: Vec<ListItem> = holdings
-        .iter()
-        .enumerate()
-        .map(|(idx, holding)| {
-            let chain = holding.asset.chain();
-            let network = ChainAsset::from_chain(chain).network_name;
-            let type_label = address_type_label(app, chain, &holding.address);
-            let label = match type_label {
-                Some(kind) => {
-                    let display_addr = if chain == Chain::Near && !is_implicit_address(&holding.address) && holding.address.len() <= 20 {
-                        holding.address.clone()
-                    } else {
-                        shorten_mid(&holding.address, 4, 4)
-                    };
-                    format!("{kind} ({display_addr})")
-                }
-                None if multi_same_chain => format!("{network} ({})", shorten_mid(&holding.address, 6, 4)),
-                None => network,
-            };
-            let key = holding.asset.id.to_string();
-            let balance = app.holding_balance(&holding.asset, &holding.address);
-            let price = app.prices.get(&key).or_else(|| app.group_representative_price(symbol));
-            let unit_text = balance_text(hidden, || format_receive_total(balance, holding.asset.decimals));
-            let usd_text = balance_text(hidden, || asset_usd_value(&holding.asset, balance, price).map(|v| rate.balance(v)).unwrap_or_else(|| "-".to_string()));
-            let holding_status = app.holding_fetch_status(holding);
-            let selected = idx == selected_idx;
-            let style = if selected { Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD) } else { Style::default() };
-            let prefix = match fetch_status_span(&holding_status, app.spinner_tick) {
-                Some(span) if selected => Span::styled(span.content, Style::default().fg(Color::Black).add_modifier(Modifier::BOLD)),
-                Some(span) => span,
-                None => Span::raw(" "),
-            };
-            let line = Line::from(vec![Span::raw(" "), prefix, Span::raw(format!(" {label}  {unit_text} {} ({usd_text})", holding.asset.symbol))]);
-            ListItem::new(line).style(style)
-        })
-        .collect();
-
-    render_stateful_list(
-        frame,
-        chunks[0],
-        List::new(items).block(Block::bordered().title(format!("Chains ({holding_len})"))),
-        selected_idx,
-        holding_len,
-        &mut app.scroll.receive_chains,
-    );
-
+    let mut items = Vec::with_capacity(holding_len);
     let mut lines = Vec::new();
-    if let Some(holding) = holdings.get(selected_idx) {
+    for (idx, holding) in holdings.iter().enumerate() {
         let asset = &holding.asset;
         let chain = asset.chain();
-        let network_name = ChainAsset::from_chain(chain).network_name;
-        let key = asset.id.to_string();
-        let balance = app.holding_balance(asset, &holding.address);
-        let price = app.prices.get(&key).or_else(|| app.group_representative_price(symbol));
-        let balance_status = app.holding_balance_status(asset, &holding.address);
-        let price_status = app.asset_price_status(&asset.id);
-        let usd_text = balance_text(hidden, || asset_usd_value(asset, balance, price).map(|v| rate.balance(v)).unwrap_or_else(|| "-".to_string()));
-
+        let network = ChainAsset::from_chain(chain).network_name;
         let type_label = address_type_label(app, chain, &holding.address);
+        let label = match type_label {
+            Some(kind) => {
+                let display_addr = if chain == Chain::Near && !is_implicit_address(&holding.address) && holding.address.len() <= 20 {
+                    holding.address.clone()
+                } else {
+                    shorten_mid(&holding.address, 4, 4)
+                };
+                format!("{kind} ({display_addr})")
+            }
+            None if multi_same_chain => format!("{network} ({})", shorten_mid(&holding.address, 6, 4)),
+            None => network.clone(),
+        };
+        let price = app.prices.get(&asset.id.to_string());
+        let price_status = app.asset_price_status(&asset.id);
+        let balance = holding.balance.as_ref();
+        let balance_status = holding.balance_status(app);
+        let (price, usd) = if price.is_none() && !local_scan {
+            let fallback = app.group_representative_price(symbol);
+            (fallback, asset_usd_value(asset, balance, fallback))
+        } else {
+            (price, holding.usd_value)
+        };
+        let unit_text = balance_text(hidden, || format_receive_total(balance, asset.decimals));
+        let usd_text = balance_text(hidden, || usd.map_or_else(|| "-".into(), |v| rate.balance(v)));
+        let holding_status = combine_fetch_statuses([&balance_status, &price_status]);
+        let selected = idx == selected_idx;
+        let style = if selected { Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD) } else { Style::default() };
+        let prefix = match fetch_status_span(&holding_status, app.spinner_tick) {
+            Some(span) if selected => Span::styled(span.content, Style::default().fg(Color::Black).add_modifier(Modifier::BOLD)),
+            Some(span) => span,
+            None => Span::raw(" "),
+        };
+        let line = Line::from(vec![Span::raw(" "), prefix, Span::raw(format!(" {label}  {unit_text} {} ({usd_text})", holding.asset.symbol))]);
+        items.push(ListItem::new(line).style(style));
+        if !selected {
+            continue;
+        }
         let header = match type_label {
-            Some(kind) => format!("Receive {} on {network_name} — {kind}", asset.symbol),
-            None => format!("Receive {} on {network_name} ({chain})", asset.symbol),
+            Some(kind) => format!("Receive {} on {network} — {kind}", asset.symbol),
+            None => format!("Receive {} on {network} ({chain})", asset.symbol),
         };
         lines.push(Line::from(Span::styled(header, Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))));
         lines.extend(receive_balance_lines(app, asset, (balance, &balance_status), (price, price_status), &usd_text, rate, chunks[1].width.saturating_sub(2)));
+        if local_scan {
+            lines.push(scan_status(app, holding));
+        }
         lines.push(Line::from(vec![
             Span::styled("Address : ", Style::default().fg(MUTED)),
             Span::styled(holding.address.as_str(), Style::default().add_modifier(Modifier::BOLD)),
         ]));
-        if let Some(account) = app.active_wallet.as_ref().and_then(|w| w.accounts.iter().find(|a| a.chain == chain && a.address == holding.address))
-            && (!account.derivation_path.is_empty() || chain.chain_type() == primitives::ChainType::Polkadot)
-        {
-            let path = match substrate_path(chain, &account.derivation_path) {
-                Some("") => Span::raw("(substrate)"),
-                Some(path) => Span::raw(format!("(substrate) {path}")),
-                None => Span::raw(account.derivation_path.as_str()),
-            };
-            lines.push(Line::from(vec![Span::styled("Path    : ", Style::default().fg(MUTED)), path]));
-        }
-        if chain == Chain::Ton
-            && let Some(wallet) = &app.active_wallet
-            && let Some(id) = app.store.ton_wallet_id(&wallet.id, &holding.address)
-        {
-            lines.push(Line::from(vec![Span::styled("Wallet ID: ", Style::default().fg(MUTED)), Span::raw(id.to_string())]));
-        }
-        if chain == Chain::Ton && asset.id.is_native() {
-            let (status, color) = match (&balance_status, balance) {
-                (FetchStatus::Success, Some(balance)) if balance.is_active => ("Active", SUCCESS),
-                (FetchStatus::Success, Some(_)) => ("Inactive", WARN),
-                (FetchStatus::Pending, _) => ("Checking...", MUTED),
-                _ => ("Unknown — [r] Refresh", MUTED),
-            };
-            lines.push(Line::from(vec![Span::styled("Status  : ", Style::default().fg(MUTED)), Span::styled(status, Style::default().fg(color))]));
-        }
-        if chain == Chain::Starknet {
-            let kind = type_label.map(|label| format!(" ({label})")).unwrap_or_default();
-            let status_span = match app.starknet_status.get(&holding.address) {
-                Some(Ok(true)) => Span::styled(format!("Active{kind}"), Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD)),
-                Some(Ok(false)) => Span::styled(format!("Not Deployed{kind}"), Style::default().fg(WARN).add_modifier(Modifier::BOLD)),
-                Some(Err(err)) => Span::styled(format!("Unknown ({err})"), Style::default().fg(MUTED)),
-                None => Span::styled("Checking...", Style::default().fg(MUTED)),
-            };
-            lines.push(Line::from(vec![Span::styled("Status  : ", Style::default().fg(MUTED)), status_span]));
-        }
-        if let Some(url) = app.network.explorer_address_url(chain, &holding.address) {
-            lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
+        if !local_scan {
+            lines.extend(receive_account_details(app, holding, type_label, balance, &balance_status));
         }
         if unsupported_contract {
             let warning = if chain == Chain::Ton { "Signing disabled" } else { "Signing and activation disabled" };
@@ -1869,15 +1732,71 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         if show_activate {
             address_actions.push("[A] Activate");
         }
-        lines.extend(receive_address_actions(chunks[1].width, &address_actions));
-        for qr_line in app.receive_qr_lines() {
-            lines.push(Line::from(qr_line));
+        if local_scan {
+            address_actions.push("[R] Rescan");
         }
-    } else {
+        lines.extend(receive_address_actions(chunks[1].width, &address_actions));
+        lines.extend(crate::qr::render_qr_lines(&holding.address).unwrap_or_default().into_iter().map(Line::from));
+    }
+    if holdings.is_empty() {
         lines.push(Line::from("No active chain account available."));
     }
+    let details = Paragraph::new(lines).block(Block::bordered().title("Address, Balance & QR"));
+    let details = if local_scan { details.wrap(Wrap { trim: false }) } else { details };
+    frame.render_widget(details, chunks[1]);
+    render_stateful_list(
+        frame,
+        chunks[0],
+        List::new(items).block(Block::bordered().title(format!("Chains ({holding_len})"))),
+        selected_idx,
+        holding_len,
+        &mut app.scroll.receive_chains,
+    );
+}
 
-    frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Address, Balance & QR")), chunks[1]);
+fn receive_account_details<'a>(app: &'a App, holding: &ChainHolding, type_label: Option<&str>, balance: Option<&AssetBalance>, balance_status: &FetchStatus) -> Vec<Line<'a>> {
+    let asset = &holding.asset;
+    let chain = asset.chain();
+    let mut lines = Vec::new();
+    if let Some(account) = app.active_wallet.as_ref().and_then(|w| w.accounts.iter().find(|a| a.chain == chain && a.address == holding.address))
+        && (!account.derivation_path.is_empty() || chain.chain_type() == primitives::ChainType::Polkadot)
+    {
+        let path = match substrate_path(chain, &account.derivation_path) {
+            Some("") => Span::raw("(substrate)"),
+            Some(path) => Span::raw(format!("(substrate) {path}")),
+            None => Span::raw(account.derivation_path.as_str()),
+        };
+        lines.push(Line::from(vec![Span::styled("Path    : ", Style::default().fg(MUTED)), path]));
+    }
+    if chain == Chain::Ton
+        && let Some(wallet) = &app.active_wallet
+        && let Some(id) = app.store.ton_wallet_id(&wallet.id, &holding.address)
+    {
+        lines.push(Line::from(vec![Span::styled("Wallet ID: ", Style::default().fg(MUTED)), Span::raw(id.to_string())]));
+    }
+    if chain == Chain::Ton && asset.id.is_native() {
+        let (status, color) = match (balance_status, balance) {
+            (FetchStatus::Success, Some(balance)) if balance.is_active => ("Active", SUCCESS),
+            (FetchStatus::Success, Some(_)) => ("Inactive", WARN),
+            (FetchStatus::Pending, _) => ("Checking...", MUTED),
+            _ => ("Unknown — [r] Refresh", MUTED),
+        };
+        lines.push(Line::from(vec![Span::styled("Status  : ", Style::default().fg(MUTED)), Span::styled(status, Style::default().fg(color))]));
+    }
+    if chain == Chain::Starknet {
+        let kind = type_label.map(|label| format!(" ({label})")).unwrap_or_default();
+        let status_span = match app.starknet_status.get(&holding.address) {
+            Some(Ok(true)) => Span::styled(format!("Active{kind}"), Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD)),
+            Some(Ok(false)) => Span::styled(format!("Not Deployed{kind}"), Style::default().fg(WARN).add_modifier(Modifier::BOLD)),
+            Some(Err(err)) => Span::styled(format!("Unknown ({err})"), Style::default().fg(MUTED)),
+            None => Span::styled("Checking...", Style::default().fg(MUTED)),
+        };
+        lines.push(Line::from(vec![Span::styled("Status  : ", Style::default().fg(MUTED)), status_span]));
+    }
+    if let Some(url) = app.network.explorer_address_url(chain, &holding.address) {
+        lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
+    }
+    lines
 }
 
 fn transfer_popup(frame: &mut Frame, area: Rect, title: &str, color: Color) -> Rect {
@@ -1904,40 +1823,29 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
         area.x += 1;
         area.width -= 2;
     }
-    let monero = app.portfolio_screen == PortfolioScreen::MoneroSend;
-    let tab = app.send.tab();
-    let recipient = tab.recipient.trim();
-    let rate = app.display_rate();
-    let xmr_id = Chain::Monero.as_asset_id();
-    let (symbol, asset_label, balance, recipient_valid, decimals, asset_id) = if monero {
-        let balance = app
-            .active_monero_wallet()
-            .and_then(|wallet| app.synchronized_monero_balance(&wallet))
-            .map(|balance| num_bigint::BigUint::from(balance.spendable));
-        ("XMR", " XMR (Monero) on monero".into(), balance, validate_address(recipient, Chain::Monero), 12, &xmr_id)
-    } else if let Some(asset) = app.selected_send_asset() {
-        let chain = asset.chain();
-        let from_label = if app.send.from_address.is_empty() {
-            String::new()
-        } else if is_bitcoin_address_chain(chain)
-            && let Some(kind) = bitcoin_address_type_for_account(app.active_wallet.as_ref(), chain, &app.send.from_address)
-        {
-            format!("  |  From: {} ({})", shorten_mid(&app.send.from_address, 6, 4), kind.label())
-        } else {
-            format!("  |  From: {}", shorten_mid(&app.send.from_address, 6, 4))
-        };
-        (
-            asset.symbol.as_str(),
-            format!(" {} ({}) on {chain}{from_label}", asset.symbol, asset.name),
-            app.send_balance(asset).cloned(),
-            validate_address(recipient, chain),
-            asset.decimals,
-            &asset.id,
-        )
-    } else {
+    let Some(asset) = app.selected_send_asset() else {
         frame.render_widget(Paragraph::new("No assets available in this wallet.").block(Block::default().borders(Borders::ALL).title("Send")), area);
         return;
     };
+    let chain = asset.chain();
+    let monero = chain == Chain::Monero;
+    let tab = app.send.tab();
+    let rate = app.display_rate();
+    let symbol = asset.symbol.as_str();
+    let asset_id = &asset.id;
+    let decimals = asset.decimals;
+    let balance = app.send_balance(asset);
+    let recipient_valid = validate_address(tab.recipient.trim(), chain);
+    let from_label = if app.send.from_address.is_empty() {
+        String::new()
+    } else if is_bitcoin_address_chain(chain)
+        && let Some(kind) = bitcoin_address_type_for_account(app.active_wallet.as_ref(), chain, &app.send.from_address)
+    {
+        format!("  |  From: {} ({})", shorten_mid(&app.send.from_address, 6, 4), kind.label())
+    } else {
+        format!("  |  From: {}", shorten_mid(&app.send.from_address, 6, 4))
+    };
+    let asset_label = format!(" {symbol} ({}) on {chain}{from_label}", asset.name);
 
     let total = if tab.is_max { balance.clone().unwrap_or_default() } else { app.send_total(asset_id, decimals) };
     let over_balance = balance.as_ref().is_some_and(|value| &total > value);
@@ -2000,8 +1908,7 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     amount.push_span("  ");
     amount.spans.extend(action_shortcuts(&[("[m]", " max", count == 1), ("[f]", if tab.fiat.is_some() { " crypto" } else { " fiat" }, true)]).spans);
     let recipient = app
-        .send_recipient_network()
-        .and_then(|network| app.recipient_name(network, &tab.recipient, Some(&app.send.memo)))
+        .recipient_name(chain, &tab.recipient, Some(&app.send.memo))
         .map_or_else(|| tab.recipient.clone(), |(_, name)| format!("{name} · {}", tab.recipient));
     let address = Line::from(vec![Span::styled(" Recipient :", row_style(SendField::Recipient)), Span::raw(format!(" {recipient}")), recipient_badge]);
     let outputs = app.supports_payments();
@@ -2094,14 +2001,14 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(info, summary);
 }
 
-fn monero_sync_status(app: &App, wallet: &crate::storage::MoneroWalletState) -> Line<'static> {
-    if app.monero_synchronized(wallet) {
+fn scan_status(app: &App, holding: &ChainHolding) -> Line<'static> {
+    if holding.balance.is_some() {
         Line::from(Span::styled("✓ Synced", Style::default().fg(SUCCESS)))
     } else if app.monero_error.is_some() {
         shortcut_hints("Sync paused [r]").style(Style::default().fg(DANGER))
     } else {
-        let progress = match (wallet.scan.next_height(), app.monero_tip) {
-            (Ok(next), Some(tip)) => format!("Syncing · {} blocks remaining", tip.saturating_sub(next)),
+        let progress = match (holding.scan_next_height, app.monero_tip) {
+            (Some(next), Some(tip)) => format!("Syncing · {} blocks remaining", tip.saturating_sub(next)),
             _ => "Syncing…".into(),
         };
         Line::from(progress)
@@ -2157,10 +2064,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(42), Constraint::Percentage(58)]).split(content);
     let right_chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Percentage(55), Constraint::Percentage(45)]).split(chunks[1]);
 
-    let mut active_chains = app.active_wallet_chains();
-    if app.monero_enabled() {
-        active_chains.insert(Chain::Monero);
-    }
+    let active_chains = app.active_wallet_chains();
     let (chain_items, url_items, explorer_items, selected_monero) = {
         let filtered_nodes = app.filtered_nodes();
         let chain_items: Vec<ListItem> = filtered_nodes
@@ -2187,17 +2091,6 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
         let selected_monero = matches!(selected_node, Some(Chain::Monero));
         let mut url_items = Vec::new();
         let mut explorer_items = Vec::new();
-        if selected_monero {
-            let setting_style = |focus| {
-                if app.node_focus == focus {
-                    Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(SUCCESS)
-                }
-            };
-            url_items.push(ListItem::new(format!(" * {}", app.monero_node_url())).style(setting_style(NodeFocus::RpcList)));
-            explorer_items.push(ListItem::new(format!(" * Cake Wallet · {MONERO_EXPLORER_URL}")).style(setting_style(NodeFocus::ExplorerList)));
-        }
         if let Some(overview) = selected_node.and_then(|chain| app.node_overview(chain)) {
             for (index, node) in overview.available_nodes.iter().enumerate() {
                 let active = node.url == overview.active_url;
@@ -3201,13 +3094,12 @@ fn render_output_picker(frame: &mut Frame, area: Rect, app: &App, picker: &crate
     };
     let mut message = "No unspent outputs";
     let (symbol, address) = match &picker.source {
-        OutputSource::Network { holding, scan } => {
-            let asset = &holding.asset;
+        OutputSource::Network { asset, address, scan } => {
             match scan {
                 PickerScan::Loading(_) => message = "Loading unspent outputs…",
                 PickerScan::Finished(Err(error)) => message = error,
                 PickerScan::Finished(Ok((_, outputs))) => {
-                    let frozen = app.store.frozen_outputs(asset.chain(), &holding.address).unwrap_or_default();
+                    let frozen = app.store.frozen_outputs(asset.chain(), address).unwrap_or_default();
                     for item in outputs {
                         let output = &item.utxo;
                         let amount = balance_text(app.balances_hidden, || BigNumberFormatter::plain_value(&output.value, asset.decimals).unwrap_or_else(|_| "—".into()));
@@ -3216,7 +3108,7 @@ fn render_output_picker(frame: &mut Frame, area: Rect, app: &App, picker: &crate
                     }
                 }
             }
-            (asset.symbol.as_str(), &holding.address)
+            (asset.symbol.as_str(), address)
         }
         OutputSource::Monero { address, outputs } => {
             for (position, output) in outputs.iter().enumerate() {
@@ -3581,10 +3473,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Tab::Wallets => "a Add wallet · r Rename · e Export or sign\ng Groups · m Move · K/J Reorder · p Password · d Delete\nSecret copy on local Wayland lasts one paste or 60 seconds",
                 Tab::Portfolio => match app.portfolio_screen {
                     PortfolioScreen::Overview => "Enter Open · / Filter · p Pin · r Refresh\na Chains · t Token · d Remove · w Swap · h Wallets",
-                    PortfolioScreen::Send { .. } | PortfolioScreen::MoneroSend if app.supports_payments() => {
-                        "Ctrl+A Add output · Ctrl+D Delete output\n← / → Switch on Output\nCtrl+P Pick contact or wallet · Ctrl+S Save contact\nCtrl+U Clear field · Esc Back"
-                    }
-                    PortfolioScreen::Send { .. } | PortfolioScreen::MoneroSend => "Ctrl+P Pick contact or wallet · Ctrl+S Save contact\nCtrl+U Clear field · Esc Back",
+                    PortfolioScreen::Send { .. } if app.supports_payments() => "Ctrl+A Add output · Ctrl+D Delete output\n← / → Switch on Output\nCtrl+P Pick contact or wallet · Ctrl+S Save contact\nCtrl+U Clear field · Esc Back",
+                    PortfolioScreen::Send { .. } => "Ctrl+P Pick contact or wallet · Ctrl+S Save contact\nCtrl+U Clear field · Esc Back",
                     _ => "j/k Select address · y Copy · s Send · r Refresh · Esc Back",
                 },
                 Tab::Contacts => "n New contact · e Edit · d Remove address · Esc Back",
@@ -4488,7 +4378,7 @@ mod tests {
                 .unwrap();
         }
         store
-            .save_prices([(MONERO_PRICE_KEY.into(), Price::new(300.0, 25.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko))].into())
+            .save_prices([(Chain::Monero.as_asset_id().to_string(), Price::new(300.0, 25.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko))].into())
             .unwrap();
 
         let token_id = primitives::AssetId::from_token(Chain::Ethereum, "0x0000000000000000000000000000000000000001");
@@ -4602,8 +4492,8 @@ mod tests {
                 && performance.contains("+$180.00")
                 && performance.lines().any(|line| line.contains("Return") && line.contains("+25.00%"))
         );
-        let xmr_quote = |change| Some(Price::new(300.0, change, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
-        app.statistics.update_monero_price(xmr_quote(-10.0));
+        let xmr_quote = |change| Price::new(300.0, change, primitives::DateTime::now(), primitives::PriceProvider::Coingecko);
+        app.statistics.update_price(Chain::Monero.as_asset_id(), xmr_quote(-10.0));
         wide.draw(|frame| render(frame, &mut app)).unwrap();
         let movers = buffer_text(wide.backend().buffer());
         assert!(movers.contains("Wallet PnL · 24h · 2/2") && movers.contains("+$566.66 +20.73%") && movers.contains("+$733.33 +18.97%"), "{movers}");
@@ -4618,11 +4508,11 @@ mod tests {
         assert!(gains.split_once("Largest gains").unwrap().1.contains("+$1,400.00"));
         assert!(losses.lines().any(|line| line.contains("XMR") && line.contains("-$100.00")));
         assert!(movers.contains("Best   ETH") && movers.contains("Worst  XMR"));
-        app.statistics.update_monero_price(xmr_quote(0.0));
+        app.statistics.update_price(Chain::Monero.as_asset_id(), xmr_quote(0.0));
         wide.draw(|frame| render(frame, &mut app)).unwrap();
         let flat = buffer_text(wide.backend().buffer());
         assert!(!flat.split_once("Largest gains").unwrap().1.lines().filter_map(|line| line.split_once("││")).any(|(_, panel)| panel.contains("XMR")));
-        app.statistics.update_monero_price(xmr_quote(25.0));
+        app.statistics.update_price(Chain::Monero.as_asset_id(), xmr_quote(25.0));
         app.handle_key(KeyCode::Tab.into());
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert!(!overview.contains("Hyperliquid DeFi"));
@@ -4973,6 +4863,7 @@ mod tests {
         for screen in [
             PortfolioScreen::AssetReceive { symbol: "ETH".to_string(), chain_index: 0 },
             PortfolioScreen::Send {
+                asset_id: Chain::Ethereum.as_asset_id(),
                 symbol: "ETH".to_string(),
                 return_chain_index: 0,
             },
@@ -5994,13 +5885,17 @@ mod tests {
         app.assets = vec![asset.clone()];
         app.prices.insert(asset.id.to_string(), price(1.0));
         app.prices.insert(fee_id.to_string(), price(2_000.0));
-        app.prices.insert(MONERO_PRICE_KEY.to_string(), price(100.0));
+        app.prices.insert(Chain::Monero.as_asset_id().to_string(), price(100.0));
         app.onboarding = None;
         app.modal = None;
         app.send.tab_mut().amount = "2".to_string();
         let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
 
-        app.portfolio_screen = PortfolioScreen::MoneroSend;
+        app.portfolio_screen = PortfolioScreen::Send {
+            asset_id: Chain::Monero.as_asset_id(),
+            symbol: "XMR".into(),
+            return_chain_index: 0,
+        };
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert!(buffer_text(terminal.backend().buffer()).contains("2 XMR ($200.00)"));
         app.send.focused = SendField::Amount;
@@ -6014,6 +5909,7 @@ mod tests {
         assert!(app.send.tab().amount.is_empty());
 
         app.portfolio_screen = PortfolioScreen::Send {
+            asset_id: asset.id.clone(),
             symbol: asset.symbol.clone(),
             return_chain_index: 0,
         };

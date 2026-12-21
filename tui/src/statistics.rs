@@ -2,7 +2,7 @@ mod history;
 pub use history::{History, PnlRange, Snapshot};
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use futures::{StreamExt, stream};
@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 use crate::app::{BackgroundEvent, FetchStatus, asset_pnl_usd, asset_usd_value, compare_usd_desc, market_totals, merge_staking_balance, monero_balance_components, total_asset_quantity};
 use crate::debug_log::{DebugLog, LogLevel};
 use crate::display_currency::DisplayRate;
-use crate::network::{HypercoreBalances, HypercoreTokenBalance, MONERO_PRICE_KEY, PriceFetchOutcome, StatisticsAccountBalances, WalletNetwork};
+use crate::network::{HypercoreBalances, HypercoreTokenBalance, PriceFetchOutcome, StatisticsAccountBalances, WalletNetwork};
 use crate::storage::{LocalStore, MoneroScanBalance};
 
 type AccountKey = (Chain, String);
@@ -46,7 +46,7 @@ struct WalletSelection {
 impl WalletSelection {
     fn new(wallet: &Wallet, assets: &[Asset]) -> Self {
         let enabled: HashSet<_> = assets.iter().filter(|asset| asset.id.is_native()).map(Asset::chain).collect();
-        let addresses: HashSet<_> = wallet.accounts.iter().filter(|account| enabled.contains(&account.chain)).map(account_key).collect();
+        let addresses: HashSet<_> = wallet.accounts.iter().filter(|account| !account.chain.requires_local_scan() && enabled.contains(&account.chain)).map(account_key).collect();
         let chains: HashSet<_> = addresses.iter().map(|(chain, _)| *chain).collect();
         let assets = assets
             .iter()
@@ -175,6 +175,7 @@ impl Statistics {
 
     pub fn load_monero_wallets(&mut self, wallets: &[Wallet], store: &LocalStore) {
         self.monero_balances.clear();
+        self.assets.remove(&Chain::Monero.as_asset_id());
         for wallet in wallets {
             self.update_monero_balance(&wallet.id, store);
         }
@@ -182,17 +183,20 @@ impl Statistics {
 
     pub fn update_monero_balance(&mut self, wallet_id: &WalletId, store: &LocalStore) {
         if let Some(balance) = store.monero_scanned_balance(wallet_id) {
+            self.assets.entry(Chain::Monero.as_asset_id()).or_insert_with(|| Asset::from_chain(Chain::Monero));
             self.monero_balances.insert(wallet_id.clone(), balance);
         } else {
             self.monero_balances.remove(wallet_id);
+            if self.monero_balances.is_empty() {
+                self.assets.remove(&Chain::Monero.as_asset_id());
+            }
         }
     }
 
-    pub fn update_monero_price(&mut self, price: Option<Price>) {
-        if let Some(price) = price.filter(|price| price.price.is_finite() && price.price > 0.0)
-            && self.prices.get(&Chain::Monero.as_asset_id()).is_none_or(|current| price.updated_at >= current.updated_at)
-        {
-            self.prices.insert(Chain::Monero.as_asset_id(), price);
+    pub fn update_price(&mut self, id: AssetId, price: Price) {
+        let id = normalized_id(&id);
+        if price.price.is_finite() && price.price > 0.0 && self.prices.get(&id).is_none_or(|current| price.updated_at >= current.updated_at) {
+            self.prices.insert(id, price);
         }
     }
 
@@ -273,18 +277,17 @@ impl Statistics {
             self.analytics_wallet = None;
         }
         let requests = self.prepare_accounts(wallets, store);
-        let mut cached_prices = store.prices();
-        self.update_monero_price(cached_prices.remove(MONERO_PRICE_KEY));
-        for (key, price) in normalized_price_entries(cached_prices) {
-            self.prices.entry(key).or_insert(price);
+        for (key, price) in store.prices() {
+            if let Some(id) = AssetId::new(&key) {
+                self.update_price(id, price);
+            }
         }
         self.load_monero_wallets(wallets, store);
-        let include_monero = !self.monero_balances.is_empty();
         let hypercore_addresses: Vec<_> = self.accounts.keys().filter(|(chain, _)| *chain == Chain::HyperCore).map(|(_, address)| address.clone()).collect();
         self.hypercore_balances = None;
         self.tracked_accounts = 0;
         self.warnings = 0;
-        if self.accounts.is_empty() && !include_monero {
+        if self.assets.is_empty() {
             return;
         }
         let accounts = requests
@@ -323,10 +326,9 @@ impl Statistics {
                 }
             };
             let market = async {
-                let first_batch_len = assets.len().min(100);
-                let mut prices = network.fetch_prices(&assets[..first_batch_len], include_monero).await;
-                for batch in assets[first_batch_len..].chunks(100) {
-                    let outcome = network.fetch_prices(batch, false).await;
+                let mut prices = PriceFetchOutcome::default();
+                for batch in assets.chunks(100) {
+                    let outcome = network.fetch_prices(batch).await;
                     prices.prices.extend(outcome.prices);
                     prices.errors.extend(outcome.errors);
                 }
@@ -412,11 +414,14 @@ impl Statistics {
                 self.hypercore_balances = Some(balances);
             }
             StatisticsUpdate::History(snapshot) => self.history.loaded(snapshot),
-            StatisticsUpdate::Market(mut prices) => {
+            StatisticsUpdate::Market(prices) => {
                 self.warnings += prices.errors.len();
                 debug.record_prices("Statistics", &prices.errors);
-                self.update_monero_price(prices.prices.remove(MONERO_PRICE_KEY));
-                self.prices.extend(normalized_price_entries(prices.prices));
+                for (key, price) in prices.prices {
+                    if let Some(id) = AssetId::new(&key) {
+                        self.update_price(id, price);
+                    }
+                }
             }
             StatisticsUpdate::Finished => {
                 self.task = None;
@@ -469,11 +474,9 @@ impl Statistics {
     }
 
     pub fn asset(&self, id: &AssetId) -> Option<StatisticsAsset<'_>> {
-        if id != &Chain::Monero.as_asset_id() {
-            return Some(self.asset_for_accounts(self.representative_asset(id)?, self.accounts.iter()));
-        }
-        if self.monero_balances.is_empty() {
-            return None;
+        let asset = self.representative_asset(id)?;
+        if !id.chain.requires_local_scan() {
+            return Some(self.asset_for_accounts(asset, self.accounts.iter()));
         }
         let mut latest = HashMap::new();
         for balance in self.monero_balances.values() {
@@ -482,14 +485,12 @@ impl Statistics {
                 *current = balance;
             }
         }
-        Some(self.monero_row(latest.into_values()))
+        let balances = latest.into_values().filter_map(|scan| Some((monero_balance_components(scan.balance?), asset.decimals)));
+        Some(self.asset_for_balances(asset, balances))
     }
 
     pub fn rows(&self, rate: &DisplayRate) -> Vec<StatisticsAsset<'_>> {
-        let mut ids: HashSet<_> = self.assets.keys().map(statistics_asset_id).collect();
-        if !self.monero_balances.is_empty() {
-            ids.insert(Chain::Monero.as_asset_id());
-        }
+        let ids: HashSet<_> = self.assets.keys().map(statistics_asset_id).collect();
         let mut rows: Vec<_> = ids.into_iter().filter_map(|id| self.asset(&id)).collect();
         rows.sort_by(|a, b| {
             let (a_value, b_value) = (a.sort_value(self.sort_metric, rate), b.sort_value(self.sort_metric, rate));
@@ -509,39 +510,17 @@ impl Statistics {
     }
 
     pub fn wallet_asset(&self, id: &AssetId, wallet: &WalletId) -> Option<StatisticsAsset<'_>> {
-        if id == &Chain::Monero.as_asset_id() {
-            return Some(self.monero_row(std::iter::once(self.monero_balances.get(wallet)?)));
+        let asset = self.representative_asset(id)?;
+        if id.chain.requires_local_scan() {
+            let balance = self.monero_balances.get(wallet)?.balance.map(|scan| (monero_balance_components(scan), asset.decimals));
+            return Some(self.asset_for_balances(asset, balance.into_iter()));
         }
         let selection = self.selections.get(wallet)?;
-        let asset = self.representative_asset(id)?;
         if !selection.assets.contains(&normalized_id(id)) && (id.is_token() || !selection.assets.iter().any(|active| statistics_asset_id(active) == statistics_asset_id(id))) {
             return None;
         }
         let accounts = selection.addresses.iter().filter_map(|key| self.accounts.get_key_value(key));
         Some(self.asset_for_accounts(asset, accounts))
-    }
-
-    fn monero_row<'a>(&self, scans: impl Iterator<Item = &'a MoneroScanBalance>) -> StatisticsAsset<'_> {
-        let balance = scans.filter_map(|scan| scan.balance.map(monero_balance_components)).reduce(|mut sum, balance| {
-            add_balance(&mut sum, &balance);
-            sum
-        });
-        let quantity = balance.as_ref().map(|balance| &balance.available + &balance.locked + &balance.frozen);
-        static XMR: LazyLock<Asset> = LazyLock::new(|| Asset::from_chain(Chain::Monero));
-        let price = self.market_price(&XMR.id);
-        let decimals = XMR.decimals;
-        let usd = quantity.as_ref().zip(price).map(|(quantity, price)| BigNumberFormatter::f64_value(quantity.clone(), decimals) * price.price);
-        StatisticsAsset {
-            id: Chain::Monero.as_asset_id(),
-            name: &XMR.name,
-            symbol: &XMR.symbol,
-            decimals,
-            price,
-            change: price.and_then(|p| self.history.change(&XMR.id, p.price, Some(p.price_change_percentage_24h))),
-            quantity,
-            balance,
-            usd,
-        }
     }
 
     fn representative_asset(&self, id: &AssetId) -> Option<&Asset> {
@@ -569,22 +548,35 @@ impl Statistics {
 
     fn asset_for_accounts<'a>(&'a self, asset: &'a Asset, accounts: impl IntoIterator<Item = (&'a AccountKey, &'a AccountStatistics)>) -> StatisticsAsset<'a> {
         let id = normalized_id(&asset.id);
-        let mut balance = None;
-        for ((chain, _), account) in accounts {
+        let balances = accounts.into_iter().filter_map(|((chain, _), account)| {
             if !asset_includes_chain(asset, *chain) {
-                continue;
+                return None;
             }
             let holding_id = if id.is_native() { chain.as_asset_id() } else { id.clone() };
-            if let Some(value) = account.balances.get(&holding_id) {
-                let total = balance.get_or_insert_with(|| AssetBalance::new_zero_balance(asset.id.clone()));
-                let source_decimals = if id.is_native() { ChainAsset::from_chain(*chain).asset.decimals } else { asset.decimals };
-                let scale = num_bigint::BigUint::from(10u32).pow(asset.decimals - source_decimals);
-                total.balance.available += &value.balance.available * &scale;
-                total.balance.staked += &value.balance.staked * &scale;
-                total.balance.frozen += &value.balance.frozen * &scale;
-                total.balance.locked += &value.balance.locked * scale;
-            }
-        }
+            let value = account.balances.get(&holding_id)?;
+            let decimals = if id.is_native() { ChainAsset::from_chain(*chain).asset.decimals } else { asset.decimals };
+            Some((value.balance.clone(), decimals))
+        });
+        self.asset_for_balances(asset, balances)
+    }
+
+    fn asset_for_balances<'a>(&'a self, asset: &'a Asset, balances: impl Iterator<Item = (Balance, u32)>) -> StatisticsAsset<'a> {
+        let balance = balances
+            .map(|(mut value, decimals)| {
+                if decimals != asset.decimals {
+                    let scale = num_bigint::BigUint::from(10u32).pow(asset.decimals - decimals);
+                    value.available *= &scale;
+                    value.staked *= &scale;
+                    value.frozen *= &scale;
+                    value.locked *= scale;
+                }
+                value
+            })
+            .reduce(|mut total, value| {
+                add_balance(&mut total, &value);
+                total
+            })
+            .map(|value| AssetBalance::new_balance(asset.id.clone(), value));
         let price = self.market_price(&asset.id);
         let usd = balance.as_ref().and_then(|balance| asset_usd_value(asset, Some(balance), price));
         StatisticsAsset {
@@ -694,10 +686,6 @@ fn account_key(account: &Account) -> AccountKey {
     (account.chain, address)
 }
 
-fn normalized_price_entries(prices: HashMap<String, Price>) -> impl Iterator<Item = (AssetId, Price)> {
-    prices.into_iter().filter_map(|(key, price)| AssetId::new(&key).map(|id| (normalized_id(&id), price)))
-}
-
 fn normalized_id(id: &AssetId) -> AssetId {
     if id.chain.chain_type() == primitives::ChainType::Ethereum
         && let Some(token) = id.token_id.as_ref()
@@ -728,6 +716,7 @@ mod tests {
     #[test]
     fn test_monero_key_import_counts_latest_scan_once_per_address() {
         let mut stats = Statistics::default();
+        stats.assets.insert(Chain::Monero.as_asset_id(), Asset::from_chain(Chain::Monero));
         for (id, address, height, total) in [
             (WalletId::Multicoin("first".into()), "xmr", 40, 80),
             (WalletId::PrivateKey(Chain::Monero, "xmr".into()), "xmr", 50, 25),
@@ -738,6 +727,7 @@ mod tests {
                 MoneroScanBalance {
                     address: address.into(),
                     height: Some(height),
+                    next_height: Some(height + 1),
                     balance: Some(gem_monero::MoneroBalance { total, spendable: total - 5, frozen: 5 }),
                 },
             );

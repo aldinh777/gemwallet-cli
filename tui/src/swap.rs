@@ -694,12 +694,8 @@ impl SwapForm {
 }
 
 impl App {
-    pub(crate) fn portfolio_swap_holding<'a>(&self, groups: &'a [PortfolioGroup], monero_index: Option<usize>) -> Option<&'a ChainHolding> {
-        if monero_index == Some(self.portfolio_selected) {
-            return None;
-        }
-        let index = self.portfolio_selected - usize::from(monero_index.is_some_and(|index| index < self.portfolio_selected));
-        groups.get(index)?.holdings.iter().find(|holding| self.can_swap_from(&holding.asset.id, &holding.address))
+    pub(crate) fn portfolio_swap_holding<'a>(&self, groups: &'a [PortfolioGroup]) -> Option<&'a ChainHolding> {
+        groups.get(self.portfolio_selected)?.holdings.iter().find(|holding| self.can_swap_from(&holding.asset.id, &holding.address))
     }
 
     pub(crate) fn can_swap_from(&self, pay: &AssetId, address: &str) -> bool {

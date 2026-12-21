@@ -135,7 +135,6 @@ pub struct BalanceFetchUpdate {
 }
 
 const MISSING_24H_CHANGE: f64 = -100.0;
-pub const MONERO_PRICE_KEY: &str = "monero";
 
 #[derive(Debug, Clone, Default)]
 pub struct PriceFetchOutcome {
@@ -433,9 +432,14 @@ impl WalletNetwork {
 
     pub async fn check_node(&self, chain: Chain, url: &str) -> Result<NodeCheckSummary, String> {
         let started = Instant::now();
-        let check = self.gateway.check_node(chain, url).await.map_err(|error| error.to_string())?;
+        let latest_block = if chain == Chain::Monero {
+            let height = gem_monero::rpc::mainnet_height(&http_client(url.to_string())).await.map_err(|error| error.to_string())?;
+            Some(height as u64)
+        } else {
+            self.gateway.check_node(chain, url).await.map_err(|error| error.to_string())?.latest_block_number
+        };
         Ok(NodeCheckSummary {
-            latest_block: check.latest_block_number,
+            latest_block,
             latency_ms: started.elapsed().as_millis() as u64,
         })
     }
@@ -790,7 +794,7 @@ impl WalletNetwork {
         (balances, errors)
     }
 
-    pub async fn fetch_prices(&self, assets: &[Asset], include_monero: bool) -> PriceFetchOutcome {
+    pub async fn fetch_prices(&self, assets: &[Asset]) -> PriceFetchOutcome {
         let xbt_id = Chain::BitcoinBlake2b.as_asset_id();
         let fetch_xbt = async {
             if assets.iter().any(|asset| asset.id == xbt_id) {
@@ -799,7 +803,7 @@ impl WalletNetwork {
                 None
             }
         };
-        let (mut outcome, xbt_quote) = tokio::join!(self.fetch_market_usd_prices(assets, include_monero), fetch_xbt);
+        let (mut outcome, xbt_quote) = tokio::join!(self.fetch_market_usd_prices(assets), fetch_xbt);
         match xbt_quote {
             Some(Ok(price)) => {
                 outcome.prices.insert(xbt_id.to_string(), price);
@@ -812,28 +816,21 @@ impl WalletNetwork {
         outcome
     }
 
-    async fn fetch_market_usd_prices(&self, assets: &[Asset], include_monero: bool) -> PriceFetchOutcome {
-        if assets.is_empty() && !include_monero {
+    async fn fetch_market_usd_prices(&self, assets: &[Asset]) -> PriceFetchOutcome {
+        if assets.is_empty() {
             return PriceFetchOutcome::default();
         }
 
         let asset_ids = assets.iter().map(|asset| asset.id.clone()).collect();
         let api_client = GemApiClient::new(http_client(API_URL.to_string()));
-        let mut outcome = if assets.is_empty() { PriceFetchOutcome::default() } else { fetch_gem_usd_prices(&api_client, asset_ids).await };
+        let mut outcome = fetch_gem_usd_prices(&api_client, asset_ids).await;
 
         let missing_tokens = missing_token_prices(assets, &outcome);
-        let mut missing_native: Vec<(String, &str)> = assets
+        let missing_native: Vec<(String, &str)> = assets
             .iter()
             .filter(|asset| !asset.id.is_token() && !outcome.prices.contains_key(&asset.id.to_string()))
             .filter_map(|asset| get_coingecko_market_id_for_chain(asset.chain()).map(|cg_id| (asset.id.to_string(), cg_id)))
             .collect();
-
-        if include_monero
-            && !assets.iter().any(|asset| asset.chain() == Chain::Monero)
-            && let Some(id) = get_coingecko_market_id_for_chain(Chain::Monero)
-        {
-            missing_native.push((AssetId::from_chain(Chain::Monero).to_string(), id));
-        }
 
         let native_quotes = async {
             let mut cg_error: Option<String> = None;
@@ -872,11 +869,6 @@ impl WalletNetwork {
         };
         let (cg_error, fallback) = tokio::join!(native_quotes, token_quotes);
         outcome.prices.extend(fallback.prices);
-
-        if include_monero && !outcome.prices.contains_key(MONERO_PRICE_KEY) {
-            let reason = cg_error.as_deref().unwrap_or("no usable USD quote");
-            outcome.errors.insert(MONERO_PRICE_KEY.to_string(), format!("XMR · CoinGecko · {reason}"));
-        }
 
         for asset in assets.iter().filter(|asset| asset.id != Chain::BitcoinBlake2b.as_asset_id()) {
             let key = asset.id.to_string();

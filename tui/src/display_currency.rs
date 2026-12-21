@@ -23,7 +23,6 @@ pub enum DisplayCurrency {
         id: AssetId,
         symbol: String,
     },
-    Monero,
     Sat,
 }
 
@@ -38,7 +37,6 @@ impl DisplayCurrency {
             Self::Eur => "EUR",
             Self::Idr => "IDR",
             Self::Jpy => "JPY",
-            Self::Monero => "XMR",
             Self::Sat => "sat",
             Self::Asset { symbol, .. } => symbol,
         }
@@ -47,7 +45,6 @@ impl DisplayCurrency {
     pub fn label(&self) -> String {
         match self {
             Self::Asset { id, symbol } => format!("{symbol} · {id}"),
-            Self::Monero => "XMR · Monero".into(),
             Self::Sat => "sat · Bitcoin satoshi (BTC)".into(),
             Self::Usd => "USD · US Dollar".into(),
             Self::Eur => "EUR · Euro".into(),
@@ -59,7 +56,6 @@ impl DisplayCurrency {
     pub(crate) fn quote_asset(&self) -> Option<AssetId> {
         match self {
             Self::Sat => Some(Chain::Bitcoin.as_asset_id()),
-            Self::Monero => Some(Chain::Monero.as_asset_id()),
             Self::Asset { id, .. } => Some(id.clone()),
             _ => None,
         }
@@ -75,7 +71,12 @@ impl DisplayCurrency {
     }
 
     pub fn load(store: &crate::storage::LocalStore) -> Self {
-        match GemPreferencesStore::get(store, PREFERENCE.into()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() {
+        let Some(value) = GemPreferencesStore::get(store, PREFERENCE.into()) else { return Self::default() };
+        if value == r#""Monero""# {
+            let asset = Asset::from_chain(Chain::Monero);
+            return Self::Asset { id: asset.id, symbol: asset.symbol };
+        }
+        match serde_json::from_str(&value).unwrap_or_default() {
             Self::Asset { id, symbol } => Self::Asset { id: Self::quote_id(id), symbol },
             currency => currency,
         }
@@ -194,7 +195,7 @@ impl App {
             DisplayCurrency::Usd => Some(1.0),
             DisplayCurrency::Eur | DisplayCurrency::Idr | DisplayCurrency::Jpy => fiat.map(|quote| quote.rate),
             DisplayCurrency::Sat => quote.map(|price| 100_000_000.0 / price.price),
-            DisplayCurrency::Monero | DisplayCurrency::Asset { .. } => quote.map(|price| price.price.recip()),
+            DisplayCurrency::Asset { .. } => quote.map(|price| price.price.recip()),
         };
         let history = &self.statistics.history;
         let benchmark_change = match self.display_currency {
@@ -217,10 +218,10 @@ impl App {
         }
     }
 
-    pub fn display_price_assets(&self) -> (Vec<Asset>, bool) {
+    pub fn display_price_assets(&self) -> Vec<Asset> {
         let mut assets = self.assets.clone();
+        assets.extend(self.local_scan_asset());
         if let Some(id) = self.display_currency.quote_asset()
-            && !id.chain.requires_local_scan()
             && !assets.iter().any(|a| a.id == id)
         {
             let base = if id.is_native() {
@@ -230,7 +231,7 @@ impl App {
             };
             assets.extend(base);
         }
-        (assets, self.monero_enabled() || self.display_currency == DisplayCurrency::Monero)
+        assets
     }
 
     pub fn open_display_currency(&mut self) {
@@ -242,10 +243,11 @@ impl App {
                 }
             }
         }
-        let mut assets: Vec<_> = tracked.into_iter().map(|(id, symbol)| DisplayCurrency::Asset { id, symbol }).collect();
         if self.wallets.iter().any(|wallet| self.store.monero_enabled(&wallet.id)) {
-            assets.push(DisplayCurrency::Monero);
+            let asset = Asset::from_chain(Chain::Monero);
+            tracked.insert(asset.id, asset.symbol);
         }
+        let mut assets: Vec<_> = tracked.into_iter().map(|(id, symbol)| DisplayCurrency::Asset { id, symbol }).collect();
         assets.sort_by_cached_key(DisplayCurrency::label);
         if let Some(index) = assets.iter().position(|asset| matches!(asset, DisplayCurrency::Asset { id, .. } if *id == Chain::Bitcoin.as_asset_id())) {
             assets.insert(index + 1, DisplayCurrency::Sat);
@@ -266,7 +268,7 @@ impl App {
         GemPreferencesStore::set(self.store.as_ref(), PREFERENCE.into(), value).map_err(|e| e.to_string())?;
         self.display_currency = currency;
         self.refresh_display_rates();
-        if self.display_rate().units_per_usd.is_none() && matches!(self.display_currency, DisplayCurrency::Asset { .. } | DisplayCurrency::Sat | DisplayCurrency::Monero) {
+        if self.display_rate().units_per_usd.is_none() && matches!(self.display_currency, DisplayCurrency::Asset { .. } | DisplayCurrency::Sat) {
             self.spawn_refresh_prices();
         }
         Ok(())
