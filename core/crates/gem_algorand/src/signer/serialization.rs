@@ -32,6 +32,23 @@ pub(crate) fn encode_transaction(tx: &AlgorandTransaction) -> Result<Vec<u8>, Si
     }
 
     match &tx.operation {
+        Operation::Application { id, args } => {
+            if !args.is_empty() {
+                encode_string("apaa", &mut data);
+                if args.len() == 16 {
+                    data.extend([0xdc, 0, 16]);
+                } else {
+                    data.push(0x90 | args.len() as u8);
+                }
+                for arg in args {
+                    encode_bytes(arg, &mut data);
+                }
+            }
+            encode_string("apid", &mut data);
+            encode_uint(*id, &mut data);
+            encode_common_fields(tx, &mut data);
+            encode_sender_and_type(tx, &mut data);
+        }
         Operation::Payment { destination, .. } => encode_payment(tx, destination, &mut data),
         Operation::AssetTransfer { destination, amount, asset_id } => encode_asset_transfer(tx, destination, *amount, *asset_id, &mut data),
         Operation::AssetOptIn { asset_id } => encode_asset_opt_in(tx, *asset_id, &mut data),

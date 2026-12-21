@@ -29,10 +29,30 @@ pub(super) struct NearTransaction {
 
 pub(super) enum NearAction {
     Transfer { deposit: u128 },
-    FunctionCall { method_name: &'static str, args: Vec<u8>, gas: u64, deposit: u128 },
+    FunctionCall { method_name: String, args: Vec<u8>, gas: u64, deposit: u128 },
 }
 
 impl NearTransaction {
+    pub(super) fn from_call(input: &SignerInput) -> Result<Self, SignerError> {
+        let extra = input.input_type.get_generic_data().map_err(SignerError::invalid_input)?;
+        let call = extra.data_as_str().map_err(SignerError::invalid_input)?;
+        let (method, args) = call.split_once(' ').ok_or_else(|| SignerError::invalid_input("Expected method and JSON arguments"))?;
+        if method.is_empty() || extra.to != input.destination_address {
+            return SignerError::invalid_input_err("Invalid NEAR call");
+        }
+        let deposit = input.value.to_u128().ok_or_else(|| SignerError::invalid_input("NEAR amount is too large"))?;
+        Self::new(
+            input,
+            extra.to.clone(),
+            vec![NearAction::FunctionCall {
+                method_name: method.into(),
+                args: args.as_bytes().to_vec(),
+                gas: FUNGIBLE_TOKEN_FUNCTION_CALL_GAS,
+                deposit,
+            }],
+        )
+    }
+
     pub(super) fn from_transfer_input(input: &SignerInput) -> Result<Self, SignerError> {
         let deposit = input.value.to_u128().ok_or_else(|| SignerError::invalid_input("NEAR amount is too large"))?;
         Self::new(input, input.destination_address.clone(), vec![NearAction::Transfer { deposit }])
@@ -50,7 +70,7 @@ impl NearTransaction {
             })
             .map_err(SignerError::from_display)?;
             actions.push(NearAction::FunctionCall {
-                method_name: "storage_deposit",
+                method_name: "storage_deposit".into(),
                 args,
                 gas: FUNGIBLE_TOKEN_FUNCTION_CALL_GAS,
                 deposit,
@@ -64,7 +84,7 @@ impl NearTransaction {
         })
         .map_err(SignerError::from_display)?;
         actions.push(NearAction::FunctionCall {
-            method_name: "ft_transfer",
+            method_name: "ft_transfer".into(),
             args,
             gas: FUNGIBLE_TOKEN_FUNCTION_CALL_GAS,
             deposit: FUNGIBLE_TOKEN_TRANSFER_DEPOSIT,

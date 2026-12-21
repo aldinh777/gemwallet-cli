@@ -7,6 +7,8 @@ publish = false
 [features]
 default = []
 rpc = [
+    "dep:pallas-codec",
+    "dep:pallas-primitives",
     "dep:async-trait",
     "dep:bech32",
     "dep:chain_traits",
@@ -17,6 +19,8 @@ rpc = [
     "dep:serde_json",
 ]
 signer = [
+    "dep:pallas-codec",
+    "dep:pallas-primitives",
     "dep:bech32",
     "dep:curve25519-dalek",
     "dep:gem_hash",
@@ -26,6 +30,8 @@ signer = [
 chain_integration_tests = ["rpc"]
 
 [dependencies]
+pallas-codec = { workspace = true, optional = true }
+pallas-primitives = { workspace = true, optional = true }
 primitives = { path = "../primitives" }
 num-bigint = { workspace = true }
 serde_serializers = { path = "../serde_serializers" }

@@ -5,6 +5,7 @@ use primitives::{ChainSigner, SignerError, SignerInput, chain_cosmos::CosmosChai
 use signer::{SignatureScheme, Signer};
 
 use super::transaction::{self, COSMOS_SECP256K1_PUBKEY_TYPE, CosmosTxParams, INJECTIVE_ETHSECP256K1_PUBKEY_TYPE};
+use crate::address::CosmosAddress;
 use crate::models::{Coin, CosmosMessage};
 
 const DEFAULT_STAKE_MEMO: &str = "Stake via Gem Wallet";
@@ -13,6 +14,34 @@ const DEFAULT_STAKE_MEMO: &str = "Stake via Gem Wallet";
 pub struct CosmosChainSigner;
 
 impl ChainSigner for CosmosChainSigner {
+    fn sign_data(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+        let chain = Self::chain(input)?;
+        let extra = input.input_type.get_generic_data().map_err(SignerError::invalid_input)?;
+        if !matches!(chain, CosmosChain::Cosmos | CosmosChain::Osmosis | CosmosChain::Axelar | CosmosChain::Injective)
+            || extra.to != input.destination_address
+            || !CosmosAddress::is_contract(&extra.to, chain)
+            || input.metadata.get_chain_id()? != chain.as_chain().network_id()
+        {
+            return SignerError::invalid_input_err("Invalid CosmWasm network or contract");
+        }
+        let msg = extra.data.clone().ok_or_else(|| SignerError::invalid_input("Missing execute message"))?;
+        let funds = if input.value == BigUint::ZERO {
+            vec![]
+        } else {
+            vec![Coin {
+                denom: chain.denom().as_ref().to_string(),
+                amount: input.value.clone(),
+            }]
+        };
+        let message = CosmosMessage::ExecuteContract {
+            sender: input.sender_address.clone(),
+            contract: extra.to.clone(),
+            msg,
+            funds,
+        };
+        Self::sign_messages(chain, input, vec![message], "", private_key)
+    }
+
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         let chain = Self::chain(input)?;
         Self::sign_send(chain, input, chain.denom().as_ref(), private_key)

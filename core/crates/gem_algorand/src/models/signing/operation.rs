@@ -8,6 +8,7 @@ const ASSET_TRANSFER_FIELDS: u8 = 10;
 const ASSET_OPT_IN_FIELDS: u8 = 9;
 
 pub enum Operation {
+    Application { id: u64, args: Vec<Vec<u8>> },
     Payment { destination: AlgorandAddress, amount: u64 },
     AssetTransfer { destination: AlgorandAddress, amount: u64, asset_id: u64 },
     AssetOptIn { asset_id: u64 },
@@ -16,6 +17,7 @@ pub enum Operation {
 impl Operation {
     pub fn tx_type(&self) -> &'static str {
         match self {
+            Self::Application { .. } => "appl",
             Self::Payment { .. } => TRANSACTION_TYPE_PAY,
             Self::AssetTransfer { .. } | Self::AssetOptIn { .. } => TRANSACTION_TYPE_ASSET_TRANSFER,
         }
@@ -23,6 +25,7 @@ impl Operation {
 
     pub fn size(&self) -> u8 {
         match self {
+            Self::Application { args, .. } => 8 + u8::from(!args.is_empty()),
             Self::Payment { amount: 0, .. } => PAYMENT_ZERO_AMOUNT_FIELDS,
             Self::Payment { .. } => PAYMENT_FIELDS,
             Self::AssetTransfer { .. } => ASSET_TRANSFER_FIELDS,

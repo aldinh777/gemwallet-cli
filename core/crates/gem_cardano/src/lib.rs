@@ -5,6 +5,8 @@ mod cbor;
 pub mod models;
 #[cfg(any(feature = "rpc", feature = "signer"))]
 mod planner;
+#[cfg(any(feature = "rpc", feature = "signer"))]
+pub mod plutus;
 #[cfg(feature = "rpc")]
 pub mod provider;
 #[cfg(feature = "rpc")]

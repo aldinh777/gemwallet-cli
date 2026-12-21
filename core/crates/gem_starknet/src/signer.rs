@@ -3,6 +3,7 @@ use primitives::{ChainSigner, SignerError, SignerInput};
 use starknet_crypto::{Felt, poseidon_hash_many, rfc6979_generate_k, sign};
 
 use crate::address::{SN_MAIN_CHAIN_ID, STRK_TOKEN_CONTRACT, StarknetAccountType, StarknetAddress, format_felt, format_felt_compact, parse_felt, stark_public_key};
+use crate::contract::unsigned_felt;
 use crate::model::{
     DEPLOY_L1_DATA_GAS_BOUND, DEPLOY_L2_GAS_BOUND, INVOKE_L1_DATA_GAS_BOUND, INVOKE_L2_GAS_BOUND, StarknetBroadcastedDeployAccountV3, StarknetBroadcastedInvokeV3, StarknetResourceBound, StarknetResourceBoundsMapping, StarknetSignedBundle,
     parse_felt_u128,
@@ -23,6 +24,23 @@ const DEFAULT_UNIT_PRICE: u128 = 50_000_000_000;
 pub struct StarknetChainSigner;
 
 impl ChainSigner for StarknetChainSigner {
+    fn sign_data(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+        let extra = input.input_type.get_generic_data().map_err(SignerError::invalid_input)?;
+        if extra.to != input.destination_address || input.value != BigUint::ZERO {
+            return SignerError::invalid_input_err("Invalid Starknet call");
+        }
+        let target = StarknetAddress::try_parse(&extra.to).ok_or_else(|| SignerError::invalid_input("Invalid Starknet contract"))?;
+        let call = extra.data_as_str().map_err(SignerError::invalid_input)?;
+        let mut fields = call.split_ascii_whitespace().map(|v| unsigned_felt(v).ok_or_else(|| SignerError::invalid_input("Expected an unsigned Starknet felt")));
+        let selector = fields.next().ok_or_else(|| SignerError::invalid_input("Missing selector"))??;
+        let args = fields.collect::<Result<Vec<_>, _>>()?;
+        let ctx = parse_signing_context(input, private_key)?;
+        if !ctx.is_deployed {
+            return SignerError::invalid_input_err("Deploy the account first");
+        }
+        sign_invoke(ctx, target, selector, &args)
+    }
+
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         sign_erc20_transfer(input, STRK_TOKEN_CONTRACT, private_key)
     }
@@ -156,15 +174,20 @@ fn sign_erc20_transfer(input: &SignerInput, token_contract: &str, private_key: &
     let recipient = StarknetAddress::try_parse(&input.input.destination_address).ok_or_else(|| SignerError::invalid_input("invalid Starknet recipient address"))?;
     let token_addr = StarknetAddress::try_parse(token_contract).ok_or_else(|| SignerError::invalid_input("invalid Starknet token contract address"))?;
 
-    let (deploy_account, invoke_nonce) = if ctx.is_deployed { (None, ctx.nonce) } else { (Some(build_deploy_account_v3(&ctx)?), ctx.nonce.max(1)) };
-
     let (amount_low, amount_high) = split_u256(&input.value)?;
     let transfer_selector = parse_felt(TRANSFER_SELECTOR).map_err(SignerError::signing_error)?;
-    let mut calldata = vec![Felt::ONE, token_addr.felt(), transfer_selector];
+    sign_invoke(ctx, token_addr, transfer_selector, &[recipient.felt(), amount_low, amount_high])
+}
+
+fn sign_invoke(ctx: StarknetSigningContext, target: StarknetAddress, selector: Felt, args: &[Felt]) -> Result<String, SignerError> {
+    let (deploy_account, invoke_nonce) = if ctx.is_deployed { (None, ctx.nonce) } else { (Some(build_deploy_account_v3(&ctx)?), ctx.nonce.max(1)) };
+    let mut calldata = vec![Felt::ONE, target.felt(), selector];
+    let count = Felt::from(args.len() as u64);
     if ctx.account_type == StarknetAccountType::Okx {
-        calldata.extend([Felt::ZERO, Felt::THREE]);
+        calldata.extend([Felt::ZERO, count]);
     }
-    calldata.extend([Felt::THREE, recipient.felt(), amount_low, amount_high]);
+    calldata.push(count);
+    calldata.extend_from_slice(args);
 
     let invoke_bounds = ResourceParams {
         tip: 0,
@@ -312,7 +335,7 @@ fn bump_price(price: u128) -> u128 {
 mod tests {
     use super::*;
     use crate::address::{OPENZEPPELIN_ACCOUNT_CLASS_HASH, grind_key, openzeppelin_address_from_public_key};
-    use primitives::{Asset, Chain, FeePriority, FeeRate, GasPriceType, TransactionFee, TransactionInputType, TransactionLoadInput, TransactionLoadMetadata};
+    use primitives::{Asset, Chain, FeePriority, FeeRate, GasPriceType, TransactionFee, TransactionInputType, TransactionLoadInput, TransactionLoadMetadata, TransferDataExtra};
     use starknet_crypto::verify;
 
     #[test]
@@ -396,6 +419,19 @@ mod tests {
         let existing: StarknetSignedBundle = serde_json::from_str(&StarknetChainSigner.sign_transfer(&input, &priv_bytes).unwrap()).unwrap();
         assert!(existing.deploy_account.is_none());
         assert_eq!(existing.invoke.unwrap().calldata, invoke.calldata);
+        let mut call = input.clone();
+        call.input.input_type = TransactionInputType::mock_generic(
+            Asset::from_chain(Chain::Starknet),
+            TransferDataExtra {
+                to: sender.clone(),
+                data: Some(b"0xabc 42".to_vec()),
+                ..Default::default()
+            },
+        );
+        let signed: StarknetSignedBundle = serde_json::from_str(&StarknetChainSigner.sign_data(&call, &priv_bytes).unwrap()).unwrap();
+        let calldata = signed.invoke.unwrap().calldata;
+        assert_eq!(calldata[2], "0xabc");
+        assert_eq!(&calldata[calldata.len() - 2..], ["0x1", "0x2a"]);
 
         let TransactionLoadMetadata::Starknet { class_hash, .. } = &mut input.input.metadata else { unreachable!() };
         *class_hash = "0x1".to_string();

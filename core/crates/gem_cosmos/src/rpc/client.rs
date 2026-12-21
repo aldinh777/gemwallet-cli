@@ -24,6 +24,17 @@ pub struct CosmosClient<C: Client> {
 }
 
 impl<C: Client> CosmosClient<C> {
+    pub(crate) async fn verify_contract(&self, contract: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
+        if !crate::address::CosmosAddress::is_contract(contract, self.chain) {
+            return Err("Invalid CosmWasm contract address".into());
+        }
+        let response: crate::models::ContractResponse = self.client.get(CosmosTarget::GetContract { contract: contract.to_string() }).await?;
+        if !response.matches(contract) {
+            return Err("Cannot verify CosmWasm contract".into());
+        }
+        Ok(())
+    }
+
     pub fn new(chain: CosmosChain, client: C) -> Self {
         Self { chain, client }
     }

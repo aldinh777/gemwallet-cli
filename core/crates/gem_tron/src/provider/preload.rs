@@ -9,8 +9,8 @@ use num_bigint::BigInt;
 use gem_client::Client;
 use number_formatter::BigNumberFormatter;
 use primitives::{
-    Asset, AssetId, AssetSubtype, Chain, FeePriority, FeeRate, GasPriceType, OptionStringExt, TransactionFee, TransactionInputType, TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata, TransactionPreloadInput, TronStakeData,
-    decode_hex,
+    ApplicationMetadataSource, Asset, AssetId, AssetSubtype, Chain, FeePriority, FeeRate, GasPriceType, OptionStringExt, TransactionFee, TransactionInputType, TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata,
+    TransactionPreloadInput, TronStakeData, decode_hex,
     swap::{SwapData, SwapQuoteData, SwapQuoteDataType},
 };
 
@@ -62,6 +62,10 @@ impl<C: Client> ChainTransactionLoad for TronProvider<C> {
                     self.estimate_token_transfer_fee(&call, &fee_context, memo_data_bytes).await?
                 }
             },
+            TransactionInputType::Generic { metadata, extra, .. } if metadata.source == ApplicationMetadataSource::Local => {
+                let call = TronTriggerSmartContract::execute(TronAddress::parse(&input.sender_address)?, &extra.to, extra.data.as_deref(), &input.value)?;
+                self.estimate_smart_contract_fee(call.trigger_smart_contract_data(None), &fee_context, None).await?
+            }
             TransactionInputType::Generic { extra, .. } | TransactionInputType::Payment { extra, .. } => match self.estimate_fee_with_data(extra.data.as_deref(), &fee_context).await? {
                 Some(fee) => fee,
                 None => native_transfer_fee(&fee_context, memo_data_bytes)?,

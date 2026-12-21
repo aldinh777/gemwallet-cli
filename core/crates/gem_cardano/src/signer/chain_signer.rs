@@ -1,4 +1,8 @@
+use crate::plutus::spend;
 use gem_hash::blake2::blake2b_224;
+use gem_hash::blake2::blake2b_256;
+use pallas_codec::minicbor;
+use pallas_primitives::conway::{NonEmptySet, VKeyWitness};
 use primitives::hex;
 use primitives::{ChainSigner, SignerError, SignerInput, UtxoPlan};
 
@@ -12,6 +16,20 @@ use super::extended_key::CardanoExtendedKeyPair;
 pub struct CardanoChainSigner;
 
 impl ChainSigner for CardanoChainSigner {
+    fn sign_data(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+        let mut tx = spend(&input.input)?;
+        let pair = CardanoExtendedKeyPair::from_private_key(private_key)?;
+        let key = pair.public_key();
+        if ShelleyAddress::parse(&input.sender_address)?.payment_hash() != blake2b_224(&key).as_slice() || input.fee.fee != tx.transaction_body.fee.into() {
+            return SignerError::invalid_input_err("Cardano sender or fee mismatch");
+        }
+        let signature = pair.sign(&blake2b_256(tx.transaction_body.raw_cbor()));
+        tx.transaction_witness_set.vkeywitness = NonEmptySet::from_vec(vec![VKeyWitness {
+            vkey: key.to_vec().into(),
+            signature: signature.to_vec().into(),
+        }]);
+        Ok(hex::encode(minicbor::to_vec(tx).map_err(SignerError::from_display)?))
+    }
     fn utxo_plan(&self, input: &SignerInput) -> Result<UtxoPlan, SignerError> {
         let plan = plan_transfer(input)?;
         UtxoPlan::from_utxos(input, &plan.utxos, plan.change, plan.fee)
@@ -36,13 +54,44 @@ impl ChainSigner for CardanoChainSigner {
 
 #[cfg(test)]
 mod tests {
-    use primitives::{SignerInput, TransactionFee, TransactionLoadInput};
+    use primitives::{Asset, Chain, SignerInput, TransactionFee, TransactionInputType, TransactionLoadInput, TransactionLoadMetadata, TransferDataExtra};
 
     use super::*;
 
     const PRIVATE_KEY_TEST_1: &str = "089b68e458861be0c44bf9f7967f05cc91e51ede86dc679448a3566990b7785bd48c330875b1e0d03caaed0e67cecc42075dce1c7a13b1c49240508848ac82f603391c68824881ae3fc23a56a1a75ada3b96382db502e37564e84a5413cfaf1290dbd508e5ec71afaea98da2df1533c22ef02a26bb87b31907d0b2738fb7785b38d53aa68fc01230784c9209b2b2a2faf28491b3b1f1d221e63e704bbd0403c4154425dfbb01a2c5c042da411703603f89af89e57faae2946e2a5c18b1c5ca0e";
     const WALLET_CORE_OWN_ADDRESS_1: &str = "addr1q8043m5heeaydnvtmmkyuhe6qv5havvhsf0d26q3jygsspxlyfpyk6yqkw0yhtyvtr0flekj84u64az82cufmqn65zdsylzk23";
     const TO_ADDRESS: &str = "addr1q92cmkgzv9h4e5q7mnrzsuxtgayvg4qr7y3gyx97ukmz3dfx7r9fu73vqn25377ke6r0xk97zw07dqr9y5myxlgadl2s0dgke5";
+
+    #[test]
+    fn execution_preserves_plutus_body_and_checks_collateral() {
+        let mut load = TransactionLoadInput::mock_cardano(WALLET_CORE_OWN_ADDRESS_1, "0");
+        let TransactionLoadMetadata::Cardano { utxos, .. } = &mut load.metadata else { panic!() };
+        let collateral = "22".repeat(32);
+        utxos[0].transaction_id = collateral.clone();
+        utxos[0].vout = 0;
+        utxos[0].value = 1_000_000u32.into();
+        let address = hex::encode(ShelleyAddress::parse(WALLET_CORE_OWN_ADDRESS_1).unwrap().as_bytes());
+        let hash = "11".repeat(32);
+        let body = format!("a700d9010281825820{hash}000181a2005839{address}011a001e8480021a00030d40031a100000000b5820{hash}0dd9010281825820{collateral}00111a000f4240");
+        let id = hex::encode(blake2b_256(&hex::decode(&body).unwrap()));
+        let bytes = hex::decode(format!("84{body}a1058184000000820101f5f6")).unwrap();
+        load.destination_address = id.clone();
+        load.input_type = TransactionInputType::mock_generic(
+            Asset::from_chain(Chain::Cardano),
+            TransferDataExtra {
+                to: id,
+                data: Some(bytes),
+                ..Default::default()
+            },
+        );
+        let mut input = SignerInput::new(load, TransactionFee::mock_with_fee(200000));
+        let key = hex::decode(PRIVATE_KEY_TEST_1).unwrap();
+        let signed = CardanoChainSigner.sign_data(&input, &key).unwrap();
+        assert!(signed.starts_with(&format!("84{body}")));
+        let TransactionLoadMetadata::Cardano { utxos, .. } = &mut input.input.metadata else { panic!() };
+        utxos.clear();
+        assert!(CardanoChainSigner.sign_data(&input, &key).is_err());
+    }
 
     #[test]
     fn test_sign_transfer_vector() {

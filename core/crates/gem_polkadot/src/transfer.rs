@@ -21,15 +21,17 @@ const MORTAL_ERA_MIN_PERIOD: u64 = 4;
 const MORTAL_ERA_MAX_PERIOD: u64 = 1 << 16;
 const MAX_UNHASHED_PAYLOAD_SIZE: usize = 256;
 const FINNEY_GENESIS_HASH: &str = "0x2f0555cc76fc2840a25a6ea3b9637146806f1f44b090c175ffde2a7e5ab36c03";
-const FINNEY_SPEC_VERSION: u64 = 502;
+const POLKADOT_HUB_GENESIS: &str = "0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f";
+const KUSAMA_HUB_GENESIS: &str = "0x48239ef607d7928874027a43a67689209727dfb3d3dc5e5b03a39bdc2eda771a";
 const FINNEY_TRANSACTION_VERSION: u64 = 3;
 const BITTENSOR_BALANCES_MODULE_INDEX: u8 = 5;
 const TRANSFER_KEEP_ALIVE_METHOD_INDEX: u8 = 3;
 
 #[cfg(feature = "rpc")]
 pub(crate) fn fee_estimation_transaction(input: &TransactionLoadInput) -> Result<String, SignerError> {
-    if input.input_type.get_asset().chain() == Chain::Bittensor {
-        let sender = PolkadotAddress::parse_for_chain(&input.sender_address, Chain::Bittensor)?;
+    let chain = input.input_type.get_asset().chain();
+    if chain == Chain::Bittensor || input.input_type.get_generic_data().is_ok() {
+        let sender = PolkadotAddress::parse_for_chain(&input.sender_address, chain)?;
         let transaction = NativeTransferTransaction::from_input(input, *sender.account_id(), true)?;
         return Ok(transaction.encode_hex(&[0; 64]));
     }
@@ -71,6 +73,32 @@ impl NativeTransferTransaction {
     pub(crate) fn from_input(input: &TransactionLoadInput, signer_account_id: [u8; 32], uses_sr25519: bool) -> Result<Self, SignerError> {
         let parameters = NativeTransferParameters::from_input(input)?;
         let chain = input.input_type.get_asset().chain();
+        if let TransactionInputType::Generic { extra, .. } = &input.input_type {
+            let TransactionLoadMetadata::Polkadot { spec_version, genesis_hash, .. } = &input.metadata else {
+                return SignerError::invalid_input_err("Missing runtime metadata");
+            };
+            let expected = match chain {
+                Chain::Polkadot => POLKADOT_HUB_GENESIS,
+                Chain::Kusama => KUSAMA_HUB_GENESIS,
+                Chain::Bittensor => FINNEY_GENESIS_HASH,
+                _ => return SignerError::invalid_input_err("Unsupported SCALE network"),
+            };
+            if genesis_hash != expected {
+                return SignerError::invalid_input_err("SCALE call network mismatch");
+            }
+            let bytes = extra.data.as_ref().filter(|b| b.len() >= 2).ok_or_else(|| SignerError::invalid_input("Missing SCALE call"))?;
+            if extra.to != spec_version.to_string() || extra.to != input.destination_address || input.value != 0u32.into() {
+                return SignerError::invalid_input_err("Runtime version or value mismatch");
+            }
+            return Ok(Self {
+                call: bytes.clone(),
+                extra: parameters.encode_extra(),
+                signer_account_id,
+                uses_multi_address: parameters.uses_multi_address(),
+                signature_type: if uses_sr25519 { SIGNATURE_TYPE_SR25519 } else { SIGNATURE_TYPE_ED25519 },
+                signing_payload: parameters.signing_payload,
+            });
+        }
         let destination = PolkadotAddress::parse_for_chain(&input.destination_address, chain)?;
         let value = input.value.to_u128().ok_or_else(|| SignerError::invalid_input("polkadot amount is too large"))?;
         let uses_multi_address = parameters.uses_multi_address();
@@ -153,7 +181,7 @@ impl NativeTransferParameters {
             if genesis_hash != FINNEY_GENESIS_HASH {
                 return SignerError::invalid_input_err("TAO signing requires the Bittensor Finney network");
             }
-            if *spec_version != FINNEY_SPEC_VERSION || *transaction_version != FINNEY_TRANSACTION_VERSION {
+            if !matches!(*spec_version, 502 | 600) || *transaction_version != FINNEY_TRANSACTION_VERSION {
                 return SignerError::invalid_input_err(format!("Unsupported Bittensor runtime {spec_version} (transaction version {transaction_version})"));
             }
             u32::try_from(sequence).map_err(|_| SignerError::invalid_input("Bittensor nonce is too large"))?;

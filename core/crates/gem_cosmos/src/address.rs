@@ -23,6 +23,11 @@ impl CosmosAddress {
         Self::try_parse(address).is_some_and(|address| address.hrp == cosmos_chain.hrp())
     }
 
+    pub fn is_contract(address: &str, chain: CosmosChain) -> bool {
+        let Ok(decoded) = CheckedHrpstring::new::<Bech32>(address) else { return false };
+        decoded.hrp().as_str() == chain.hrp() && decoded.validate_segwit_padding().is_ok() && matches!(decoded.byte_iter().count(), 20 | 32)
+    }
+
     pub fn convert(address: &str, hrp: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
         let (_, decoded) = bech32::decode(address)?;
         let new_hrp = Hrp::parse(hrp)?;

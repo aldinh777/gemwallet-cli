@@ -6,6 +6,10 @@ use primitives::{ChainSigner, SignerError, SignerInput};
 pub struct AlgorandChainSigner;
 
 impl ChainSigner for AlgorandChainSigner {
+    fn sign_data(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+        sign_transaction(&AlgorandTransaction::application(input)?, private_key)
+    }
+
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         sign_transaction(&AlgorandTransaction::transfer(input)?, private_key)
     }

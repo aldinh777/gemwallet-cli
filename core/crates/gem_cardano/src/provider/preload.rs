@@ -8,6 +8,7 @@ use primitives::{FeePriority, FeeRate, GasPriceType, TransactionInputType, Trans
 
 use super::preload_mapper::{map_transaction_fee, map_transaction_preload};
 use crate::planner::{FEE_ESTIMATE_LOVELACE, transfer_fee};
+use crate::plutus::spend;
 use crate::rpc::client::CardanoClient;
 
 #[async_trait]
@@ -23,7 +24,7 @@ impl<C: Client> ChainTransactionLoad for CardanoClient<C> {
 
     async fn get_transaction_load(&self, input: TransactionLoadInput) -> Result<TransactionLoadData, Box<dyn Error + Sync + Send>> {
         Ok(TransactionLoadData {
-            fee: map_transaction_fee(transfer_fee(&input)?),
+            fee: map_transaction_fee(if input.input_type.get_generic_data().is_ok() { spend(&input)?.transaction_body.fee } else { transfer_fee(&input)? }),
             metadata: input.metadata,
         })
     }

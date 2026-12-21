@@ -9,6 +9,19 @@ use crate::address::TronAddress;
 use crate::trc20;
 
 impl TronTriggerSmartContract {
+    pub(crate) fn execute(owner: TronAddress, to: &str, data: Option<&[u8]>, value: &BigUint) -> Result<Self, SignerError> {
+        let data = data.filter(|data| data.len() >= 4).ok_or_else(|| SignerError::invalid_input("Missing TRON selector"))?;
+        let value = i64::try_from(value).map_err(|_| SignerError::invalid_input("Invalid TRX amount"))?;
+        Ok(Self {
+            owner,
+            contract: TronAddress::parse(to)?,
+            data: data.to_vec(),
+            call_value: (value != 0).then_some(value as u64),
+            call_token_value: None,
+            token_id: None,
+        })
+    }
+
     pub(crate) fn token_transfer(owner: TronAddress, token_id: &str, destination: &str, value: &BigUint) -> Result<Self, SignerError> {
         let destination = TronAddress::parse(destination)?;
         Ok(Self {

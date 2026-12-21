@@ -11,7 +11,7 @@ use crate::rpc::client::TonClient;
 #[async_trait]
 impl<C: Client> ChainState for TonClient<C> {
     async fn get_chain_id(&self) -> Result<Option<String>, Box<dyn Error + Sync + Send>> {
-        Ok(Some(self.get_master_head().await?.first.root_hash))
+        Ok(Some(self.get_genesis_hash().await?))
     }
 
     async fn get_block_latest_number(&self) -> Result<u64, Box<dyn Error + Sync + Send>> {

@@ -23,7 +23,7 @@ enum Input {
     Text(String),
 }
 
-fn unsigned_felt(value: &str) -> Option<Felt> {
+pub fn unsigned_felt(value: &str) -> Option<Felt> {
     let (digits, radix) = match value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
         Some(hex) => (hex, 16),
         None => (value, 10),

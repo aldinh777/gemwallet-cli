@@ -1,6 +1,6 @@
 use gem_hash::sha2::sha256;
-use primitives::hex;
-use primitives::{SignerError, SignerInput, StakeType, TransactionLoadMetadata, TronStakeData, decode_hex, swap::SwapQuoteDataType};
+use primitives::{ApplicationMetadataSource, SignerError, SignerInput, StakeType, TransactionLoadMetadata, TronStakeData, decode_hex, swap::SwapQuoteDataType};
+use primitives::{TransactionInputType, hex};
 use signer::{SignatureScheme, Signer};
 
 use super::builder::{SignedTransactionJson, TronRawData};
@@ -103,6 +103,16 @@ pub(crate) fn sign_stake(input: &SignerInput, private_key: &[u8]) -> Result<Vec<
 }
 
 pub(crate) fn sign_data(input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+    if let TransactionInputType::Generic { metadata, extra, .. } = &input.input_type
+        && metadata.source == ApplicationMetadataSource::Local
+    {
+        if extra.to != input.destination_address {
+            return SignerError::invalid_input_err("TRON target mismatch");
+        }
+        return sign_contract_payload(input, private_key, |owner| {
+            Ok(TronContract::TriggerSmart(TronTriggerSmartContract::execute(owner, &extra.to, extra.data.as_deref(), &input.value)?).into())
+        });
+    }
     validate_sender(input, private_key)?;
     let payload = WalletConnectPayload::parse(input)?;
     let transaction_hash = payload.transaction_hash()?;

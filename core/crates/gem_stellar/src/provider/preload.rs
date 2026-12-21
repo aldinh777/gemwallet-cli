@@ -11,7 +11,11 @@ use crate::{models::AccountResult, provider::preload_mapper::map_transaction_loa
 #[async_trait]
 impl<C: Client> ChainTransactionLoad for StellarClient<C> {
     async fn get_transaction_preload(&self, input: TransactionPreloadInput) -> Result<TransactionLoadMetadata, Box<dyn Error + Sync + Send>> {
-        let destination = input.input_type.swap_to_address().or(Some(input.destination_address.as_str())).filter(|address| !address.is_empty());
+        let destination = if input.destination_address.starts_with('C') && input.input_type.get_generic_data().is_ok() {
+            None
+        } else {
+            input.input_type.swap_to_address().or(Some(input.destination_address.as_str())).filter(|address| !address.is_empty())
+        };
         let (sender_account, destination_exists) = futures::join!(self.get_account(input.sender_address.clone()), self.destination_exists(destination));
         match sender_account? {
             AccountResult::Found(account) => Ok(TransactionLoadMetadata::Stellar {

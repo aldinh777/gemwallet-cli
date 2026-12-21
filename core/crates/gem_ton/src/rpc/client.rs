@@ -34,6 +34,12 @@ impl<C: Client> TonClient<C> {
         Ok(self.client.get(TonCenterTarget::GetMasterchainInfo).await?)
     }
 
+    pub async fn get_genesis_hash(&self) -> Result<String, Box<dyn Error + Send + Sync>> {
+        // v3's first available block can be newer than the initial masterchain block.
+        let response: crate::models::MasterchainResponse = self.client.get(TonCenterTarget::GetInitialBlock).await?;
+        response.genesis_hash().ok_or_else(|| "Missing TON initial masterchain block".into())
+    }
+
     pub async fn get_dns_records(&self, domain: &str) -> Result<DnsRecordsResponse, Box<dyn Error + Send + Sync>> {
         Ok(self.client.get(TonCenterTarget::GetDnsRecords { domain: domain.to_string() }).await?)
     }

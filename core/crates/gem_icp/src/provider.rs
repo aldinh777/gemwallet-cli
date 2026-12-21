@@ -16,7 +16,7 @@ use primitives::{
 
 use crate::client::{IcpClient, parse_read_state_transfer_status};
 use crate::mapper::{default_fee_rates, map_balance, map_transaction_entry, map_transaction_state};
-use crate::model::{ICP_FEE_E8S, ICP_NETWORK_ID, IcpSignedBundle};
+use crate::model::{ICP_FEE_E8S, IcpSignedBundle};
 
 pub struct BroadcastProvider;
 
@@ -52,7 +52,7 @@ impl<C: Client + Clone> ChainBalances for IcpClient<C> {
 #[async_trait]
 impl<C: Client + Clone> ChainState for IcpClient<C> {
     async fn get_chain_id(&self) -> Result<Option<String>, Box<dyn Error + Sync + Send>> {
-        Ok(Some(ICP_NETWORK_ID.to_string()))
+        self.ledger_network().await
     }
 
     async fn get_node_status(&self) -> Result<NodeSyncStatus, Box<dyn Error + Sync + Send>> {
@@ -80,7 +80,7 @@ impl<C: Client + Clone> ChainTransactionLoad for IcpClient<C> {
 
     async fn get_transaction_load(&self, input: TransactionLoadInput) -> Result<TransactionLoadData, Box<dyn Error + Sync + Send>> {
         let fee = TransactionFee {
-            fee: BigInt::from(ICP_FEE_E8S),
+            fee: BigInt::from(if input.input_type.get_generic_data().is_ok() { 0 } else { ICP_FEE_E8S }),
             gas_price_type: input.gas_price.clone(),
             gas_limit: BigInt::from(1),
             options: HashMap::new(),
@@ -122,7 +122,10 @@ impl<C: Client + Clone> ChainTransactionState for IcpClient<C> {
 impl<C: Client + Clone> ChainTransactionBroadcast for IcpClient<C> {
     async fn transaction_broadcast(&self, data: String, _options: BroadcastOptions) -> Result<String, Box<dyn Error + Sync + Send>> {
         let bundle: IcpSignedBundle = serde_json::from_str(&data)?;
-        self.submit_call(&bundle.call_envelope_hex).await?;
+        self.submit_call(bundle.canister.as_deref(), &bundle.call_envelope_hex).await?;
+        if bundle.canister.is_some() {
+            return Ok(bundle.request_id);
+        }
 
         for _ in 0..8 {
             tokio::time::sleep(Duration::from_millis(600)).await;

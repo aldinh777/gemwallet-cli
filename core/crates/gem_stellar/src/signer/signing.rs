@@ -11,6 +11,10 @@ const SIGNATURE_COUNT: [u8; 4] = 1u32.to_be_bytes();
 
 pub(crate) fn sign_transaction(transaction: &StellarTransaction, private_key: &[u8]) -> Result<String, SignerError> {
     let encoded = encode_transaction(transaction);
+    sign_encoded(encoded, private_key, false)
+}
+
+pub(crate) fn sign_encoded(encoded: Vec<u8>, private_key: &[u8], v1: bool) -> Result<String, SignerError> {
     let network_id = sha256(NETWORK_PASSPHRASE.as_bytes());
 
     let mut preimage = Vec::with_capacity(network_id.len() + ENVELOPE_TYPE_TX.len() + encoded.len());
@@ -22,7 +26,7 @@ pub(crate) fn sign_transaction(transaction: &StellarTransaction, private_key: &[
     let key_pair = Ed25519KeyPair::from_private_key(private_key)?;
     let signature = key_pair.sign(&digest);
 
-    let mut envelope = encoded;
+    let mut envelope = if v1 { [ENVELOPE_TYPE_TX.as_slice(), &encoded].concat() } else { encoded };
     envelope.extend_from_slice(&SIGNATURE_COUNT);
     envelope.extend_from_slice(&key_pair.public_key_bytes[28..32]);
     envelope.extend_from_slice(&(signature.len() as u32).to_be_bytes());

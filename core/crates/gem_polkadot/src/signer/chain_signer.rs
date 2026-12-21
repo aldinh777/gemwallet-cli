@@ -8,6 +8,10 @@ use crate::transfer::NativeTransferTransaction;
 pub struct PolkadotChainSigner;
 
 impl ChainSigner for PolkadotChainSigner {
+    fn sign_data(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+        Self::sign_transaction(&input.input, private_key)
+    }
+
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         Self::sign_transaction(&input.input, private_key)
     }

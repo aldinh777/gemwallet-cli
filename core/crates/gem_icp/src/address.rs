@@ -47,6 +47,18 @@ pub fn account_id_from_uncompressed_secp256k1(uncompressed_pubkey: &[u8]) -> Res
     Ok(hex::encode(account_id_bytes_from_principal(&principal)))
 }
 
+pub fn canister_bytes(text: &str) -> Result<Vec<u8>, &'static str> {
+    if text.len() > 63 {
+        return Err("Invalid canister ID");
+    }
+    let decoded = gem_encoding::decode_base32(text.replace('-', "").to_ascii_uppercase().as_bytes()).map_err(|_| "Invalid canister ID")?;
+    let bytes = decoded.get(4..).ok_or("Missing principal checksum")?;
+    if bytes.is_empty() || bytes.len() > 29 || bytes.last() != Some(&1) || encode_principal_text(bytes) != text {
+        return Err("Invalid canister ID or checksum");
+    }
+    Ok(bytes.to_vec())
+}
+
 pub fn encode_principal_text(principal: &[u8]) -> String {
     let crc = crc32_ieee(principal);
     let mut data = Vec::with_capacity(4 + principal.len());

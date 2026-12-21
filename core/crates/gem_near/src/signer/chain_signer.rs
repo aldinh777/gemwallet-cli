@@ -6,6 +6,10 @@ use primitives::{ChainSigner, SignerError, SignerInput};
 pub struct NearChainSigner;
 
 impl ChainSigner for NearChainSigner {
+    fn sign_data(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+        signing::sign(&NearTransaction::from_call(input)?, private_key)
+    }
+
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         let transaction = NearTransaction::from_transfer_input(input)?;
         signing::sign(&transaction, private_key)

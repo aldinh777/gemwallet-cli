@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use num_bigint::BigUint;
-use primitives::{Chain, SignerError, SignerInput, TransferDataOutputType, WalletConnectCAIP2};
+use primitives::{ApplicationMetadataSource, Chain, SignerError, SignerInput, TransactionInputType, TransferDataOutputType, WalletConnectCAIP2};
 
 use super::{
     message::DEFAULT_SEND_MODE,
@@ -17,6 +17,22 @@ use crate::{
 impl TonSigner {
     pub(crate) fn sign_wallet_connect(&self, input: &SignerInput) -> Result<String, SignerError> {
         let extra = input.get_data_extra().map_err(SignerError::invalid_input)?;
+        if let TransactionInputType::Generic { metadata, .. } = &input.input_type
+            && metadata.source == ApplicationMetadataSource::Local
+        {
+            let (destination, bounceable) = Address::parse_user_friendly(&input.destination_address).ok_or_else(|| SignerError::invalid_input("Use a friendly TON address"))?;
+            let payload = extra.data_as_str().map_err(SignerError::invalid_input)?;
+            let request = TransferRequest {
+                destination,
+                bounceable,
+                value: input.value.clone(),
+                mode: DEFAULT_SEND_MODE,
+                comment: None,
+                payload: parse_cell(Some(payload.into()), "payload")?.map(TransferPayload::Custom),
+                state_init: None,
+            };
+            return self.sign_requests(vec![request], &input.metadata, None);
+        }
         if extra.output_type != TransferDataOutputType::EncodedTransaction {
             return SignerError::invalid_input_err("TON WalletConnect requires encoded transaction output");
         }

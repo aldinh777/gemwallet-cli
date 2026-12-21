@@ -9,6 +9,8 @@ pub const ICP_LEDGER_CANISTER_ID_BYTES: [u8; 10] = [0x00, 0x00, 0x00, 0x00, 0x00
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IcpSignedBundle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canister: Option<String>,
     pub request_id: String,
     pub call_envelope_hex: String,
     pub read_state_envelope_hex: String,
@@ -18,6 +20,11 @@ pub struct IcpSignedBundle {
 pub struct RosettaNetworkIdentifier {
     pub blockchain: String,
     pub network: String,
+}
+
+#[derive(Deserialize)]
+pub struct RosettaNetworkList {
+    pub network_identifiers: Vec<RosettaNetworkIdentifier>,
 }
 
 impl Default for RosettaNetworkIdentifier {

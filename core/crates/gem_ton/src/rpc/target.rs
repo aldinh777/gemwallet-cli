@@ -12,6 +12,7 @@ const NFT_ITEMS_LIMIT: usize = 1000;
 #[derive(Clone, Debug)]
 pub enum TonCenterTarget {
     GetMasterchainInfo,
+    GetInitialBlock,
     GetDnsRecords { domain: String },
     GetJettonMasters { address: String },
     GetAddressInformation { address: String },
@@ -33,6 +34,7 @@ impl Target for TonCenterTarget {
     fn path(&self) -> String {
         match self {
             Self::GetMasterchainInfo => "/api/v3/masterchainInfo".to_string(),
+            Self::GetInitialBlock => "/api/v2/getMasterchainInfo".to_string(),
             Self::GetDnsRecords { domain } => format!("/api/v3/dns/records?domain={domain}&limit=1"),
             Self::GetJettonMasters { address } => format!("/api/v3/jetton/masters?address={address}"),
             Self::GetAddressInformation { address } => format!("/api/v3/addressInformation?address={address}"),

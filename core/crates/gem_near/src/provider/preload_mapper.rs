@@ -21,8 +21,8 @@ pub(super) fn map_transaction_fee(input: &TransactionLoadInput, destination_addr
     let action_costs = &costs.action_creation_config;
 
     let asset_id = &input.input_type.get_asset().id;
-    let (send_gas, execution_gas, options) = if asset_id.is_token() {
-        let sender_is_receiver = asset_id.token_id.as_deref() == Some(input.sender_address.as_str());
+    let (send_gas, execution_gas, options) = if asset_id.is_token() || input.input_type.get_generic_data().is_ok() {
+        let sender_is_receiver = asset_id.token_id.as_deref().unwrap_or(destination_address) == input.sender_address;
         let function_call_count = if token_account_creation_deposit.is_some() { 2u32 } else { 1u32 };
         let send_gas = BigInt::from(costs.action_receipt_creation_config.send_gas(sender_is_receiver)) + BigInt::from(action_costs.function_call_cost.send_gas(sender_is_receiver)) * function_call_count;
         let execution_gas = BigInt::from(costs.action_receipt_creation_config.execution) + BigInt::from(action_costs.function_call_cost.execution) * function_call_count + BigInt::from(FUNGIBLE_TOKEN_FUNCTION_CALL_GAS) * function_call_count;

@@ -10,6 +10,8 @@ pub mod constants;
 pub mod models;
 #[cfg(feature = "signer")]
 pub mod signer;
+#[cfg(any(feature = "signer", feature = "rpc"))]
+pub mod soroban;
 
 #[cfg(feature = "signer")]
 pub use address::StellarAddress;

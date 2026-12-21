@@ -1,11 +1,30 @@
+use crate::StellarAddress;
 use crate::models::signing::StellarTransaction;
-use crate::signer::signing::sign_transaction;
-use primitives::{ChainSigner, SignerError, SignerInput};
+use crate::signer::signing::{sign_encoded, sign_transaction};
+use crate::soroban::invocation;
+use primitives::{Address, ChainSigner, SignerError, SignerInput};
+use signer::Ed25519KeyPair;
+use stellar_xdr::curr::{Limits, WriteXdr};
 
 #[derive(Default)]
 pub struct StellarChainSigner;
 
 impl ChainSigner for StellarChainSigner {
+    fn sign_data(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+        let key = Ed25519KeyPair::from_private_key(private_key)?;
+        if StellarAddress::from_str(&input.sender_address)?.as_bytes() != key.public_key_bytes {
+            return SignerError::invalid_input_err("Stellar key does not match sender");
+        }
+        if input.destination_address.starts_with('C') {
+            let tx = invocation(&input.input)?;
+            if input.fee.fee != tx.fee.into() {
+                return SignerError::invalid_input_err("Soroban fee mismatch");
+            }
+            return sign_encoded(tx.to_xdr(Limits { depth: 32, len: 32768 }).map_err(SignerError::from_display)?, private_key, true);
+        }
+        sign_transaction(&StellarTransaction::change_trust(input)?, private_key)
+    }
+
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         sign_transaction(&StellarTransaction::transfer(input)?, private_key)
     }
@@ -34,17 +53,78 @@ mod tests {
     use crate::signer::signing::sign_transaction;
     use gem_encoding::decode_base64;
     use num_bigint::BigUint;
-    use primitives::hex;
     use primitives::{
         Address, Asset, AssetId, AssetType, Chain, SwapProvider, TransactionFee, TransactionInputType, TransactionLoadMetadata, TransactionSwapReferralFee,
         asset_constants::{STELLAR_USDC_ASSET_ID, STELLAR_USDC_TOKEN_ID},
         swap::{STELLAR_REFERRAL_ADDRESS, SwapData},
     };
+    use primitives::{TransferDataExtra, hex};
     use signer::Ed25519KeyPair;
+    use stellar_xdr::curr::{ContractId, HostFunction, InvokeContractArgs, InvokeHostFunctionOp, Operation as XdrOperation, OperationBody, ReadXdr, ScAddress, SequenceNumber, TransactionEnvelope, TransactionExt, TransactionV1Envelope};
 
     const PRIVATE_KEY: &str = "59a313f46ef1c23a9e4f71cea10fc0c56a2a6bb8a4b9ea3d5348823e5a478722";
     const SENDER: &str = "GAE2SZV4VLGBAPRYRFV2VY7YYLYGYIP5I7OU7BSP6DJT7GAZ35OKFDYI";
     const DESTINATION: &str = "GDCYBNRRPIHLHG7X7TKPUPAZ7WVUXCN3VO7WCCK64RIFV5XM5V5K4A52";
+
+    #[test]
+    fn execution_binds_soroban_contract_sequence_and_fee() {
+        let key = hex::decode(PRIVATE_KEY).unwrap();
+        let mut envelope = TransactionV1Envelope::default();
+        let sender = SENDER.to_string();
+        envelope.tx.source_account = sender.parse().unwrap();
+        let contract = ContractId::default();
+        let target = contract.to_string();
+        let args = InvokeContractArgs {
+            contract_address: ScAddress::Contract(contract),
+            ..Default::default()
+        };
+        let op = InvokeHostFunctionOp {
+            host_function: HostFunction::InvokeContract(args),
+            ..Default::default()
+        };
+        envelope.tx.operations = vec![XdrOperation {
+            source_account: None,
+            body: OperationBody::InvokeHostFunction(op),
+        }]
+        .try_into()
+        .unwrap();
+        envelope.tx.seq_num = SequenceNumber(4);
+        envelope.tx.fee = 1000;
+        envelope.tx.ext = TransactionExt::V1(Default::default());
+        let unsigned = TransactionEnvelope::Tx(envelope);
+        let encoded = unsigned.to_xdr_base64(Limits::none()).unwrap();
+        let call = TransactionInputType::mock_generic(
+            Asset::from_chain(Chain::Stellar),
+            TransferDataExtra {
+                to: target.clone(),
+                data: Some(encoded.into_bytes()),
+                ..Default::default()
+            },
+        );
+        let mut input = SignerInput::mock_with_input_type(
+            call,
+            &sender,
+            &target,
+            "0",
+            TransactionLoadMetadata::Stellar {
+                sequence: 4,
+                is_destination_address_exist: false,
+            },
+        );
+        input.fee = TransactionFee::mock_with_fee(1000);
+        let signed = StellarChainSigner.sign_data(&input, &key).unwrap();
+        let TransactionEnvelope::Tx(mut tx) = TransactionEnvelope::from_xdr_base64(signed, Limits::none()).unwrap() else {
+            panic!()
+        };
+        assert_eq!(tx.signatures.len(), 1);
+        tx.signatures = Default::default();
+        assert_eq!(TransactionEnvelope::Tx(tx), unsigned);
+        input.input.metadata = TransactionLoadMetadata::Stellar {
+            sequence: 5,
+            is_destination_address_exist: false,
+        };
+        assert!(StellarChainSigner.sign_data(&input, &key).is_err());
+    }
 
     #[test]
     fn test_sign_stellar_transactions() {

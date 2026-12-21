@@ -2,10 +2,10 @@ use std::str;
 
 use ::signer::Ed25519KeyPair;
 use gem_encoding::{encode_base58, encode_base64};
-use primitives::{Chain, ChainSigner, DateTime, SignerError, SignerInput, TransactionInputType, TransferDataOutputType};
+use primitives::{ApplicationMetadataSource, Chain, ChainSigner, DateTime, SignerError, SignerInput, TransactionInputType, TransferDataOutputType, hex};
 
 use super::{instructions, sign_message as sign_solana_message, swap, transaction};
-use crate::{Pubkey, VersionedTransactionExt, decode_transaction, siws::SiwsMessage, transaction::is_transaction_bytes};
+use crate::{AccountMeta, Instruction, Pubkey, VersionedTransactionExt, decode_transaction, siws::SiwsMessage, transaction::is_transaction_bytes};
 
 #[derive(Default)]
 pub struct SolanaChainSigner;
@@ -57,6 +57,31 @@ impl ChainSigner for SolanaChainSigner {
     fn sign_data(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         let extra = input.input_type.get_generic_data().map_err(SignerError::invalid_input)?;
         let data = extra.data_as_str().map_err(SignerError::invalid_input)?;
+        if let TransactionInputType::Generic { metadata, .. } = &input.input_type
+            && metadata.source == ApplicationMetadataSource::Local
+        {
+            let payer = Pubkey::from_base58(&input.sender_address).map_err(SignerError::from_display)?;
+            let program_id = Pubkey::from_base58(&input.destination_address).map_err(SignerError::from_display)?;
+            let mut fields = data.split_ascii_whitespace();
+            let bytes = fields.next().ok_or_else(|| SignerError::invalid_input("Missing instruction"))?;
+            let data = hex::decode(bytes.strip_prefix("0x").unwrap_or(bytes)).map_err(SignerError::from_display)?;
+            let mut accounts: Vec<AccountMeta> = vec![];
+            for field in fields {
+                let (mode, address) = field.split_once(':').ok_or_else(|| SignerError::invalid_input("Expected r:address or w:address"))?;
+                let pubkey = Pubkey::from_base58(address).map_err(SignerError::from_display)?;
+                if !matches!(mode, "r" | "w") || (pubkey == payer && mode != "w") || (pubkey == program_id && mode == "w") || accounts.len() >= 32 || accounts.iter().any(|a| a.pubkey == pubkey && a.is_writable != (mode == "w")) {
+                    return SignerError::invalid_input_err("Invalid account permissions or too many accounts");
+                }
+                accounts.push(AccountMeta {
+                    pubkey,
+                    is_signer: pubkey == payer,
+                    is_writable: mode == "w",
+                });
+            }
+            let mut instructions = transaction::compute_budget_instructions(&input.fee)?;
+            instructions.push(Instruction { program_id, accounts, data });
+            return transaction::sign_single_signer_instructions(input, private_key, payer, instructions);
+        }
         let mut transaction = decode_transaction(data).map_err(SignerError::invalid_input)?;
 
         if let TransactionInputType::Payment { .. } = input.input_type

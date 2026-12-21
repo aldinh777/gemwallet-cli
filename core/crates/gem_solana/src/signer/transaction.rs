@@ -48,7 +48,11 @@ pub(crate) fn sign_single_signer_instructions(input: &SignerInput, private_key: 
     if transaction.num_required_signatures() != 1 {
         return Err(SignerError::invalid_input("Solana transaction requires more than one signer"));
     }
-    let signature = sign_message(private_key, &transaction.serialize_message()?)?;
+    let message = transaction.serialize_message()?;
+    if message.len() + 65 > 1232 {
+        return SignerError::invalid_input_err("Solana transaction exceeds packet size");
+    }
+    let signature = sign_message(private_key, &message)?;
     let signature_slot = transaction.signatures_mut().first_mut().ok_or_else(|| SignerError::signing_error("missing Solana signature slot"))?;
     *signature_slot = signature;
     Ok(encode_base64(&transaction.serialize()?))

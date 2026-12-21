@@ -3,7 +3,7 @@ use num_traits::ToPrimitive;
 use primitives::{ChainSigner, SignerError, SignerInput, TransactionLoadMetadata, hex};
 use signer::{SignatureScheme, Signer, secp256k1_uncompressed_public_key};
 
-use crate::address::{IcpAddress, account_id_bytes_from_principal, principal_from_uncompressed_secp256k1, spki_from_uncompressed_secp256k1};
+use crate::address::{IcpAddress, account_id_bytes_from_principal, canister_bytes, principal_from_uncompressed_secp256k1, spki_from_uncompressed_secp256k1};
 use crate::candid_cbor::{CborValue, encode_cbor_value, write_leb128_u64};
 use crate::model::{ICP_FEE_E8S, ICP_LEDGER_CANISTER_ID_BYTES, IcpSignedBundle};
 
@@ -25,6 +25,9 @@ const FIELD_TIMESTAMP_NANOS: u32 = 0x1003_bb56;
 pub struct IcpChainSigner;
 
 impl ChainSigner for IcpChainSigner {
+    fn sign_data(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+        self.sign_transfer(input, private_key)
+    }
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         let created_at_nanos = match input.input.metadata {
             TransactionLoadMetadata::InternetComputer { created_at_nanos } if created_at_nanos > 0 => created_at_nanos,
@@ -40,6 +43,21 @@ impl ChainSigner for IcpChainSigner {
             return Err(SignerError::invalid_input("private key does not match ICP sender address"));
         }
 
+        if let Ok(extra) = input.get_data_extra() {
+            let canister = canister_bytes(&input.destination_address).map_err(SignerError::invalid_input)?;
+            let (method, encoded) = extra
+                .data_as_str()
+                .map_err(SignerError::invalid_input)?
+                .split_once(' ')
+                .ok_or_else(|| SignerError::invalid_input("Expected method and Candid hex"))?;
+            let arg = hex::decode(encoded.strip_prefix("0x").unwrap_or(encoded)).map_err(SignerError::from_display)?;
+            if !arg.starts_with(b"DIDL") || method.is_empty() || input.value != 0u32.into() {
+                return SignerError::invalid_input_err("Invalid canister call");
+            }
+            let mut bundle = build_call(&principal, &spki, private_key, created_at_nanos, &canister, method, &arg)?;
+            bundle.canister = Some(input.destination_address.clone());
+            return serde_json::to_string(&bundle).map_err(SignerError::from_display);
+        }
         let recipient = IcpAddress::try_parse(&input.input.destination_address).ok_or_else(|| SignerError::invalid_input("invalid ICP recipient address"))?;
         let amount_e8s = input.value.to_u64().ok_or_else(|| SignerError::invalid_input("ICP transfer amount overflow"))?;
         let memo = parse_icp_memo(input.input.memo.as_deref())?;
@@ -114,16 +132,20 @@ pub(crate) fn encode_transfer_args_candid(to: &[u8; 32], amount_e8s: u64, fee_e8
 }
 
 pub(crate) fn build_signed_transfer_bundle(principal: &[u8; 29], spki: &[u8], private_key: &[u8], to: &[u8; 32], amount_e8s: u64, fee_e8s: u64, memo: u64, created_at_nanos: u64) -> Result<IcpSignedBundle, SignerError> {
-    let ingress_expiry = created_at_nanos.saturating_add(INGRESS_EXPIRY_OFFSET_NANOS);
     let arg = encode_transfer_args_candid(to, amount_e8s, fee_e8s, memo, created_at_nanos);
 
+    build_call(principal, spki, private_key, created_at_nanos, &ICP_LEDGER_CANISTER_ID_BYTES, "transfer", &arg)
+}
+
+fn build_call(principal: &[u8; 29], spki: &[u8], private_key: &[u8], created_at_nanos: u64, canister: &[u8], method: &str, arg: &[u8]) -> Result<IcpSignedBundle, SignerError> {
+    let ingress_expiry = created_at_nanos.saturating_add(INGRESS_EXPIRY_OFFSET_NANOS);
     let call_content = vec![
         ("request_type", HashVal::Text("call")),
         ("sender", HashVal::Bytes(principal)),
         ("ingress_expiry", HashVal::U64(ingress_expiry)),
-        ("canister_id", HashVal::Bytes(&ICP_LEDGER_CANISTER_ID_BYTES)),
-        ("method_name", HashVal::Text("transfer")),
-        ("arg", HashVal::Bytes(&arg)),
+        ("canister_id", HashVal::Bytes(canister)),
+        ("method_name", HashVal::Text(method)),
+        ("arg", HashVal::Bytes(arg)),
     ];
     let request_id = compute_request_id(&call_content);
     let call_sig = sign_request_id(&request_id, private_key)?;
@@ -142,6 +164,7 @@ pub(crate) fn build_signed_transfer_bundle(principal: &[u8; 29], spki: &[u8], pr
     let read_state_envelope = encode_signed_envelope(read_state_content, spki, &read_state_sig);
 
     Ok(IcpSignedBundle {
+        canister: None,
         request_id: hex::encode(request_id),
         call_envelope_hex: hex::encode(call_envelope),
         read_state_envelope_hex: hex::encode(read_state_envelope),

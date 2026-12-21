@@ -20,13 +20,13 @@ const PROVIDER_GAS_LIMIT_BUFFER_DENOMINATOR: u64 = 10;
 
 fn get_gas_limit(input_type: &TransactionInputType) -> Result<u64, Box<dyn Error + Send + Sync>> {
     Ok(match input_type {
+        TransactionInputType::Generic { .. } => CONTRACT_SWAP_MESSAGE_GAS_LIMIT,
         TransactionInputType::Transfer { .. }
         | TransactionInputType::Withdrawal { .. }
         | TransactionInputType::Deposit { .. }
         | TransactionInputType::TransferNft { .. }
         | TransactionInputType::Account { .. }
         | TransactionInputType::TokenApprove { .. }
-        | TransactionInputType::Generic { .. }
         | TransactionInputType::Payment { .. }
         | TransactionInputType::Perpetual { .. }
         | TransactionInputType::Earn { .. } => TRANSFER_GAS_LIMIT,

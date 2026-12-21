@@ -22,6 +22,12 @@ impl<C: Client> ChainTransactionLoad for CosmosClient<C> {
     }
 
     async fn get_transaction_load(&self, input: TransactionLoadInput) -> Result<TransactionLoadData, Box<dyn Error + Sync + Send>> {
+        if let TransactionInputType::Generic { extra, .. } = &input.input_type {
+            if extra.to != input.destination_address {
+                return Err("Unexpected CosmWasm target".into());
+            }
+            self.verify_contract(&extra.to).await?;
+        }
         let fee = calculate_transaction_fee(&input.input_type, self.get_chain(), &input.gas_price)?;
         Ok(TransactionLoadData { fee, metadata: input.metadata })
     }

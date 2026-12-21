@@ -25,6 +25,12 @@ impl<C: Client + Clone> IcpClient<C> {
         Self { client, ic0_client }
     }
 
+    pub(crate) async fn ledger_network(&self) -> Result<Option<String>, Box<dyn Error + Sync + Send>> {
+        let response: crate::model::RosettaNetworkList = self.client.post("/network/list", &serde_json::json!({})).await?;
+        let expected = RosettaNetworkIdentifier::default();
+        Ok(response.network_identifiers.into_iter().find(|id| id.blockchain == expected.blockchain && id.network == expected.network).map(|id| id.network))
+    }
+
     pub async fn network_status(&self) -> Result<RosettaNetworkStatusResponse, Box<dyn Error + Sync + Send>> {
         let req = RosettaNetworkStatusRequest {
             network_identifier: RosettaNetworkIdentifier::default(),
@@ -73,11 +79,17 @@ impl<C: Client + Clone> IcpClient<C> {
         Ok(res.block)
     }
 
-    pub async fn submit_call(&self, call_envelope_hex: &str) -> Result<(), Box<dyn Error + Sync + Send>> {
+    pub async fn submit_call(&self, canister: Option<&str>, call_envelope_hex: &str) -> Result<(), Box<dyn Error + Sync + Send>> {
         let mut headers = HashMap::new();
         headers.insert(CONTENT_TYPE.to_string(), ContentType::ApplicationCbor.as_str().to_string());
         let body = call_envelope_hex.to_string();
-        let _ = self.ic0_client.post_text(LEDGER_CALL_PATH, &body, headers).await?;
+        let path = if let Some(id) = canister {
+            crate::address::canister_bytes(id)?;
+            format!("/api/v2/canister/{id}/call")
+        } else {
+            LEDGER_CALL_PATH.into()
+        };
+        let _ = self.ic0_client.post_text(&path, &body, headers).await?;
         Ok(())
     }
 
@@ -126,6 +138,18 @@ pub(crate) fn parse_read_state_transfer_status(response_cbor: &[u8], request_id_
 mod tests {
     use super::*;
     use crate::candid_cbor::{encode_cbor_value, write_leb128_u64};
+
+    #[tokio::test]
+    async fn ledger_network_requires_the_icp_ledger() {
+        use gem_client::testkit::MockClient;
+        for (blockchain, network, expected) in [("Internet Computer", "00000000000000020101", true), ("Other", "00000000000000020101", false), ("Internet Computer", "other", false)] {
+            let client = MockClient::new().with_post(move |path, _| {
+                assert_eq!(path, "/network/list");
+                Ok(serde_json::to_vec(&serde_json::json!({"network_identifiers": [{"blockchain": blockchain, "network": network}]})).unwrap())
+            });
+            assert_eq!(IcpClient::new(client, MockClient::new()).ledger_network().await.unwrap().is_some(), expected);
+        }
+    }
 
     fn make_certificate(tree: CborValue) -> Vec<u8> {
         let cert = CborValue::Map(vec![(CborValue::Text("tree".to_string()), tree)]);

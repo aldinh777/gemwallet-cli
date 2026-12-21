@@ -2,7 +2,7 @@ use super::Operation;
 use crate::address::AlgorandAddress;
 use gem_encoding::decode_base64;
 use num_traits::ToPrimitive;
-use primitives::{Address, SignerError, SignerInput};
+use primitives::{Address, SignerError, SignerInput, hex};
 use signer::InvalidInput;
 
 const TRANSACTION_VALIDITY_ROUNDS: u64 = 1000;
@@ -19,6 +19,21 @@ pub struct AlgorandTransaction {
 }
 
 impl AlgorandTransaction {
+    pub fn application(input: &SignerInput) -> Result<Self, SignerError> {
+        let id = input.destination_address.parse::<u64>().invalid_input("Invalid application ID")?;
+        let data = input.get_data_extra().map_err(SignerError::invalid_input)?.data_as_str().map_err(SignerError::invalid_input)?;
+        let args = if data == "-" {
+            vec![]
+        } else {
+            data.split_ascii_whitespace()
+                .map(|arg| hex::decode(arg.strip_prefix("0x").unwrap_or(arg)).invalid_input("Invalid app argument"))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if id == 0 || args.len() > 16 || args.iter().map(Vec::len).sum::<usize>() > 2048 {
+            return SignerError::invalid_input_err("Invalid Algorand application call");
+        }
+        Self::from_input(input, Operation::Application { id, args })
+    }
     pub fn transfer(input: &SignerInput) -> Result<Self, SignerError> {
         Self::from_input(
             input,

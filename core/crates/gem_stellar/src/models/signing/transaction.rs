@@ -22,6 +22,11 @@ pub struct StellarTransaction {
 }
 
 impl StellarTransaction {
+    pub fn change_trust(input: &SignerInput) -> Result<Self, SignerError> {
+        let code = input.get_data_extra().map_err(SignerError::invalid_input)?.data_as_str().map_err(SignerError::invalid_input)?;
+        let asset = StellarAssetData::new(&input.destination_address, code)?;
+        Self::build(input, fee_u32(input)?, Operation::ChangeTrust { asset })
+    }
     pub fn transfer(input: &SignerInput) -> Result<Self, SignerError> {
         let amount = input.value_as_u64()?;
         let destination = StellarAddress::from_str(&input.destination_address).invalid_input("invalid Stellar address")?;

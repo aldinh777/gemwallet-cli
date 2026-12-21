@@ -17,6 +17,13 @@ const TRUST_LINE_LIMIT: &str = "690000000000";
 pub struct XrpChainSigner;
 
 impl ChainSigner for XrpChainSigner {
+    fn sign_data(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
+        let data = input.get_data_extra().map_err(SignerError::invalid_input)?.data_as_str().map_err(SignerError::invalid_input)?;
+        let (currency, limit) = data.split_once(' ').ok_or_else(|| SignerError::invalid_input("Expected currency and limit"))?;
+        let amount = XrpAmount::issued(limit, currency, &input.destination_address)?;
+        XrpTransaction::new_trust_set(params(input, private_key)?, amount).sign(private_key)
+    }
+
     fn sign_transfer(&self, input: &SignerInput, private_key: &[u8]) -> Result<String, SignerError> {
         let amount = XrpAmount::native(&input.value.to_string())?;
 
