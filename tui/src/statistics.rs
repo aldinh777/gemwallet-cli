@@ -101,6 +101,8 @@ pub struct Statistics {
     pub analytics_wallet: Option<WalletId>,
     pub analytics_only: bool,
     pub performance: bool,
+    pub filter: String,
+    pub filtering: bool,
     pub selected: usize,
     pub detail: Option<AssetId>,
     pub wallet_selected: usize,
@@ -430,8 +432,16 @@ impl Statistics {
         }
     }
 
+    fn filtered_hypercore_tokens(&self) -> impl Iterator<Item = &HypercoreTokenBalance> {
+        let query = self.filter.trim().to_ascii_lowercase();
+        self.hypercore_balances
+            .iter()
+            .flat_map(HypercoreBalances::tokens_with_balance)
+            .filter(move |token| crate::app::defi_token_matches(token, &query))
+    }
+
     pub fn sorted_hypercore_tokens(&self, rate: &DisplayRate) -> Vec<&HypercoreTokenBalance> {
-        let mut tokens: Vec<_> = self.hypercore_balances.iter().flat_map(HypercoreBalances::tokens_with_balance).collect();
+        let mut tokens: Vec<_> = self.filtered_hypercore_tokens().collect();
         let value = |token: &HypercoreTokenBalance| match self.sort_metric {
             SortMetric::Value => token.usd_value(),
             SortMetric::Price => token.usd_price(),
@@ -501,6 +511,26 @@ impl Statistics {
             b.id.is_native().cmp(&a.id.is_native()).then(order).then_with(|| a.symbol.cmp(b.symbol)).then_with(|| a.id.to_string().cmp(&b.id.to_string()))
         });
         rows
+    }
+
+    pub fn filter_rows(&self, rows: &mut Vec<StatisticsAsset<'_>>) {
+        let query = self.filter.trim().to_lowercase();
+        if query.is_empty() {
+            return;
+        }
+        let matches: HashSet<_> = self
+            .assets
+            .values()
+            .filter(|asset| {
+                asset.symbol.to_lowercase().contains(&query)
+                    || asset.name.to_lowercase().contains(&query)
+                    || asset.id.token_id.as_ref().is_some_and(|id| id.to_lowercase().contains(&query))
+                    || asset.chain().as_ref().contains(&query)
+                    || ChainAsset::from_chain(asset.chain()).network_name.to_lowercase().contains(&query)
+            })
+            .map(|asset| statistics_asset_id(&asset.id))
+            .collect();
+        rows.retain(|row| matches.contains(&statistics_asset_id(&row.id)));
     }
 
     pub fn wallet_rows<'a>(&'a self, id: &AssetId, wallets: &'a [Wallet]) -> Vec<(&'a str, StatisticsAsset<'a>)> {
@@ -592,7 +622,16 @@ impl Statistics {
         }
     }
 
+    pub fn reset_selection(&mut self) {
+        self.selected = 0;
+        self.native_scroll = TableState::default();
+        self.token_scroll = TableState::default();
+        self.defi_scroll = TableState::default();
+        self.asset_click_targets.clear();
+    }
+
     pub fn open_asset(&mut self, id: AssetId) {
+        self.filtering = false;
         self.detail = Some(statistics_asset_id(&id));
         self.wallet_selected = 0;
         self.wallet_scroll = TableState::default();
@@ -634,19 +673,21 @@ impl Statistics {
             if self.analytics_only {
                 return;
             }
+            if code == KeyCode::Char('/') {
+                self.filtering = true;
+                return;
+            }
             if matches!(code, KeyCode::Char('s' | 'S' | 'd')) {
                 match code {
                     KeyCode::Char('d') => self.ascending = !self.ascending,
                     _ => self.sort_metric = self.sort_metric.cycle(code == KeyCode::Char('s')),
                 }
-                self.selected = 0;
-                self.native_scroll = TableState::default();
-                self.token_scroll = TableState::default();
-                self.defi_scroll = TableState::default();
+                self.reset_selection();
                 return;
             }
-            let rows = self.rows(rate);
-            let count = rows.len() + self.hypercore_balances.iter().flat_map(HypercoreBalances::tokens_with_balance).count();
+            let mut rows = self.rows(rate);
+            self.filter_rows(&mut rows);
+            let count = rows.len() + self.filtered_hypercore_tokens().count();
             match code {
                 KeyCode::Char('j') | KeyCode::Down => self.selected = (self.selected + step).min(count.saturating_sub(1)),
                 KeyCode::Char('k') | KeyCode::Up => self.selected = self.selected.min(count).saturating_sub(step),

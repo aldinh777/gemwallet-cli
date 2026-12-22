@@ -3900,6 +3900,12 @@ impl App {
             return;
         }
 
+        if self.tab == Tab::Statistics && self.statistics.filtering {
+            self.statistics.filter.push_str(&sanitized);
+            self.statistics.reset_selection();
+            return;
+        }
+
         if self.portfolio_filtering {
             self.portfolio_filter.push_str(&sanitized);
             self.clamp_selections();
@@ -3993,6 +3999,13 @@ impl App {
             return;
         }
 
+        if self.tab == Tab::Statistics && self.statistics.filtering {
+            if handle_inline_filter_key(&mut self.statistics.filter, &mut self.statistics.filtering, key) {
+                self.statistics.reset_selection();
+            }
+            return;
+        }
+
         if self.portfolio_filtering {
             if handle_inline_filter_key(&mut self.portfolio_filter, &mut self.portfolio_filtering, key) {
                 self.clamp_selections();
@@ -4063,12 +4076,18 @@ impl App {
                 Tab::Portfolio => self.handle_portfolio_key(key),
                 Tab::Nodes => self.handle_nodes_key(key),
                 Tab::Debug if self.debug_log.detail.is_some() => self.debug_log.handle_key(key),
-                Tab::Contacts | Tab::Debug if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) => self.back_to_main(),
+                Tab::Debug if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) => self.back_to_main(),
+                Tab::Contacts if key.code == KeyCode::Esc => self.back_to_main(),
                 Tab::Contacts => self.handle_contacts_key(key),
                 Tab::Debug => self.debug_log.handle_key(key),
                 Tab::Statistics => {
-                    if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) && self.statistics.detail.is_none() {
-                        self.back_to_main();
+                    if key.code == KeyCode::Esc && self.statistics.detail.is_none() {
+                        if !self.statistics.analytics_only && !self.statistics.filter.is_empty() {
+                            self.statistics.filter.clear();
+                            self.statistics.reset_selection();
+                        } else {
+                            self.back_to_main();
+                        }
                     } else if key.code == KeyCode::Char('g') {
                         self.open_wallet_groups(None);
                     } else if key.code == KeyCode::Char('r') {
@@ -5150,7 +5169,8 @@ impl App {
                 self.clamp_selections();
             }
             KeyCode::Char('h') | KeyCode::Esc => match self.node_focus {
-                NodeFocus::Chains => self.back_to_main(),
+                NodeFocus::Chains if code == KeyCode::Esc => self.back_to_main(),
+                NodeFocus::Chains => {}
                 NodeFocus::Group(_) => self.node_focus = NodeFocus::Chains,
                 NodeFocus::RpcList => self.node_focus = NodeFocus::Group(NodeGroup::Rpc),
                 NodeFocus::ExplorerList => self.node_focus = NodeFocus::Group(NodeGroup::Explorer),
@@ -7319,12 +7339,7 @@ impl App {
 
     pub fn filtered_hypercore_tokens(&self) -> impl Iterator<Item = &HypercoreTokenBalance> {
         let query = self.portfolio_filter.trim().to_ascii_lowercase();
-        let mut tokens: Vec<_> = self
-            .hypercore_balances
-            .iter()
-            .flat_map(HypercoreBalances::tokens_with_balance)
-            .filter(|token| "hyperliquid defi".contains(&query) || token.symbol.to_ascii_lowercase().contains(&query))
-            .collect();
+        let mut tokens: Vec<_> = self.hypercore_balances.iter().flat_map(HypercoreBalances::tokens_with_balance).filter(|token| defi_token_matches(token, &query)).collect();
         tokens.sort_by_key(|token| !self.portfolio_pins.contains(&format!("defi:{}", token.index)));
         tokens.into_iter()
     }
@@ -7653,6 +7668,10 @@ fn monero_restore_point(input: &str) -> Option<gem_monero::rpc::RestorePoint> {
     }
     let midnight = chrono::NaiveDate::parse_from_str(input, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0)?;
     u64::try_from(midnight.and_utc().timestamp()).ok().map(gem_monero::rpc::RestorePoint::UnixTimestamp)
+}
+
+pub(crate) fn defi_token_matches(token: &HypercoreTokenBalance, query: &str) -> bool {
+    "hyperliquid defi".contains(query) || token.symbol.to_ascii_lowercase().contains(query)
 }
 
 fn filtered_chains(filter: &str) -> Vec<Chain> {
@@ -12450,7 +12469,7 @@ mod tests {
         let press = |app: &mut App, ch| app.handle_key(KeyEvent::from(KeyCode::Char(ch)));
         press(&mut app, 'S');
         assert_eq!(app.statistics.account_tracking().1, 2);
-        press(&mut app, 'h');
+        app.handle_key(KeyCode::Esc.into());
         press(&mut app, 'h');
         press(&mut app, 'm');
         press(&mut app, 'a');
@@ -12478,7 +12497,7 @@ mod tests {
         }
         assert!(app.statistics.asset(&ethereum).is_none());
         assert!(app.statistics.asset(&solana).is_some());
-        press(&mut app, 'h');
+        app.handle_key(KeyCode::Esc.into());
         press(&mut app, 'm');
         press(&mut app, 'j');
         press(&mut app, 'a');
@@ -13227,6 +13246,10 @@ mod tests {
         for (shortcut, page) in [('N', Tab::Nodes), ('S', Tab::Statistics), ('P', Tab::Contacts), ('0', Tab::Debug)] {
             app.handle_key(KeyEvent::from(KeyCode::Char(shortcut)));
             assert_eq!(app.tab, page);
+            if page != Tab::Debug {
+                app.handle_key(KeyCode::Char('h').into());
+                assert_eq!(app.tab, page);
+            }
             app.handle_key(KeyEvent::from(KeyCode::Esc));
             assert_eq!(app.tab, Tab::Portfolio);
         }

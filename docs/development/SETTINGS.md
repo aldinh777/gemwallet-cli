@@ -13,7 +13,7 @@ Use `N` for endpoints and `c` for display currency.
 
 In the CLI, press `N` to open Nodes & Explorers. The page lists active wallet networks first, with the standard networks ordered by portfolio value. The remaining networks are grouped by ecosystem. When Monero is disabled, its Nodes row appears in the privacy group after Zcash.
 
-Use `/` to filter. Open the network, then the RPC or explorer list with Enter or `l`. Press `h` or Esc to step back.
+Use `/` to filter. Open the network, then the RPC or explorer list with Enter or `l`. Press `h` or Esc to step back within Nodes. Esc clears an active filter first. At the unfiltered chain list, only Esc closes Nodes.
 
 | List | Controls |
 | --- | --- |

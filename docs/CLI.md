@@ -65,7 +65,7 @@ Use this option only on a trusted account. Other programs running as your user m
 | `L` | [Lock the wallet and clear remembered access](#unlock-and-lock) |
 | `q` | Quit |
 
-Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. Use `N` for Nodes, `S` for Statistics and `P` for Contacts. Start with `DEBUG=1 gw` to enable `0` for [Debug](development/SETTINGS.md#debug). Press `c` in Wallets, Portfolio overview or Statistics to choose a [display currency](development/SETTINGS.md#display-currency).
+Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. Use `N` for Nodes, `S` for Statistics and `P` for Contacts. Press Escape at the top level to leave these pages. Start with `DEBUG=1 gw` to enable `0` for [Debug](development/SETTINGS.md#debug). Press `c` in Wallets, Portfolio overview or Statistics to choose a [display currency](development/SETTINGS.md#display-currency).
 
 In Wallets, use `a` to add a wallet, `g` for groups, `m` to move a wallet, `r` to rename and `e` for [export](#export-keys-and-recovery-phrases) or [messages](#sign-and-verify-messages). See [wallet actions](development/PORTFOLIO.md#cli-wallet-actions) and [deriving another wallet](development/SETUP.md#derive-a-wallet-from-an-existing-wallet).
 
@@ -81,7 +81,9 @@ In lists and scrollable details, press `Ctrl+U` to move up half a page or `Ctrl+
 
 On Portfolio, use `/` to filter, `p` to pin an asset, `a` to add a chain and `t` to add a token on [eligible networks](CHAINS.md#feature-coverage).
 
-On Statistics (`S`), press `a` for full-screen analytics or use a terminal at least 120 columns wide and 20 rows tall to see both panels. Press `w` for the next wallet or `W` for the previous one. Both directions cycle through All wallets. The tables keep showing the group. Press `Tab` to switch from allocation to the largest gains, largest losses and market PnL by wallet. Press `r` to refresh.
+On Statistics (`S`), press `/` to filter the asset tables. Type a symbol, name, network or contract address. Press Enter to finish editing and Escape to clear the filter. The group total and analytics stay unchanged.
+
+Press `a` for full-screen analytics or use a terminal at least 120 columns wide and 20 rows tall to see both panels. Press `w` for the next wallet or `W` for the previous one. Both directions cycle through All wallets. The tables keep showing the group. Press `Tab` to switch from allocation to the largest gains, largest losses and market PnL by wallet. Press `r` to refresh.
 
 On Statistics, press `t` or `T` to cycle forward or backward, or click `24h`, `7d`, `30d`, `90d`, `1y` or `YTD`. Market PnL estimates how the value of your current holdings changed over that period. Purchases and transfers during the period are excluded from the calculation. Portfolio stays on 24h. Within Statistics, `s` and `S` cycle through sort fields in opposite directions. Press `d` to reverse the order. See [how Statistics works](development/PORTFOLIO.md#cli-statistics).
 
@@ -90,7 +92,7 @@ On Statistics, press `t` or `T` to cycle forward or backward, or click `24h`, `7
 
 ## Nodes and explorers
 
-Press `N` and filter networks with `/`. Press Enter to open a network or select an option. Use `h` or Esc to go back. Check the [network ID](CHAINS.md#evm) when choosing an EVM endpoint. For XMR, see [Monero scanning](#scan-receive-and-send).
+Press `N` and filter networks with `/`. Press Enter to open a network or select an option. Use `h` or Esc to step back within Nodes. Press Esc at the unfiltered chain list to close Nodes. Check the [network ID](CHAINS.md#evm) when choosing an EVM endpoint. For XMR, see [Monero scanning](#scan-receive-and-send).
 
 ## Receive funds
 

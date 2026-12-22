@@ -550,7 +550,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     }
     if let Some(detail) = detail {
         let [actions, content] = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]).areas(area);
-        frame.render_widget(Paragraph::new(shortcut_hints("[r] Refresh  [c] Currency  [h/Esc] Assets")).block(actions_block), actions);
+        frame.render_widget(Paragraph::new(shortcut_hints("[r] Refresh  [c] Currency")).block(actions_block), actions);
         let mut summary_lines = statistics_asset_summary(rate, hidden, &detail);
         summary_lines.push(account_tracking);
         let title = Span::styled(format!("{} ({})", detail.symbol, detail.name), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
@@ -583,7 +583,7 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         return;
     }
 
-    let rows = statistics.rows(rate);
+    let mut rows = statistics.rows(rate);
     let area = if statistics.analytics_only || (area.width >= 120 && area.height >= 15) {
         let [left, right] = Layout::horizontal([Constraint::Min(80), Constraint::Percentage(35)]).areas(area);
         let analytics = if statistics.analytics_only { area } else { right };
@@ -621,7 +621,17 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
         account_tracking,
         statistics_sort_line(rate.currency.symbol(), sort_metric, ascending),
     ];
-    let (tables, summary) = render_statistics_panels(frame, area, actions_block, summary_lines);
+    let actions = if statistics.filtering {
+        vec![Line::from(format!("Filter: {}_", shorten_mid(&statistics.filter, 6, 10))), shortcut_hints("[Enter] Done")]
+    } else {
+        let mut lines = vec![shortcut_hints("[s/S] Sort  [d] Direction"), shortcut_hints("[r] Refresh  [c] Currency"), shortcut_hints("[t/T] Range  [/] Filter")];
+        if !statistics.filter.is_empty() {
+            lines.push(Line::styled(format!("Filter: {}", shorten_mid(&statistics.filter, 6, 10)), Style::default().fg(ACCENT)));
+        }
+        lines
+    };
+    let (tables, summary) = render_statistics_panels(frame, area, actions_block, actions, summary_lines);
+    statistics.filter_rows(&mut rows);
     let targets = render_range(frame, summary, range, "Range : ");
     let defi_tokens = statistics.sorted_hypercore_tokens(rate);
     let defi_count = defi_tokens.len();
@@ -639,7 +649,8 @@ fn render_statistics(frame: &mut Frame, area: Rect, app: &mut App) {
     let mut sections = Vec::new();
     match (native.is_empty(), tokens.is_empty()) {
         (true, true) if defi.is_none() => {
-            frame.render_widget(statistics_table(rate, Vec::new(), "No assets".into()), tables);
+            let title = if statistics.filter.is_empty() { "No assets" } else { "No matching assets" };
+            frame.render_widget(statistics_table(rate, Vec::new(), title.into()), tables);
         }
         (true, true) => {}
         (false, true) => sections.push((native, tables, 0, "Native Assets")),
@@ -850,20 +861,13 @@ fn allocation_lines(width: u16, values: Vec<(&str, f64)>, total: f64) -> Vec<Lin
         .collect()
 }
 
-fn render_statistics_panels(frame: &mut Frame, area: Rect, actions_block: Block<'_>, summary: Vec<Line<'_>>) -> (Rect, Rect) {
+fn render_statistics_panels(frame: &mut Frame, area: Rect, actions_block: Block<'_>, actions: Vec<Line<'_>>, summary: Vec<Line<'_>>) -> (Rect, Rect) {
     let summary = Paragraph::new(summary).block(Block::bordered().title("Statistics Summary")).wrap(Wrap { trim: true });
     let actions_width = 30;
     let side_by_side = area.width >= 76;
     let summary_width = if side_by_side { area.width - actions_width } else { area.width };
     let summary_height = summary.line_count(summary_width.saturating_sub(2)) as u16 + 1;
-    let actions = Paragraph::new(vec![
-        shortcut_hints("[Enter] Wallets [h/Esc] Back"),
-        shortcut_hints("[s/S] Sort  [d] Direction"),
-        shortcut_hints("[r] Refresh  [c] Currency"),
-        shortcut_hints("[t/T] Range"),
-    ])
-    .block(actions_block)
-    .wrap(Wrap { trim: true });
+    let actions = Paragraph::new(actions).block(actions_block).wrap(Wrap { trim: true });
     if side_by_side {
         let [panels, tables] = Layout::vertical([Constraint::Length(summary_height.max(5)), Constraint::Min(4)]).areas(area);
         let [actions_area, summary_area] = Layout::horizontal([Constraint::Length(actions_width), Constraint::Fill(1)]).areas(panels);
@@ -2073,11 +2077,7 @@ fn scan_status(app: &App, holding: &ChainHolding) -> Line<'static> {
 }
 
 fn render_contacts(frame: &mut Frame, area: Rect, app: &mut App) {
-    let body = render_action_bar(
-        frame,
-        area,
-        Paragraph::new(shortcut_hints("[Enter] Edit  [n] New  [a] Add address  [d] Remove address  [h/Esc] Back")).block(Block::bordered().title("Contacts")),
-    );
+    let body = render_action_bar(frame, area, Paragraph::new(shortcut_hints("[n] New  [a] Add address  [d] Remove address")).block(Block::bordered().title("Contacts")));
     let contacts = app.store.contacts();
     let rows: Vec<_> = contact_addresses(&contacts).collect();
     if rows.is_empty() {
@@ -2110,10 +2110,10 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     let filter_label = if app.node_filtering {
         Line::from(format!("Filter (typing): {}_", app.node_filter))
     } else if app.node_filter.is_empty() {
-        shortcut_hints("[l/Enter] Open/Select  [/] Filter  [h/Esc] Back")
+        shortcut_hints("[/] Filter")
     } else {
         let mut label = Line::from(format!("Filter: '{}' ", app.node_filter));
-        label.spans.extend(shortcut_hints("[l/Enter] Open/Select  [p] Pin/Unpin  ([/] edit, [Esc] clear)  [h] Back").spans);
+        label.spans.extend(shortcut_hints("[p] Pin/Unpin  ([/] edit, [Esc] clear)").spans);
         label
     };
     let content = render_action_bar(frame, area, Paragraph::new(filter_label).block(Block::bordered().title("Nodes & Explorers")));
@@ -2201,12 +2201,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
     render_stateful_list(
         frame,
         chunks[0],
-        List::new(chain_items).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(border_style(app.node_focus == NodeFocus::Chains))
-                .title(Line::from(vec![Span::raw(format!("Chains ({chain_len}) ")), Span::styled("[l/Enter]", Style::default().fg(ACCENT))])),
-        ),
+        List::new(chain_items).block(Block::default().borders(Borders::ALL).border_style(border_style(app.node_focus == NodeFocus::Chains)).title(format!("Chains ({chain_len})"))),
         app.node_chain_index,
         chain_len,
         &mut app.scroll.node_chains,
@@ -2214,7 +2209,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
 
     let url_len = url_items.len();
     let rpc_title = match app.node_focus {
-        NodeFocus::Group(NodeGroup::Rpc) => "▶ Global RPC Endpoints ([l/Enter] open, [h] back)",
+        NodeFocus::Group(NodeGroup::Rpc) => "▶ Global RPC Endpoints",
         _ if selected_monero => "Global RPC Endpoints ([Enter/a] edit, [t] test, [d] reset)",
         _ => "Global RPC Endpoints ([Enter] select, [t] test all, [a] add, [d] delete)",
     };
@@ -2234,7 +2229,7 @@ fn render_nodes(frame: &mut Frame, area: Rect, app: &mut App) {
 
     let explorer_len = explorer_items.len();
     let explorer_title = match app.node_focus {
-        NodeFocus::Group(NodeGroup::Explorer) => "▶ Explorers ([l/Enter] open, [h] back)",
+        NodeFocus::Group(NodeGroup::Explorer) => "▶ Explorers",
         _ if selected_monero => "Explorers ([Enter] copy URL)",
         _ => "Explorers ([Enter] select)",
     };
@@ -3715,7 +3710,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Tab::Debug => "↑/↓ Select · Enter Open · ←/→ Pan · a All · i Info · e Errors",
                 Tab::Nodes => "/ Filter · ↑/↓ Select · Enter Open · Esc Back",
                 Tab::Statistics if app.statistics.detail.is_some() => "t/T Range · c Currency · ↑/↓ Scroll · Esc Assets",
-                Tab::Statistics => "a Analytics · Tab View · [w/W] Wallet · t/T Range · s/S Sort · d Direction · g Groups · c Currency · ↑/↓ Scroll · Esc Back",
+                Tab::Statistics => "/ Filter · a Analytics · Tab View · [w/W] Wallet · t/T Range · s/S Sort · d Direction · g Groups · c Currency · ↑/↓ Scroll · Esc Back",
             };
             let lines = vec![
                 Line::styled(format!("{:?}", app.tab), Style::default().fg(ACCENT)),
@@ -4620,6 +4615,51 @@ mod tests {
         assert_eq!(ranked(losses, 'L'), ["L6", "L5", "L4", "L3", "L2"]);
     }
 
+    fn check_statistics_filter(app: &mut App, terminal: &mut Terminal<TestBackend>) {
+        let draw = |app: &mut App, terminal: &mut Terminal<TestBackend>| {
+            terminal.draw(|frame| render(frame, app)).unwrap();
+            buffer_text(terminal.backend().buffer())
+        };
+        assert!(draw(app, terminal).contains("[/] Filter"));
+        app.handle_key(KeyCode::Char('/').into());
+        app.handle_key(KeyCode::Char('q').into());
+        assert!(!app.should_quit);
+        app.handle_paste("qq");
+        let empty = draw(app, terminal);
+        assert!(empty.contains("[Enter] Done") && empty.contains("No matching assets"));
+        assert!(app.statistics.asset_click_targets.is_empty());
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_key(KeyCode::Enter.into());
+        assert!(app.statistics.detail.is_none());
+        app.handle_key(KeyCode::Char('/').into());
+        let clear = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        app.handle_key(clear);
+        app.handle_paste("uSdC");
+        let defi = draw(app, terminal);
+        assert!(defi.contains("Hyperliquid DeFi") && !defi.contains("Native Assets") && !defi.contains("Contract Tokens"));
+        assert!(defi.contains("Total $7,925.00"));
+        app.handle_key(clear);
+        app.handle_paste("Base");
+        let native = draw(app, terminal);
+        assert!(native.contains("│ETH ") && !native.contains("│XMR ") && !native.contains("Hyperliquid DeFi"));
+        app.handle_key(clear);
+        app.handle_paste("test token");
+        app.handle_key(KeyCode::Enter.into());
+        let token = draw(app, terminal);
+        assert!(token.contains("Filter: test token") && token.contains("│TEST ") && !token.contains("Native Assets"));
+        assert_eq!(app.statistics.asset_click_targets.len(), 1);
+        let selected = app.statistics.asset_click_targets[0].1.clone();
+        app.handle_key(KeyCode::Down.into());
+        app.handle_key(KeyCode::Enter.into());
+        assert_eq!(app.statistics.detail.as_ref(), Some(&selected));
+        app.handle_key(KeyCode::Esc.into());
+        assert_eq!(app.statistics.filter, "test token");
+        app.handle_key(KeyCode::Esc.into());
+        assert_eq!(app.tab, Tab::Statistics);
+        assert!(app.statistics.filter.is_empty());
+        assert!(draw(app, terminal).contains("Native Assets"));
+    }
+
     #[tokio::test]
     async fn test_statistics_totals_and_wallet_breakdown() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -4708,10 +4748,10 @@ mod tests {
         let overview = buffer_text(buffer);
         let statistics_actions = overview.lines().position(|line| line.starts_with("┌Statistics Actions")).unwrap();
         let action_row = overview.lines().nth(statistics_actions + 1).unwrap();
-        assert!(action_row.starts_with("│[Enter] Wallets") && action_row.ends_with('│'));
+        assert!(action_row.starts_with("│[s/S] Sort  [d] Direction") && action_row.ends_with('│'));
         assert_eq!(buffer[(1, (statistics_actions + 1) as u16)].fg, ACCENT);
-        assert!(overview.lines().nth(statistics_actions + 2).unwrap().contains("[s/S] Sort  [d] Direction"));
-        assert!(overview.lines().nth(statistics_actions + 3).unwrap().contains("[r] Refresh  [c] Currency"));
+        assert!(!overview.contains("[Enter] Wallets") && !overview.contains("[h/Esc]"));
+        assert!(overview.lines().nth(statistics_actions + 2).unwrap().contains("[r] Refresh  [c] Currency"));
         let summary_column = 30;
         assert!(overview.lines().nth(statistics_actions).unwrap().chars().skip(summary_column).collect::<String>().starts_with("┌Statistics Summary"));
         let tracking = format!("0/{} Accounts Tracked", app.statistics.account_tracking().1);
@@ -4974,7 +5014,7 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Down));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         assert_eq!(app.statistics.defi_scroll.selected(), Some(0));
-        app.statistics.selected = 0;
+        check_statistics_filter(&mut app, &mut terminal);
         let xmr_row = overview.lines().find(|line| line.starts_with("│XMR ")).unwrap();
         assert!(xmr_row.contains("$900.00") && xmr_row.contains("$300.00") && xmr_row.contains("(+$180.00)") && xmr_row.contains("(+25.00%)"));
         let native_header = overview.lines().position(|line| line.contains("Native Assets")).unwrap();
@@ -4997,7 +5037,7 @@ mod tests {
         assert!(
             detail_lines
                 .windows(2)
-                .any(|rows| rows[0].starts_with("┌Statistics Actions") && rows[1].starts_with("│[r] Refresh  [c] Currency  [h/Esc] Assets") && rows[1].ends_with('│')),
+                .any(|rows| rows[0].starts_with("┌Statistics Actions") && rows[1].starts_with("│[r] Refresh  [c] Currency") && rows[1].ends_with('│')),
             "{detail}"
         );
         let expected = ["┌ETH (Ethereum)", "│Total: 3.500000000000000001", "Price: $2,000.00 (+25.00%)", "Value: $7,000.00 (+$1,400.00)", tracking.as_str(), "┌Wallets"];
