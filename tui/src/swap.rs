@@ -27,7 +27,7 @@ const STATUS_REFRESH: Duration = Duration::from_secs(15);
 const CONFIRM_REFRESH: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SwapField {
+pub(crate) enum SwapField {
     Pay,
     Amount,
     Receive,
@@ -424,13 +424,13 @@ impl SwapForm {
         let active_address = self.wallet.account(self.receive().chain()).map(|account| account.address.as_str());
         let mut choices = Vec::new();
         if let Some(address) = active_address {
-            choices.push((format!("{}  {address}", self.wallet.name), SwapChoice::Recipient(None)));
+            choices.push((format!("{}\n{address}", self.wallet.name), SwapChoice::Recipient(None)));
         }
         for wallet in app.wallets.iter().filter(|wallet| wallet.id != self.wallet.id) {
             for address in app.wallet_recipient_addresses(wallet, network) {
                 if Some(address.as_str()) != active_address && parse_address(address.trim(), network).is_some() {
                     choices.push((
-                        format!("{}  {address}", wallet.name),
+                        format!("{}\n{address}", wallet.name),
                         SwapChoice::Recipient(Some(SwapRecipient {
                             wallet_id: wallet.id.clone(),
                             name: wallet.name.clone(),
@@ -542,49 +542,58 @@ impl SwapForm {
         self.picker = Some(picker);
     }
 
-    pub fn lines(&self, app: &App) -> Vec<String> {
+    pub(crate) fn title(&self) -> &'static str {
+        match self.stage {
+            SwapStage::Input => "Swap",
+            SwapStage::HighImpact { .. } => "High price impact",
+            SwapStage::Preparing { .. } => "Preparing swap",
+            SwapStage::Confirm { .. } => "Review swap",
+            SwapStage::Submitting => "Submitting swap",
+        }
+    }
+
+    pub(crate) fn focused_field(&self) -> SwapField {
+        SwapField::FIELDS[self.field]
+    }
+
+    pub(crate) fn recipient_address(&self) -> Option<&str> {
+        self.recipient.as_ref().map(|recipient| recipient.address.as_str())
+    }
+
+    pub(crate) fn input_fields(&self, app: &App) -> [(SwapField, &'static str, String); 6] {
+        let amount = if self.amount.is_empty() { "_" } else { self.amount.as_str() };
+        let amount = if let Some(fiat) = &self.fiat {
+            let equivalent = self
+                .session
+                .pay_value
+                .as_ref()
+                .and_then(|value| BigNumberFormatter::plain_value(value, self.pay().decimals).ok())
+                .map(|value| format!(" ≈ {value} {}", self.pay().symbol))
+                .unwrap_or_default();
+            format!("{amount} {}{equivalent}", fiat.currency.symbol())
+        } else {
+            amount.to_owned()
+        };
+        let available = crate::ui::balance_text(app.balances_hidden, || amount_text(self.available(app), self.pay().decimals));
+        let wallet = self.recipient.as_ref().map_or(&self.wallet.name, |recipient| &recipient.name);
+        let provider = self.session.selected_quote.as_ref().map(|quote| quote.data.provider.id.name()).unwrap_or("Auto");
+        let slippage = if self.slippage.is_empty() { "Auto".into() } else { format!("{}%", self.slippage) };
+        [
+            (SwapField::Pay, "Pay asset", asset_label(self.pay())),
+            (SwapField::Amount, "Amount", format!("{amount}  (available {available} {})", self.pay().symbol)),
+            (SwapField::Receive, "Receive asset", asset_label(self.receive())),
+            (SwapField::Recipient, "Receive wallet", wallet.clone()),
+            (SwapField::Provider, "Provider", provider.to_string()),
+            (SwapField::Slippage, "Slippage", slippage),
+        ]
+    }
+
+    pub(crate) fn details(&self, app: &App) -> Vec<String> {
         let mut lines = vec![];
         match &self.stage {
             SwapStage::Input => {
-                let label = |field| if SwapField::FIELDS[self.field] == field { ">" } else { " " };
-                let row = |field, name, value| format!("{} {name:<15} {value}", label(field));
-                lines.push(row(SwapField::Pay, "Pay asset", asset_label(self.pay())));
-                let amount = if let Some(fiat) = &self.fiat {
-                    let equivalent = self
-                        .session
-                        .pay_value
-                        .as_ref()
-                        .and_then(|value| BigNumberFormatter::plain_value(value, self.pay().decimals).ok())
-                        .map(|value| format!(" ≈ {value} {}", self.pay().symbol))
-                        .unwrap_or_default();
-                    format!("{} {}{equivalent}", self.amount, fiat.currency.symbol())
-                } else {
-                    self.amount.clone()
-                };
-                lines.push(row(
-                    SwapField::Amount,
-                    "Amount",
-                    format!(
-                        "{}  (available {} {})",
-                        amount,
-                        crate::ui::balance_text(app.balances_hidden, || amount_text(self.available(app), self.pay().decimals)),
-                        self.pay().symbol
-                    ),
-                ));
-                lines.push(row(SwapField::Receive, "Receive asset", asset_label(self.receive())));
-                let slippage = if self.slippage.is_empty() { "Auto".into() } else { format!("{}%", self.slippage) };
-                let wallet = self.recipient.as_ref().map_or(self.wallet.name.as_str(), |recipient| recipient.name.as_str());
-                lines.push(row(SwapField::Recipient, "Receive wallet", wallet.to_owned()));
-                if let Some(recipient) = &self.recipient {
-                    lines.push(format!("                  {}", recipient.address));
-                }
-                let provider = self.session.selected_quote.as_ref().map(|quote| quote.data.provider.id.name()).unwrap_or("Auto");
-                lines.push(row(SwapField::Provider, "Provider", provider.to_owned()));
-                lines.push(row(SwapField::Slippage, "Slippage", slippage));
-                lines.push(format!("{} Review swap", label(SwapField::Review)));
                 if let Some(quote) = self.quote_for_review(app) {
                     let summary = self.summary(app, &quote);
-                    lines.push(String::new());
                     lines.extend(self.quote_lines(app, &summary));
                 } else if self.session.quote().is_some() || matches!(self.session.quote_phase, GemSwapQuotePhase::Loading { .. }) {
                     lines.push("Requesting provider quotes…".into());
@@ -657,7 +666,7 @@ impl SwapForm {
 
     pub(crate) fn footer(&self) -> &'static str {
         match self.stage {
-            SwapStage::Input => "[↑/↓ or j/k] Move  [l/Enter] Open  [Ctrl+P] Wallet  [f] Fiat/crypto\n[F2] 25%  [F3] 50%  [m/F4] Max  [Ctrl+R] Refresh  [h/Esc] Back",
+            SwapStage::Input => "[F2] 25%  [F3] 50%  [m/F4] Max  [f] Fiat/crypto\n[Ctrl+P] Wallet  [Ctrl+R] Refresh",
             SwapStage::HighImpact { .. } => "[Enter] Continue  [Esc] Back",
             SwapStage::Preparing { .. } => "[Esc] Back",
             SwapStage::Confirm { .. } if self.scroll < self.scroll_end.get() => "[↑/↓] Scroll  [Enter] Read remaining details  [Esc] Back",

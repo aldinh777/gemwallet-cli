@@ -121,7 +121,7 @@ See [transaction status](#transaction-status-and-recovery) and [Monero recovery]
 
 ## Swaps
 
-Open Swap with `w` on Portfolio or Receive. The action needs a signing wallet and a compatible destination. Select the paying asset, receiving asset and amount. See [picker keys and amount shortcuts](../CLI.md#swaps).
+Press `w` on Portfolio or Receive to open the centered Swap popup. The form shows the quote above **Review swap**. Press Escape in a picker to return to the draft, or in the draft to return to the previous screen. The action needs a signing wallet and a compatible destination. Select the paying asset, receiving asset and amount. See [picker keys and amount shortcuts](../CLI.md#swaps).
 
 On Amount, `f` uses the same fiat conversion as Send for the paying asset. Changing that asset or using the percentage or Max shortcuts returns to crypto. A changed conversion invalidates the old quote when refreshing or opening review. Review uses the provider’s actual crypto amounts and shows display currency estimates when available.
 

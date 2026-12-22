@@ -8483,6 +8483,15 @@ mod tests {
             terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect::<String>()
         };
         let quoted = render(&mut terminal, &mut app);
+        assert!(quoted.contains("GEM WALLET"));
+        let buffer = terminal.backend().buffer();
+        let corner = |symbol: &str| buffer.content().iter().position(|cell| cell.symbol() == symbol).unwrap();
+        let (left, top) = buffer.pos_of(corner("╭"));
+        let (right, bottom) = buffer.pos_of(corner("╯"));
+        assert!(left > 0 && top > 0);
+        assert_eq!(left, buffer.area.right() - right - 1);
+        assert_eq!(top, buffer.area.bottom() - bottom - 1);
+        assert!(quoted.find("Minimum received").unwrap() < quoted.find("Review swap").unwrap());
         assert!(quoted.contains("Near Intents") || quoted.contains("NEAR Intents"), "{quoted}");
         assert!(quoted.contains("Minimum received  1.98"), "{quoted}");
         assert!(quoted.contains("200 USD ≈ 0.1 ETH") && quoted.contains("2 SOL · Solana ($200.00)"), "{quoted}");
@@ -8599,7 +8608,18 @@ mod tests {
         assert!(selected.contains("Receive wallet  Starknet wallet") && selected.contains(STARKNET), "{selected}");
         app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
         let wallets = render(&mut terminal, &mut app);
-        assert!(wallets.contains("Starknet wallet") && !wallets.contains("Pay wallet") && !wallets.contains("Solana wallet"), "{wallets}");
+        let (_, picker) = wallets.split_once("┌Receive wallet").unwrap();
+        let (picker, _) = picker.split_once('└').unwrap();
+        assert!(picker.contains("Starknet wallet") && picker.contains(STARKNET) && !picker.contains("Pay wallet") && !picker.contains("Solana wallet"));
+        let mut small = Terminal::new(TestBackend::new(40, 14)).unwrap();
+        app.handle_key(KeyCode::Esc.into());
+        for _ in 0..3 {
+            app.handle_key(KeyCode::Down.into());
+        }
+        let review = render(&mut small, &mut app);
+        assert!(review.contains("[Enter] Review swap"));
+        app.handle_key(KeyCode::Tab.into());
+        assert!(render(&mut small, &mut app).contains("Pay asset"));
         drop(app);
         let _ = fs::remove_dir_all(dir);
     }

@@ -3495,6 +3495,117 @@ fn render_text_dialog(frame: &mut Frame, area: Rect, width: u16, title: &str, li
     frame.render_widget(content.block(Block::bordered().title(title)), dialog);
 }
 
+fn render_swap_picker(frame: &mut Frame, area: Rect, app: &App, picker: &crate::swap::SwapPicker) {
+    let mut items = Vec::new();
+    let mut current_group = None;
+    let mut selected = 0;
+    let bounds = transfer_bounds(area, 72, area.height);
+    let inner_width = usize::from(bounds.width.saturating_sub(2).max(1));
+    for (index, (group, name, label)) in picker.labels().enumerate() {
+        if Some(group) != current_group {
+            if let Some(name) = name {
+                items.push(ListItem::new(name).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)));
+            }
+            current_group = Some(group);
+        }
+        if index == picker.selected {
+            selected = items.len();
+        }
+        let label = if name.is_some() { format!("  {label}") } else { label.to_owned() };
+        let mut lines = Vec::new();
+        for line in label.lines() {
+            let chars: Vec<_> = line.chars().collect();
+            lines.extend(chars.chunks(inner_width).map(|part| Line::from(part.iter().collect::<String>())));
+        }
+        items.push(ListItem::new(lines));
+    }
+    let count = items.iter().map(ListItem::height).sum::<usize>().clamp(1, 12) as u16;
+    let height = count + 4 + if picker.search.is_some() { 3 } else { 0 };
+    let width = items.iter().map(ListItem::width).max().unwrap_or_default().clamp(46, 70) as u16 + 2;
+    let dialog = centered_dialog(bounds, width, height);
+    frame.render_widget(Clear, dialog);
+    let (list, hints) = if let Some(search) = &picker.search {
+        let [filter, list] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(dialog);
+        frame.render_widget(Paragraph::new(format!("{search}_")).block(Block::bordered().title(" Search ")), filter);
+        (list, "[Enter] Select  [Esc] Clear search")
+    } else {
+        (dialog, "[Enter] Select  [/] Filter")
+    };
+    app.scroll.visible_rows.set(list.height.saturating_sub(4));
+    render_picker_options(frame, list, picker.title, items, selected, hints, "No matching options");
+}
+
+fn render_swap(frame: &mut Frame, area: Rect, app: &App, form: &crate::swap::SwapForm) {
+    use crate::swap::SwapField;
+    frame.buffer_mut().set_style(area, Style::default().fg(MUTED).add_modifier(Modifier::DIM));
+    if let Some(picker) = &form.picker {
+        render_swap_picker(frame, area, app, picker);
+        return;
+    }
+    let bounds = transfer_bounds(area, 72, area.height);
+    let width = bounds.width.saturating_sub(2);
+    let wrap = Wrap { trim: false };
+    let mut lines = Vec::new();
+    let mut focused_row = None;
+    let selected = Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD);
+    if form.is_input() {
+        for (field, label, value) in form.input_fields(app) {
+            if matches!(field, SwapField::Receive | SwapField::Provider) {
+                lines.push(Line::default());
+            }
+            let active = field == form.focused_field();
+            let style = if active { selected } else { Style::default().fg(MUTED) };
+            let mut row = Line::from(vec![Span::styled(format!(" {label:<15} "), style), Span::raw(value)]);
+            if active && !matches!(field, SwapField::Amount | SwapField::Slippage) {
+                let hint = shortcut_hints("  [Enter] Select");
+                if row.width() + hint.width() <= usize::from(width) {
+                    row.spans.extend(hint.spans);
+                }
+            }
+            lines.push(row);
+            if field == SwapField::Recipient
+                && let Some(address) = form.recipient_address()
+            {
+                lines.push(Line::styled(format!(" {address}"), Style::default().fg(SUCCESS)));
+            }
+            if active {
+                focused_row = Some(lines.len() - 1);
+            }
+        }
+    }
+    let details = form.details(app);
+    if form.is_input() && !details.is_empty() {
+        lines.push(Line::default());
+    }
+    lines.extend(details.into_iter().map(|detail| Line::from(format!(" {detail}"))));
+    if form.is_input() {
+        lines.push(Line::default());
+        if form.focused_field() == SwapField::Review {
+            focused_row = Some(lines.len());
+            lines.push(Line::styled(" [Enter] Review swap ", selected));
+        } else {
+            lines.push(Line::styled(" Review swap", Style::default().fg(ACCENT)));
+        }
+    }
+    let footer = || {
+        let hints = form.footer().lines().map(|hint| shortcut_hints(hint).centered()).collect::<Vec<_>>();
+        Paragraph::new(hints).wrap(wrap).style(Style::default().fg(MUTED))
+    };
+    let footer_height = (footer().line_count(width) as u16).min(bounds.height / 2);
+    let focus_end = focused_row.map(|index| Paragraph::new(lines[..=index].to_vec()).wrap(wrap).line_count(width));
+    let content = Paragraph::new(lines).wrap(wrap);
+    let height = u16::try_from(content.line_count(width)).unwrap_or(u16::MAX);
+    let dialog = centered_dialog(bounds, bounds.width, height.saturating_add(footer_height + 3));
+    let inner = transfer_popup(frame, dialog, form.title(), ACCENT);
+    let [body, actions] = Layout::vertical([Constraint::Fill(1), Constraint::Length(footer_height)]).spacing(1).areas(inner);
+    let end = height.saturating_sub(body.height);
+    let scroll = focus_end.map_or(form.scroll, |row| u16::try_from(row).unwrap_or(u16::MAX).saturating_sub(body.height));
+    app.scroll.visible_rows.set(body.height);
+    form.scroll_end.set(end);
+    frame.render_widget(content.scroll((scroll.min(end), 0)), body);
+    frame.render_widget(footer(), actions);
+}
+
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     let box_area = if modal.is_transfer_review() {
         transfer_bounds(area, 96, 32)
@@ -3522,15 +3633,14 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         centered_dialog(area, 40, 6 + u16::from(cfg!(any(target_os = "linux", windows))) + u16::from(error.is_some()))
     } else if matches!(modal, Modal::ContactEditor(_)) {
         centered_dialog(area, 84, 18)
-    } else if matches!(modal, Modal::Swap(_)) {
-        area
     } else {
         centered_rect(72, 72, area)
     };
     if !modal.is_transfer_review()
         && !matches!(
             modal,
-            Modal::AddToken { .. }
+            Modal::Swap(_)
+                | Modal::AddToken { .. }
                 | Modal::ExportSecretReveal { .. }
                 | Modal::ExportSecretPrompt { .. }
                 | Modal::PickMessageChain { .. }
@@ -3547,72 +3657,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     match modal {
         Modal::Contract(form) => render_contract(frame, box_area, form),
         Modal::Outputs(picker) => render_output_picker(frame, box_area, app, picker),
-        Modal::Swap(form) => {
-            if let Some(picker) = &form.picker {
-                let area = if let Some(search) = &picker.search {
-                    let [filter, list] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(box_area);
-                    frame.render_widget(Paragraph::new(search.as_str()).block(Block::bordered().title(" Search ")), filter);
-                    list
-                } else {
-                    box_area
-                };
-                let shortcuts = if picker.search.is_some() {
-                    "[↑/↓] Move  [Enter] Select  [Esc] Clear search"
-                } else {
-                    "[j/k or ↑/↓] Move  [l/Enter] Select  [/] Filter  [h/Esc] Back"
-                };
-                let mut items = Vec::new();
-                let mut current_group = None;
-                let mut selected = 0;
-                for (index, (group, name, label)) in picker.labels().enumerate() {
-                    if Some(group) != current_group {
-                        if let Some(name) = name {
-                            items.push(ListItem::new(name).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)));
-                        }
-                        current_group = Some(group);
-                    }
-                    if index == picker.selected {
-                        selected = items.len();
-                    }
-                    let item = if name.is_some() { ListItem::new(format!("  {label}")) } else { ListItem::new(label) };
-                    items.push(item);
-                }
-                render_picker_options(frame, area, picker.title, items, selected, shortcuts, "No matching options");
-                return;
-            }
-            let block = Block::default().borders(Borders::ALL).title(" Swap ");
-            let inner = block.inner(box_area);
-            let hints: Vec<_> = form.footer().lines().map(shortcut_hints).collect();
-            let hint = Paragraph::new(hints).wrap(Wrap { trim: false }).style(Style::default().fg(MUTED));
-            let hint_height = u16::try_from(hint.line_count(inner.width)).unwrap_or(u16::MAX).min(inner.height / 2);
-            let [details, footer] = Layout::vertical([Constraint::Fill(1), Constraint::Length(hint_height)]).spacing(1).areas(inner);
-            let mut focused_row = None;
-            let lines = form
-                .lines(app)
-                .into_iter()
-                .enumerate()
-                .map(|(index, line)| {
-                    if form.is_input() && line.starts_with("> ") {
-                        focused_row = Some(index);
-                        Line::from(line).style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
-                    } else {
-                        Line::from(line)
-                    }
-                })
-                .collect::<Vec<_>>();
-            let scroll = focused_row.map_or(form.scroll, |index| {
-                let through_focus = Paragraph::new(lines[..=index].to_vec()).wrap(Wrap { trim: false }).line_count(details.width);
-                u16::try_from(through_focus).unwrap_or(u16::MAX).saturating_sub(details.height)
-            });
-            let content = Paragraph::new(lines).wrap(Wrap { trim: false });
-            let height = content.line_count(details.width);
-            let scroll_end = u16::try_from(height).unwrap_or(u16::MAX).saturating_sub(details.height);
-            app.scroll.visible_rows.set(details.height);
-            form.scroll_end.set(scroll_end);
-            frame.render_widget(block, box_area);
-            frame.render_widget(content.scroll((scroll.min(scroll_end), 0)), details);
-            frame.render_widget(hint, footer);
-        }
+        Modal::Swap(form) => render_swap(frame, area, app, form),
         Modal::DisplayCurrency { choices, selected, search, searching } => {
             let list = if *searching || !search.is_empty() {
                 let [input, list] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(box_area);
