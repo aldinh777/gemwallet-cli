@@ -365,6 +365,41 @@ pub enum AddressPreview {
 
 pub const PHRASE_COLUMNS: usize = 4;
 
+#[derive(Default)]
+pub struct ChainSearch {
+    pub query: String,
+    pub selected: usize,
+}
+
+impl ChainSearch {
+    fn paste(&mut self, text: &str) {
+        self.query.extend(text.chars().filter(|ch| !ch.is_control()));
+        self.selected = 0;
+    }
+
+    pub fn matches<'a>(&'a self, chains: impl Iterator<Item = Chain> + 'a) -> impl Iterator<Item = Chain> + 'a {
+        chains.filter(|chain| chain_matches_query(*chain, &self.query))
+    }
+
+    fn select(&mut self, key: KeyEvent, chains: impl Iterator<Item = Chain>) -> Option<Chain> {
+        match key.code {
+            KeyCode::Up => self.selected = self.selected.saturating_sub(1),
+            KeyCode::Down => self.selected = (self.selected + 1).min(self.matches(chains).count().saturating_sub(1)),
+            KeyCode::Enter => return self.matches(chains).nth(self.selected),
+            _ if is_erase_key(key) => {
+                backspace_string(&mut self.query, key);
+                self.selected = 0;
+            }
+            KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
+                self.query.push(ch);
+                self.selected = 0;
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
 pub struct OnboardingState {
     pub mode: OnboardingMode,
     pub menu_index: usize,
@@ -387,8 +422,7 @@ pub struct OnboardingState {
     pub reviewing_address: bool,
     path_input_invalid: bool,
     pub mnemonic_network: Chain,
-    pub chain_search: String,
-    pub chain_search_index: usize,
+    pub chain_search: ChainSearch,
     pub phrase_words: Vec<Zeroizing<String>>,
     pub phrase_cell: usize,
     pub key_input: Zeroizing<String>,
@@ -436,8 +470,7 @@ impl OnboardingState {
             reviewing_address: false,
             path_input_invalid: false,
             mnemonic_network: Chain::Bitcoin,
-            chain_search: String::new(),
-            chain_search_index: 0,
+            chain_search: ChainSearch::default(),
             phrase_words: (0..25).map(|_| Zeroizing::new(String::new())).collect(),
             phrase_cell: 0,
             key_input: Zeroizing::default(),
@@ -521,18 +554,14 @@ impl OnboardingState {
         Some(self)
     }
 
-    pub fn matching_import_chains(&self) -> impl Iterator<Item = Chain> + '_ {
-        Self::key_networks().filter(|chain| chain_matches_query(*chain, &self.chain_search))
-    }
-
-    fn key_networks() -> impl Iterator<Item = Chain> {
+    pub fn key_networks() -> impl Iterator<Item = Chain> {
         Chain::all().into_iter()
     }
 
     fn open_key_networks(&mut self) {
         self.mode = OnboardingMode::PickPrivateKeyChain;
-        self.chain_search.clear();
-        self.chain_search_index = Self::key_networks().position(|network| network == self.key_network).unwrap_or_default();
+        self.chain_search.query.clear();
+        self.chain_search.selected = Self::key_networks().position(|network| network == self.key_network).unwrap_or_default();
     }
 
     fn select_key_network(&mut self, network: Chain) {
@@ -1283,6 +1312,12 @@ pub enum SecretCopy {
     Status(&'static str),
 }
 
+pub enum AddTokenPage {
+    Form,
+    ChainSearch(ChainSearch),
+    Find(Box<TokenPicker>),
+}
+
 pub struct TokenPicker {
     pub wallet_id: WalletId,
     pub chain: Chain,
@@ -1392,7 +1427,7 @@ pub enum Modal {
         selected: usize,
     },
     AddToken {
-        picker: Option<Box<TokenPicker>>,
+        page: AddTokenPage,
         chain_index: usize,
         token_address: String,
         focus_address: bool,
@@ -1727,6 +1762,7 @@ pub struct App {
     pub last_price_errors: HashMap<String, String>,
 }
 
+const BALANCES_HIDDEN: &str = "balances_hidden";
 const MONERO_NODE_PREFERENCE_KEY: &str = "node_monero";
 const MONERO_MIN_BATCH_LIMIT: usize = 1;
 const MONERO_MAX_BATCH_LIMIT: usize = 1024;
@@ -2158,7 +2194,7 @@ impl App {
             activity: None,
             last_balance: None,
             last_price: None,
-            balances_hidden: false,
+            balances_hidden: GemPreferencesStore::get(store.as_ref(), BALANCES_HIDDEN.into()).as_deref() == Some("true"),
             refresh_seconds: 0,
             last_refresh: Instant::now(),
             display_currency: DisplayCurrency::load(&store),
@@ -3487,7 +3523,7 @@ impl App {
                 }
             }
             BackgroundEvent::TokensFound(request, result) => {
-                if let Some(Modal::AddToken { picker: Some(picker), .. }) = &mut self.modal
+                if let Some(Modal::AddToken { page: AddTokenPage::Find(picker), .. }) = &mut self.modal
                     && let PickerScan::Loading(task) = &picker.scan
                     && task.id() == request
                 {
@@ -3793,8 +3829,7 @@ impl App {
                     ImportKeyField::Chain => {}
                 },
                 OnboardingMode::PickCreateChain | OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => {
-                    state.chain_search.extend(sanitized.chars().filter(|ch| !ch.is_control()));
-                    state.chain_search_index = 0;
+                    state.chain_search.paste(&sanitized);
                 }
                 OnboardingMode::LockPassword(_) => match state.lock_field {
                     LockPasswordField::Password if pw_req != LockPasswordRequirement::AlreadyUnlocked => state.passphrase.push_str(&sanitized),
@@ -3840,8 +3875,12 @@ impl App {
                 Modal::ConfirmResetApp { confirmation, .. } => {
                     confirmation.push_str(sanitized.trim());
                 }
+                Modal::AddToken { page: AddTokenPage::ChainSearch(search), .. } => search.paste(&sanitized),
                 Modal::AddToken {
-                    token_address, focus_address, picker: None, ..
+                    token_address,
+                    focus_address,
+                    page: AddTokenPage::Form,
+                    ..
                 } if *focus_address => {
                     token_address.push_str(sanitized.trim());
                 }
@@ -3990,7 +4029,12 @@ impl App {
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Char('c') if matches!(self.tab, Tab::Wallets | Tab::Statistics) || (self.tab == Tab::Portfolio && self.portfolio_screen == PortfolioScreen::Overview) => self.open_display_currency(),
             KeyCode::Char('?') => self.modal = Some(Modal::Help),
-            KeyCode::Char('V') => self.balances_hidden = !self.balances_hidden,
+            KeyCode::Char('V') => {
+                self.balances_hidden = !self.balances_hidden;
+                if let Err(error) = GemPreferencesStore::set(self.store.as_ref(), BALANCES_HIDDEN.into(), self.balances_hidden.to_string()) {
+                    self.set_status(format!("Could not save balance visibility: {error}"), true);
+                }
+            }
             KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::CONTROL) => self.open_search(),
             KeyCode::Char('U') => {
                 if let Some(w) = &self.active_wallet
@@ -4258,7 +4302,7 @@ impl App {
             KeyCode::Char('t') => {
                 if let Some(chain_index) = self.portfolio_add_token_chain_index(&groups) {
                     self.modal = Some(Modal::AddToken {
-                        picker: None,
+                        page: AddTokenPage::Form,
                         chain_index,
                         token_address: String::new(),
                         focus_address: true,
@@ -5683,8 +5727,8 @@ impl App {
                 }
                 KeyCode::Enter if state.mode == OnboardingMode::ImportMnemonic && state.mnemonic_field == ImportMnemonicField::Chain => {}
                 KeyCode::Char('/') if state.mnemonic_field == ImportMnemonicField::Chain => {
-                    state.chain_search.clear();
-                    state.chain_search_index = OnboardingState::key_networks().position(|network| network == state.mnemonic_network).unwrap_or_default();
+                    state.chain_search.query.clear();
+                    state.chain_search.selected = OnboardingState::key_networks().position(|network| network == state.mnemonic_network).unwrap_or_default();
                     state.mode = if state.mode == OnboardingMode::CreateWallet {
                         OnboardingMode::PickCreateChain
                     } else {
@@ -5903,40 +5947,26 @@ impl App {
                 }
                 _ => {}
             },
-            OnboardingMode::PickCreateChain | OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => match key.code {
-                KeyCode::Up => state.chain_search_index = state.chain_search_index.saturating_sub(1),
-                KeyCode::Down => state.chain_search_index = (state.chain_search_index + 1).min(state.matching_import_chains().count().saturating_sub(1)),
-                _ if is_erase_key(key) => {
-                    backspace_string(&mut state.chain_search, key);
-                    state.chain_search_index = 0;
-                }
-                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {
-                    state.chain_search.push(ch);
-                    state.chain_search_index = 0;
-                }
-                KeyCode::Enter => {
-                    let selected = state.matching_import_chains().nth(state.chain_search_index);
-                    if matches!(state.mode, OnboardingMode::PickCreateChain | OnboardingMode::PickMnemonicChain) {
-                        if let Some(network) = selected {
-                            state.mode = if state.mode == OnboardingMode::PickCreateChain {
-                                OnboardingMode::CreateWallet
-                            } else {
-                                OnboardingMode::ImportMnemonic
-                            };
-                            if network != state.mnemonic_network {
-                                state.select_mnemonic_chain(network);
-                            }
-                            state.move_mnemonic_field(true);
-                        }
-                    } else if let Some(network) = selected {
+            OnboardingMode::PickCreateChain | OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => {
+                if let Some(network) = state.chain_search.select(key, OnboardingState::key_networks()) {
+                    if state.mode == OnboardingMode::PickPrivateKeyChain {
                         state.select_key_network(network);
                         state.key_field = ImportKeyField::PrivateKey;
                         state.mode = OnboardingMode::ImportPrivateKey;
                         state.error = None;
+                    } else {
+                        state.mode = if state.mode == OnboardingMode::PickCreateChain {
+                            OnboardingMode::CreateWallet
+                        } else {
+                            OnboardingMode::ImportMnemonic
+                        };
+                        if network != state.mnemonic_network {
+                            state.select_mnemonic_chain(network);
+                        }
+                        state.move_mnemonic_field(true);
                     }
                 }
-                _ => {}
-            },
+            }
             OnboardingMode::LockPassword(action) => match key.code {
                 KeyCode::Down | KeyCode::Up | KeyCode::Tab | KeyCode::BackTab if pw_req == LockPasswordRequirement::CreateNew => {
                     state.lock_field = match state.lock_field {
@@ -6487,97 +6517,115 @@ impl App {
                     }
                 }
             }
-            Modal::AddToken { picker: slot @ Some(_), .. } => {
-                if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) {
-                    if let Some(picker) = slot.take()
-                        && let PickerScan::Loading(task) = picker.scan
-                    {
-                        task.abort();
-                    }
-                } else if let Some(picker) = slot
-                    && self.handle_token_picker(key, picker)
-                {
-                    return;
-                }
-            }
             Modal::AddToken {
-                picker,
+                page,
                 chain_index,
                 token_address,
                 focus_address,
                 error,
-            } => {
-                let token_chains = self.token_capable_chains();
-                if token_chains.is_empty() {
-                    self.set_status("No token-capable chains enabled", true);
-                    return;
-                }
-                *chain_index = (*chain_index).min(token_chains.len() - 1);
-                match key.code {
-                    KeyCode::Char('f') if key.modifiers == KeyModifiers::CONTROL => {
-                        let chain = token_chains[*chain_index];
-                        if self.busy_label.is_some() {
-                            *error = Some("Wait for the current operation to finish".into());
-                        } else if let Some(wallet) = &self.active_wallet
-                            && let Some(account) = wallet.account(chain)
-                        {
-                            let address = account.address.clone();
-                            let network = self.network.clone();
-                            let tx = self.event_tx.clone();
-                            let enabled = self.assets.iter().filter(|asset| asset.chain() == chain).map(|asset| asset.id.clone()).collect();
-                            let task = tokio::spawn(async move {
-                                let result = network.discover_tokens(chain, address, enabled).await;
-                                let _ = tx.send(BackgroundEvent::TokensFound(tokio::task::id(), result));
-                            });
-                            *error = None;
-                            *picker = Some(Box::new(TokenPicker {
-                                wallet_id: wallet.id.clone(),
-                                chain,
-                                address: account.address.clone(),
-                                scan: PickerScan::Loading(task),
-                                selected: 0,
-                                checked: BTreeSet::new(),
-                                error: None,
-                            }));
-                        } else {
-                            *error = Some(format!("No wallet address for {chain}"));
+            } => match page {
+                AddTokenPage::Find(picker) => {
+                    if matches!(key.code, KeyCode::Esc | KeyCode::Char('h')) {
+                        if let PickerScan::Loading(task) = &picker.scan {
+                            task.abort();
                         }
+                        *page = AddTokenPage::Form;
+                    } else if self.handle_token_picker(key, picker) {
+                        return;
                     }
-                    KeyCode::Esc => return,
-                    KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => *focus_address = !*focus_address,
-                    KeyCode::Left if !*focus_address => {
-                        *chain_index = (*chain_index + token_chains.len() - 1) % token_chains.len();
+                }
+                AddTokenPage::ChainSearch(search) => {
+                    let chains = self.token_capable_chains();
+                    if key.code == KeyCode::Esc {
+                        *page = AddTokenPage::Form;
+                    } else if let Some(network) = search.select(key, chains.iter().copied())
+                        && let Some(index) = chains.iter().position(|chain| *chain == network)
+                    {
+                        *chain_index = index;
+                        *focus_address = true;
+                        *error = None;
+                        *page = AddTokenPage::Form;
                     }
-                    KeyCode::Right | KeyCode::Char(' ') if !*focus_address => {
-                        *chain_index = (*chain_index + 1) % token_chains.len();
+                }
+                AddTokenPage::Form => {
+                    let token_chains = self.token_capable_chains();
+                    if token_chains.is_empty() {
+                        self.set_status("No token-capable chains enabled", true);
+                        return;
                     }
-                    _ if *focus_address && is_erase_key(key) => backspace_string(token_address, key),
-                    KeyCode::Char(ch) if *focus_address && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) => {
-                        token_address.push(ch);
-                    }
-                    KeyCode::Enter => {
-                        if !*focus_address {
-                            *focus_address = true;
-                        } else if let Some(wallet) = &self.active_wallet {
+                    *chain_index = (*chain_index).min(token_chains.len() - 1);
+                    match key.code {
+                        KeyCode::Char('f') if key.modifiers == KeyModifiers::CONTROL => {
                             let chain = token_chains[*chain_index];
-                            let addr = token_address.trim().to_string();
-                            if addr.is_empty() {
-                                *error = Some("Enter a token contract or mint address".to_string());
-                            } else {
+                            if self.busy_label.is_some() {
+                                *error = Some("Wait for the current operation to finish".into());
+                            } else if let Some(wallet) = &self.active_wallet
+                                && let Some(account) = wallet.account(chain)
+                            {
+                                let address = account.address.clone();
                                 let network = self.network.clone();
                                 let tx = self.event_tx.clone();
-                                let wallet_id = wallet.id.clone();
-                                self.busy_label = Some(format!("Looking up {chain} token..."));
-                                tokio::spawn(async move {
-                                    let result = network.fetch_token_data(chain, addr).await;
-                                    let _ = tx.send(BackgroundEvent::TokenAdded { wallet_id, result });
+                                let enabled = self.assets.iter().filter(|asset| asset.chain() == chain).map(|asset| asset.id.clone()).collect();
+                                let task = tokio::spawn(async move {
+                                    let result = network.discover_tokens(chain, address, enabled).await;
+                                    let _ = tx.send(BackgroundEvent::TokensFound(tokio::task::id(), result));
                                 });
+                                *error = None;
+                                *page = AddTokenPage::Find(Box::new(TokenPicker {
+                                    wallet_id: wallet.id.clone(),
+                                    chain,
+                                    address: account.address.clone(),
+                                    scan: PickerScan::Loading(task),
+                                    selected: 0,
+                                    checked: BTreeSet::new(),
+                                    error: None,
+                                }));
+                            } else {
+                                *error = Some(format!("No wallet address for {chain}"));
                             }
                         }
+                        KeyCode::Esc => return,
+                        KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => *focus_address = !*focus_address,
+                        KeyCode::Char('/') if !*focus_address => {
+                            *page = AddTokenPage::ChainSearch(ChainSearch {
+                                query: String::new(),
+                                selected: *chain_index,
+                            });
+                        }
+                        KeyCode::Left if !*focus_address => {
+                            *chain_index = (*chain_index + token_chains.len() - 1) % token_chains.len();
+                        }
+                        KeyCode::Right | KeyCode::Char(' ') if !*focus_address => {
+                            *chain_index = (*chain_index + 1) % token_chains.len();
+                        }
+                        _ if *focus_address && is_erase_key(key) => backspace_string(token_address, key),
+                        KeyCode::Char(ch) if *focus_address && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) => {
+                            token_address.push(ch);
+                        }
+                        KeyCode::Enter => {
+                            if !*focus_address {
+                                *focus_address = true;
+                            } else if let Some(wallet) = &self.active_wallet {
+                                let chain = token_chains[*chain_index];
+                                let addr = token_address.trim().to_string();
+                                if addr.is_empty() {
+                                    *error = Some("Enter a token contract or mint address".to_string());
+                                } else {
+                                    let network = self.network.clone();
+                                    let tx = self.event_tx.clone();
+                                    let wallet_id = wallet.id.clone();
+                                    self.busy_label = Some(format!("Looking up {chain} token..."));
+                                    tokio::spawn(async move {
+                                        let result = network.fetch_token_data(chain, addr).await;
+                                        let _ = tx.send(BackgroundEvent::TokenAdded { wallet_id, result });
+                                    });
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
-            }
+            },
             Modal::AddNode { chain, url, error } => match key.code {
                 KeyCode::Esc => return,
                 _ if is_erase_key(key) => backspace_string(url, key),
@@ -7019,7 +7067,7 @@ impl App {
             },
             Modal::ConfirmDeleteWallet { wallet } => match key.code {
                 KeyCode::Esc => return,
-                KeyCode::Char('y') if key.modifiers.is_empty() => {
+                KeyCode::Enter if key.modifiers.is_empty() => {
                     let name = wallet.name.clone();
                     match self.wallet_service.delete_wallet(wallet) {
                         Ok(()) => {
@@ -7171,7 +7219,7 @@ impl App {
     }
 
     pub fn token_capable_chains(&self) -> Vec<Chain> {
-        self.ordered_wallet_chains().into_iter().filter(|chain| chain.default_asset_type().is_some()).collect()
+        self.ordered_wallet_chains().into_iter().filter(|chain| *chain != Chain::HyperCore && chain.default_asset_type().is_some()).collect()
     }
 
     pub(crate) fn portfolio_add_token_chain_index(&self, groups: &[PortfolioGroup]) -> Option<usize> {
@@ -8125,6 +8173,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn portfolio_balance_visibility_survives_lock_and_restart() {
+        let (mut app, dir) = test_app("balance_visibility");
+        app.wallet_service
+            .create_wallet("Main".into(), app.wallet_service.generate_mnemonic(12).unwrap(), Zeroizing::default(), Some(Zeroizing::new("test-password".into())))
+            .unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        let reopen = || {
+            let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
+            let service = Arc::new(WalletService::new(store.clone()).unwrap());
+            let network = Arc::new(WalletNetwork::new(store.clone()));
+            App::new(store, service, network, mpsc::unbounded_channel().0)
+        };
+        assert!(!app.balances_hidden);
+        app.tab = Tab::Portfolio;
+        app.handle_key(KeyCode::Char('V').into());
+        app.handle_key(KeyCode::Char('L').into());
+        assert!(app.balances_hidden && matches!(app.modal, Some(Modal::Unlock { .. })));
+        drop(app);
+        let mut app = reopen();
+        assert!(app.balances_hidden);
+        app.handle_key(KeyCode::Esc.into());
+        app.tab = Tab::Wallets;
+        app.handle_key(KeyCode::Char('V').into());
+        assert!(!app.balances_hidden);
+        drop(app);
+        assert!(!reopen().balances_hidden);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn test_portfolio_token_picker() {
         use ratatui::{Terminal, backend::TestBackend};
         let (mut app, dir) = test_app("token_picker");
@@ -8135,7 +8214,7 @@ mod tests {
         app.tab = Tab::Portfolio;
         let find = KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL);
         let request = |app: &App| {
-            let Some(Modal::AddToken { picker: Some(picker), .. }) = &app.modal else { panic!("expected picker") };
+            let Some(Modal::AddToken { page: AddTokenPage::Find(picker), .. }) = &app.modal else { panic!("expected picker") };
             let PickerScan::Loading(task) = &picker.scan else { panic!("expected scan") };
             task.id()
         };
@@ -8144,12 +8223,13 @@ mod tests {
         app.handle_key(find);
         let canceled = request(&app);
         app.handle_key(KeyCode::Esc.into());
-        assert!(matches!(&app.modal, Some(Modal::AddToken { token_address, picker: None, .. }) if token_address == "a"));
+        assert!(matches!(&app.modal, Some(Modal::AddToken { token_address, page: AddTokenPage::Form, .. }) if token_address == "a"));
         app.handle_key(find);
         let current = request(&app);
         app.handle_background(BackgroundEvent::TokensFound(canceled, Err("stale".into())));
         assert_eq!(request(&app), current);
-        let tokens = ["AAA", "BBB", "CCC"].map(|symbol| Asset::new(AssetId::token(Chain::Solana, symbol), format!("Name {symbol}"), symbol.into(), 2, primitives::AssetType::SPL));
+        let mut tokens = ["AAA", "BBB", "CCC"].map(|symbol| Asset::new(AssetId::token(Chain::Solana, symbol), format!("Name {symbol}"), symbol.into(), 2, primitives::AssetType::SPL));
+        tokens[1].id = AssetId::token(Chain::Solana, &format!("{}tail", "a".repeat(80)));
         app.handle_background(BackgroundEvent::TokensFound(current, Ok(crate::network::TokenDiscovery { tokens: tokens.to_vec(), failed: 1 })));
         app.handle_key(KeyCode::Enter.into());
         assert_eq!(app.store.wallet_assets(&wallet.id).len(), 1);
@@ -8159,6 +8239,8 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let screen: String = terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect();
+        assert!(screen.contains("tail") && screen.contains("[Space] Toggle  [Enter] Add selected"));
+        assert!(!screen.contains("[↑/↓] Move") && !screen.contains("[Esc] Back"));
         assert!(
             screen.contains("[x] Name AAA") && screen.contains("[ ] Name BBB") && screen.contains("[x] Name CCC") && screen.contains("1 unavailable"),
             "{screen}"
@@ -8183,7 +8265,7 @@ mod tests {
         for (chain, color) in chains.into_iter().zip([Color::Cyan, Color::DarkGray, Color::Cyan, Color::DarkGray]) {
             app.modal = Some(Modal::AddToken {
                 chain_index: app.token_capable_chains().iter().position(|candidate| *candidate == chain).unwrap(),
-                picker: None,
+                page: AddTokenPage::Form,
                 token_address: String::new(),
                 focus_address: false,
                 error: None,
@@ -8192,13 +8274,14 @@ mod tests {
             let buffer = terminal.backend().buffer();
             let rows: Vec<String> = buffer.content().chunks(120).map(|row| row.iter().map(|cell| cell.symbol()).collect()).collect();
             let label = if color == Color::DarkGray { Color::DarkGray } else { Color::White };
-            assert!(!rows.iter().any(|row| row.contains("Switch field")));
-            assert!(rows.iter().any(|row| row.contains("[Enter] Lookup & Add  [Esc] Cancel  [Ctrl+F] Find tokens")));
+            assert!(!rows.iter().any(|row| row.contains("Switch field") || row.contains("[Esc] Cancel")));
+            assert!(rows.iter().any(|row| row.contains("[←/→] [/] Search")));
+            assert!(rows.iter().any(|row| row.contains("[Enter] Lookup & Add  [Ctrl+F] Find tokens")));
             for key in [KeyCode::Tab, KeyCode::BackTab, KeyCode::Down, KeyCode::Up] {
                 app.handle_key(KeyEvent::from(key));
                 assert!(matches!(&app.modal, Some(Modal::AddToken { focus_address, .. }) if *focus_address == matches!(key, KeyCode::Down | KeyCode::Tab)));
             }
-            for (key, expected) in [("[Ctrl+F]", color), ("Find tokens", label), ("[Enter]", Color::Cyan), ("Cancel", Color::White)] {
+            for (key, expected) in [("[Ctrl+F]", color), ("Find tokens", label), ("[Enter]", Color::Cyan), ("Lookup & Add", Color::White)] {
                 let (row, prefix) = rows.iter().enumerate().find_map(|(row, line)| line.split_once(key).map(|(prefix, _)| (row, prefix))).unwrap();
                 assert_eq!(buffer[(prefix.chars().count() as u16, row as u16)].fg, expected, "{chain} {key}");
             }
@@ -8214,6 +8297,8 @@ mod tests {
         let (mut app, dir) = test_app("portfolio_add_token");
         app.active_wallet = Some(Wallet::mock_with_accounts(vec![
             Account::mock(Chain::Ethereum, "0x1111111111111111111111111111111111111111"),
+            Account::mock(Chain::HyperCore, "0x1111111111111111111111111111111111111111"),
+            Account::mock(Chain::Hyperliquid, "0x1111111111111111111111111111111111111111"),
             Account::mock(Chain::Bitcoin, "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"),
             Account::mock(Chain::Solana, "11111111111111111111111111111111"),
         ]));
@@ -8244,6 +8329,47 @@ mod tests {
                 assert!(app.modal.is_none());
             }
         }
+        assert!(!app.token_capable_chains().contains(&Chain::HyperCore));
+        assert!(app.token_capable_chains().contains(&Chain::Hyperliquid));
+        app.handle_paste("draft");
+        app.handle_key(KeyCode::Up.into());
+        app.handle_key(KeyCode::Char('/').into());
+        app.handle_paste("hypercore");
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let screen: String = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect();
+        assert!(screen.contains("Select Chain") && screen.contains("No matching chains"));
+        app.handle_key(KeyCode::Enter.into());
+        app.handle_key(KeyCode::Esc.into());
+        let Some(Modal::AddToken {
+            chain_index,
+            page: AddTokenPage::Form,
+            focus_address: false,
+            ..
+        }) = app.modal
+        else {
+            panic!("expected token form")
+        };
+        assert_eq!(app.token_capable_chains()[chain_index], Chain::Solana);
+        app.handle_key(KeyCode::Char('/').into());
+        app.handle_paste("ethereum");
+        app.handle_key(KeyCode::Enter.into());
+        let Some(Modal::AddToken {
+            chain_index,
+            page: AddTokenPage::Form,
+            focus_address: true,
+            ref token_address,
+            ..
+        }) = app.modal
+        else {
+            panic!("expected address field")
+        };
+        assert_eq!(token_address, "draft");
+        assert_eq!(app.token_capable_chains()[chain_index], Chain::Ethereum);
+        app.handle_key(KeyCode::Esc.into());
+        app.handle_key(KeyCode::Char('/').into());
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let screen: String = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect();
+        assert!(screen.contains("[Enter] Done") && !screen.contains("[Enter/Esc] Done"));
         drop(app);
         let _ = fs::remove_dir_all(dir);
     }
@@ -11767,7 +11893,7 @@ mod tests {
         app.onboarding.as_mut().unwrap().mnemonic_field = ImportMnemonicField::Kind;
         keys(&mut app, &[KeyCode::Right, KeyCode::Down, KeyCode::Char('/')]);
         app.handle_paste("monero");
-        assert_eq!(app.onboarding.as_ref().unwrap().matching_import_chains().count(), 1);
+        assert_eq!(app.onboarding.as_ref().unwrap().chain_search.matches(OnboardingState::key_networks()).count(), 1);
         keys(&mut app, &[KeyCode::Esc]);
         assert_eq!(app.onboarding.as_ref().unwrap().mnemonic_field, ImportMnemonicField::Chain);
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -12082,14 +12208,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_wallet_requires_plain_y() {
+    async fn delete_wallet_requires_plain_enter() {
         let (mut app, dir) = test_app("delete_confirmation");
         app.wallet_service.watch_address("Test", Chain::Ethereum, "0x9858EfFD232B4033E47d90003D41EC34EcaEda94").unwrap();
         app.onboarding = None;
         app.reload_active_wallet_data();
         app.tab = Tab::Wallets;
         app.handle_key(KeyCode::Char('d').into());
-        for key in [KeyCode::Enter.into(), KeyCode::Char('h').into(), KeyCode::Char('n').into(), KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL)] {
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let screen: String = terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect();
+        assert!(screen.contains("[Enter] Confirm") && !screen.contains("[y] Confirm"));
+        for key in [KeyCode::Char('y').into(), KeyCode::Char('h').into(), KeyCode::Char('n').into(), KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)] {
             app.handle_key(key);
             assert!(matches!(app.modal, Some(Modal::ConfirmDeleteWallet { .. })));
             assert!(app.store.has_wallets());
@@ -12097,7 +12227,7 @@ mod tests {
         app.handle_key(KeyCode::Esc.into());
         assert!(app.modal.is_none() && app.store.has_wallets());
         app.handle_key(KeyCode::Char('d').into());
-        app.handle_key(KeyCode::Char('y').into());
+        app.handle_key(KeyCode::Enter.into());
         assert!(!app.store.has_wallets());
         fs::remove_dir_all(dir).unwrap();
     }

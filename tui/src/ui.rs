@@ -8,15 +8,15 @@ use number_formatter::currency::add_thousands_separator;
 use number_formatter::{BigNumberFormatter, Decimal, Rounding, ValueFormatter, ValueStyle};
 use primitives::{Asset, AssetBalance, AssetId, Chain, ChainAsset, Price, TransactionInputType, WalletId, known_assets::WALLET_DEFAULT_ASSETS};
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
+use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{
-    AddressPreview, App, ChainHolding, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MessageAction, MessageField, MnemonicScheme, Modal,
-    MoneroSendState, NodeFocus, NodeGroup, OnboardingChoice, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab, WalletChainScan, WalletSecret,
-    asset_usd_value, combine_fetch_statuses, market_totals, network_label, private_key_options, signing_accounts, total_asset_quantity,
+    AddTokenPage, AddressPreview, App, ChainHolding, ChainSearch, ChangePasswordField, DEFAULT_MONERO_NODE_URL, FetchStatus, ImportKeyField, ImportMnemonicField, LockPasswordField, LockPasswordRequirement, MessageAction, MessageField,
+    MnemonicScheme, Modal, MoneroSendState, NodeFocus, NodeGroup, OnboardingChoice, OnboardingMode, OnboardingState, PendingOnboardingAction, PhraseType, PortfolioGroup, PortfolioScreen, SecretCopy, SecretTargets, SendField, Tab,
+    WalletChainScan, WalletSecret, asset_usd_value, combine_fetch_statuses, market_totals, network_label, private_key_options, signing_accounts, total_asset_quantity,
 };
 use crate::contacts::{ContactEditor, ContactField, contact_addresses};
 use crate::contract::{ContractField, ContractForm, execution_labels};
@@ -57,10 +57,8 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         return;
     }
 
-    let status = footer_status(app);
-    let footer_height = u16::from(!status.spans.is_empty()) + if usize::from(area.width) < page_shortcuts(app).len() + APP_SHORTCUTS.len() + 2 { 3 } else { 2 };
-    let [header, body, footer] = Layout::vertical([Constraint::Length(3), Constraint::Min(10), Constraint::Length(footer_height)]).areas(area);
-    render_footer(frame, footer, app, status);
+    let [header, body, footer] = Layout::vertical([Constraint::Length(3), Constraint::Min(10), Constraint::Length(2)]).areas(area);
+    render_footer(frame, footer, app);
     render_header(frame, header, app);
 
     match app.tab {
@@ -229,31 +227,32 @@ fn footer_status(app: &App) -> Line<'_> {
     Line::from(spans)
 }
 
-fn render_footer(frame: &mut Frame, area: Rect, app: &App, status: Line<'_>) {
-    let [message, _, shortcuts] = Layout::vertical([Constraint::Length(u16::from(!status.spans.is_empty())), Constraint::Length(1), Constraint::Fill(1)]).areas(area);
-    frame.render_widget(status, message);
+fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
+    let [message, shortcuts] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
+    frame.render_widget(footer_status(app), message);
     let toggle = if app.balances_hidden { "[V] Show" } else { "[V] Mask" };
-    if area.width < 65 {
-        let hints = format!("[?] Help  [Ctrl+F] Find  {toggle}  [q] Quit");
-        frame.render_widget(Paragraph::new(shortcut_hints(&hints)).wrap(Wrap { trim: true }), shortcuts);
-        return;
-    }
-    let mut pages = shortcut_hints(page_shortcuts(app));
-    let mut controls = shortcut_hints(APP_SHORTCUTS);
-    if shortcuts.height > 1 || pages.width() + toggle.len() + controls.width() + 4 <= usize::from(shortcuts.width) {
-        let mut hints = shortcut_hints(toggle);
-        hints.push_span("  ");
-        hints.spans.extend(controls.spans);
-        controls = hints;
-    }
-    let lines = if shortcuts.height > 1 {
-        vec![pages, controls]
+    let width = usize::from(area.width);
+    let mut hints = if width < 40 {
+        format!("[?] Help  {toggle}  [q] Quit")
+    } else if width < 65 {
+        format!("[?] Help  [Ctrl+F] Find  {toggle}  [q] Quit")
     } else {
-        pages.push_span("  ");
-        pages.spans.extend(controls.spans);
-        vec![pages]
+        let pages = page_shortcuts(app);
+        if pages.len() + toggle.len() + APP_SHORTCUTS.len() + 4 <= width {
+            format!("{pages}  {toggle}  {APP_SHORTCUTS}")
+        } else {
+            format!("{pages}  {APP_SHORTCUTS}")
+        }
     };
-    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Right).style(Style::default().fg(Color::Gray)), shortcuts);
+    if hints.len() > width {
+        hints = hints.replace("  ", " ");
+    }
+    let line = shortcut_hints(&hints);
+    if width < 65 {
+        frame.render_widget(line, shortcuts);
+    } else {
+        frame.render_widget(line.right_aligned().style(Style::default().fg(Color::Gray)), shortcuts);
+    }
 }
 
 fn render_action_bar(frame: &mut Frame, area: Rect, bar: Paragraph<'_>) -> Rect {
@@ -1027,10 +1026,7 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
 
     let filtered = !app.portfolio_filter.is_empty();
     let (title, actions) = if app.portfolio_filtering {
-        (
-            "Portfolio Actions".to_string(),
-            vec![Line::from(format!("Filter: {}_", app.portfolio_filter)), action_shortcuts(&[("[Enter/Esc]", " Done", true)])],
-        )
+        ("Portfolio Actions".to_string(), vec![Line::from(format!("Filter: {}_", app.portfolio_filter)), action_shortcuts(&[("[Enter]", " Done", true)])])
     } else {
         let title = if filtered {
             format!("Portfolio Actions · Filter: {}", app.portfolio_filter)
@@ -2408,7 +2404,7 @@ fn render_onboarding(frame: &mut Frame, area: Rect, app: &mut App) {
             return;
         }
         OnboardingMode::PickCreateChain | OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain => {
-            render_import_chain_picker(frame, area, state, &mut app.scroll.private_key_chains);
+            render_chain_picker(frame, area, &state.chain_search, OnboardingState::key_networks(), &mut app.scroll.private_key_chains, "[↑/↓] Move  [Enter] Select  [Esc] Back");
             return;
         }
         OnboardingMode::Menu | OnboardingMode::DeriveWallet | OnboardingMode::CreateWallet | OnboardingMode::CreateShowPhrase | OnboardingMode::VerifyBackup | OnboardingMode::CreateConfirmPassphrase | OnboardingMode::ImportPrivateKey => {}
@@ -2593,23 +2589,23 @@ fn render_onboarding(frame: &mut Frame, area: Rect, app: &mut App) {
     frame.render_widget(content.block(Block::bordered().border_style(Style::default().fg(ACCENT)).title(title)), box_area);
 }
 
-fn render_import_chain_picker(frame: &mut Frame, area: Rect, state: &OnboardingState, scroll: &mut ListState) {
+fn render_chain_picker(frame: &mut Frame, area: Rect, search: &ChainSearch, chains: impl Iterator<Item = Chain>, scroll: &mut ListState, shortcuts: &str) {
     let box_area = centered_dialog(area, 48, 18);
     frame.render_widget(Clear, box_area);
     let block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title("Select Chain");
     let [search_area, list_area, _, footer_area] = Layout::vertical([Constraint::Length(2), Constraint::Min(1), Constraint::Length(1), Constraint::Length(1)]).areas(block.inner(box_area));
     frame.render_widget(block, box_area);
-    frame.render_widget(Paragraph::new(format!("Search: {}_", state.chain_search)), search_area);
+    frame.render_widget(Paragraph::new(format!("Search: {}_", search.query)), search_area);
 
-    let items: Vec<_> = state.matching_import_chains().map(|network| ListItem::new(format!(" {}", network_label(network)))).collect();
+    let items: Vec<_> = search.matches(chains).map(|network| ListItem::new(format!(" {}", network_label(network)))).collect();
     if items.is_empty() {
         frame.render_widget(Paragraph::new("No matching chains").style(Style::default().fg(MUTED)), list_area);
     } else {
         let count = items.len();
         let list = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD));
-        render_stateful_list(frame, list_area, list, state.chain_search_index, count, scroll);
+        render_stateful_list(frame, list_area, list, search.selected, count, scroll);
     }
-    frame.render_widget(Paragraph::new(shortcut_hints("[↑/↓] Move  [Enter] Select  [Esc] Back")).style(Style::default().fg(MUTED)), footer_area);
+    frame.render_widget(Paragraph::new(shortcut_hints(shortcuts)).style(Style::default().fg(MUTED)), footer_area);
 }
 
 fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState) {
@@ -3283,43 +3279,62 @@ fn render_output_picker(frame: &mut Frame, area: Rect, app: &App, picker: &crate
     render_picker_options(frame, area, &title, items, picker.selected, shortcuts, message);
 }
 
-fn render_token_picker(frame: &mut Frame, area: Rect, picker: &crate::app::TokenPicker) {
+fn render_token_picker(frame: &mut Frame, area: Rect, picker: &crate::app::TokenPicker) -> u16 {
     use crate::app::PickerScan;
     let title = format!(" Find tokens · {} · {} selected ", ChainAsset::from_chain(picker.chain).network_name, picker.checked.len());
-    let block = Block::bordered().title(title);
-    let [address, list, notice, _, help] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1), Constraint::Length(1)]).areas(block.inner(area));
-    frame.render_widget(block, area);
+    let width = area.width.min(68);
+    let inner_width = width.saturating_sub(2);
     let source = if picker.chain == Chain::XLayer {
         format!("Last {} outgoing transactions · {}", gem_evm::rpc::discovery::HISTORY_LIMIT, picker.address)
     } else {
         picker.address.clone()
     };
-    frame.render_widget(Paragraph::new(source).style(Style::default().fg(ACCENT)), address);
-    let mut shortcuts = "[Esc] Back";
-    match &picker.scan {
-        PickerScan::Loading(_) => frame.render_widget(Paragraph::new("Finding tokens…"), list),
-        PickerScan::Finished(Err(error)) => frame.render_widget(Paragraph::new(error.as_str()).wrap(Wrap { trim: false }).style(Style::default().fg(DANGER)), list),
-        PickerScan::Finished(Ok(results)) => {
-            if results.tokens.is_empty() {
-                let message = if results.failed == 0 { "No new tokens found" } else { "Could not load token details" };
-                frame.render_widget(Paragraph::new(message), list);
-            } else {
-                shortcuts = "[↑/↓] Move  [Space] Toggle  [Enter] Add selected  [Esc] Back";
-                let items = results.tokens.iter().enumerate().map(|(index, asset)| {
-                    let mark = if picker.checked.contains(&index) { "[x]" } else { "[ ]" };
-                    ListItem::new(vec![Line::from(format!("{mark} {}", asset.name)), Line::from(format!("    {}", asset.id.token_id.as_deref().unwrap_or_default()))])
-                });
-                let rows = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(ACCENT));
-                render_stateful_list(frame, list, rows, picker.selected, results.tokens.len(), &mut ListState::default());
-            }
-            let mut message = "Unverified tokens · Check addresses before adding".to_string();
-            if results.failed > 0 {
-                message = format!("{} unavailable · {message}", results.failed);
-            }
-            frame.render_widget(Paragraph::new(picker.error.as_deref().unwrap_or(&message)).style(Style::default().fg(WARN)), notice);
+    let source = Line::styled(source, Style::default().fg(ACCENT));
+    let mut status = |message: &str, color| {
+        render_text_dialog(frame, area, width, &title, vec![source.clone(), Line::default(), Line::styled(message, Style::default().fg(color))]);
+        0
+    };
+    let results = match &picker.scan {
+        PickerScan::Loading(_) => return status("Finding tokens…", MUTED),
+        PickerScan::Finished(Err(error)) => return status(error, DANGER),
+        PickerScan::Finished(Ok(results)) if results.tokens.is_empty() => {
+            return if results.failed == 0 { status("No new tokens found", MUTED) } else { status("Could not load token details", DANGER) };
         }
+        PickerScan::Finished(Ok(results)) => results,
+    };
+    let block = Block::bordered().title(title);
+    let source = Paragraph::new(source).wrap(Wrap { trim: false });
+    let source_height = source.line_count(inner_width) as u16;
+    let mut message = "Unverified tokens · Check addresses before adding".to_string();
+    if results.failed > 0 {
+        message = format!("{} unavailable · {message}", results.failed);
     }
-    frame.render_widget(Paragraph::new(shortcut_hints(shortcuts)), help);
+    let message = Paragraph::new(picker.error.as_deref().unwrap_or(&message)).wrap(Wrap { trim: false }).style(Style::default().fg(WARN));
+    let notice_height = message.line_count(inner_width) as u16;
+    let id_width = usize::from(inner_width.saturating_sub(4).max(1));
+    let items: Vec<_> = results
+        .tokens
+        .iter()
+        .enumerate()
+        .map(|(index, asset)| {
+            let mark = if picker.checked.contains(&index) { "[x]" } else { "[ ]" };
+            let mut lines = vec![Line::from(format!("{mark} {}", asset.name))];
+            let id: Vec<_> = asset.id.token_id.as_deref().unwrap_or_default().chars().collect();
+            lines.extend(id.chunks(id_width).map(|part| Line::from(format!("    {}", part.iter().collect::<String>()))));
+            ListItem::new(lines)
+        })
+        .collect();
+    let rows = items.iter().map(ListItem::height).sum::<usize>().min(10) as u16;
+    let dialog = centered_dialog(area, width, 4 + source_height + rows + notice_height);
+    let [address, list, notice, _, help] = Layout::vertical([Constraint::Length(source_height), Constraint::Fill(1), Constraint::Length(notice_height), Constraint::Length(1), Constraint::Length(1)]).areas(block.inner(dialog));
+    frame.render_widget(Clear, dialog);
+    frame.render_widget(block, dialog);
+    frame.render_widget(source, address);
+    let rows = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(ACCENT));
+    render_stateful_list(frame, list, rows, picker.selected, results.tokens.len(), &mut ListState::default());
+    frame.render_widget(message, notice);
+    frame.render_widget(shortcut_hints("[Space] Toggle  [Enter] Add selected"), help);
+    list.height / 2
 }
 
 fn centered_dialog(area: Rect, width: u16, height: u16) -> Rect {
@@ -3499,7 +3514,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         centered_dialog(area, 84, 13)
     } else if area.width < 72 || area.height < 22 || matches!(modal, Modal::Search { .. }) {
         area
-    } else if matches!(modal, Modal::Outputs(_) | Modal::AddToken { picker: Some(_), .. }) {
+    } else if matches!(modal, Modal::Outputs(_)) {
         centered_rect(94, 84, area)
     } else if matches!(modal, Modal::UnlockSaveWarning { .. }) {
         centered_dialog(area, 42, 6)
@@ -3515,7 +3530,14 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     if !modal.is_transfer_review()
         && !matches!(
             modal,
-            Modal::ExportSecretReveal { .. } | Modal::ExportSecretPrompt { .. } | Modal::PickMessageChain { .. } | Modal::RenameWallet { .. } | Modal::ChangeLockPassword { .. } | Modal::ConfirmDeleteWallet { .. } | Modal::GroupName { .. }
+            Modal::AddToken { .. }
+                | Modal::ExportSecretReveal { .. }
+                | Modal::ExportSecretPrompt { .. }
+                | Modal::PickMessageChain { .. }
+                | Modal::RenameWallet { .. }
+                | Modal::ChangeLockPassword { .. }
+                | Modal::ConfirmDeleteWallet { .. }
+                | Modal::GroupName { .. }
         )
     {
         frame.render_widget(Clear, box_area);
@@ -3999,12 +4021,14 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Monero Node")), box_area);
         }
         Modal::ManageChains { .. } => {}
-        Modal::AddToken { picker: Some(picker), .. } => {
-            app.scroll.visible_rows.set(box_area.height.saturating_sub(6));
-            render_token_picker(frame, box_area, picker);
+        Modal::AddToken { page: AddTokenPage::ChainSearch(search), .. } => {
+            render_chain_picker(frame, area, search, app.token_capable_chains().into_iter(), &mut ListState::default(), "[↑/↓] Move  [Enter] Select");
+        }
+        Modal::AddToken { page: AddTokenPage::Find(picker), .. } => {
+            app.scroll.visible_rows.set(render_token_picker(frame, area, picker));
         }
         Modal::AddToken {
-            picker: None,
+            page: AddTokenPage::Form,
             chain_index,
             token_address,
             focus_address,
@@ -4012,27 +4036,19 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         } => {
             let chains = app.token_capable_chains();
             let discovery = chains.get(*chain_index).copied().is_some_and(crate::network::supports_token_discovery);
-            let chain_label = chains.get(*chain_index).map(|chain| format!("{} ({chain})", ChainAsset::from_chain(*chain).network_name)).unwrap_or_else(|| "None".to_string());
-            let mut lines = vec![
-                Line::from("Lookup & Add Token (ERC-20 / SPL / Jetton / etc.)"),
-                Line::from(""),
-                Line::from(vec![
-                    Span::styled(" Chain   : ", if !*focus_address { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() }),
-                    Span::raw(format!(" {chain_label}  ")),
-                    Span::styled("[Left/Right]", Style::default().fg(ACCENT)),
-                ]),
-                Line::from(vec![
-                    Span::styled(" Address : ", if *focus_address { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() }),
-                    Span::raw(format!(" {token_address}")),
-                ]),
-                Line::from(""),
-                action_shortcuts(&[("[Enter]", " Lookup & Add", true), ("[Esc]", " Cancel", true), ("[Ctrl+F]", " Find tokens", discovery)]).style(Style::default().fg(Color::White)),
-            ];
+            let chain_label = chains.get(*chain_index).copied().map(network_label).unwrap_or_else(|| "None".to_string());
+            let field_style = |focused| if focused { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() };
+            let mut chain = Line::from(vec![Span::styled(" Chain   : ", field_style(!*focus_address)), Span::raw(chain_label)]);
+            chain.spans.extend(shortcut_hints("  [←/→] [/] Search").spans);
+            let mut lines = vec![chain, Line::from(vec![Span::styled(" Address : ", field_style(*focus_address)), Span::raw(token_address)])];
             if let Some(err) = error {
-                lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled(err.as_str(), Style::default().fg(DANGER))));
+                lines.push(Line::styled(err.as_str(), Style::default().fg(DANGER)));
             }
-            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Add Custom Token")), box_area);
+            lines.extend([
+                Line::default(),
+                action_shortcuts(&[("[Enter]", " Lookup & Add", true), ("[Ctrl+F]", " Find tokens", discovery)]).style(Style::default().fg(Color::White)),
+            ]);
+            render_text_dialog(frame, area, 64, "Add Custom Token", lines);
         }
         Modal::AddNode { chain, url, error } => {
             let mut lines = vec![
@@ -4361,7 +4377,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from("This removes the local keystore file and cached wallet state."),
                 Line::from(""),
-                shortcut_hints("[y] Confirm Delete").style(Style::default().fg(MUTED)),
+                shortcut_hints("[Enter] Confirm").style(Style::default().fg(MUTED)),
             ];
             render_text_dialog(frame, area, 64, "Confirm Delete", lines);
         }
@@ -4419,7 +4435,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
 }
 
 fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filtering: bool, selected: usize, chains: &[Chain], enabled: &std::collections::HashSet<Chain>, scroll_state: &mut ListState) -> u16 {
-    let box_area = centered_rect(72, 72, area);
+    let box_area = centered_dialog(area, 50, area.height - area.height / 4);
     frame.render_widget(Clear, box_area);
 
     let chain_len = chains.len();
@@ -4428,8 +4444,10 @@ fn render_manage_chains_modal(frame: &mut Frame, area: Rect, filter: &str, filte
     let top = if filtering {
         Line::from(format!("Filter (typing): {filter}_"))
     } else {
-        let mut line = Line::from(format!("Filter: '{filter}'  "));
-        line.spans.extend(shortcut_hints("([/] filter, [Space/Enter] toggle, [Esc] close)").spans);
+        let mut line = shortcut_hints("[/] Filter  [Space/Enter] Toggle");
+        if !filter.is_empty() {
+            line.push_span(format!("  {filter}"));
+        }
         line
     };
     frame.render_widget(Paragraph::new(top).block(Block::default().borders(Borders::ALL).title("Add Chain")), chunks[0]);
@@ -4668,8 +4686,7 @@ mod tests {
         assert!(footer.contains("[N] Nodes  [S] Statistics  [P] Contacts  [0] Debug"));
         assert!(footer.ends_with("[?] Help  [q] Quit"));
         assert_eq!(buffer[(buffer.area.right() - 4, buffer.area.bottom() - 1)].fg, Color::Gray);
-        assert!(overview.lines().rev().nth(1).unwrap().trim().is_empty());
-        assert!(overview.lines().rev().nth(2).unwrap().starts_with("Statistics status"));
+        assert!(overview.lines().rev().nth(1).unwrap().starts_with("Statistics status"));
         let eth_rows: Vec<_> = overview.lines().filter(|line| line.starts_with("│ETH ")).collect();
         assert_eq!(eth_rows.len(), 1);
         let eth_row = eth_rows[0];
@@ -4842,10 +4859,12 @@ mod tests {
         app.statistics.history.select(PnlRange::Day);
         app.display_currency = DisplayCurrency::Usd;
         let mut narrow = Terminal::new(TestBackend::new(65, 32)).unwrap();
+        app.set_status("Statistics status", false);
         narrow.draw(|frame| render(frame, &mut app)).unwrap();
         let stacked = buffer_text(narrow.backend().buffer());
-        assert!(stacked.lines().rev().nth(1).unwrap().ends_with(page_shortcuts(&app)));
-        assert!(stacked.lines().last().unwrap().ends_with(APP_SHORTCUTS));
+        assert!(stacked.lines().rev().nth(1).unwrap().starts_with("Statistics status"));
+        let footer = stacked.lines().last().unwrap();
+        assert!(footer.contains(&page_shortcuts(&app).replace("  ", " ")) && footer.ends_with("[?] Help [q] Quit"));
         assert!(stacked.contains("[s/S] Sort  [d] Direction"));
         assert!(stacked.lines().any(|line| line.starts_with("┌Statistics Summary")));
         assert!(stacked.lines().any(|line| line.starts_with(&format!("│{tracking}"))));
@@ -5362,6 +5381,7 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         let modal_text: String = (0..buffer.area.height).map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n");
+        assert!(modal_text.contains("[/] Filter  [Space/Enter] Toggle") && !modal_text.contains("[Esc] close"));
         assert!(modal_text.contains(&last_label), "expected scrolled modal to render '{last_label}'");
         assert!(app.scroll.manage_chains.offset() > 0);
         let half = usize::from(app.scroll.visible_rows.get() / 2);

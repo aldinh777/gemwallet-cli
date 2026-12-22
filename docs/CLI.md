@@ -69,13 +69,13 @@ Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wall
 
 In Wallets, use `a` to add a wallet, `g` for groups, `m` to move a wallet, `r` to rename and `e` for [export](#export-keys-and-recovery-phrases) or [messages](#sign-and-verify-messages). See [wallet actions](development/PORTFOLIO.md#cli-wallet-actions) and [deriving another wallet](development/SETUP.md#derive-a-wallet-from-an-existing-wallet).
 
-On Wallets, press `d` to review deletion. Only lowercase `y` confirms deletion. Press Escape to go back without deleting.
+On Wallets, press `d` to review deletion. Press Enter to confirm deletion. Press Escape to go back without deleting.
 
 In lists and scrollable details, press `Ctrl+U` to move up half a page or `Ctrl+D` to move down half a page. In any editable field, press `Ctrl+U` to clear the field and keep typing. In the seed phrase grid, this clears only the selected word.
 
 - Press `?` on a main page for its shortcuts. On Send, focus Priority or Submit first.
 - Press `Ctrl+F` on a main page to search local wallets, addresses, assets, contacts and saved transactions. Use the arrows to read a match.
-- Press `V` on a main page to mask balances, totals and personal gains or losses. Press it again to show them. Addresses, market prices and transaction amounts stay visible. Use `L` to lock signing.
+- Press `V` on a main page to mask balances, totals and personal gains or losses. Press it again to show them. The choice applies to all wallets and persists across locks and restarts. Addresses, market prices and transaction amounts stay visible. Use `L` to lock signing.
 
 ## Portfolio and statistics
 

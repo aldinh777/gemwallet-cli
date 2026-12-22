@@ -1308,11 +1308,7 @@ pub(crate) fn supports_token_discovery(chain: Chain) -> bool {
     use primitives::ChainType;
 
     // The TUI uses RPC-only EVM providers, except for the custom lookups in discover_tokens.
-    matches!(chain, Chain::Ethereum | Chain::SmartChain | Chain::Hyperliquid | Chain::XLayer)
-        || matches!(
-            chain.chain_type(),
-            ChainType::Algorand | ChainType::HyperCore | ChainType::Solana | ChainType::Stellar | ChainType::Sui | ChainType::Ton | ChainType::Xrp
-        )
+    matches!(chain, Chain::Ethereum | Chain::SmartChain | Chain::Hyperliquid | Chain::XLayer) || matches!(chain.chain_type(), ChainType::Algorand | ChainType::Solana | ChainType::Stellar | ChainType::Sui | ChainType::Ton | ChainType::Xrp)
 }
 
 fn token_candidates(chain: Chain, contracts: Vec<String>, enabled: Vec<AssetId>) -> std::collections::BTreeSet<String> {

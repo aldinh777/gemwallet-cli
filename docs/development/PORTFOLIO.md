@@ -27,7 +27,7 @@ Wallet groups determine which accounts appear in Statistics. A portfolio shows t
 | --- | --- |
 | `a` | Open [setup](SETUP.md) to add, import, watch or derive a wallet |
 | `K` / `J` | Move the selected wallet up or down |
-| `r` / `d` | Rename the selected wallet or open its deletion confirmation. Only plain `y` deletes the wallet. Use Escape to cancel. |
+| `r` / `d` | Rename the selected wallet or open its deletion confirmation. Press Enter to confirm deletion. Use Escape to cancel. |
 | `g` / `m` | Switch groups or move the wallet to another group |
 | `p` | Change the shared password when signing keys exist |
 | `e` | Open [export](../CLI.md#export-keys-and-recovery-phrases) and [message actions](../CLI.md#sign-and-verify-messages) |
@@ -80,7 +80,7 @@ Press `p` on a Portfolio row to pin or unpin it for the selected wallet. A star 
 
 In Portfolio, **Add Chain** is available for Multichain wallets. In Singlechain wallets, **Add Chain** is gray and `a` has no effect.
 
-In Portfolio, **Add Token** is gray when the selected row has no network that supports custom tokens. When it is available, pressing `t` opens the token form on a supported network from that row. Press `Ctrl+F` in Add Token to find tokens for the displayed wallet address on the selected network. The picker shows names and contract addresses or token IDs. Ethereum uses Blockscout, BNB Smart Chain uses Binplorer, and HyperEVM uses the holdings shown by HyperEVMScan. On X Layer, the selected RPC node supplies transfer events involving the address from its last ten outgoing transactions. This can include tokens already sent away and miss incoming transfers. Other supported networks use their account asset lists. Already enabled tokens are omitted. Use the arrow keys or `j` and `k` to move, Space to check tokens and Enter to add the selection. Esc returns to manual entry. The picker distinguishes unavailable discovery, incomplete results and an empty scan.
+In Portfolio, **Add Token** is gray when the selected row has no network that supports custom tokens. When it is available, pressing `t` opens the token form on a supported network from that row. On Chain, use ← and → to cycle through enabled token networks or press `/` to search by name or ticker. Press Enter to select a match and return to Address. HyperCore holdings appear in DeFi and are excluded from custom token entry. Press `Ctrl+F` in Add Token to find tokens for the displayed wallet address on the selected network. The picker shows names and contract addresses or token IDs. Ethereum uses Blockscout, BNB Smart Chain uses Binplorer, and HyperEVM uses the holdings shown by HyperEVMScan. On X Layer, the selected RPC node supplies transfer events involving the address from its last ten outgoing transactions. This can include tokens already sent away and miss incoming transfers. Other supported networks use their account asset lists. Already enabled tokens are omitted. Use the arrow keys or `j` and `k` to move, Space to check tokens and Enter to add the selection. Esc returns to manual entry. The picker distinguishes unavailable discovery, incomplete results and an empty scan.
 
 ### Prices and balances
 
@@ -122,7 +122,7 @@ Clicking an asset or pressing Enter opens its detail. The detail shows the combi
 
 One running CLI holds the data directory until exit. Changes to saved wallet state are reflected in the terminal after the write succeeds. A password change prepares and verifies encrypted copies of the wallet keys and optional passphrases. A restart discards unfinished preparation or completes a committed replacement before opening the wallets. Reset checks both keystores first and reports unreadable entries or failed deletions.
 
-Press `V` on a main page to mask asset quantities, converted values, totals and personal gains or losses with `****`. Navigation and background updates continue. Press `V` again to reveal balances. The setting resets when the CLI exits.
+Press `V` on a main page to mask asset quantities, converted values, totals and personal gains or losses with `****`. Navigation and background updates continue. Press `V` again to reveal balances. The setting applies to all wallets and groups and persists across locks and restarts.
 
 Asset names, market prices, addresses, transaction history, payment amounts and fees remain visible. Choosing Max can reveal the available amount in the payment form.
 
