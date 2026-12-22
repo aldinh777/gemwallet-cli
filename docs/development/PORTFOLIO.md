@@ -27,7 +27,7 @@ Wallet groups determine which accounts appear in Statistics. A portfolio shows t
 | --- | --- |
 | `a` | Open [setup](SETUP.md) to add, import, watch or derive a wallet |
 | `K` / `J` | Move the selected wallet up or down |
-| `r` / `d` | Rename the selected wallet or open its deletion confirmation |
+| `r` / `d` | Rename the selected wallet or open its deletion confirmation. Only plain `y` deletes the wallet. Use Escape to cancel. |
 | `g` / `m` | Switch groups or move the wallet to another group |
 | `p` | Change the shared password when signing keys exist |
 | `e` | Open [export](../CLI.md#export-keys-and-recovery-phrases) and [message actions](../CLI.md#sign-and-verify-messages) |
@@ -68,7 +68,7 @@ On the private-key screen, click a key or use Up/Down or `j`/`k` to select it. C
 
 An enabled Monero account appears under Export Private Key. After password verification, the wallet verifies the keys against the selected Monero address and shows the private spend key and private view key separately in hexadecimal.
 
-Choose Sign Message or Verify Message in Export (`e`), then select the chain. The form opens with that chain’s signature format. Up and Down move between fields. Enter adds a newline in the message or activates the focused action. Use `l` to open or confirm and `h` to go back in menus and on action buttons. Signing requires an unlocked wallet and a review of the account, signature format, and exact message before the user approves. Verification uses only the claimed signer, original message, and signature and is available while locked. Both actions support EVM personal messages, Solana Ed25519, Stellar SEP-53, NEAR NEP-413, and the Gem XRP message format. NEAR signing checks the selected account’s full-access key against the configured node. Offline NEAR verification checks the signature against an implicit address or a supplied public key. Spaces and line breaks are part of the message.
+Choose Sign Message or Verify Message in Export (`e`), then select the chain. The form opens with that chain’s signature format. Up and Down move between fields. Enter adds a newline in the message or activates the focused action. Use `l` to open a menu item or activate Review or Verify and `h` to go back. Only Enter approves the signature on the final review. Signing requires an unlocked wallet and a review of the account, signature format, and exact message before the user approves. Verification uses only the claimed signer, original message, and signature and is available while locked. Both actions support EVM personal messages, Solana Ed25519, Stellar SEP-53, NEAR NEP-413, and the Gem XRP message format. NEAR signing checks the selected account’s full-access key against the configured node. Offline NEAR verification checks the signature against an implicit address or a supplied public key. Spaces and line breaks are part of the message.
 
 ## Portfolio and assets
 

@@ -20,11 +20,11 @@ To run directly with Cargo from the repository root, use `cargo run --manifest-p
 
 ## Create a wallet
 
-Choose **Create Wallet** during setup or press `a` in Wallets to open the menu. Use ↑ and ↓ to move between fields and ← and → to change settings. **Mode** starts on **Multichain**. Switch to **Singlechain** to choose a network. On **Chain**, press Enter or `/` to search by name or ticker.
+Choose **Create Wallet** during setup or press `a` in Wallets to open the menu. Use ↑ and ↓ to move between fields and ← and → to change settings. **Mode** starts on **Multichain**. Switch to **Singlechain** to choose a network. On **Chain**, press `/` to search by name or ticker.
 
 **Phrase Type** lists the formats supported by the selected network. For BIP-39, **Phrase Size** offers 12, 15, 18, 21 or 24 words.
 
-Press Enter to generate a fresh phrase. Back up the words in order and record the network and phrase type. Enter the three requested words from your written copy before saving. Press Esc during verification to see the phrase again. Keep any optional BIP-39 passphrase separately. For Monero, record the restore height too. The default of 0 scans from the beginning, which can take a long time.
+Press Enter on any field, including Chain, to generate a fresh phrase. Back up the words in order and record the network and phrase type. Enter the three requested words from your written copy before saving. Press Esc during verification to see the phrase again. Keep any optional BIP-39 passphrase separately. For Monero, record the restore height too. The default of 0 scans from the beginning, which can take a long time.
 
 A new Multichain wallet starts with [five networks](../tui/src/wallet_service.rs) — Bitcoin, Ethereum, Solana, BNB Smart Chain and TRON. Press `a` in Portfolio to add more [supported networks](CHAINS.md).
 
@@ -42,7 +42,7 @@ Enter any BIP-39 passphrase exactly as originally used. The wallet password prot
 
 ## Watch a public address
 
-Choose **Watch Public Address** to monitor a public address without storing signing keys. Choose the network and paste the address. A [watch-only wallet](development/SETUP.md#watch-a-public-address) can track funds but cannot sign. Monero requires local scanning keys.
+Choose **Watch Public Address** to monitor a public address without storing signing keys. Use ← and → to cycle through networks or `/` to search. Paste the public address, then press Enter to import. A [watch-only wallet](development/SETUP.md#watch-a-public-address) can track funds but cannot sign. Monero requires local scanning keys.
 
 ## Unlock and lock
 
@@ -68,6 +68,8 @@ Use this option only on a trusted account. Other programs running as your user m
 Press `h` or Escape from Portfolio to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. Use `N` for Nodes, `S` for Statistics and `P` for Contacts. Start with `DEBUG=1 gw` to enable `0` for [Debug](development/SETTINGS.md#debug). Press `c` in Wallets, Portfolio overview or Statistics to choose a [display currency](development/SETTINGS.md#display-currency).
 
 In Wallets, use `a` to add a wallet, `g` for groups, `m` to move a wallet, `r` to rename and `e` for [export](#export-keys-and-recovery-phrases) or [messages](#sign-and-verify-messages). See [wallet actions](development/PORTFOLIO.md#cli-wallet-actions) and [deriving another wallet](development/SETUP.md#derive-a-wallet-from-an-existing-wallet).
+
+On Wallets, press `d` to review deletion. Only lowercase `y` confirms deletion. Press Escape to go back without deleting.
 
 In lists and scrollable details, press `Ctrl+U` to move up half a page or `Ctrl+D` to move down half a page. In any editable field, press `Ctrl+U` to clear the field and keep typing. In the seed phrase grid, this clears only the selected word.
 
@@ -143,7 +145,11 @@ The terminal prompts for the wallet password. Watch-only installations ask you t
 
 ## Single-chain recovery
 
-Choose **Import Recovery Phrase** and set Mode to **Singlechain**. On **Chain**, press Enter or `/` to search by name or symbol. Use ↑ and ↓ to select a result and Enter to confirm.
+Choose **Import Recovery Phrase** and set Mode to **Singlechain**. On **Chain**, use ← and → to cycle or press `/` to search by name or symbol. Use ↑ and ↓ to select a result and Enter to confirm.
+
+**Import** turns active once the phrase and settings produce a valid address and any required restore height is valid. Move off **Chain** and press Enter to review the address before saving.
+
+For Bitcoin, the wallet keeps your selected address and checks the standard Native SegWit, Legacy-SegWit, Legacy and Taproot addresses for funds after saving. This does not scan every account or address index.
 
 On Polkadot and Kusama, use ← and → on **Scheme** to choose Ed25519 or Sr25519. Ed25519 starts with the chain’s hardened path and uses that default when cleared. Sr25519 starts at the root with an empty path and accepts `//hard` and `/soft` junctions.
 
@@ -155,7 +161,7 @@ Examples include `m/44'/60'/0'/0/3` for Ethereum, `m/44'/501'/2'/0'` for Solana 
 
 ## Private-key import
 
-Choose **Import Singlechain Private Key**, search for the network with Enter or `/` and enter the [key format listed for that network](CHAINS.md#import-formats). Verify the restored address. A private key only restores the account or address forms controlled by that key. Keep the original phrase for other accounts.
+Choose **Import Singlechain Private Key**, search for the network with `/` and enter the [key format listed for that network](CHAINS.md#import-formats). Verify the restored address. A private key only restores the account or address forms controlled by that key. Keep the original phrase for other accounts.
 
 [Bitcoin WIF](CHAINS.md#bitcoin-and-bitcoin-blake2b) · [Cardano key pairs](development/PORTFOLIO.md#cli-private-key-import) · [Monero keys](#restore-from-keys)
 
@@ -171,7 +177,7 @@ Seed phrase and private-key copying require a local Wayland session with `wl-cop
 
 ## Sign and verify messages
 
-On the Wallets tab, select a wallet and press `e` (Export) for Sign Message or Verify Message. Choose the action and chain before filling in the form. Use ↑ and ↓ to move between fields and Enter to insert a newline in the message or activate Review or Verify.
+On the Wallets tab, select a wallet and press `e` (Export) for Sign Message or Verify Message. Choose the action and chain before filling in the form. Use ↑ and ↓ to move between fields and Enter to insert a newline in the message or activate Review or Verify. On the signing review, check the signer and exact message, then press Enter to sign. Press Escape to edit.
 
 These actions support EVM personal messages (EIP-191), Solana Ed25519, Stellar SEP-53, NEAR NEP-413, and the Gem XRP message format. Verify Message works while locked and preserves the original message bytes, including spaces and line breaks.
 

@@ -57,8 +57,10 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         return;
     }
 
-    let footer_height = if usize::from(area.width) < page_shortcuts(app).len() + APP_SHORTCUTS.len() + 2 { 3 } else { 2 };
+    let status = footer_status(app);
+    let footer_height = u16::from(!status.spans.is_empty()) + if usize::from(area.width) < page_shortcuts(app).len() + APP_SHORTCUTS.len() + 2 { 3 } else { 2 };
     let [header, body, footer] = Layout::vertical([Constraint::Length(3), Constraint::Min(10), Constraint::Length(footer_height)]).areas(area);
+    render_footer(frame, footer, app, status);
     render_header(frame, header, app);
 
     match app.tab {
@@ -85,7 +87,6 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             render_send(frame, popup_area, app);
         }
     }
-    render_footer(frame, footer, app);
 
     if let Some(Modal::ManageChains { filter, filtering, selected }) = &app.modal {
         let chains = app.manage_chains_list(filter);
@@ -208,8 +209,7 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(line).block(block), area);
 }
 
-fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
-    let [status, shortcuts] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
+fn footer_status(app: &App) -> Line<'_> {
     let mut spans = Vec::new();
     if app.active_wallet.as_ref().is_some_and(|w| app.store.uncertain_send(&w.id).is_some()) {
         spans.push(Span::styled("[U] Unresolved broadcast  ", Style::default().fg(WARN)));
@@ -226,7 +226,12 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
         let color = if *is_error { DANGER } else { SUCCESS };
         spans.push(Span::styled(msg.as_str(), Style::default().fg(color)));
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), status);
+    Line::from(spans)
+}
+
+fn render_footer(frame: &mut Frame, area: Rect, app: &App, status: Line<'_>) {
+    let [message, _, shortcuts] = Layout::vertical([Constraint::Length(u16::from(!status.spans.is_empty())), Constraint::Length(1), Constraint::Fill(1)]).areas(area);
+    frame.render_widget(status, message);
     let toggle = if app.balances_hidden { "[V] Show" } else { "[V] Mask" };
     if area.width < 65 {
         let hints = format!("[?] Help  [Ctrl+F] Find  {toggle}  [q] Quit");
@@ -1038,32 +1043,17 @@ fn render_portfolio(frame: &mut Frame, area: Rect, app: &mut App) {
         if filtered {
             tools.push(("[Esc]", " Clear", true));
         }
-        tools.extend([
-            ("[r]", " Refresh", true),
-            ("[c]", " Currency", true),
-            ("[d]", " Remove", !app.monero_only()),
-            (if filtered { "[h]" } else { "[h/Esc]" }, " Wallets", true),
-        ]);
+        tools.extend([("[r]", " Refresh", true), ("[c]", " Currency", true), ("[d]", " Remove", !app.monero_only())]);
         (
             title,
             vec![
-                action_shortcuts(&[
-                    ("[l/Enter]", " Open", true),
-                    ("[w]", " Swap", can_swap),
-                    ("[a]", " Add Chain", app.can_manage_chains()),
-                    ("[t]", " Add Token", can_add_token),
-                    ("[p]", " Pin/Unpin", true),
-                ]),
+                action_shortcuts(&[("[w]", " Swap", can_swap), ("[a]", " Add Chain", app.can_manage_chains()), ("[t]", " Add Token", can_add_token), ("[p]", " Pin/Unpin", true)]),
                 action_shortcuts(&tools),
             ],
         )
     };
     let compact = area.width < 72;
-    let actions = if compact && !app.portfolio_filtering {
-        vec![shortcut_hints("[Enter] Open  [/] Filter  [r] Refresh")]
-    } else {
-        actions
-    };
+    let actions = if compact && !app.portfolio_filtering { vec![shortcut_hints("[/] Filter  [r] Refresh")] } else { actions };
     let bar = Paragraph::new(actions).block(Block::default().borders(Borders::ALL).title(title));
     let content = render_action_bar(frame, area, bar);
     let mut lines = vec![portfolio_title(rate, hidden, &groups, defi_value)];
@@ -1656,7 +1646,6 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     if !local_scan || !app.monero_only() {
         footer.spans.extend(shortcut_hints("  [d] Remove").spans);
     }
-    footer.spans.extend(shortcut_hints("  [h/Esc] Back").spans);
     let chunks = render_receive_layout(frame, area, symbol, actions, footer);
     app.scroll.visible_rows.set(chunks[0].height.saturating_sub(2));
 
@@ -1827,7 +1816,7 @@ fn render_contract(frame: &mut Frame, area: Rect, form: &ContractForm) {
     let network = primitives::EVMChain::from_chain(chain);
     let body = transfer_popup(frame, area, if network.is_some() { "Execute Contract" } else { "Execute" }, ACCENT);
     let (target, action, hint) = execution_labels(chain);
-    let [fields, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
+    let [fields, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).spacing(1).areas(body);
     let mut lines = vec![
         Line::from(network.map_or_else(|| format!(" Network         {chain}"), |network| format!(" Network         {chain} (chain ID {})", network.chain_id()))),
         Line::from(format!(" From            {}", form.sender)),
@@ -2023,12 +2012,16 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     let panel_height = panel.line_count(inner_width).saturating_add(2);
     let height = |lines: &[Line<'_>]| Paragraph::new(lines.to_vec()).wrap(wrap).line_count(area.width);
     let needed = height(&top) + panel_height + height(&bottom);
+    if usize::from(area.height) > needed {
+        bottom.insert(bottom.len() - 1, Line::default());
+    }
     if usize::from(area.height) >= needed + 3 {
         if outputs {
             top.insert(1, Line::default());
         }
-        bottom.insert(0, Line::default());
-        bottom.insert(bottom.len() - 1, Line::default());
+        if !monero {
+            bottom.insert(0, Line::default());
+        }
     }
     let top_height = height(&top);
     let bottom_height = height(&bottom);
@@ -2270,9 +2263,9 @@ fn render_wallets(frame: &mut Frame, area: Rect, app: &mut App) {
         vec![shortcut_hints("[g] Groups  [a] Add Wallet  [p] Password")]
     } else {
         vec![
-            shortcut_hints("[l/Enter] Switch  [e] Export  [a] Add Wallet  [r] Rename  [p] Password"),
+            shortcut_hints("[e] Export  [a] Add Wallet  [d] Delete  [r] Rename  [p] Password"),
             shortcut_hints(&management_shortcuts),
-            shortcut_hints("[g] Groups  [m] Move to group  [d] Delete"),
+            shortcut_hints("[g] Groups  [m] Move to group"),
         ]
     };
     let body = render_action_bar(frame, area, Paragraph::new(actions).block(Block::bordered().title(format!("Wallet Management · {}", app.store.current_group_name()))));
@@ -2374,7 +2367,7 @@ fn mnemonic_header(state: &OnboardingState) -> Vec<Line<'static>> {
         meta_lines.push(Line::from(vec![
             Span::styled(" Chain       : ", field_style(ImportMnemonicField::Chain)),
             Span::raw(format!(" {}  ", network_label(network))),
-            Span::styled("[Enter or /] Search", Style::default().fg(ACCENT)),
+            Span::styled("[←/→] [/] Search", Style::default().fg(ACCENT)),
         ]));
     }
     meta_lines
@@ -2418,22 +2411,14 @@ fn render_onboarding(frame: &mut Frame, area: Rect, app: &mut App) {
             render_import_chain_picker(frame, area, state, &mut app.scroll.private_key_chains);
             return;
         }
-        OnboardingMode::Menu | OnboardingMode::CreateWallet | OnboardingMode::CreateShowPhrase | OnboardingMode::VerifyBackup | OnboardingMode::CreateConfirmPassphrase | OnboardingMode::ImportPrivateKey => {}
+        OnboardingMode::Menu | OnboardingMode::DeriveWallet | OnboardingMode::CreateWallet | OnboardingMode::CreateShowPhrase | OnboardingMode::VerifyBackup | OnboardingMode::CreateConfirmPassphrase | OnboardingMode::ImportPrivateKey => {}
     }
 
-    let box_area = if state.mode == OnboardingMode::CreateWallet {
-        centered_dialog(area, 82, 18)
-    } else if state.mode == OnboardingMode::CreateShowPhrase || area.height < 24 || area.width < 80 {
-        centered_dialog(area, 78, 24)
-    } else {
-        centered_rect(76, 72, area)
-    };
-    frame.render_widget(Clear, box_area);
-
-    let mut lines = vec![Line::from(Span::styled("GEM WALLET TUI - SETUP", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))), Line::from("")];
+    let mut lines = Vec::new();
 
     match state.mode {
         OnboardingMode::Menu => {
+            lines.push(Line::default());
             for (index, choice) in state.menu_choices().enumerate() {
                 let item = match choice {
                     OnboardingChoice::CreateWallet => "Create Wallet".to_string(),
@@ -2450,13 +2435,24 @@ fn render_onboarding(frame: &mut Frame, area: Rect, app: &mut App) {
                 lines.push(Line::from(Span::styled(format!("  {item}  "), style)));
                 lines.push(Line::from(""));
             }
-            lines.push(shortcut_hints(if can_cancel { "[Enter] Continue  [Esc] Cancel" } else { "[Enter] Continue  [q] Quit" }).style(Style::default().fg(MUTED)));
+            let width = usize::from(area.width.min(50).saturating_sub(2));
+            let padding = width.saturating_sub(lines.iter().map(Line::width).max().unwrap_or_default()) / 2;
+            if !can_cancel {
+                lines.push(shortcut_hints("  [q] Quit"));
+                lines.push(Line::default());
+            }
+            for line in lines.iter_mut().filter(|line| !line.spans.is_empty()) {
+                line.spans.insert(0, Span::raw(" ".repeat(padding)));
+            }
+        }
+        OnboardingMode::DeriveWallet => {
+            if let Some(source) = &state.derivation_source {
+                lines.push(Line::from(format!(" Derive from {}", source.name)));
+            }
+            lines.push(Line::from(vec![Span::styled(" Wallet Name : ", Style::default().fg(Color::Black).bg(ACCENT)), Span::raw(format!(" {}_", state.name))]));
         }
         OnboardingMode::CreateWallet => {
             lines = mnemonic_header(state);
-            if let Some(scheme) = state.mnemonic_scheme {
-                lines.push(Line::from(format!(" Account     :  {}", scheme.label())));
-            }
             append_phrase_options(&mut lines, state);
             if state.monero_phrase() {
                 lines.push(Line::from(vec![
@@ -2465,48 +2461,39 @@ fn render_onboarding(frame: &mut Frame, area: Rect, app: &mut App) {
                 ]));
                 lines.push(Line::styled(" Use 0 to scan from the beginning.", Style::default().fg(MUTED)));
             }
-            lines.push(Line::from(""));
-            let actions = if state.ton_generation.is_some() {
-                "Generating TON phrase…  [Esc] Cancel"
-            } else if state.mnemonic_field == ImportMnemonicField::Chain {
-                "[↑/↓] Move  [←/→] Cycle  [Enter] Search  [Esc] Back"
-            } else {
-                "[↑/↓] Move  [Enter] Generate phrase  [Esc] Back"
-            };
-            lines.push(shortcut_hints(actions).style(Style::default().fg(MUTED)));
+            if state.ton_generation.is_some() {
+                lines.push(Line::styled("Generating TON phrase…", Style::default().fg(MUTED)));
+            }
         }
         OnboardingMode::CreateShowPhrase => {
-            if !state.multicoin {
-                lines.push(Line::styled(
-                    format!("{} · {} · {} words", network_label(state.mnemonic_network), state.phrase_type.label(), state.active_word_count()),
-                    Style::default().fg(ACCENT),
-                ));
-            }
-            lines.push(Line::from(Span::styled("Write down every word offline. Never share this phrase.", Style::default().fg(WARN).add_modifier(Modifier::BOLD))));
-            lines.push(Line::from(""));
-            if let Some(words) = &state.generated_words {
-                let columns = usize::from(box_area.width.saturating_sub(2) / 17).clamp(1, 3);
-                for chunk_idx in (0..words.len()).step_by(columns) {
-                    let mut row = Vec::with_capacity(columns * 3);
-                    for i in chunk_idx..(chunk_idx + columns).min(words.len()) {
-                        row.push(Span::raw(format!("{:>2}. ", i + 1)));
-                        row.push(Span::styled(words[i].as_str(), Style::default().add_modifier(Modifier::BOLD)));
-                        if i + 1 < (chunk_idx + columns).min(words.len()) {
-                            row.push(Span::raw(" ".repeat(13usize.saturating_sub(words[i].len()))));
-                        }
-                    }
-                    lines.push(Line::from(row));
-                }
-            }
-            lines.push(Line::from(""));
-            lines.push(shortcut_hints("[Enter] Backup complete  [Esc] Back").style(Style::default().fg(SUCCESS)));
+            let Some(words) = &state.generated_words else { return };
+            let words = words.iter().map(String::as_str).collect::<Vec<_>>();
+            let width = area.width.min(78);
+            let rows = words.len().div_ceil(seed_columns(width.saturating_sub(2), &words, true).0) as u16;
+            let title = if state.multicoin {
+                "Seed Phrase".to_string()
+            } else {
+                format!("{} · {}", network_label(state.mnemonic_network), state.phrase_type.label())
+            };
+            let warning = Paragraph::new("Write down every word offline. Never share this phrase.").style(Style::default().fg(WARN)).wrap(Wrap { trim: false });
+            let height = warning.line_count(width.saturating_sub(2)) as u16;
+            let dialog = centered_dialog(area, width, rows + height + 6);
+            let block = Block::bordered().title(title).border_style(Style::default().fg(ACCENT));
+            let [header, grid, _, footer] = Layout::vertical([Constraint::Length(height), Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(block.inner(dialog));
+            frame.render_widget(Clear, dialog);
+            frame.render_widget(block, dialog);
+            frame.render_widget(warning, header);
+            render_seed_grid(frame, grid, &words, None, true);
+            frame.render_widget(shortcut_hints("[Enter] Backup complete  [Esc] Back"), footer);
+            return;
         }
         OnboardingMode::VerifyBackup => {
             if let Some(position) = state.backup_positions.last() {
                 lines.push(Line::styled(format!("Check your backup · {} of 3", 4 - state.backup_positions.len()), Style::default().fg(ACCENT)));
-                lines.push(Line::from(format!("Enter word #{} from your written backup", position + 1)));
+                lines.push(Line::from(format!("Enter word #{}", position + 1)));
                 lines.push(Line::from("*".repeat(state.backup_answer.len().min(32))));
-                lines.push(shortcut_hints("[Enter] Verify  [Esc] Show phrase"));
+                lines.push(Line::default());
+                lines.push(shortcut_hints("[Enter] Verify"));
             }
         }
         OnboardingMode::CreateConfirmPassphrase => {
@@ -2528,28 +2515,33 @@ fn render_onboarding(frame: &mut Frame, area: Rect, app: &mut App) {
             )));
         }
         OnboardingMode::ImportPrivateKey => {
+            let (first, second, height) = match state.key_network {
+                _ if state.watch_only => ("Public address", None, None),
+                Chain::Monero => ("Private spend key", Some("Private view key"), Some("Restore block height")),
+                Chain::Cardano => ("Payment private key", Some("Stake private key"), None),
+                _ => ("Private Key", None, None),
+            };
+            let width = first.len().max(second.unwrap_or_default().len()).max(height.unwrap_or_default().len());
             let mut field = |id, label: &str, value: String| {
                 let style = if state.key_field == id { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() };
-                lines.push(Line::from(vec![Span::styled(format!(" {label:<20} : "), style), Span::raw(value)]));
+                let mut line = Line::from(vec![Span::styled(format!(" {label:<width$} : "), style), Span::raw(value)]);
+                if id == ImportKeyField::Chain {
+                    line.spans.extend(shortcut_hints("  [←/→] [/] Search").spans);
+                }
+                lines.push(line);
             };
             field(ImportKeyField::Name, "Wallet Name", state.name.clone());
             field(ImportKeyField::Chain, "Chain", network_label(state.key_network));
             if state.watch_only {
                 let address = gemstone::address::parse_address(state.key_input.trim(), state.key_network).unwrap_or_else(|| "*".repeat(state.key_input.len().min(32)));
-                field(ImportKeyField::PrivateKey, "Public address", address);
-                lines.push(Line::from("Watch only. Never enter a private key here."));
+                field(ImportKeyField::PrivateKey, first, address);
             } else {
-                let (first, second) = match state.key_network {
-                    Chain::Monero => ("Private spend key", Some("Private view key")),
-                    Chain::Cardano => ("Payment private key", Some("Stake private key")),
-                    _ => ("Private Key", None),
-                };
                 field(ImportKeyField::PrivateKey, first, "*".repeat(state.key_input.len().min(32)));
                 if let Some(label) = second {
                     field(ImportKeyField::SecondKey, label, "*".repeat(state.second_key.len().min(32)));
                 }
-                if state.key_network == Chain::Monero {
-                    field(ImportKeyField::Height, "Restore block height", state.restore_height.clone());
+                if let Some(label) = height {
+                    field(ImportKeyField::Height, label, state.restore_height.clone());
                 }
                 let hint = match state.key_network {
                     Chain::Monero => " Use matching hex keys and a block before your first payment.",
@@ -2557,14 +2549,10 @@ fn render_onboarding(frame: &mut Frame, area: Rect, app: &mut App) {
                     chain if chain.chain_type() == primitives::ChainType::Bitcoin => " Use compressed mainnet WIF. Check the selected network.",
                     _ => "",
                 };
-                lines.push(Line::from(hint));
+                if !hint.is_empty() {
+                    lines.push(Line::from(hint));
+                }
             }
-            let actions = match state.key_field {
-                ImportKeyField::Chain => "[Enter or /] Search  [←/→] Cycle  [Esc] Back",
-                ImportKeyField::Name => "[Esc] Back",
-                _ => "[Enter] Continue  [Esc] Back",
-            };
-            lines.push(shortcut_hints(actions).style(Style::default().fg(MUTED)));
         }
         OnboardingMode::ImportMnemonic | OnboardingMode::PickCreateChain | OnboardingMode::PickPrivateKeyChain | OnboardingMode::PickMnemonicChain | OnboardingMode::LockPassword(_) | OnboardingMode::ScanningChains => {}
     }
@@ -2574,24 +2562,42 @@ fn render_onboarding(frame: &mut Frame, area: Rect, app: &mut App) {
         lines.push(Line::from(Span::styled(format!("Error: {error}"), Style::default().fg(DANGER).add_modifier(Modifier::BOLD))));
     }
 
-    frame.render_widget(
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(ACCENT))
-                    .title(if state.mode == OnboardingMode::CreateWallet { " Create Wallet " } else { "Onboarding" }),
-            ),
-        box_area,
-    );
+    let action = match state.mode {
+        OnboardingMode::ImportPrivateKey => action_shortcuts(&[("[Enter]", " Import", state.can_import_key())]),
+        OnboardingMode::CreateWallet if state.ton_generation.is_none() => shortcut_hints("[Enter] Create"),
+        OnboardingMode::DeriveWallet => action_shortcuts(&[("[Enter]", " Derive", !state.name.trim().is_empty())]),
+        _ => Line::default(),
+    };
+    if !action.spans.is_empty() {
+        lines.extend([Line::default(), action]);
+    }
+    let content = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let box_area = match state.mode {
+        OnboardingMode::Menu | OnboardingMode::VerifyBackup | OnboardingMode::DeriveWallet => {
+            let width = area.width.min(50);
+            centered_dialog(area, width, content.line_count(width.saturating_sub(2)) as u16 + 2)
+        }
+        OnboardingMode::ImportPrivateKey => centered_dialog(area, 72, content.line_count(area.width.min(72).saturating_sub(2)) as u16 + 2),
+        OnboardingMode::CreateWallet => centered_dialog(area, 82, content.line_count(area.width.min(82).saturating_sub(2)) as u16 + 2),
+        _ if area.height < 24 || area.width < 80 => centered_dialog(area, 78, 24),
+        _ => centered_rect(76, 72, area),
+    };
+    let title = match state.mode {
+        OnboardingMode::CreateWallet => " Create Wallet ",
+        OnboardingMode::DeriveWallet => " Derive Wallet ",
+        OnboardingMode::ImportPrivateKey if state.watch_only => " Watch Public Address ",
+        OnboardingMode::ImportPrivateKey => " Import Singlechain Private Key ",
+        _ => "Onboarding",
+    };
+    frame.render_widget(Clear, box_area);
+    frame.render_widget(content.block(Block::bordered().border_style(Style::default().fg(ACCENT)).title(title)), box_area);
 }
 
 fn render_import_chain_picker(frame: &mut Frame, area: Rect, state: &OnboardingState, scroll: &mut ListState) {
-    let box_area = centered_rect(76, 72, area);
+    let box_area = centered_dialog(area, 48, 18);
     frame.render_widget(Clear, box_area);
     let block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title("Select Chain");
-    let [search_area, list_area, footer_area] = Layout::vertical([Constraint::Length(2), Constraint::Min(1), Constraint::Length(1)]).areas(block.inner(box_area));
+    let [search_area, list_area, _, footer_area] = Layout::vertical([Constraint::Length(2), Constraint::Min(1), Constraint::Length(1), Constraint::Length(1)]).areas(block.inner(box_area));
     frame.render_widget(block, box_area);
     frame.render_widget(Paragraph::new(format!("Search: {}_", state.chain_search)), search_area);
 
@@ -2607,13 +2613,10 @@ fn render_import_chain_picker(frame: &mut Frame, area: Rect, state: &OnboardingS
 }
 
 fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState) {
-    let box_area = if area.height < 28 { area } else { centered_rect(90, 88, area) };
-    frame.render_widget(Clear, box_area);
-
-    let outer = Block::default().borders(Borders::ALL).border_style(Style::default().fg(ACCENT)).title(" Import Recovery Phrase ");
-    let inner = outer.inner(box_area);
-    frame.render_widget(outer, box_area);
-
+    let width = area.width.saturating_sub(6).clamp(78, 92);
+    let width = area.width.min(if state.multicoin && state.reviewing_address { 60 } else { width });
+    let inner_width = width.saturating_sub(2);
+    let outer = Block::bordered().border_style(Style::default().fg(ACCENT)).title(" Import Recovery Phrase ");
     let network = state.mnemonic_network;
     let monero = state.monero_phrase();
     let bip39 = state.phrase_type == PhraseType::Bip39;
@@ -2650,7 +2653,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     let panel = Paragraph::new(content)
         .block(Block::bordered().border_type(BorderType::Rounded).border_style(style).title(Span::styled(label, style)))
         .wrap(Wrap { trim: false });
-    let preview_height = panel.line_count(inner.width.saturating_sub(2)) as u16;
+    let preview_height = panel.line_count(inner_width.saturating_sub(2)) as u16;
 
     if state.reviewing_address && address.is_some() {
         let mut text = Text::default();
@@ -2677,9 +2680,6 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
             text.push_line(format!("Wallet ID  {}", state.ton_wallet_id));
         }
         let header = Paragraph::new(text).wrap(Wrap { trim: false });
-        let [heading, address_area, instructions] = Layout::vertical([Constraint::Length(header.line_count(inner.width) as u16), Constraint::Length(preview_height), Constraint::Min(1)]).areas(inner);
-        frame.render_widget(header, heading);
-        frame.render_widget(panel, address_area);
         let mut text = Text::default();
         text.push_line("");
         if state.multicoin {
@@ -2713,10 +2713,28 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         } else {
             text.push_line("Keep this path with your recovery information.");
         }
-        text.push_line(shortcut_hints("[Enter] Continue  [Esc] Edit"));
-        frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), instructions);
+        if state.scans_address_types() {
+            text.push_line("After saving, the wallet checks other address types for balances.");
+        }
+        let instructions = Paragraph::new(text).wrap(Wrap { trim: false });
+        let heading_height = header.line_count(inner_width) as u16;
+        let height = heading_height + preview_height + instructions.line_count(inner_width) as u16 + 4;
+        let dialog = centered_dialog(area, width, height);
+        let [heading, address_area, details, _, footer] =
+            Layout::vertical([Constraint::Length(heading_height), Constraint::Length(preview_height), Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(outer.inner(dialog));
+        frame.render_widget(Clear, dialog);
+        frame.render_widget(outer, dialog);
+        frame.render_widget(header, heading);
+        frame.render_widget(panel, address_area);
+        frame.render_widget(instructions, details);
+        frame.render_widget(shortcut_hints("[Enter] Continue"), footer);
         return;
     }
+
+    let box_area = centered_dialog(area, width, if state.multicoin { 22 } else { 27 });
+    let inner = outer.inner(box_area);
+    frame.render_widget(Clear, box_area);
+    frame.render_widget(outer, box_area);
 
     let field_style = |f| mnemonic_field_style(state, f);
     let mut meta_lines = mnemonic_header(state);
@@ -2785,12 +2803,13 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
     }
     append_phrase_options(&mut meta_lines, state);
     let error_height = if state.error.is_some() { 1 } else { 0 };
-    let [meta, grid, passphrase, restore, address_area, footer] = Layout::vertical([
+    let [meta, grid, passphrase, restore, address_area, _, footer] = Layout::vertical([
         Constraint::Length(meta_lines.len() as u16),
         Constraint::Min(5),
         Constraint::Length(u16::from(bip39)),
         Constraint::Length(u16::from(monero)),
         Constraint::Length(preview_height),
+        Constraint::Length(1),
         Constraint::Length(1 + error_height),
     ])
     .areas(inner);
@@ -2879,7 +2898,7 @@ fn render_import_mnemonic(frame: &mut Frame, area: Rect, state: &OnboardingState
         frame.render_widget(Line::from(vec![Span::styled(" BIP-39 Passphrase : ", field_style(ImportMnemonicField::Bip39Passphrase)), Span::raw(bip39_display)]), passphrase);
     }
     frame.render_widget(panel, address_area);
-    let mut footer_lines = vec![shortcut_hints("[Space] Next cell  [Arrows] Move  [Enter] Review  [Esc] Back").style(Style::default().fg(MUTED))];
+    let mut footer_lines = vec![action_shortcuts(&[("[Space]", " Next cell", true), ("[Enter]", " Import", state.can_review_import())])];
     if let Some(error) = &state.error {
         footer_lines.push(Line::from(Span::styled(format!("Error: {error}"), Style::default().fg(DANGER).add_modifier(Modifier::BOLD))));
     }
@@ -2962,6 +2981,7 @@ fn render_scanning_chains(frame: &mut Frame, area: Rect, state: &OnboardingState
     frame.render_widget(Clear, box_area);
 
     let (title, action) = match state.scan.as_ref().map(|scan| scan.scope) {
+        Some(WalletChainScan::AddressTypes) => (" Checking Addresses ", "Checking additional address types"),
         Some(WalletChainScan::Ton) => (" Checking TON Addresses ", "Checking V4R2 and W5"),
         Some(WalletChainScan::Sibling) => (" Checking Sibling Wallet ", "Scanning supported chains for balances"),
         Some(WalletChainScan::AllChains) | None => (" Importing Wallet ", "Scanning chains for balances"),
@@ -3040,25 +3060,86 @@ fn render_scanning_chains(frame: &mut Frame, area: Rect, state: &OnboardingState
     };
     let footer = Paragraph::new(vec![
         Line::from(Span::styled(active_line, Style::default().fg(if active_names.is_empty() { MUTED } else { SUCCESS }))),
+        Line::default(),
         shortcut_hints(" [Enter / Esc] Open Portfolio now (continue scan in background)").style(Style::default().fg(MUTED)),
     ]);
     frame.render_widget(footer, chunks[3]);
 }
 
-fn message_field(label: &'static str, value: impl Into<String>, focused: bool) -> Line<'static> {
-    let style = if focused { Style::default().fg(ACCENT).add_modifier(Modifier::BOLD) } else { Style::default().fg(MUTED) };
-    let value = value.into();
-    if value.is_empty() {
-        shortcut_hints(label).style(style)
-    } else {
-        Line::from(vec![Span::styled(format!("{label}: "), style), Span::raw(value)])
-    }
+fn lock_password_field(passphrase: &str, focused: bool) -> Line<'static> {
+    Line::from(vec![
+        Span::styled("Lock Password: ", Style::default().fg(if focused { ACCENT } else { Color::Reset })),
+        Span::styled("*".repeat(passphrase.len()), Style::default().add_modifier(Modifier::BOLD)),
+    ])
 }
 
-fn message_text(message: &str, limit: usize) -> String {
-    let mut characters = message.chars();
-    let text = characters.by_ref().take(limit).flat_map(char::escape_debug).collect::<String>();
-    if characters.next().is_some() { format!("\"{text}…\"") } else { format!("\"{text}\"") }
+fn export_details(wallet: &primitives::Wallet, kind: &WalletSecret) -> Vec<Line<'static>> {
+    let row = |label: &str, value: String, color| Line::from(vec![Span::raw(format!("{label:<7} : ")), Span::styled(value, Style::default().fg(color))]);
+    let mut lines = vec![row("Wallet", wallet.name.clone(), WARN)];
+    let (chain, address) = match kind {
+        WalletSecret::SeedPhrase => return lines,
+        WalletSecret::PrivateKey(account) => (account.chain, account.address.as_str()),
+        WalletSecret::ImportedPrivateKey(chain) => (*chain, wallet.id.address()),
+        WalletSecret::MoneroKeys { address } => (Chain::Monero, address.as_str()),
+    };
+    lines.push(row("Chain", network_label(chain), WARN));
+    lines.push(row("Address", address.to_string(), SUCCESS));
+    lines
+}
+
+fn message_detail(label: &str, value: impl Into<String>) -> Line<'static> {
+    Line::from(vec![Span::styled(format!("{label:<9} "), Style::default().fg(MUTED)), Span::raw(value.into())])
+}
+
+fn message_input(frame: &mut Frame, area: Rect, label: &str, value: &str, focused: bool) {
+    let color = if focused { ACCENT } else { MUTED };
+    let mut block = Block::bordered().border_style(Style::default().fg(color)).title(format!(" {label} "));
+    let inner = block.inner(area);
+    let mut lines = value.split('\n').map(|line| Line::from(line.escape_debug().to_string())).collect::<Vec<_>>();
+    if focused && let Some(last) = lines.last_mut() {
+        last.push_span(Span::styled("▏", Style::default().fg(ACCENT)));
+    }
+    let text = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let rows = text.line_count(inner.width);
+    let offset = rows.saturating_sub(usize::from(inner.height));
+    if offset > 0 {
+        block = block.title_bottom(Line::from(format!(" Last {} of {rows} lines ", inner.height)).right_aligned());
+    }
+    frame.render_widget(block, area);
+    frame.render_widget(text.scroll((offset.min(u16::MAX as usize) as u16, 0)), inner);
+}
+
+fn message_action(frame: &mut Frame, area: Rect, field: MessageField, action: &str) {
+    let style = if field == MessageField::Submit {
+        Style::default().bg(ACCENT).fg(Color::Black).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(MUTED)
+    };
+    let label = if field == MessageField::Submit { format!(" [Enter] {action} ") } else { format!(" {action} ") };
+    let mut line = Line::from(Span::styled(label, style));
+    if field != MessageField::Submit {
+        line.spans.extend(
+            shortcut_hints(if field == MessageField::Message {
+                "  [Tab] Next  [Enter] New line  [Ctrl+U] Clear"
+            } else {
+                "  [Tab] Next  [Ctrl+U] Clear"
+            })
+            .spans,
+        );
+    }
+    frame.render_widget(line, area);
+}
+
+fn signing_summary(wallet: &str, account: &primitives::Account) -> Vec<Line<'static>> {
+    let mut lines = vec![
+        message_detail("Wallet", wallet),
+        message_detail("Network", ChainAsset::from_chain(account.chain).network_name),
+        message_detail("Signer", &account.address),
+    ];
+    if let Some(format) = MessageFormat::for_chain(account.chain) {
+        lines.push(message_detail("Format", format.label()));
+    }
+    lines
 }
 
 fn render_contact_editor(frame: &mut Frame, area: Rect, editor: &ContactEditor) {
@@ -3091,7 +3172,7 @@ fn render_contact_editor(frame: &mut Frame, area: Rect, editor: &ContactEditor) 
     }
     footer.push(shortcut_hints(hint).style(Style::default().fg(MUTED)));
     let footer = Paragraph::new(footer).wrap(Wrap { trim: true });
-    let [form, hints] = Layout::vertical([Constraint::Min(1), Constraint::Length(footer.line_count(inner.width) as u16)]).areas(inner);
+    let [form, hints] = Layout::vertical([Constraint::Min(1), Constraint::Length(footer.line_count(inner.width) as u16)]).spacing(1).areas(inner);
     frame.render_widget(footer, hints);
 
     let [labels, values] = Layout::horizontal([Constraint::Length(13), Constraint::Fill(1)]).spacing(2).areas(form);
@@ -3136,7 +3217,8 @@ fn render_contact_editor(frame: &mut Frame, area: Rect, editor: &ContactEditor) 
 
 fn render_picker_options(frame: &mut Frame, area: Rect, title: &str, items: Vec<ListItem<'_>>, selected: usize, shortcuts: &str, empty: &str) {
     let block = Block::bordered().title(title);
-    let [list_area, help] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(block.inner(area));
+    let hints = shortcut_hints(shortcuts);
+    let [list_area, help] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).spacing(1).areas(block.inner(area));
     frame.render_widget(block, area);
     if items.is_empty() {
         frame.render_widget(Paragraph::new(empty), list_area);
@@ -3145,14 +3227,14 @@ fn render_picker_options(frame: &mut Frame, area: Rect, title: &str, items: Vec<
         let list = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(ACCENT));
         render_stateful_list(frame, list_area, list, selected, len, &mut ListState::default());
     }
-    frame.render_widget(Paragraph::new(shortcut_hints(shortcuts)).style(Style::default().fg(MUTED)), help);
+    frame.render_widget(Paragraph::new(hints).style(Style::default().fg(MUTED)), help);
 }
 
 fn render_output_picker(frame: &mut Frame, area: Rect, app: &App, picker: &crate::app::OutputPicker) {
     use crate::app::{OutputSource, PickerScan};
     let width = usize::from(area.width.saturating_sub(2)).max(1);
     let rows = 1 + 64usize.div_ceil(width);
-    app.scroll.visible_rows.set(area.height.saturating_sub(3) / rows as u16);
+    app.scroll.visible_rows.set(area.height.saturating_sub(4) / rows as u16);
     let mut items = Vec::new();
     let mut add = |frozen: bool, label: String, transaction: &str| {
         let mark = if frozen { "[x] Frozen" } else { "[ ] Open  " };
@@ -3205,7 +3287,7 @@ fn render_token_picker(frame: &mut Frame, area: Rect, picker: &crate::app::Token
     use crate::app::PickerScan;
     let title = format!(" Find tokens · {} · {} selected ", ChainAsset::from_chain(picker.chain).network_name, picker.checked.len());
     let block = Block::bordered().title(title);
-    let [address, list, notice, help] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(block.inner(area));
+    let [address, list, notice, _, help] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1), Constraint::Length(1)]).areas(block.inner(area));
     frame.render_widget(block, area);
     let source = if picker.chain == Chain::XLayer {
         format!("Last {} outgoing transactions · {}", gem_evm::rpc::discovery::HISTORY_LIMIT, picker.address)
@@ -3246,21 +3328,27 @@ fn centered_dialog(area: Rect, width: u16, height: u16) -> Rect {
     Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height)
 }
 
-fn render_seed_grid(frame: &mut Frame, area: Rect, secret: &str, passphrase: Option<&str>, visible: bool) {
-    const MASK: &str = "********";
-    let words = secret.split_whitespace().collect::<Vec<_>>();
-    let word_width = if visible { words.iter().map(|word| Span::raw(*word).width()).max().unwrap_or_default() } else { MASK.len() };
+fn seed_columns(width: u16, words: &[&str], visible: bool) -> (usize, usize) {
+    let word_width = if visible { words.iter().map(|word| Span::raw(*word).width()).max().unwrap_or_default() } else { SEED_MASK.len() };
     let cell_width = (word_width + 6).max(16);
-    let columns = (usize::from(area.width.saturating_sub(2)) / cell_width).clamp(1, crate::app::PHRASE_COLUMNS);
+    let columns = (usize::from(width.saturating_sub(2)) / cell_width).clamp(1, crate::app::PHRASE_COLUMNS);
+    (columns, cell_width)
+}
+
+const SEED_MASK: &str = "********";
+
+fn seed_passphrase(value: &str, visible: bool) -> Paragraph<'_> {
+    Paragraph::new(Line::from(vec![
+        Span::styled(" BIP-39 Passphrase: ", Style::default().fg(WARN).add_modifier(Modifier::BOLD)),
+        Span::raw(if visible { value } else { SEED_MASK }),
+    ]))
+    .wrap(Wrap { trim: false })
+}
+
+fn render_seed_grid(frame: &mut Frame, area: Rect, words: &[&str], passphrase: Option<Paragraph<'_>>, visible: bool) {
+    let (columns, cell_width) = seed_columns(area.width, words, visible);
     let height = words.len().div_ceil(columns) as u16 + 2;
     let [grid, extra] = Layout::vertical([Constraint::Length(height), Constraint::Fill(1)]).areas(area);
-    let passphrase = passphrase.map(|value| {
-        Paragraph::new(Line::from(vec![
-            Span::styled(" BIP-39 Passphrase: ", Style::default().fg(WARN).add_modifier(Modifier::BOLD)),
-            Span::raw(if visible { value } else { MASK }),
-        ]))
-        .wrap(Wrap { trim: false })
-    });
     if grid.height < height || usize::from(grid.width) < cell_width + 2 || passphrase.as_ref().is_some_and(|text| text.line_count(extra.width) > usize::from(extra.height)) {
         frame.render_widget(Paragraph::new("Enlarge the terminal to see the full backup.").wrap(Wrap { trim: false }), area);
         return;
@@ -3268,7 +3356,7 @@ fn render_seed_grid(frame: &mut Frame, area: Rect, secret: &str, passphrase: Opt
     let rows = words.chunks(columns).enumerate().map(|(row, chunk)| {
         Row::new(chunk.iter().enumerate().map(move |(column, word)| {
             let number = row * columns + column + 1;
-            Cell::from(Line::from(vec![Span::styled(format!(" {number:>2}. "), Style::default().fg(ACCENT)), Span::raw(if visible { *word } else { MASK })]))
+            Cell::from(Line::from(vec![Span::styled(format!(" {number:>2}. "), Style::default().fg(ACCENT)), Span::raw(if visible { *word } else { SEED_MASK })]))
         }))
     });
     let block = Block::bordered().border_style(Style::default().fg(MUTED)).title(format!(" Recovery Words ({}) ", words.len()));
@@ -3363,9 +3451,9 @@ fn render_utxo_review(frame: &mut Frame, area: Rect, app: &App, asset: &Asset, p
 }
 
 fn review_popup(frame: &mut Frame, area: Rect, app: &App, title: &str, height: usize) -> (Rect, u16) {
-    let bounds = centered_dialog(area, area.width, u16::try_from(height.saturating_add(3)).unwrap_or(u16::MAX));
+    let bounds = centered_dialog(area, area.width, u16::try_from(height.saturating_add(4)).unwrap_or(u16::MAX));
     let inner = transfer_popup(frame, bounds, title, WARN);
-    let [body, actions] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(inner);
+    let [body, actions] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).spacing(1).areas(inner);
     let end = height.saturating_sub(usize::from(body.height));
     let limit = u16::try_from(end).unwrap_or(u16::MAX);
     app.scroll.review_end.set(limit);
@@ -3384,11 +3472,31 @@ fn review_popup(frame: &mut Frame, area: Rect, app: &App, title: &str, height: u
     (body, offset)
 }
 
+fn render_text_dialog(frame: &mut Frame, area: Rect, width: u16, title: &str, lines: Vec<Line<'_>>) {
+    let width = width.min(area.width);
+    let content = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let dialog = centered_dialog(area, width, content.line_count(width.saturating_sub(2)) as u16 + 2);
+    frame.render_widget(Clear, dialog);
+    frame.render_widget(content.block(Block::bordered().title(title)), dialog);
+}
+
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     let box_area = if modal.is_transfer_review() {
         transfer_bounds(area, 96, 32)
     } else if let Modal::Contract(form) = modal {
         transfer_bounds(area, 84, 17 + form.method.as_ref().map_or(0, |call| call.arguments.len() as u16))
+    } else if let Modal::WalletGroups { names, .. } = modal {
+        centered_dialog(area, 46, names.len().min(14) as u16 + 4)
+    } else if matches!(modal, Modal::DisplayCurrency { .. }) {
+        centered_dialog(area, 42, 20)
+    } else if let Modal::WalletExport { wallet, .. } = modal {
+        centered_dialog(area, 44, crate::app::WalletAction::options(wallet).len() as u16 + 2)
+    } else if let Modal::PickPrivateKey { wallet, .. } = modal {
+        centered_dialog(area, 88, private_key_options(wallet, &app.store).count().min(16) as u16 + 2)
+    } else if matches!(modal, Modal::SignMessage { .. } | Modal::VerifyMessage { .. } | Modal::ReviewMessage { .. }) {
+        centered_dialog(area, 84, 22)
+    } else if matches!(modal, Modal::MessageSignature { .. }) {
+        centered_dialog(area, 84, 13)
     } else if area.width < 72 || area.height < 22 || matches!(modal, Modal::Search { .. }) {
         area
     } else if matches!(modal, Modal::Outputs(_) | Modal::AddToken { picker: Some(_), .. }) {
@@ -3399,36 +3507,17 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         centered_dialog(area, 40, 6 + u16::from(cfg!(any(target_os = "linux", windows))) + u16::from(error.is_some()))
     } else if matches!(modal, Modal::ContactEditor(_)) {
         centered_dialog(area, 84, 18)
-    } else if matches!(
-        modal,
-        Modal::Swap(_)
-            | Modal::ExportSecretReveal {
-                kind: WalletSecret::PrivateKey(primitives::Account { chain: Chain::Cardano, .. }) | WalletSecret::ImportedPrivateKey(Chain::Cardano),
-                ..
-            }
-    ) {
+    } else if matches!(modal, Modal::Swap(_)) {
         area
-    } else if let Modal::ExportSecretReveal {
-        kind: WalletSecret::SeedPhrase,
-        secret,
-        seed_visible,
-        bip39_passphrase,
-        ..
-    } = modal
-    {
-        let rows = secret.split_whitespace().count().div_ceil(crate::app::PHRASE_COLUMNS) as u16;
-        let mut height = rows + 11;
-        if *seed_visible && let Some(value) = bip39_passphrase {
-            let lines = Paragraph::new(value.as_str()).wrap(Wrap { trim: false }).line_count(area.width.min(78) - 4);
-            height = height.saturating_add(lines.saturating_sub(1) as u16);
-        }
-        centered_dialog(area, 78, height)
-    } else if matches!(modal, Modal::ExportSecretReveal { kind: WalletSecret::MoneroKeys { .. }, .. }) {
-        centered_rect(94, 72, area)
     } else {
         centered_rect(72, 72, area)
     };
-    if !modal.is_transfer_review() {
+    if !modal.is_transfer_review()
+        && !matches!(
+            modal,
+            Modal::ExportSecretReveal { .. } | Modal::ExportSecretPrompt { .. } | Modal::PickMessageChain { .. } | Modal::RenameWallet { .. } | Modal::ChangeLockPassword { .. } | Modal::ConfirmDeleteWallet { .. } | Modal::GroupName { .. }
+        )
+    {
         frame.render_widget(Clear, box_area);
     }
     app.scroll.visible_rows.set(box_area.height.saturating_sub(3));
@@ -3474,7 +3563,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let hints: Vec<_> = form.footer().lines().map(shortcut_hints).collect();
             let hint = Paragraph::new(hints).wrap(Wrap { trim: false }).style(Style::default().fg(MUTED));
             let hint_height = u16::try_from(hint.line_count(inner.width)).unwrap_or(u16::MAX).min(inner.height / 2);
-            let [details, footer] = Layout::vertical([Constraint::Fill(1), Constraint::Length(hint_height)]).areas(inner);
+            let [details, footer] = Layout::vertical([Constraint::Fill(1), Constraint::Length(hint_height)]).spacing(1).areas(inner);
             let mut focused_row = None;
             let lines = form
                 .lines(app)
@@ -3525,8 +3614,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 }
                 items.push(ListItem::new(format!("  {}", currency.label())));
             }
-            let shortcuts = if *searching { "[Enter/Esc] Done" } else { "[j/k ↑/↓] Move  [/] Search  [Enter] Select  [Esc] Cancel" };
-            app.scroll.visible_rows.set(list.height.saturating_sub(3));
+            let shortcuts = if *searching { "[Enter] Done" } else { "[/] Search  [Enter] Select" };
+            app.scroll.visible_rows.set(list.height.saturating_sub(4));
             render_picker_options(frame, list, "Global Display Currency", items, selected_row, shortcuts, "No matching currencies");
         }
         Modal::CheckingSend(_) => {
@@ -3570,6 +3659,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 shortcut_hints(page_shortcuts(app)),
                 shortcut_hints("[Ctrl+F] Find  [V] Toggle balances  [U] Unresolved send"),
                 shortcut_hints("[L] Lock  [u] Unlock  [q] Quit"),
+                Line::default(),
                 shortcut_hints("[Esc / Enter] Close"),
             ];
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(Block::bordered().title("Help")), box_area);
@@ -3620,14 +3710,13 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             remember,
             ..
         } => {
-            let field_style = |focused| Style::default().fg(if focused { ACCENT } else { Color::Reset });
             let mut lines = vec![
-                Line::from(vec![
-                    Span::styled("Lock Password: ", field_style(!*remember_focused)),
-                    Span::styled("*".repeat(passphrase.len()), Style::default().add_modifier(Modifier::BOLD)),
-                ]),
+                lock_password_field(passphrase, !*remember_focused),
                 #[cfg(any(target_os = "linux", windows))]
-                Line::styled(format!("{} Remember me for 24 hours", if *remember { "[x]" } else { "[ ]" }), field_style(*remember_focused)),
+                Line::styled(
+                    format!("{} Remember me for 24 hours", if *remember { "[x]" } else { "[ ]" }),
+                    Style::default().fg(if *remember_focused { ACCENT } else { Color::Reset }),
+                ),
                 Line::from(""),
                 shortcut_hints("[Enter] Unlock   [Esc] Browse Locked").style(Style::default().fg(MUTED)),
                 shortcut_hints("[Ctrl+R] Reset Data").style(Style::default().fg(WARN)),
@@ -3834,9 +3923,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         }
         Modal::MoneroSend(state) => {
             let (title, lines) = match state {
-                MoneroSendState::Preparing { .. } => ("Send XMR", vec![Line::from("Preparing Monero transfer…"), shortcut_hints("[Esc] Cancel")]),
+                MoneroSendState::Preparing { .. } => ("Send XMR", vec![Line::from("Preparing Monero transfer…"), Line::default(), shortcut_hints("[Esc] Cancel")]),
                 MoneroSendState::Confirm { prepared, .. } => return render_utxo_review(frame, box_area, app, &Asset::from_chain(Chain::Monero), prepared.plan(), None),
-                MoneroSendState::Signing { .. } => ("Send XMR", vec![Line::from("Signing Monero transaction locally…"), shortcut_hints("[Esc] Cancel")]),
+                MoneroSendState::Signing { .. } => ("Send XMR", vec![Line::from("Signing Monero transaction locally…"), Line::default(), shortcut_hints("[Esc] Cancel")]),
                 MoneroSendState::Pending { hash, sending, status } => {
                     let mut lines = vec![Line::from(format!("Transaction: {}", gem_encoding::encode_hex(hash)))];
                     if *sending {
@@ -3847,6 +3936,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                             Some(Err(error)) => Line::from(Span::styled(format!("Broadcast could not be confirmed: {error}"), Style::default().fg(DANGER))),
                             None => Line::from("Waiting for the scan to confirm this transaction."),
                         });
+                        lines.push(Line::default());
                         lines.push(shortcut_hints("[r] Resend signed transaction   [y] Copy hash   [Esc] Close"));
                     }
                     ("Monero Transaction", lines)
@@ -3867,7 +3957,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 lines.push(Line::from(Span::styled(error.as_str(), Style::default().fg(DANGER))));
             }
             if *checking {
-                lines.extend([Line::from("Checking Monero mainnet…"), shortcut_hints("[Esc] Cancel")]);
+                lines.extend([Line::from("Checking Monero mainnet…"), Line::default(), shortcut_hints("[Esc] Cancel")]);
             } else {
                 if let Some(height) = node_height {
                     lines.push(Line::from(format!("Mainnet height: {height}")));
@@ -3880,11 +3970,13 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                         Line::from("Use a restore point at or before your first XMR payment. Enter 0 to scan from genesis."),
                     ]);
                     if *rescan {
-                        lines.extend([Line::from("Rebuilds the local XMR balance from the new restore point."), shortcut_hints("[Enter] Start rescan   [Esc] Cancel")]);
+                        lines.extend([Line::from("Rebuilds the local XMR balance from the new restore point."), Line::default(), shortcut_hints("[Enter] Start rescan   [Esc] Cancel")]);
                     } else {
+                        lines.push(Line::default());
                         lines.push(shortcut_hints("[Enter] Enable Monero   [n] Node   [Esc] Cancel"));
                     }
                 } else {
+                    lines.push(Line::default());
                     lines.push(shortcut_hints("[n] Change node   [Esc] Close and reopen Monero to retry"));
                 }
             }
@@ -3908,7 +4000,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         }
         Modal::ManageChains { .. } => {}
         Modal::AddToken { picker: Some(picker), .. } => {
-            app.scroll.visible_rows.set(box_area.height.saturating_sub(5));
+            app.scroll.visible_rows.set(box_area.height.saturating_sub(6));
             render_token_picker(frame, box_area, picker);
         }
         Modal::AddToken {
@@ -3959,7 +4051,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         Modal::WalletExport { wallet, selected } => {
             use crate::app::WalletAction;
             let block = Block::bordered().title(format!("Export Wallet · {}", wallet.name));
-            let [choices, help] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(block.inner(box_area));
+            let choices = block.inner(box_area);
             frame.render_widget(block, box_area);
             let options = WalletAction::options(wallet);
             let list = List::new(options.iter().map(|action| match action {
@@ -3970,7 +4062,6 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             }))
             .highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD));
             render_stateful_list(frame, choices, list, *selected, options.len(), &mut ListState::default());
-            frame.render_widget(Paragraph::new(shortcut_hints("[↑/↓] Select  [l/Enter] Open  [h/Esc] Close")).style(Style::default().fg(MUTED)), help);
         }
         Modal::PickPrivateKey { wallet, selected } => {
             app.scroll.visible_rows.set(box_area.height.saturating_sub(2));
@@ -3983,10 +4074,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 .collect::<Vec<_>>();
             let count = items.len();
             let mut state = ListState::default();
-            let title = "Export Private Key  [↑/↓] Select  [l/Enter] Open  [h/Esc] Back";
-            let list = List::new(items)
-                .block(Block::default().borders(Borders::ALL).title(shortcut_hints(title)))
-                .highlight_style(Style::default().bg(ACCENT).fg(Color::Black));
+            let list = List::new(items).block(Block::bordered().title("Export Private Key")).highlight_style(Style::default().bg(ACCENT).fg(Color::Black));
             render_stateful_list(frame, box_area, list, *selected, count, &mut state);
         }
         Modal::PickMessageChain { wallet, action, selected } => {
@@ -4002,39 +4090,27 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     MessageFormat::verification_chains().map(|(chain, _)| ListItem::new(ChainAsset::from_chain(chain).network_name)).collect::<Vec<_>>(),
                 ),
             };
-            let block = Block::default().borders(Borders::ALL).title(title);
-            let inner = block.inner(box_area);
-            frame.render_widget(block, box_area);
-            let [choices, footer] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(inner);
             let count = items.len();
-            let list = List::new(items).highlight_style(Style::default().bg(ACCENT).fg(Color::Black));
-            render_stateful_list(frame, choices, list, *selected, count, &mut ListState::default());
-            frame.render_widget(Paragraph::new(shortcut_hints("[↑/↓] Select  [l/Enter] Open  [h/Esc] Back")).style(Style::default().fg(MUTED)), footer);
+            let width = if matches!(action, MessageAction::Sign) { 84 } else { 44 };
+            let picker = centered_dialog(area, width, count.min(16) as u16 + 2);
+            app.scroll.visible_rows.set(picker.height.saturating_sub(2));
+            frame.render_widget(Clear, picker);
+            let list = List::new(items).block(Block::bordered().title(title)).highlight_style(Style::default().bg(ACCENT).fg(Color::Black));
+            render_stateful_list(frame, picker, list, *selected, count, &mut ListState::default());
         }
         Modal::SignMessage { wallet, account, message, field } => {
-            let mut lines = vec![
-                message_field("Wallet", wallet.name.as_str(), false),
-                message_field("Network", ChainAsset::from_chain(account.chain).network_name, false),
-                message_field("Signer", account.address.as_str(), false),
-            ];
-            if let Some(format) = MessageFormat::for_chain(account.chain) {
-                lines.push(message_field("Format", format.label(), false));
-                if let Some(hint) = format.input_hint() {
-                    lines.push(Line::from(hint));
-                }
+            let block = Block::bordered().title(" Sign Message ");
+            let inner = block.inner(box_area);
+            frame.render_widget(block, box_area);
+            let mut lines = signing_summary(&wallet.name, account);
+            if let Some(hint) = MessageFormat::for_chain(account.chain).and_then(MessageFormat::input_hint) {
+                lines.push(Line::styled(hint, Style::default().fg(WARN)));
             }
-            lines.extend([
-                message_field("Message", message_text(message, 200), *field == MessageField::Message),
-                message_field("[l/Enter] Review", "", *field == MessageField::Submit),
-                Line::from(""),
-                shortcut_hints(if *field == MessageField::Submit {
-                    "[↑/↓] Move  [h/Esc] Back to chains"
-                } else {
-                    "[↑/↓] Move  [Esc] Back to chains"
-                }),
-                shortcut_hints("In Message: [Enter] New line  [Ctrl+U] Clear"),
-            ]);
-            frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Sign Message")), box_area);
+            let summary = Paragraph::new(lines).wrap(Wrap { trim: false });
+            let [info, input, _, action] = Layout::vertical([Constraint::Length(summary.line_count(inner.width) as u16), Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(inner);
+            frame.render_widget(summary, info);
+            message_input(frame, input, "Message", message, *field == MessageField::Message);
+            message_action(frame, action, *field, "Review");
         }
         Modal::ReviewMessage {
             wallet,
@@ -4048,16 +4124,12 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let block = Block::default().borders(Borders::ALL).title("Review Message");
             let inner = block.inner(box_area);
             frame.render_widget(block, box_area);
-            let [summary, text, footer] = Layout::vertical([Constraint::Length(5), Constraint::Fill(1), Constraint::Length(3)]).areas(inner);
-            let mut summary_lines = vec![
-                Line::from(format!("Wallet: {}", wallet.name)),
-                Line::from(format!("Network: {}", ChainAsset::from_chain(account.chain).network_name)),
-                Line::from(format!("Signer: {}", account.address)),
-            ];
-            if let Some(format) = MessageFormat::for_chain(account.chain) {
-                summary_lines.push(Line::from(format!("Format: {}", format.label())));
-            }
-            frame.render_widget(Paragraph::new(summary_lines).wrap(Wrap { trim: false }), summary);
+            let summary = Paragraph::new(signing_summary(&wallet.name, account)).wrap(Wrap { trim: false });
+            let [info, body, _, footer] = Layout::vertical([Constraint::Length(summary.line_count(inner.width) as u16), Constraint::Fill(1), Constraint::Length(1), Constraint::Length(3)]).areas(inner);
+            frame.render_widget(summary, info);
+            let block = Block::bordered().title(" Exact message · escaped ").border_style(Style::default().fg(ACCENT));
+            let text = block.inner(body);
+            frame.render_widget(block, body);
             app.scroll.visible_rows.set(text.height);
             let quoted = format!("\"{}\"", message.escape_default());
             let rows = quoted.as_bytes().chunks(usize::from(text.width.max(1)));
@@ -4070,11 +4142,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 .map(|row| Line::from(std::str::from_utf8(row).expect("escaped message is ASCII")))
                 .collect::<Vec<_>>();
             frame.render_widget(Paragraph::new(lines), text);
-            let actions = if near_check.is_some() {
-                "Checking NEAR full-access key…  [h/Esc] Cancel"
-            } else {
-                "[↑/↓] Scroll  [l/Enter] Sign  [h/Esc] Edit"
-            };
+            let actions = if near_check.is_some() { "Checking NEAR full-access key…  [h/Esc] Cancel" } else { "[Enter] Sign" };
             let mut footer_lines = vec![shortcut_hints(actions)];
             if let Some(error) = error {
                 footer_lines.push(Line::from(Span::styled(error.as_str(), Style::default().fg(DANGER))));
@@ -4084,81 +4152,67 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             frame.render_widget(Paragraph::new(footer_lines).wrap(Wrap { trim: false }), footer);
         }
         Modal::MessageSignature { account, signature } => {
-            let mut lines = vec![message_field("Signer", account.address.as_str(), false)];
+            let mut lines = vec![message_detail("Signer", &account.address)];
             if account.chain == Chain::Near
                 && let Some(key) = gem_near::address::address_to_public_key(&account.address).ok().or_else(|| account.extended_public_key.clone())
             {
-                lines.push(message_field("NEAR public key", key, false));
+                lines.push(message_detail("NEAR public key", key));
             }
-            lines.extend([message_field("Signature", signature.as_str(), false), Line::from(""), shortcut_hints("[y] Copy signature  [h/Esc] Close")]);
+            lines.extend([message_detail("Signature", signature.as_str()), Line::from(""), shortcut_hints("[y] Copy signature")]);
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title("Message Signature")), box_area);
         }
         Modal::VerifyMessage { form, .. } => {
-            let mut lines = vec![
-                message_field("Network", ChainAsset::from_chain(form.chain).network_name, false),
-                message_field("Format", form.format.label(), false),
-                message_field(
-                    if form.chain == Chain::Near { "Signer address or NEAR public key" } else { "Signer address" },
-                    message_text(&form.address, 120),
-                    form.field == MessageField::Address,
-                ),
-                message_field("Message", message_text(&form.message, 180), form.field == MessageField::Message),
-                message_field("Signature", message_text(&form.signature, 160), form.field == MessageField::Signature),
-                message_field("[l/Enter] Verify", "", form.field == MessageField::Submit),
-                Line::from(""),
-                shortcut_hints(if form.field == MessageField::Submit {
-                    "[↑/↓] Move  [h/Esc] Back to chains"
-                } else {
-                    "[↑/↓] Move  [Esc] Back to chains"
-                }),
-                shortcut_hints("In Message: [Enter] New line  [Ctrl+U] Clear field"),
-            ];
+            let block = Block::bordered().title(format!(" Verify Message · {} ", ChainAsset::from_chain(form.chain).network_name));
+            let inner = block.inner(box_area);
+            frame.render_widget(block, box_area);
+            let mut lines = vec![message_detail("Format", form.format.label())];
             if let Some(hint) = form.format.input_hint() {
-                lines.insert(2, Line::from(hint));
+                lines.push(Line::styled(hint, Style::default().fg(WARN)));
             }
-            if let Some(result) = form.result {
-                let (message, color) = match result {
+            let summary = Paragraph::new(lines).wrap(Wrap { trim: false });
+            let [info, signer, message, signature, result, _, action] = Layout::vertical([
+                Constraint::Length(summary.line_count(inner.width) as u16),
+                Constraint::Length(4),
+                Constraint::Fill(1),
+                Constraint::Length(5),
+                Constraint::Length(u16::from(form.result.is_some())),
+                Constraint::Length(1),
+                Constraint::Length(1),
+            ])
+            .areas(inner);
+            frame.render_widget(summary, info);
+            let label = if form.chain == Chain::Near { "Signer address or NEAR public key" } else { "Signer address" };
+            message_input(frame, signer, label, &form.address, form.field == MessageField::Address);
+            message_input(frame, message, "Message", &form.message, form.field == MessageField::Message);
+            message_input(frame, signature, "Signature", &form.signature, form.field == MessageField::Signature);
+            if let Some(outcome) = form.result {
+                let (message, color) = match outcome {
                     Ok(true) => ("Signature matches the message and signer", SUCCESS),
                     Ok(false) => ("Signature does not match the message and signer", DANGER),
                     Err(error) => (error, DANGER),
                 };
-                lines.insert(0, Line::from(Span::styled(message, Style::default().fg(color))));
+                frame.render_widget(Line::styled(message, Style::default().fg(color)), result);
             }
-            frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Verify Message")), box_area);
+            message_action(frame, action, form.field, "Verify");
         }
-        Modal::ExportSecretPrompt {
-            wallet,
-            kind,
-            chain_selection,
-            passphrase,
-            error,
-        } => {
-            let (title, target) = match kind {
-                WalletSecret::SeedPhrase => ("Export Seed Phrase", wallet.name.clone()),
-                WalletSecret::PrivateKey(account) => ("Export Private Key", format!("{} · {} · {}", wallet.name, ChainAsset::from_chain(account.chain).network_name, account.address)),
-                WalletSecret::ImportedPrivateKey(chain) => ("Export Private Key", format!("{} · {}", wallet.name, ChainAsset::from_chain(*chain).network_name)),
-                WalletSecret::MoneroKeys { address } => ("Export Monero Keys", format!("{} · Monero · {address}", wallet.name)),
-            };
-            let back = if chain_selection.is_some() { "Back to chains" } else { "Cancel" };
-            let action = if matches!(kind, WalletSecret::SeedPhrase) { "Continue" } else { "Reveal" };
-            let shortcuts = format!("[Enter] {action}   [Esc] {back}");
-            let mut lines = vec![
-                Line::from(Span::styled(target, Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
+        Modal::ExportSecretPrompt { wallet, kind, passphrase, error, .. } => {
+            let title = if matches!(kind, WalletSecret::SeedPhrase) { "Export Seed Phrase" } else { "Export Private Key" };
+            let mut lines = export_details(wallet, kind);
+            lines.extend([
+                Line::default(),
                 Line::from("Re-enter the lock password to continue."),
-                Line::from(format!("Lock Password: {}", "*".repeat(passphrase.len()))),
+                lock_password_field(passphrase, true),
                 Line::from(""),
-                shortcut_hints(&shortcuts).style(Style::default().fg(MUTED)),
-            ];
+                shortcut_hints("[Enter] Reveal"),
+            ]);
             if let Some(err) = error {
-                lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled(err.as_str(), Style::default().fg(DANGER))));
+                lines.push(Line::styled(err.as_str(), Style::default().fg(DANGER)));
             }
-            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(title)), box_area);
+            render_text_dialog(frame, area, if matches!(kind, WalletSecret::SeedPhrase) { 48 } else { 80 }, title, lines);
         }
         Modal::ExportSecretReveal {
             wallet,
             selected,
-            chain_selection,
             copy_status,
             seed_visible,
             targets,
@@ -4166,75 +4220,79 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             shared_networks,
             secret,
             bip39_passphrase,
+            ..
         } => {
-            let wallet_name = &wallet.name;
-            let (title, mut lines) = match kind {
-                WalletSecret::SeedPhrase => ("Seed Phrase", vec![Line::from(format!("Seed phrase for {wallet_name} · Keep offline"))]),
-                WalletSecret::ImportedPrivateKey(chain) => (
-                    "Private Key",
-                    vec![
-                        Line::from(format!("{wallet_name} · {}", ChainAsset::from_chain(*chain).network_name)),
-                        Line::from("Anyone with this private key can control this wallet."),
-                    ],
-                ),
-                WalletSecret::MoneroKeys { address } => (
-                    "Monero Private Keys",
-                    vec![Line::from(format!("{wallet_name} · Monero · {address}")), Line::from("Anyone with the private spend key can control this account.")],
-                ),
-                WalletSecret::PrivateKey(account) => {
-                    let mut lines = vec![
-                        Line::from(format!("{} · {} · {}", wallet_name, ChainAsset::from_chain(account.chain).network_name, account.address)),
-                        Line::from("Anyone with this private key can control this account."),
-                    ];
-                    if !shared_networks.is_empty() {
-                        let networks = shared_networks.iter().map(|chain| ChainAsset::from_chain(*chain).network_name).collect::<Vec<_>>().join(", ");
-                        lines.push(Line::from(format!("This key also controls accounts on {networks}.")));
-                    }
-                    ("Private Key", lines)
+            let seed = matches!(kind, WalletSecret::SeedPhrase);
+            let title = if seed { "Seed Phrase" } else { "Private Key" };
+            let mut lines = export_details(wallet, kind);
+            if seed {
+                lines.push(Line::from("Keep offline"));
+            } else {
+                lines.push(Line::from(if matches!(kind, WalletSecret::MoneroKeys { .. }) {
+                    "Anyone with the private spend key can control this account."
+                } else {
+                    "Anyone with this private key can control this account."
+                }));
+                if !shared_networks.is_empty() {
+                    let networks = shared_networks.iter().map(|chain| ChainAsset::from_chain(*chain).network_name).collect::<Vec<_>>().join(", ");
+                    lines.push(Line::from(format!("This key also controls accounts on {networks}.")));
                 }
-            };
-            lines.push(Line::from(""));
+            }
             let block = Block::bordered().border_style(Style::default().fg(DANGER)).title(title);
             let keys = kind.keys(secret);
-            let back = if chain_selection.is_some() { "[h/Esc] Chains" } else { "[h/Esc] Export" };
             let mut hits = SecretTargets::default();
-            let inner = block.inner(box_area);
-            frame.render_widget(block, box_area);
-            let [body, button, footer] = Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(1)]).areas(inner);
-            let seed = matches!(kind, WalletSecret::SeedPhrase);
+            let footer_height = u16::from(keys.len() > 1);
+            if seed && let Some(derivation) = app.store.monero_derivation(&wallet.id) {
+                lines.push(Line::from(match derivation {
+                    gem_derivation::MoneroDerivation::Bip39(path) => format!("Monero · BIP-39 · {path}"),
+                    gem_derivation::MoneroDerivation::Polyseed => "Monero · Polyseed".into(),
+                    gem_derivation::MoneroDerivation::Legacy => "Monero · Legacy".into(),
+                }));
+            }
+            let width = area.width.min(if seed { 78 } else { 88 });
+            let inner_width = width.saturating_sub(2);
+            let header = Paragraph::new(lines).wrap(Wrap { trim: false });
+            let height = header.line_count(inner_width) as u16;
+            let words = if seed { secret.split_whitespace().collect::<Vec<_>>() } else { Vec::new() };
+            let passphrase = bip39_passphrase.as_ref().map(|value| seed_passphrase(value, *seed_visible));
+            let status_height = u16::from(matches!(copy_status, SecretCopy::Status(_)));
+            let rows = if seed {
+                let grid = words.len().div_ceil(seed_columns(inner_width, &words, *seed_visible).0);
+                let extra = passphrase.as_ref().map_or(0, |text| text.line_count(inner_width));
+                grid + extra + 2 + usize::from(status_height)
+            } else {
+                keys.iter().map(|(_, value)| 2 + Paragraph::new(*value).wrap(Wrap { trim: false }).line_count(inner_width.saturating_sub(2))).sum::<usize>()
+            };
+            let total = usize::from(height) + rows + 4 + usize::from(footer_height);
+            let dialog = centered_dialog(area, width, u16::try_from(total).unwrap_or(u16::MAX));
+            let inner = block.inner(dialog);
+            frame.render_widget(Clear, dialog);
+            frame.render_widget(block, dialog);
+            if !seed && total > usize::from(dialog.height) {
+                targets.set(hits);
+                frame.render_widget(Paragraph::new("Enlarge the terminal to see the full private key.").wrap(Wrap { trim: false }), inner);
+                return;
+            }
+            let [body, _, button, footer] = Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(1), Constraint::Length(footer_height)]).areas(inner);
+            let [info, mut remaining] = Layout::vertical([Constraint::Length(height), Constraint::Min(keys.len() as u16 * 3)]).areas(body);
+            frame.render_widget(header, info);
             if seed {
-                if let Some(derivation) = app.store.monero_derivation(&wallet.id) {
-                    lines.push(Line::from(match derivation {
-                        gem_derivation::MoneroDerivation::Bip39(path) => format!("Monero · BIP-39 · {path}"),
-                        gem_derivation::MoneroDerivation::Polyseed => "Monero · Polyseed".into(),
-                        gem_derivation::MoneroDerivation::Legacy => "Monero · Legacy".into(),
-                    }));
-                }
-                let [header, grid, status] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1), Constraint::Length(1)]).areas(body);
-                frame.render_widget(Paragraph::new(lines), header);
-                render_seed_grid(frame, grid, secret, bip39_passphrase.as_ref().map(|value| value.as_str()), *seed_visible);
+                let [grid, status] = Layout::vertical([Constraint::Fill(1), Constraint::Length(status_height)]).areas(remaining);
+                render_seed_grid(frame, grid, &words, passphrase, *seed_visible);
                 if let SecretCopy::Status(message) = copy_status {
                     frame.render_widget(Paragraph::new(*message).style(Style::default().fg(WARN)), status);
                 }
             } else {
-                let header = Paragraph::new(lines).wrap(Wrap { trim: false });
-                let height = header.line_count(body.width) as u16;
-                let [info, mut remaining] = Layout::vertical([Constraint::Length(height), Constraint::Min(keys.len() as u16 * 2)]).areas(body);
-                frame.render_widget(header, info);
                 for (index, (label, value)) in keys.iter().enumerate() {
                     let active = index == *selected;
-                    let style = if active {
-                        Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(MUTED)
-                    };
-                    let key = Paragraph::new(vec![
-                        Line::styled(format!("{} {label} ", if active { "▶" } else { " " }), style),
-                        Line::styled(*value, Style::default().fg(if active { Color::White } else { MUTED })),
-                    ])
-                    .wrap(Wrap { trim: false });
-                    let height = key.line_count(remaining.width) as u16;
-                    let reserve = (keys.len() - index - 1) as u16 * 2;
+                    let color = if active { ACCENT } else { MUTED };
+                    let title = format!("{} {label} ", if active { "▶" } else { " " });
+                    let key = Paragraph::new(*value)
+                        .style(Style::default().fg(if active { Color::White } else { MUTED }))
+                        .block(Block::bordered().title(title).border_style(Style::default().fg(color)))
+                        .wrap(Wrap { trim: false });
+                    let height = key.line_count(remaining.width.saturating_sub(2)) as u16;
+                    let reserve = (keys.len() - index - 1) as u16 * 3;
                     let [row, rest] = Layout::vertical([Constraint::Length(height), Constraint::Min(reserve)]).areas(remaining);
                     hits.keys[index] = row;
                     frame.render_widget(key, row);
@@ -4257,18 +4315,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             } else if let SecretCopy::Status(message) = copy_status {
                 frame.render_widget(Paragraph::new(format!(" {message}")).style(Style::default().fg(WARN)), status);
             }
-            let mut actions = if seed {
-                shortcut_hints("[h/Esc] or [l/Enter] Clear & close")
-            } else if keys.len() > 1 {
-                shortcut_hints("[↑/↓ or j/k] Select  ")
-            } else {
-                Line::default()
-            };
-            if !seed {
-                actions.spans.extend(shortcut_hints("[Enter] Close  ").spans);
-                actions.spans.extend(shortcut_hints(back).spans);
+            if keys.len() > 1 {
+                frame.render_widget(shortcut_hints("[↑/↓ or j/k] Select"), footer);
             }
-            frame.render_widget(Paragraph::new(actions), footer);
             targets.set(hits);
         }
         Modal::RenameWallet { wallet, name, error } => {
@@ -4277,19 +4326,20 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from(vec![Span::styled(" New Name : ", Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD)), Span::raw(format!(" {name}_"))]),
                 Line::from(""),
-                shortcut_hints("[Enter] Save   [Esc] Cancel").style(Style::default().fg(MUTED)),
+                shortcut_hints("[Enter] Save").style(Style::default().fg(MUTED)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(err.as_str(), Style::default().fg(DANGER))));
             }
-            frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Rename Wallet")), box_area);
+            render_text_dialog(frame, area, 48, "Rename Wallet", lines);
         }
         Modal::WalletGroups { names, selected, wallet } => {
             let current = app.store.current_group_name();
             let items = names.iter().map(|name| ListItem::new(if *name == current { format!("{name} *") } else { name.clone() })).collect();
             let title = wallet.as_ref().map_or_else(|| "Wallet Groups".to_string(), |w| format!("Move {} to group", w.name));
-            render_picker_options(frame, box_area, &title, items, *selected, "[Enter] Pick [a] Add  [r] Rename  [d] Delete [Esc] Back", "");
+            app.scroll.visible_rows.set(box_area.height.saturating_sub(4));
+            render_picker_options(frame, box_area, &title, items, *selected, "[a] Add  [d] Delete  [r] Rename", "");
         }
         Modal::GroupName { rename, wallet, name, error, .. } => {
             let title = if *rename {
@@ -4303,7 +4353,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             if let Some(err) = error {
                 lines.push(Line::styled(err.as_str(), Style::default().fg(DANGER)));
             }
-            frame.render_widget(Paragraph::new(lines).block(Block::bordered().title(title)), box_area);
+            render_text_dialog(frame, area, 46, title, lines);
         }
         Modal::ConfirmDeleteWallet { wallet } => {
             let lines = vec![
@@ -4311,9 +4361,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from("This removes the local keystore file and cached wallet state."),
                 Line::from(""),
-                shortcut_hints("[y / Enter] Delete   [n / Esc] Cancel").style(Style::default().fg(MUTED)),
+                shortcut_hints("[y] Confirm Delete").style(Style::default().fg(MUTED)),
             ];
-            frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Confirm Delete")), box_area);
+            render_text_dialog(frame, area, 64, "Confirm Delete", lines);
         }
         Modal::ChangeLockPassword {
             current,
@@ -4326,7 +4376,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 if *focus == f { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() }
             };
             let mut lines = vec![
-                Line::from("Change the global lock password for all local wallets (min 6 chars):"),
+                Line::from("All local wallets · At least 6 characters"),
                 Line::from(""),
                 Line::from(vec![Span::styled(" Current Password : ", field_style(ChangePasswordField::Current)), Span::raw(format!(" {}", "*".repeat(current.len())))]),
                 Line::from(vec![Span::styled(" New Password     : ", field_style(ChangePasswordField::New)), Span::raw(format!(" {}", "*".repeat(new_password.len())))]),
@@ -4335,13 +4385,13 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                     Span::raw(format!(" {}", "*".repeat(confirm_password.len()))),
                 ]),
                 Line::from(""),
-                shortcut_hints("[Enter] Save   [Esc] Cancel").style(Style::default().fg(MUTED)),
+                shortcut_hints("[Enter] Save").style(Style::default().fg(MUTED)),
             ];
             if let Some(err) = error {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(err.as_str(), Style::default().fg(DANGER))));
             }
-            frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Change Lock Password")), box_area);
+            render_text_dialog(frame, area, 58, "Change Lock Password", lines);
         }
         Modal::ConfirmResetApp { confirmation, error } => {
             let mut lines = vec![
@@ -4522,7 +4572,7 @@ mod tests {
             )
             .unwrap();
         let first = wallet_service.enable_chain(&first, Chain::Base).unwrap();
-        let (second, _, _) = wallet_service.create_sibling_wallet(&first).unwrap();
+        let (second, _, _) = wallet_service.create_sibling_wallet(&first, &wallet_service.next_sibling_name(&first)).unwrap();
         let id = Chain::Ethereum.as_asset_id();
         for (wallet, chain, available, staked) in [(&first, Chain::Ethereum, 1_000_000_000_000_000_001u128, 500_000_000_000_000_000u128), (&second, Chain::Base, 2_000_000_000_000_000_000u128, 0)] {
             let mut balance = AssetBalance::new(chain.as_asset_id(), available.into());
@@ -4618,7 +4668,8 @@ mod tests {
         assert!(footer.contains("[N] Nodes  [S] Statistics  [P] Contacts  [0] Debug"));
         assert!(footer.ends_with("[?] Help  [q] Quit"));
         assert_eq!(buffer[(buffer.area.right() - 4, buffer.area.bottom() - 1)].fg, Color::Gray);
-        assert!(overview.lines().rev().nth(1).unwrap().starts_with("Statistics status"));
+        assert!(overview.lines().rev().nth(1).unwrap().trim().is_empty());
+        assert!(overview.lines().rev().nth(2).unwrap().starts_with("Statistics status"));
         let eth_rows: Vec<_> = overview.lines().filter(|line| line.starts_with("│ETH ")).collect();
         assert_eq!(eth_rows.len(), 1);
         let eth_row = eth_rows[0];
@@ -5018,6 +5069,15 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn message_editor_follows_multiline_input() {
+        let mut terminal = Terminal::new(TestBackend::new(40, 6)).unwrap();
+        let message = format!("{}\nfinal line", "long draft ".repeat(35));
+        terminal.draw(|frame| message_input(frame, frame.area(), "Message", &message, true)).unwrap();
+        let screen = buffer_text(terminal.backend().buffer());
+        assert!(screen.contains("final line▏") && screen.contains("Last 4 of"));
+    }
+
     #[tokio::test]
     async fn test_render_all_tabs_with_test_backend() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -5028,7 +5088,7 @@ mod tests {
         let wallet = wallet_service
             .create_wallet("Test".to_string(), words, Zeroizing::new(String::new()), Some(Zeroizing::new("passphrase123".to_string())))
             .unwrap();
-        wallet_service.create_sibling_wallet(&wallet).unwrap();
+        wallet_service.create_sibling_wallet(&wallet, &wallet_service.next_sibling_name(&wallet)).unwrap();
         let network = Arc::new(WalletNetwork::new(store.clone()));
         let (tx, _rx) = mpsc::unbounded_channel();
         let mut app = App::new(store, wallet_service, network, tx);
@@ -5072,7 +5132,7 @@ mod tests {
         );
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let wallets_text = buffer_text(terminal.backend().buffer());
-        let wallets_actions = wallets_text.lines().position(|line| line.starts_with("│[l/Enter] Switch")).unwrap();
+        let wallets_actions = wallets_text.lines().position(|line| line.starts_with("│[e] Export")).unwrap();
         assert_eq!(terminal.backend().buffer()[(1, wallets_actions as u16)].fg, ACCENT);
         let active_name = app.active_wallet.as_ref().unwrap().name.clone();
         assert!(wallets_text.contains(&format!("{active_name} *")));
@@ -5084,9 +5144,9 @@ mod tests {
         assert!(wallets_text.lines().any(|row| row.contains("Bitcoin Private Key") && row.contains("Imported BTC") && row.contains("Singlechain")));
         assert!(wallets_text.lines().any(|row| row.contains("TON Private Key") && row.contains("Imported TON")));
         assert!(wallets_text.lines().any(|row| row.contains("Address") && row.contains("Watched address") && row.contains("Singlechain")));
-        assert!(wallets_text.contains("[a] Add Wallet"));
+        assert!(wallets_text.contains("[a] Add Wallet  [d] Delete"));
         assert!(wallets_text.contains("[K] Move Up"));
-        assert!(wallets_text.contains("[g] Groups  [m] Move to group  [d] Delete"));
+        assert!(wallets_text.contains("[g] Groups  [m] Move to group"));
         assert!(wallets_text.contains("[e] Export") && !wallets_text.contains("[x] Actions"));
         app.handle_key(KeyEvent::from(KeyCode::Char('x')));
         assert!(app.modal.is_none());
@@ -5101,6 +5161,27 @@ mod tests {
             assert!(labels[..first].iter().all(|label| !menu.contains(label)));
             let positions = labels[first..].iter().map(|label| menu.find(label).unwrap()).collect::<Vec<_>>();
             assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+            if first < 2 {
+                app.handle_key(KeyCode::Enter.into());
+                terminal.draw(|frame| render(frame, &mut app)).unwrap();
+                let buffer = terminal.backend().buffer();
+                let prompt = buffer_text(buffer);
+                let rows: Vec<_> = prompt.lines().collect();
+                let field = rows.iter().position(|line| line.contains("Lock Password:")).unwrap();
+                assert!(rows[field - 1].contains("Re-enter the lock password"));
+                let column = rows[field].split_once("Lock Password:").unwrap().0.chars().count();
+                assert!(rows[field - 2].chars().skip(column).take_while(|ch| *ch != '│').all(|ch| ch == ' '));
+                assert_eq!(buffer[(column as u16, field as u16)].fg, ACCENT);
+                let check_detail = |text: &str, color| {
+                    let row = rows.iter().position(|line| line.contains(text)).unwrap();
+                    assert_eq!(buffer[((column + "Wallet  : ".len()) as u16, row as u16)].fg, color);
+                };
+                check_detail(&format!("Wallet  : {}", app.wallets[index].name), WARN);
+                if first == 1 {
+                    check_detail("Chain   : TON (ton)", WARN);
+                    check_detail("Address : ton-key-wallet", SUCCESS);
+                }
+            }
             app.handle_key(KeyEvent::from(KeyCode::Esc));
         }
         app.wallets_selected = original;
@@ -5698,12 +5779,17 @@ mod tests {
         assert_eq!(state.key_network, original_network);
 
         app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.onboarding.as_ref().unwrap().key_field, ImportKeyField::PrivateKey);
+        app.handle_key(KeyCode::Up.into());
+        app.handle_key(KeyCode::Char('/').into());
         for ch in "SOL".chars() {
             app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::SHIFT));
         }
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let picker = buffer_text(terminal.backend().buffer());
-        assert!(picker.contains("Select Chain"));
+        let title = picker.lines().find(|line| line.contains("Select Chain")).unwrap();
+        assert_eq!(title.trim().chars().count(), 48);
+        assert!(picker.contains("[↑/↓] Move  [Enter] Select  [Esc] Back"));
         assert!(picker.contains("Solana (solana)"));
         assert!(!picker.contains("Ethereum"));
 
@@ -5717,7 +5803,28 @@ mod tests {
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let import = buffer_text(terminal.backend().buffer());
         assert!(import.contains("Solana (solana)"));
-        assert!(import.contains("Private Key"));
+        assert!(import.contains("Private Key") && import.contains("[←/→] [/] Search") && import.contains("[Enter] Import"));
+        let rows: Vec<_> = import.lines().collect();
+        let action = rows.iter().position(|line| line.contains("[Enter] Import")).unwrap();
+        assert!(rows[action - 1].trim_matches([' ', '│']).is_empty());
+        assert!(rows[action - 2].contains("Private Key"));
+        app.handle_paste("invalid");
+        assert!(!app.onboarding.as_ref().unwrap().can_import_key());
+        app.handle_key(KeyCode::Enter.into());
+        assert_eq!(app.onboarding.as_ref().unwrap().mode, OnboardingMode::ImportPrivateKey);
+
+        let mut terminal = Terminal::new(TestBackend::new(72, 24)).unwrap();
+        for watch_only in [false, true] {
+            let state = app.onboarding.as_mut().unwrap();
+            state.watch_only = watch_only;
+            state.key_network = Chain::BitcoinBlake2b;
+            terminal.draw(|frame| render(frame, &mut app)).unwrap();
+            let form = buffer_text(terminal.backend().buffer());
+            let chain = form.lines().find(|line| line.contains("Chain ")).unwrap();
+            assert!(chain.contains("Bitcoin BLAKE2b (bitcoinblake2b)  [←/→] [/] Search"));
+            let name = form.lines().find(|line| line.contains("Wallet Name")).unwrap();
+            assert_eq!(name.find(':'), chain.find(':'));
+        }
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -5888,7 +5995,7 @@ mod tests {
                 assert!(before_qr.contains(action), "{screen}");
             }
         }
-        assert!(narrow_receive.contains("[d] Remove  [h/Esc] Back"));
+        assert!(narrow_receive.contains("[d] Remove") && !narrow_receive.contains("[h/Esc] Back"));
 
         let wallet = app.wallet_service.enable_chain(&wallet, Chain::Bittensor).unwrap();
         app.reload_active_wallet_data();
