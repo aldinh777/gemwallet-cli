@@ -114,6 +114,10 @@ header{position:relative;height:84px;display:flex;align-items:center;gap:12px;pa
 .row{display:flex;align-items:center;gap:13px;padding:16px 4px;border-top:1px solid var(--line);min-width:0}
 .assets .search{float:right;max-width:48%}
 .asset-group h2{min-height:48px;display:flex;align-items:center;margin-bottom:8px}
+.asset-group h2:has(small){flex-wrap:wrap;gap:2px 10px;justify-content:space-between}
+.asset-group h2 small{letter-spacing:normal;font-weight:600}
+.defi-status{clear:both;padding-top:12px;font-size:14px}
+.assets:has(.defi-status:not([hidden])) .empty{display:none}
 .asset-group:has(.asset:not([hidden]))~.asset-group{margin-top:18px}
 .asset-group:not(:has(.asset:not([hidden]))),.assets:has(.asset:not([hidden])) .empty{display:none}
 .assets .empty{clear:both}

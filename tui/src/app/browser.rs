@@ -106,7 +106,9 @@ impl WalletAction {
 
 impl web::Application for App {
     fn token_icons(&self) -> impl Iterator<Item = String> {
-        self.assets.iter().filter_map(|asset| match icon_source(&asset.id) {
+        let group = (self.tab == Tab::Statistics).then(|| self.statistics.asset_ids());
+        let wallet = if group.is_some() { &[][..] } else { self.assets.as_slice() };
+        wallet.iter().map(|asset| &asset.id).chain(group.into_iter().flatten()).filter_map(|id| match icon_source(id) {
             AssetIcon::Bundled(_) => None,
             AssetIcon::Remote(url) => Some(url),
         })
@@ -307,7 +309,8 @@ impl App {
     }
 
     fn dashboard(&self) -> Value {
-        let groups = self.filtered_portfolio_groups();
+        let statistics = self.tab == Tab::Statistics;
+        let groups = if statistics { Vec::new() } else { self.filtered_portfolio_groups() };
         let rate = self.display_rate();
         let money = |amount: Option<f64>| {
             if self.balances_hidden {
@@ -350,9 +353,48 @@ impl App {
                 "priceStatus":status(self.group_price_status(g)),"balanceStatus":status(self.group_balance_status(g)),"price":money(g.representative_price.as_ref().map(|p|p.price))})
             })
             .collect::<Vec<_>>();
-        let total = market_totals(groups.iter().filter_map(|g| Some((priced_balance(g)?, g.pnl_24h_usd))).chain(self.hypercore_portfolio_value(&groups)));
+        let (summary, total, balances, tokens, pending) = if statistics {
+            let rows = self.statistics.rows(&rate);
+            let total = market_totals(rows.iter().filter_map(|row| Some((row.usd?, row.pnl_usd()))).chain(self.statistics.hypercore_totals_adjustment()));
+            let allocation = rows
+                .iter()
+                .filter_map(|row| {
+                    let usd = row.usd.filter(|usd| !self.balances_hidden && *usd > 0.0)?;
+                    Some(json!({"symbol":row.symbol,"icon":asset_icon(&row.id),"value":money(Some(usd)),"usd":usd}))
+                })
+                .collect::<Vec<_>>();
+            let state = status(self.statistics.refresh_status());
+            let summary = json!({"group":self.store.current_group_name(),"status":state,"assets":allocation});
+            let balances = self.statistics.hypercore_balances.as_ref();
+            (summary, total, balances, self.statistics.sorted_hypercore_tokens(&rate), false)
+        } else {
+            let total = market_totals(groups.iter().filter_map(|g| Some((priced_balance(g)?, g.pnl_24h_usd))).chain(self.hypercore_portfolio_value(&groups)));
+            (Value::Null, total, self.hypercore_balances.as_ref(), self.filtered_hypercore_tokens().collect(), self.hypercore_pending)
+        };
+        let mut subtotal = None;
+        let mut partial = balances.is_some_and(|b| b.spot_error.is_some() || b.earn_error.is_some());
+        let defi = tokens
+            .into_iter()
+            .map(|token| {
+                let value = token.usd_value();
+                if let Some(usd) = value {
+                    *subtotal.get_or_insert(0.0) += usd;
+                } else {
+                    partial = true;
+                }
+                let amount = token.balance().filter(|_| !self.balances_hidden).map(|v| v.normalized().to_plain_string());
+                use primitives::asset_constants::{HYPERCORE_SPOT_HYPE_ASSET_ID, HYPERCORE_SPOT_USDC_ASSET_ID};
+                let icon = [(&*HYPERCORE_SPOT_USDC_ASSET_ID, "usdc"), (&*HYPERCORE_SPOT_HYPE_ASSET_ID, "hypercore")]
+                    .into_iter()
+                    .find(|(id, _)| id.token_components().and_then(|(_, _, index)| index).map(i64::from) == Some(token.index))
+                    .and_then(|(_, key)| web::bundled_icon(key));
+                json!({"symbol":token.symbol,"icon":icon,"amount":amount,"price":money(token.usd_price()),"value":money(value),
+                "change":change(value,token.market_pnl()),"pinned":!statistics && self.portfolio_pins.contains(&format!("defi:{}",token.index))})
+            })
+            .collect::<Vec<_>>();
         let contacts = self.store.contacts();
         json!({"page":"home","hidden":self.balances_hidden,"assets":assets,"total":money(total.map(|t|t.0)),"change":total.and_then(|(value,pnl)|change(Some(value),pnl)),
+            "statistics":summary,"defi":{"tokens":defi,"subtotal":subtotal.map(|value|money(Some(value))),"partial":partial,"pending":pending},
             "wallets":self.wallets.iter().map(|w| {
                 let actions = WalletAction::options(w).iter().map(WalletAction::browser_name).collect::<Vec<_>>();
                 json!({"name":w.name,"id":w.id.id(),"icon":w.image_url.as_deref().filter(|img|img.starts_with(ICON_PREFIX)),"kind":format!("{:?}",w.wallet_type),"actions":actions,"active":self.active_wallet.as_ref().is_some_and(|a|a.id==w.id)})
@@ -363,6 +405,21 @@ impl App {
     }
 
     fn dashboard_action(&mut self, action: &Action) {
+        if action.name == "statistics" {
+            self.open_secondary_page(Tab::Statistics);
+            return;
+        }
+        if self.tab == Tab::Statistics {
+            match action.name.as_str() {
+                "refreshStatistics" => return self.refresh_statistics(),
+                "visibility" => return self.handle_key(KeyCode::Char('V').into()),
+                "portfolio" => {
+                    self.tab = Tab::Portfolio;
+                    return;
+                }
+                _ => {}
+            }
+        }
         self.tab = Tab::Portfolio;
         if action.name != "pin" {
             self.portfolio_screen = PortfolioScreen::Overview;

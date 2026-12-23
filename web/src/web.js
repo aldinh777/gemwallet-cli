@@ -230,21 +230,32 @@ function assetRow(a,i,hidden){
   const fetching=a.balanceStatus==="pending";
   const status=pricing?'<span class="fetch">Pricing</span>':a.priceStatus==="failed"?'<span class="loss">Price failed</span>':"";
   const units=hidden?"••••":a.amount!=null?quantity(a.amount):fetching?"Fetching…":a.balanceStatus==="failed"?"Balance failed":"—";
-  return '<button class="asset" data-row data-local="asset" data-index="'+i+'">'+
+  const open=i==null?'<div class="asset" data-row data-name="Hyperliquid DeFi">':'<button class="asset" data-row data-local="asset" data-index="'+i+'">';
+  return open+
     '<span class="ticker">'+coin(a.symbol,a.icon)+'<span>'+esc(a.symbol)+(a.pinned?' ★':'')+'<small class="desktop">'+esc(a.name)+'</small></span>'+status+'</span>'+
     '<span class="units end" title="'+esc(a.amount)+'">'+esc(units)+'</span>'+
     '<b class="value end">'+assetMetric(a.value,a.change?.amount,hidden)+'</b>'+
-    '<span class="pnl">'+assetMetric(a.price,a.change?.percent,hidden)+'</span></button>';
+    '<span class="pnl">'+assetMetric(a.price,a.change?.percent,hidden)+'</span>'+(i==null?'</div>':'</button>');
+}
+function assetGroup(title,rows,detail=""){
+  if(!rows.length)return "";
+  return '<div class="asset-group"><h2>'+title+detail+'</h2>'+
+    '<div class="columns desktop"><span>Asset</span><span class="end">Units</span><span class="end">Value / Price (24h P&L)</span></div>'+
+    rows.join("")+'</div>';
+}
+function defiGroup(v){
+  const {tokens,subtotal,partial,pending}=v.defi;
+  const status=pending?"Updating…":partial?subtotal?"Partial":"Balance value unavailable":"";
+  if(!tokens.length)return status?'<p class="defi-status" data-row>Hyperliquid DeFi · '+status+'</p>':"";
+  const detail=[subtotal,status].filter(Boolean).map(esc).join(" · ");
+  return assetGroup("Hyperliquid DeFi",tokens.map(a=>assetRow(a,null,v.hidden)),'<small>'+detail+'</small>');
 }
 function portfolio(v){
   const actions=["Send","Receive","Swap"].filter(a=>a==="Receive"||!v.watch).map(a=>local(a,icon(a)+a)).join("");
   const groups=[[],[]];
   v.assets.forEach((a,i)=>groups[a.native?0:1].push(assetRow(a,i,v.hidden)));
-  const sections=groups.map((rows,i)=>rows.length?
-    '<div class="asset-group"><h2>'+(i?"Contract Tokens":"Native Assets")+'</h2>'+
-    '<div class="columns desktop"><span>Asset</span><span class="end">Units</span><span class="end">Value / Price (24h P&L)</span></div>'+
-    rows.join("")+'</div>':"").join("");
-  const pending=v.assets.some(a=>a.priceStatus==="pending" || a.balanceStatus==="pending");
+  const sections=assetGroup("Native Assets",groups[0])+assetGroup("Contract Tokens",groups[1])+defiGroup(v);
+  const pending=v.defi.pending || v.assets.some(a=>a.priceStatus==="pending" || a.balanceStatus==="pending");
   return '<section class="hero" aria-label="Portfolio"><svg class="waves" viewBox="0 0 440 410">'+waves+'</svg><div class="inline"><span class="muted">Total balance</span>'+
     btn("visibility",icon("Hide")+'<span class="sr">Toggle balances</span>',0,"flat")+btn("currency",esc(v.currency),0,"flat")+
     btn("refresh",icon("Refresh")+'<span class="sr">Refresh portfolio</span>',0,"flat refresh"+(pending?" updating":""))+'</div>'+
@@ -383,12 +394,20 @@ function dashboard(v){
   if(section==="Wallets") return '<div class="actions wallet-tools">'+btn("groups","Groups")+btn("addWallet",icon("Add")+"Add wallet",0,"primary")+'</div>'+
     '<div class="wallet-list">'+v.wallets.map(walletCard).join("")+'</div>';
   if(section==="Statistics"){
-    const assets=v.assets.filter(a=>a.usd>0).sort((a,b)=>b.usd-a.usd);
+    const {group,status}=v.statistics;
+    const assets=v.statistics.assets.sort((a,b)=>b.usd-a.usd);
+    const loading=status==="pending";
+    const scope=esc(group)+" · "+v.wallets.length+(v.wallets.length===1?" wallet":" wallets");
+    const state=loading?" · Updating…":status==="failed"?" · Partial data":"";
     const sum=assets.reduce((n,a)=>n+a.usd,0);
-    return '<section class="card"><h2>Asset allocation</h2><p>Share of priced assets in this wallet</p>'+
+    const defi=defiGroup(v);
+    return '<section class="card"><div class="inline"><div class="grow"><small>'+scope+state+'</small><h2>'+esc(v.total)+'</h2></div>'+
+      btn("visibility",icon("Hide")+'<span class="sr">Toggle balances</span>',0,"flat")+
+      btn("refreshStatistics",icon("Refresh")+'<span class="sr">Refresh group balances</span>',0,"flat refresh"+(loading?" updating":""))+'</div>'+
+      '<p>Asset allocation'+(defi?" · Excludes the DeFi table":"")+'</p>'+
       (assets.map(a=>'<div class="inline">'+coin(a.symbol,a.icon)+'<b class="grow">'+esc(a.symbol)+'</b>'+money(a.value)+
       '<span class="tag">'+(100*a.usd/sum).toFixed(2)+'%</span></div><div class="bar"><div style="width:'+100*a.usd/sum+'%"></div></div>').join("")||
-      empty(v.hidden?"Show balances to see your allocation.":"No priced balances available yet."))+'</section>';
+      empty(v.hidden?"Show balances to see your allocation.":loading?"Fetching group balances…":"No priced balances available yet."))+'</section>'+(defi?'<section class="card assets">'+defi+'</section>':"");
   }
   const contacts=section==="Contacts";
   const rows=contacts?v.contacts.map((c,i)=>'<div class="row" data-row>'+coin(c.name)+'<div class="grow"><b>'+esc(c.name)+'</b><small>'+esc(c.network)+' · '+esc(c.address)+'</small></div>'+
@@ -669,6 +688,8 @@ function render(previous,submitted,values){
   cropImage=null;
   const home=v.page==="home";
   if(home && ["key","password","preview","derive","scanning"].includes(previous?.page))section="Portfolio";
+  if(home && v.statistics)section="Statistics";
+  else if(home && section==="Statistics")section="Portfolio";
   const sameWallets=home && previous?.page==="home" && JSON.stringify(previous.wallets)===JSON.stringify(v.wallets);
   const keepCards=sameWallets && section==="Wallets" && !submitted;
   if(!keepCards && (submitted || !home || section==="Wallets"))dialog.close();
@@ -724,7 +745,7 @@ function render(previous,submitted,values){
 function filterRows(input){
   const query=input.value.trim().toLowerCase();
   for(const row of input.closest("dialog,section").querySelectorAll("[data-row]")){
-    const asset=row.matches(".asset")?view.assets[row.dataset.index]:null;
+    const asset=row.matches("button.asset")?view.assets[row.dataset.index]:null;
     row.hidden=asset?![asset.symbol,asset.name,...asset.holdings.flatMap(h=>[h.network,h.id,h.address])].some(text=>text.toLowerCase().includes(query)):
       !row.textContent.toLowerCase().includes(query) && !row.dataset.name?.toLowerCase().includes(query);
   }
@@ -794,9 +815,12 @@ document.addEventListener("click",async e=>{
   const index=Number(d.index||0);
   if(d.end!==undefined) return disconnect();
   if(d.nav){
-    section=d.nav;
-    render(null,true);
+    if(pending)return;
     window.scrollTo(0,0);
+    if(d.nav==="Statistics")return act("statistics");
+    section=d.nav;
+    if(view.statistics)return act("portfolio");
+    render(null,true);
   }else if(d.holding){
     const current=view.page==="home"?view.assets.findIndex(a=>a.holdings.some(h=>h.id===d.asset && h.address===d.address)):index;
     if(current<0){

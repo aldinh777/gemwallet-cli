@@ -1757,6 +1757,7 @@ pub struct App {
     pub starknet_account_types: HashMap<String, Option<StarknetAccountType>>,
     pub hypercore_balances: Option<HypercoreBalances>,
     hypercore_balance_request: u64,
+    hypercore_pending: bool,
     pub balance_refresh_id: u64,
     outputs_changed_during_refresh: HashSet<(Chain, String)>,
     pub price_refresh_id: u64,
@@ -2259,6 +2260,7 @@ impl App {
             starknet_account_types,
             hypercore_balances: None,
             hypercore_balance_request: 0,
+            hypercore_pending: false,
             balance_refresh_id: 0,
             outputs_changed_during_refresh: HashSet::new(),
             price_refresh_id: 0,
@@ -3338,6 +3340,7 @@ impl App {
                             self.debug_log.record(LogLevel::Error, format!("Hyperliquid · {category} · {error}"));
                         }
                     }
+                    self.hypercore_pending = false;
                     self.hypercore_balances = Some(balances);
                     self.clamp_selections();
                 }
@@ -7380,7 +7383,8 @@ impl App {
     fn spawn_refresh_hypercore_balances(&mut self) {
         self.hypercore_balance_request = self.hypercore_balance_request.wrapping_add(1);
         let addresses = self.hypercore_addresses();
-        if addresses.is_empty() {
+        self.hypercore_pending = !addresses.is_empty();
+        if !self.hypercore_pending {
             return;
         }
         let network = self.network.clone();
@@ -9038,6 +9042,113 @@ mod tests {
         assert!(masked["assets"][0]["change"].is_null());
         assert!(masked["assets"][0]["amount"].is_null());
         assert_eq!(masked["assets"][0]["value"], "••••");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_statistics_combines_wallets_in_the_selected_group_only() {
+        use web::Application;
+        let (mut app, dir) = test_app("browser_group_statistics");
+        let action = |name: &str| serde_json::from_value(serde_json::json!({"revision":1,"name":name,"fields":{}})).unwrap();
+        let id = Chain::Ethereum.as_asset_id();
+        let add = |name: &str, address: &str, units: u32| {
+            let wallet = app.wallet_service.watch_address(name, Chain::Ethereum, address).unwrap();
+            let balance = AssetBalance::new(id.clone(), num_bigint::BigUint::from(10u32).pow(18) * units);
+            app.store.save_balances(&wallet.id, vec![balance]).unwrap();
+        };
+        add("First", "0x1111111111111111111111111111111111111111", 1);
+        add("Second", "0x2222222222222222222222222222222222222222", 2);
+        app.store.change_wallet_group(GroupChange::Create("Other"), None).unwrap();
+        add("Third", "0x3333333333333333333333333333333333333333", 5);
+        app.store.change_wallet_group(GroupChange::Select(0), None).unwrap();
+        app.store
+            .save_prices(HashMap::from([(id.to_string(), Price::new(10.0, 0.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko))]))
+            .unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        let portfolio = app.view();
+        app.act(&action("statistics"));
+        let home = app.view();
+        assert_eq!(home["statistics"]["group"], "Main");
+        assert_eq!(home["statistics"]["assets"].as_array().unwrap().len(), 1);
+        assert_eq!(home["statistics"]["assets"][0]["value"], "$30.00");
+        assert_eq!(home["total"], "$30.00");
+        app.act(&action("visibility"));
+        assert_eq!(app.view()["statistics"]["assets"], serde_json::json!([]));
+        assert_eq!(app.view()["total"], "••••");
+        app.act(&action("visibility"));
+        app.act(&action("portfolio"));
+        assert!(app.view()["statistics"].is_null());
+        assert_eq!(app.view()["total"], portfolio["total"]);
+        app.change_wallet_group(GroupChange::Select(1), None, "Other").unwrap();
+        app.act(&action("statistics"));
+        assert_eq!(app.view()["statistics"]["group"], "Other");
+        assert_eq!(app.view()["total"], "$50.00");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_hypercore_refresh_reports_defi_without_counting_spot_hype_twice() {
+        use web::Application;
+        let (mut app, dir) = test_app("browser_defi");
+        app.wallet_service.watch_address("Test", Chain::HyperCore, "0x9858EfFD232B4033E47d90003D41EC34EcaEda94").unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        assert_eq!(app.view()["defi"]["pending"], true);
+        let hype = Asset::from_chain(Chain::HyperCore);
+        let units = num_bigint::BigUint::from(10u32).pow(hype.decimals) * 2u32;
+        app.balances.insert(hype.id.to_string(), AssetBalance::new(hype.id.clone(), units));
+        app.prices.insert(hype.id.to_string(), Price::new(50.0, 25.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        let balances = HypercoreBalances {
+            paths: HashMap::new(),
+            tokens: vec![
+                HypercoreTokenBalance {
+                    index: 150,
+                    symbol: "HYPE".into(),
+                    spot: Some(2.into()),
+                    earn: Some(1.into()),
+                    price: Some((50.0, Some(40.0))),
+                },
+                HypercoreTokenBalance {
+                    index: 0,
+                    symbol: "USDC".into(),
+                    spot: Some(25.into()),
+                    earn: Some(10.into()),
+                    price: Some((1.0, Some(1.0))),
+                },
+            ],
+            spot_error: None,
+            earn_error: None,
+            price_error: None,
+        };
+        let request = app.hypercore_balance_request;
+        Application::handle_background(&mut app, BackgroundEvent::HypercoreBalancesLoaded { request, balances });
+        let home = app.view();
+        let defi = &home["defi"];
+        assert_eq!(defi["pending"], false);
+        assert_eq!(defi["partial"], false);
+        assert_eq!(defi["tokens"][0]["amount"], "1");
+        assert_eq!(defi["tokens"][0]["change"]["percent"], "+25.00%");
+        assert_eq!(defi["tokens"][0]["change"]["amount"], "+$10.00");
+        assert_eq!(defi["tokens"][1]["amount"], "35");
+        assert_eq!(defi["subtotal"], "$85.00");
+        assert_eq!(home["total"], "$185.00");
+        app.balances_hidden = true;
+        let hidden = app.view();
+        assert_eq!(hidden["defi"]["subtotal"], "••••");
+        for token in hidden["defi"]["tokens"].as_array().unwrap() {
+            assert!(token["amount"].is_null() && token["change"].is_null());
+            assert_eq!(token["value"], "••••");
+        }
+        app.balances_hidden = false;
+        let balances = app.hypercore_balances.as_mut().unwrap();
+        balances.tokens[0].price = None;
+        assert_eq!(app.view()["defi"]["partial"], true);
+        assert_eq!(app.view()["defi"]["subtotal"], "$35.00");
+        app.open_secondary_page(Tab::Statistics);
+        assert!(app.view()["defi"]["tokens"].as_array().unwrap().is_empty());
+        app.statistics.hypercore_balances = app.hypercore_balances.take();
+        assert_eq!(app.view()["defi"]["subtotal"], "$35.00");
         fs::remove_dir_all(dir).unwrap();
     }
 

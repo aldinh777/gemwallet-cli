@@ -155,6 +155,10 @@ impl Statistics {
         (self.sort_metric, self.ascending)
     }
 
+    pub(crate) fn asset_ids(&self) -> impl Iterator<Item = &AssetId> {
+        self.assets.keys()
+    }
+
     pub fn account_tracking(&self) -> (usize, usize) {
         (self.tracked_accounts, self.accounts.len())
     }
