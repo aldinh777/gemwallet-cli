@@ -158,9 +158,13 @@ impl WalletService {
         self.session().as_ref().is_some_and(|session| !session.active())
     }
 
+    pub fn clear_session(&self) {
+        *self.session() = None;
+    }
+
     pub fn lock(&self) -> bool {
         let forgotten = self.forget_unlock();
-        *self.session() = None;
+        self.clear_session();
         forgotten
     }
 

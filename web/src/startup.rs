@@ -20,21 +20,11 @@ fn paint(text: &str, color: Color) -> String {
     text.with(color).to_string()
 }
 
-pub fn password_prompt() {
+pub fn show(interfaces: &[Interface], addresses: &[IpAddr], port: u16, fingerprint: &[u8]) {
     eprintln!(
         "\n  {}  /  Browser access",
         paint("Gem Wallet", Color::Cyan)
     );
-    eprintln!(
-        "  {}\n",
-        paint(
-            "Choose 12+ characters. Keep this separate from your wallet password.",
-            Color::DarkGrey
-        )
-    );
-}
-
-pub fn show(interfaces: &[Interface], addresses: &[IpAddr], port: u16, fingerprint: &[u8]) {
     let mut rows = interfaces
         .iter()
         .map(|interface| {
@@ -61,7 +51,7 @@ pub fn show(interfaces: &[Interface], addresses: &[IpAddr], port: u16, fingerpri
             let heading = if *inactive {
                 paint("Not listening", Color::DarkGrey)
             } else {
-                paint("HTTPS ready", Color::Green)
+                paint("Ready", Color::Green)
             };
             eprintln!("\n  {heading}");
         }
@@ -73,29 +63,37 @@ pub fn show(interfaces: &[Interface], addresses: &[IpAddr], port: u16, fingerpri
         let value = if *inactive {
             paint(&ip.to_string(), Color::DarkGrey)
         } else {
+            let scheme = if ip.is_loopback() { "http" } else { "https" };
             paint(
-                &format!("https://{}/", SocketAddr::new(*ip, port)),
+                &format!("{scheme}://{}/", SocketAddr::new(*ip, port)),
                 Color::Cyan,
             )
         };
         eprintln!("  {label:width$}  {value}");
         previous = Some((inactive, name));
     }
-    eprintln!(
-        "\n  {}  Verify before signing in",
-        paint("Certificate SHA-256", Color::Yellow)
-    );
-    for line in fingerprint.chunks(16) {
-        let hex = line
+    if addresses.iter().any(|ip| !ip.is_loopback()) {
+        let sha = fingerprint
             .iter()
-            .map(|byte| format!("{byte:02X}"))
+            .map(|b| format!("{b:02X}"))
             .collect::<Vec<_>>()
             .join(":");
-        eprintln!("  {hex}");
+        eprintln!("\n  Verify the HTTPS certificate before using the wallet.\n  SHA-256  {sha}");
     }
     eprintln!(
+        "\n  {}",
+        paint(
+            "Anyone who can reach these addresses can open the wallet interface. Keep these addresses private.",
+            Color::Yellow
+        )
+    );
+    waiting();
+}
+
+pub fn waiting() {
+    eprintln!(
         "\n  {}    {}\n",
-        paint("Waiting for sign-in", Color::Green),
+        paint("Waiting for browser", Color::Green),
         paint("Ctrl+C to stop", Color::DarkGrey)
     );
 }

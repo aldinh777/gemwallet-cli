@@ -5397,8 +5397,8 @@ impl App {
             }
             KeyCode::Char('g') => self.open_wallet_groups(None),
             KeyCode::Char('m') if len > 0 => self.open_wallet_groups(self.wallets.get(self.wallets_selected).cloned()),
-            KeyCode::Char('K') => self.move_selected_wallet(true),
-            KeyCode::Char('J') => self.move_selected_wallet(false),
+            KeyCode::Char('K') => self.move_selected_wallet(self.wallets_selected.saturating_sub(1)),
+            KeyCode::Char('J') => self.move_selected_wallet(self.wallets_selected + 1),
             KeyCode::Char('r') => {
                 if let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() {
                     let name = wallet.name.clone();
@@ -5457,17 +5457,19 @@ impl App {
         }
     }
 
-    fn move_selected_wallet(&mut self, move_up: bool) {
-        let Some(wallet) = self.wallets.get(self.wallets_selected).cloned() else {
+    fn move_selected_wallet(&mut self, target: usize) {
+        let Some(wallet) = self.wallets.get(self.wallets_selected) else { return };
+        if target == self.wallets_selected || target >= self.wallets.len() {
+            self.set_status(if target == 0 { "Wallet is already first" } else { "Wallet is already last" }, false);
             return;
-        };
-        match self.store.move_wallet(&wallet.id, move_up) {
-            Ok(Some(position)) => {
-                self.wallets_selected = position;
+        }
+        match self.store.move_wallet(&wallet.id, target) {
+            Ok(()) => {
+                let direction = if target < self.wallets_selected { "up" } else { "down" };
+                self.set_status(format!("Moved wallet '{}' {direction}", wallet.name), false);
+                self.wallets_selected = target;
                 self.reload_active_wallet_data();
-                self.set_status(format!("Moved wallet '{}' {}", wallet.name, if move_up { "up" } else { "down" }), false);
             }
-            Ok(None) => self.set_status(if move_up { "Wallet is already first" } else { "Wallet is already last" }, false),
             Err(error) => self.set_status(error, true),
         }
     }
@@ -6999,7 +7001,7 @@ impl App {
                     name.push(ch);
                     *error = None;
                 }
-                KeyCode::Enter => match self.store.rename_wallet(&wallet.id, name) {
+                KeyCode::Enter => match self.store.edit_wallet(wallet, name) {
                     Ok(updated) => {
                         self.reload_active_wallet_data();
                         self.set_status(format!("Renamed wallet to '{}'", updated.name), false);
@@ -7625,6 +7627,20 @@ pub(crate) fn compare_usd_desc(a: Option<f64>, b: Option<f64>) -> std::cmp::Orde
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     }
+}
+
+pub(crate) fn receive_components(balance: &AssetBalance) -> Vec<(&'static str, &num_bigint::BigUint)> {
+    let b = &balance.balance;
+    let mut parts = vec![("Available", &b.available)];
+    for (label, qty) in [("Staked", &b.staked), ("Frozen", &b.frozen), ("Locked", &b.locked)] {
+        if *qty != num_bigint::BigUint::ZERO {
+            parts.push((label, qty));
+        }
+    }
+    if parts.len() == 1 {
+        parts.clear();
+    }
+    parts
 }
 
 pub(crate) fn total_asset_quantity(balance: &AssetBalance) -> num_bigint::BigUint {
@@ -8962,6 +8978,287 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn browser_reconnect_requires_a_fresh_wallet_unlock() {
+        use web::Application;
+        let (app, dir) = test_app("web_reconnect");
+        let store = app.store.clone();
+        let service = app.wallet_service.clone();
+        let words = service.generate_mnemonic(12).unwrap();
+        service.create_wallet("Primary".into(), words, Zeroizing::default(), Some(Zeroizing::new("test wallet password".into()))).unwrap();
+        assert!(service.is_unlocked());
+        drop(app);
+
+        let (next, _events) = crate::open_app(store, false).await;
+        assert_eq!(next.view()["page"], "unlock");
+        assert_eq!(next.view()["locked"], true);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_portfolio_reports_signed_changes_fetch_state_and_masking() {
+        use web::Application;
+        let (mut app, dir) = test_app("browser_portfolio");
+        app.wallet_service.watch_address("Test", Chain::Ethereum, "0x9858EfFD232B4033E47d90003D41EC34EcaEda94").unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        let id = Chain::Ethereum.as_asset_id();
+        app.prices.insert(id.to_string(), Price::new(90.0, -10.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+        app.mark_active_balances_pending();
+        let loading = app.view();
+        assert_eq!(loading["assets"][0]["balanceStatus"], "pending");
+        assert_eq!(loading["assets"][0]["value"], "—");
+        assert!(loading["change"].is_null());
+
+        app.prices.clear();
+        let mut balance = AssetBalance::new(id.clone(), 750_000_000_000_000_000u128.into());
+        balance.balance.staked = 250_000_000_000_000_000u128.into();
+        app.balances.insert(id.to_string(), balance);
+        app.balance_statuses.clear();
+        app.mark_active_prices_pending();
+        let pending = app.view();
+        assert_eq!(pending["assets"][0]["priceStatus"], "pending");
+        assert!(pending["change"].is_null());
+
+        app.price_statuses.insert(id.to_string(), FetchStatus::Success);
+        for (price, percent, amount, pct) in [(90.0, -10.0, "-$10.00", "-10.00%"), (105.0, 5.0, "+$5.00", "+5.00%")] {
+            app.prices.insert(id.to_string(), Price::new(price, percent, primitives::DateTime::now(), primitives::PriceProvider::Coingecko));
+            let home = app.view();
+            let asset = &home["assets"][0];
+            assert_eq!(asset["amount"], "1");
+            assert_eq!(asset["change"]["amount"], amount);
+            assert_eq!(asset["change"]["percent"], pct);
+            assert_eq!(home["change"], asset["change"]);
+        }
+        app.price_statuses.insert(id.to_string(), FetchStatus::Failed("test".into()));
+        assert_eq!(app.view()["assets"][0]["priceStatus"], "failed");
+        app.balances_hidden = true;
+        let masked = app.view();
+        assert!(masked["change"].is_null());
+        assert!(masked["assets"][0]["change"].is_null());
+        assert!(masked["assets"][0]["amount"].is_null());
+        assert_eq!(masked["assets"][0]["value"], "••••");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_exports_require_fresh_authorization_and_clear_on_reload() {
+        use serde_json::json;
+        use web::Application;
+        let (mut app, dir) = test_app("browser_exports");
+        let password = "test unlock";
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = app.wallet_service.create_wallet("Test".into(), words.clone(), Zeroizing::default(), Some(Zeroizing::new(password.into()))).unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        let action = |name: &str, fields: serde_json::Value| serde_json::from_value(json!({"revision":1,"name":name,"fields":fields})).unwrap();
+        app.act(&action("exportSeed", json!({})));
+        app.act(&action("export", json!({"secret":"","reviewed":"yes"})));
+        assert!(app.view()["error"].is_null());
+        app.act(&action("export", json!({"secret":password})));
+        assert_eq!(app.view()["page"], "export");
+        app.act(&action("export", json!({"secret":"wrong","reviewed":"yes"})));
+        assert!(app.view()["error"].is_string());
+        app.act(&action("export", json!({"secret":password,"reviewed":"yes"})));
+        assert!(app.export_values().is_empty());
+        app.act(&action("reveal", json!({})));
+        assert!(app.export_values()[0].1.split_whitespace().eq(words.iter().map(String::as_str)));
+        assert!(app.view().get("values").is_none());
+        app.act(&action("hide", json!({})));
+        assert!(app.export_values().is_empty());
+        assert_eq!(app.view()["masked"], true);
+        app.act(&action("reveal", json!({})));
+        assert!(!app.export_values().is_empty());
+        app.before_reload();
+        assert!(app.export_values().is_empty());
+        assert_eq!(app.view()["page"], "home");
+        app.act(&action("signText", json!({})));
+        let signing = signing_accounts(&wallet).next().unwrap();
+        assert_eq!(app.view()["accounts"][0]["address"], signing.address);
+        app.act(&action("back", json!({})));
+        app.act(&action("exportKey", json!({})));
+        assert_eq!(app.view()["page"], "pick");
+        assert_eq!(app.view()["accounts"][0]["address"], exportable_accounts(&wallet).next().unwrap().address);
+        app.act(&action("pick", json!({})));
+        app.act(&action("export", json!({"secret":password,"reviewed":"yes"})));
+        assert!(!app.export_values()[0].1.is_empty());
+        app.act(&action("done", json!({})));
+        assert!(app.modal.is_none());
+        app.act(&action("deleteWallet", json!({})));
+        app.act(&action("confirmDeleteWallet", json!({"wallet":wallet.id.id(),"secret":password})));
+        assert_eq!(app.view()["page"], "deleteWallet");
+        app.act(&action("confirmDeleteWallet", json!({"wallet":wallet.id.id(),"secret":"wrong","reviewed":"yes"})));
+        assert_eq!(app.view()["page"], "deleteWallet");
+        assert!(app.store.has_wallets());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_wallet_icons_and_group_controls() {
+        use serde_json::json;
+        use web::Application;
+        let (mut app, dir) = test_app("web_icons");
+        let wallet = app.wallet_service.watch_address("Test", Chain::Ethereum, "0x9858EfFD232B4033E47d90003D41EC34EcaEda94").unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        let action = |name: &str, index: usize, fields: serde_json::Value| serde_json::from_value(json!({"revision":1,"name":name,"index":index,"fields":fields})).unwrap();
+        app.act(&action("rename", 0, json!({})));
+        assert_eq!(app.view()["page"], "editWallet");
+        app.act(&action("editWallet", 0, json!({"name":"Edited","wallet":wallet.id.id(),"pixels":"AAA="})));
+        assert!(app.view()["error"].is_string());
+        let pixels = gem_encoding::encode_base64(&[255; 64 * 64 * 4]);
+        app.act(&action("editWallet", 0, json!({"name":"Edited","wallet":"invalid","pixels":pixels})));
+        assert_eq!(app.store.current_wallet().unwrap().name, "Test");
+        app.act(&action("editWallet", 0, json!({"name":" ","wallet":wallet.id.id(),"pixels":pixels})));
+        assert!(app.store.current_wallet().unwrap().image_url.is_none());
+        app.act(&action("editWallet", 0, json!({"name":"Edited","wallet":wallet.id.id(),"pixels":pixels})));
+        let reopened = LocalStore::open(Some(dir.clone())).unwrap();
+        let saved = reopened.current_wallet().unwrap();
+        assert_eq!(saved.name, "Edited");
+        assert!(saved.image_url.unwrap().starts_with("data:image/png;base64,"));
+        app.act(&action("rename", 0, json!({})));
+        app.act(&action("editWallet", 0, json!({"name":"Edited","wallet":wallet.id.id(),"reset":"yes"})));
+        assert!(app.view()["wallets"][0]["icon"].is_null());
+        app.store.change_wallet_group(GroupChange::Create("Spare"), None).unwrap();
+        app.store.change_wallet_group(GroupChange::Select(0), None).unwrap();
+        app.act(&action("groups", 0, json!({})));
+        app.act(&action("renameGroup", 1, json!({})));
+        app.act(&action("rename", 0, json!({"name":"Savings"})));
+        assert_eq!(app.view()["choices"][1], "Savings");
+        app.act(&action("deleteGroup", 0, json!({})));
+        assert_eq!(app.store.wallet_groups().0.len(), 2);
+        app.act(&action("deleteGroup", 1, json!({})));
+        assert_eq!(app.store.wallet_groups().0, ["Main"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_icons_use_chain_and_token_identity() {
+        use web::Application;
+        for chain in Chain::all() {
+            assert_eq!(web::bundled_icon(chain.as_ref()), Some(format!("/icons/{chain}.svg")));
+        }
+        let (mut app, dir) = test_app("browser_tokens");
+        app.wallet_service.watch_address("Test", Chain::Ethereum, "0x9858EfFD232B4033E47d90003D41EC34EcaEda94").unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        let id = AssetId::from_token(Chain::Ethereum, "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48");
+        app.assets.push(Asset::new(id, "USD Coin".into(), "USDC".into(), 6, primitives::AssetType::ERC20));
+        assert!(app.token_icons().next().is_none());
+        let token_icon = |app: &App| app.view()["assets"].as_array().unwrap().iter().find(|asset| asset["symbol"] == "USDC").unwrap()["icon"].clone();
+        assert_eq!(token_icon(&app), "/icons/usdc.svg");
+        app.assets.last_mut().unwrap().id = AssetId::from_token(Chain::Ethereum, "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2");
+        let url = "https://assets.gemwallet.com/blockchains/ethereum/assets/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2/logo.png";
+        assert_eq!(app.token_icons().collect::<Vec<_>>(), [url]);
+        assert_eq!(token_icon(&app), web::token_icon(url));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_network_checklist_tracks_enabled_chains_after_reordering() {
+        use serde_json::json;
+        use web::Application;
+        let (mut app, dir) = test_app("web_networks");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        app.wallet_service.create_wallet("Test".into(), words, Zeroizing::default(), Some(Zeroizing::new("test unlock".into()))).unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        let action = |name: &str, index: usize| serde_json::from_value(json!({"revision":1,"name":name,"index":index})).unwrap();
+        app.act(&action("chains", 0));
+        for (step, enabled) in [true, false, true].into_iter().enumerate() {
+            let view = app.view();
+            assert_eq!(view["page"], "manageNetworks");
+            let (index, eth) = view["networks"].as_array().unwrap().iter().enumerate().find(|(_, n)| n["id"] == "ethereum").unwrap();
+            assert_eq!(eth["icon"], "/icons/ethereum.svg");
+            assert_eq!(eth["enabled"], enabled);
+            if step < 2 {
+                app.act(&action("pick", index));
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_receive_keeps_the_selected_account_across_repricing() {
+        use serde_json::json;
+        use web::Application;
+        let (mut app, dir) = test_app("web_receive");
+        let words = app.wallet_service.generate_mnemonic(12).unwrap();
+        let wallet = app.wallet_service.create_wallet("Test".into(), words, Zeroizing::default(), Some(Zeroizing::new("test unlock".into()))).unwrap();
+        let wallet = app.wallet_service.enable_chain(&wallet, Chain::Base).unwrap();
+        let eth = Chain::Ethereum.as_asset_id();
+        let base = Chain::Base.as_asset_id();
+        let mut balance = AssetBalance::new(eth.clone(), 750_000_000_000_000_000u128.into());
+        balance.balance.staked = 250_000_000_000_000_000u128.into();
+        app.store.save_balances(&wallet.id, vec![balance, AssetBalance::new(base.clone(), 2_000_000_000_000_000_000u128.into())]).unwrap();
+        let price = |value| Price::new(value, 5.0, primitives::DateTime::now(), primitives::PriceProvider::Coingecko);
+        app.store.save_prices([(base.to_string(), price(100.0)), (eth.to_string(), price(100.0))].into()).unwrap();
+        app.onboarding = None;
+        app.reload_active_wallet_data();
+        let open = |app: &mut App, index: usize, card: &serde_json::Value| {
+            app.act(&serde_json::from_value(json!({"name":"receive","revision":1,"index":index,"fields":{"asset":card["id"],"address":card["address"]}})).unwrap());
+        };
+        let home = app.view();
+        assert_eq!(home["assets"][0]["native"], true);
+        open(&mut app, 0, &home["assets"][0]["holdings"][0]);
+        let first = app.view();
+        assert_eq!(first["cards"][0]["id"], base.to_string());
+        open(&mut app, 0, &first["cards"][1]);
+        let second = app.view();
+        assert_eq!(second["selected"], 1);
+        assert_eq!(second["cards"][1]["amount"], "1");
+        assert_eq!(second["breakdown"], json!([["Available", "0.75", "$75.00"], ["Staked", "0.25", "$25.00"]]));
+        Application::handle_background(
+            &mut app,
+            BackgroundEvent::PricesLoaded {
+                wallet_id: Some(wallet.id),
+                refresh_id: 0,
+                outcome: PriceFetchOutcome {
+                    prices: [(eth.to_string(), price(500.0))].into(),
+                    errors: HashMap::new(),
+                },
+            },
+        );
+        let updated = app.view();
+        assert_eq!(updated["selected"], 0);
+        assert_eq!(updated["cards"][0]["id"], eth.to_string());
+        assert_eq!(updated["cards"][0]["value"], "$500.00");
+        app.balances_hidden = true;
+        let hidden = app.view();
+        assert!(hidden["cards"].as_array().unwrap().iter().all(|c| c["amount"].is_null() && c["value"].is_null()));
+        assert_eq!(hidden["breakdown"], json!([]));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_phrase_import_rechecks_edits_before_confirmation() {
+        use web::Application;
+        let (mut app, dir) = test_app("web_phrase");
+        let action = |name: &str, fields: serde_json::Value| serde_json::from_value(serde_json::json!({"revision":1,"name":name,"index":1,"fields":fields})).unwrap();
+        app.act(&action("start", serde_json::json!({})));
+        let form = app.view();
+        assert_eq!(form["page"], "import");
+        assert_eq!(form["sizes"], serde_json::json!(OnboardingState::BIP39_SIZES));
+        assert_eq!(form["dictionary"].as_str().unwrap().split_whitespace().count(), 2048);
+        app.act(&action("import", serde_json::json!({"name":"Test","secret":"zzz ".repeat(12)})));
+        assert!(app.view()["error"].is_string());
+        let words = app.wallet_service.generate_mnemonic(24).unwrap();
+        let mut addresses = serde_json::Value::Null;
+        for extra in ["", "alternate"] {
+            app.act(&action("import", serde_json::json!({"name":"Test","secret":words.join(" "),"extra":extra})));
+            let preview = app.view();
+            assert_eq!(preview["page"], "preview");
+            assert!(preview["addresses"].as_array().is_some_and(|a| a.len() == 3));
+            assert!(addresses != preview["addresses"]);
+            addresses = preview["addresses"].clone();
+            app.act(&action("back", serde_json::json!({})));
+            assert_eq!(app.view()["size"], 24);
+        }
+        assert!(!app.store.has_wallets());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn browser_watch_wallet_routes_receive_and_rejects_sending() {
         use web::Application;
         let (mut app, dir) = test_app("web_watch");
@@ -8973,11 +9270,31 @@ mod tests {
         app.act(&action("key", chain, serde_json::json!({"name":"Read only","secret":address})));
         let home = app.view();
         assert_eq!(home["watch"], true);
+        assert_eq!(home["wallets"][0]["actions"], serde_json::json!(["verifyText"]));
+        for name in ["exportKey", "exportSeed", "signText"] {
+            app.act(&action(name, 0, serde_json::json!({})));
+            assert!(app.modal.is_none());
+        }
+        app.act(&action("verifyText", 0, serde_json::json!({})));
+        let picker = app.view();
+        let accounts = picker["accounts"].as_array().unwrap();
+        let eth = accounts.iter().position(|a| a["address"] == address).unwrap();
+        let external = accounts.iter().position(|a| a["address"] == "").unwrap();
+        app.act(&action("pick", eth, serde_json::json!({})));
+        assert_eq!(app.view()["page"], "verifyMessage");
+        assert_eq!(app.view()["address"], address);
+        app.act(&action("back", 0, serde_json::json!({})));
+        app.act(&action("pick", external, serde_json::json!({})));
+        assert_eq!(app.view()["address"], "");
+        app.act(&action("back", 0, serde_json::json!({})));
+        app.act(&action("back", 0, serde_json::json!({})));
         let holding = &home["assets"][0]["holdings"][0];
         let fields = serde_json::json!({"asset":holding["id"],"address":holding["address"]});
         app.act(&action("receive", 0, fields.clone()));
         let receive = app.view();
         assert_eq!(receive["page"], "receive");
+        assert_eq!(receive["send"], false);
+        assert_eq!(receive["swap"], false);
         assert_eq!(receive["address"], holding["address"]);
         assert!(!receive["qr"].as_array().unwrap().is_empty());
         app.act(&action("back", 0, serde_json::json!({})));

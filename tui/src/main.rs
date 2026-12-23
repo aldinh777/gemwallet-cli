@@ -102,7 +102,7 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options, Stri
             "--help" | "-h" => {
                 println!(
                     "Gem Wallet TUI\n\nUsage: {} [--data-dir PATH] [--backup FILE | --restore FILE | --serve]\n\n\
-                     Options:\n  -d, --data-dir PATH  Use this wallet directory\n  -b, --backup FILE    Create an encrypted backup\n  -r, --restore FILE   Restore an encrypted backup\n  --serve              Serve one password-protected HTTPS session on port 8443\n  -h, --help           Show help",
+                     Options:\n  -d, --data-dir PATH  Use this wallet directory\n  -b, --backup FILE    Create an encrypted backup\n  -r, --restore FILE   Restore an encrypted backup\n  --serve              Serve on port 8443 (local HTTP, remote HTTPS, no browser sign-in)\n  -h, --help           Show help",
                     env!("CARGO_BIN_NAME")
                 );
                 std::process::exit(0);
@@ -114,6 +114,25 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options, Stri
         return Err("Cannot combine browser access and backups".into());
     }
     Ok(Options { data_dir, backup, serve })
+}
+
+async fn open_app(store: Arc<LocalStore>, remember_allowed: bool) -> (App, mpsc::UnboundedReceiver<app::BackgroundEvent>) {
+    let wallet_service = match WalletService::open(store.clone(), remember_allowed) {
+        Ok(service) => Arc::new(service),
+        Err(error) => {
+            eprintln!("failed to initialize keystore: {error}");
+            std::process::exit(1);
+        }
+    };
+    let network = Arc::new(WalletNetwork::new(store.clone()));
+    network.seed_default_public_nodes().await;
+
+    let (event_tx, event_rx) = mpsc::unbounded_channel();
+    let mut app = App::new(store, wallet_service, network, event_tx);
+    if let Ok(value) = std::env::var("GEMWALLET_REFRESH_SECONDS") {
+        app.refresh_seconds = value.parse::<u32>().ok().filter(|n| *n >= 30).unwrap_or(0);
+    }
+    (app, event_rx)
 }
 
 #[tokio::main]
@@ -134,17 +153,6 @@ async fn main() {
         println!("{}", if import { "Wallet archive restored" } else { "Encrypted backup created" });
         return;
     }
-    let browser = if serve {
-        match web::connect().await {
-            Ok(socket) => Some(socket),
-            Err(error) => {
-                eprintln!("browser listener failed: {error}");
-                std::process::exit(1);
-            }
-        }
-    } else {
-        None
-    };
     let store = match LocalStore::open_exclusive(data_dir) {
         Ok(store) => Arc::new(store),
         Err(error) => {
@@ -152,31 +160,24 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    let wallet_service = match WalletService::open(store.clone(), browser.is_none()) {
-        Ok(service) => Arc::new(service),
-        Err(error) => {
-            eprintln!("failed to initialize keystore: {error}");
-            std::process::exit(1);
-        }
-    };
-    let mut requests = (browser.is_none() && std::env::var("DEBUG").as_deref() == Ok("1")).then(debug_log::request_logs);
-    let network = Arc::new(WalletNetwork::new(store.clone()));
-    network.seed_default_public_nodes().await;
-
-    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
-    let mut app = App::new(store, wallet_service, network, event_tx);
-    app.debug_log.enabled = requests.is_some();
-    if let Ok(value) = std::env::var("GEMWALLET_REFRESH_SECONDS") {
-        app.refresh_seconds = value.parse::<u32>().ok().filter(|n| *n >= 30).unwrap_or(0);
-    }
-    if let Some(session) = browser {
-        if let Err(error) = session.run(app, event_rx).await {
-            eprintln!("browser session ended: {error}");
+    if serve {
+        let result = web::serve(store.data_dir().join("token-icons"), |session| async {
+            let (mut app, events) = open_app(store.clone(), false).await;
+            let result = session.run(&mut app, events).await;
+            app.wallet_service.clear_session();
+            result
+        })
+        .await;
+        if let Err(error) = result {
+            eprintln!("browser listener failed: {error}");
             std::process::exit(1);
         }
         return;
     }
 
+    let mut requests = (std::env::var("DEBUG").as_deref() == Ok("1")).then(debug_log::request_logs);
+    let (mut app, mut event_rx) = open_app(store, true).await;
+    app.debug_log.enabled = requests.is_some();
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if KEYBOARD_ENHANCEMENT_ENABLED.swap(false, Ordering::Relaxed) {

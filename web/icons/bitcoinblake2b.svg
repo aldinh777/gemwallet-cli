@@ -1,0 +1,20 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2=".6" y2="1">
+      <stop stop-color="#945410"/>
+      <stop offset=".34" stop-color="#fff3a8"/>
+      <stop offset=".6" stop-color="#e8b947"/>
+      <stop offset=".85" stop-color="#ffef9d"/>
+      <stop offset="1" stop-color="#a66210"/>
+    </linearGradient>
+    <linearGradient id="coin" x1=".3" y1="0" x2=".7" y2="1">
+      <stop stop-color="#bc811e"/>
+      <stop offset=".48" stop-color="#f6d66e"/>
+      <stop offset="1" stop-color="#c08720"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="31.5" fill="url(#rim)" stroke="#946011"/>
+  <circle cx="32" cy="32" r="26.5" fill="url(#coin)" stroke="#b47b18"/>
+  <path fill="#fff2a7" stroke="#88520c" stroke-width="1.1" stroke-linejoin="round" fill-rule="evenodd"
+        d="M26 11h4v6h3v-6h4v6.3c6 .9 9 3.1 9 7.7 0 3-1.5 5.2-4.3 6.4C46 32.5 48 35 48 38.6c0 5.3-4.3 8-11 8.5V53h-4v-5.8h-3V53h-4v-5.8h-8l1-5h3V22h-4v-5h8zM29 22v7.5h4c3.7 0 5.6-1.4 5.6-3.8S36.5 22 33 22zm0 12.5v8h4.5c4.5 0 7-1.3 7-4s-2.5-4-7-4z"/>
+</svg>

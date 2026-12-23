@@ -132,8 +132,11 @@ fn substrate_path(chain: Chain, path: &str) -> Option<&str> {
     }
 }
 
-fn address_type_label(app: &App, chain: Chain, address: &str) -> Option<&'static str> {
-    let wallet = app.active_wallet.as_ref();
+pub(crate) fn address_type_label(app: &App, chain: Chain, address: &str) -> Option<&'static str> {
+    wallet_address_type_label(app, app.active_wallet.as_ref(), chain, address)
+}
+
+pub(crate) fn wallet_address_type_label(app: &App, wallet: Option<&primitives::Wallet>, chain: Chain, address: &str) -> Option<&'static str> {
     if is_bitcoin_address_chain(chain) {
         return bitcoin_address_type_for_account(wallet, chain, address).map(BitcoinAddressType::label);
     }
@@ -1313,6 +1316,17 @@ impl DisplayRate {
         Span::styled(estimate.unwrap_or_default(), Style::default().fg(CONVERSION))
     }
 
+    pub(crate) fn signed_pnl(&self, amount: f64) -> String {
+        let absolute = self.format_converted(amount.abs());
+        if amount > 0.0 {
+            format!("+{absolute}")
+        } else if amount < 0.0 {
+            format!("-{absolute}")
+        } else {
+            absolute
+        }
+    }
+
     fn format_converted(&self, amount: f64) -> String {
         match self.currency {
             DisplayCurrency::Usd => format_usd_balance(amount),
@@ -1366,7 +1380,7 @@ fn format_usd_amount(usd_value: f64, max_decimals: i64) -> String {
     format!("${}", add_thousands_separator(&plain, ',', '.'))
 }
 
-fn format_price_spans(rate: &DisplayRate, price: Option<&Price>) -> Vec<Span<'static>> {
+pub(crate) fn format_price_spans(rate: &DisplayRate, price: Option<&Price>) -> Vec<Span<'static>> {
     format_market_price_spans(rate, price.map(|price| price.price), price.map(|price| price.price_change_percentage_24h))
 }
 
@@ -1454,15 +1468,7 @@ fn format_pnl_amount(rate: &DisplayRate, amount: f64, pct: f64) -> (String, Colo
         MUTED
     };
 
-    let absolute = rate.format_converted(amount.abs());
-    let signed = if amount > 0.0 {
-        format!("+{absolute}")
-    } else if amount < 0.0 {
-        format!("-{absolute}")
-    } else {
-        absolute
-    };
-    (signed, color)
+    (rate.signed_pnl(amount), color)
 }
 
 fn portfolio_title(rate: &DisplayRate, hidden: bool, groups: &[PortfolioGroup], defi: Option<(f64, Option<f64>)>) -> Line<'static> {
@@ -1575,13 +1581,7 @@ fn receive_balance_row(label: Span<'static>, amount: Span<'static>, value: Span<
 }
 
 fn receive_breakdown(balance: &AssetBalance, asset: &Asset, price: Option<&Price>, rate: &DisplayRate, hidden: bool, width: u16) -> Vec<Line<'static>> {
-    let balance = &balance.balance;
-    let components = [("Staked", &balance.staked), ("Frozen", &balance.frozen), ("Locked", &balance.locked)];
-    let mut restricted = components.into_iter().filter(|(_, amount)| **amount != num_bigint::BigUint::ZERO).peekable();
-    if restricted.peek().is_none() {
-        return Vec::new();
-    }
-    let mut rows = std::iter::once(("Available", &balance.available)).chain(restricted).peekable();
+    let mut rows = crate::app::receive_components(balance).into_iter().peekable();
     let mut lines = Vec::new();
     while let Some((label, amount)) = rows.next() {
         let branch = if rows.peek().is_some() { "├─" } else { "╰─" };
@@ -1711,6 +1711,9 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
         ]));
         if !local_scan {
             lines.extend(receive_account_details(app, holding, type_label, balance, &balance_status));
+            if let Some(url) = app.network.explorer_address_url(chain, &holding.address) {
+                lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
+            }
         }
         if unsupported_contract {
             let warning = if chain == Chain::Ton { "Signing disabled" } else { "Signing and activation disabled" };
@@ -1748,7 +1751,7 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
     );
 }
 
-fn receive_account_details<'a>(app: &'a App, holding: &ChainHolding, type_label: Option<&str>, balance: Option<&AssetBalance>, balance_status: &FetchStatus) -> Vec<Line<'a>> {
+pub(crate) fn receive_account_details<'a>(app: &'a App, holding: &ChainHolding, type_label: Option<&str>, balance: Option<&AssetBalance>, balance_status: &FetchStatus) -> Vec<Line<'a>> {
     let asset = &holding.asset;
     let chain = asset.chain();
     let mut lines = Vec::new();
@@ -1786,9 +1789,6 @@ fn receive_account_details<'a>(app: &'a App, holding: &ChainHolding, type_label:
             None => Span::styled("Checking...", Style::default().fg(MUTED)),
         };
         lines.push(Line::from(vec![Span::styled("Status  : ", Style::default().fg(MUTED)), status_span]));
-    }
-    if let Some(url) = app.network.explorer_address_url(chain, &holding.address) {
-        lines.push(Line::from(vec![Span::styled("Explorer: ", Style::default().fg(MUTED)), Span::raw(url)]));
     }
     lines
 }
@@ -2062,7 +2062,7 @@ fn render_send(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(info, summary);
 }
 
-fn scan_status(app: &App, holding: &ChainHolding) -> Line<'static> {
+pub(crate) fn scan_status(app: &App, holding: &ChainHolding) -> Line<'static> {
     if holding.balance.is_some() {
         Line::from(Span::styled("✓ Synced", Style::default().fg(SUCCESS)))
     } else if app.monero_error.is_some() {
@@ -3064,7 +3064,7 @@ fn lock_password_field(passphrase: &str, focused: bool) -> Line<'static> {
     ])
 }
 
-fn export_details(wallet: &primitives::Wallet, kind: &WalletSecret) -> Vec<Line<'static>> {
+pub(crate) fn export_details(wallet: &primitives::Wallet, kind: &WalletSecret) -> Vec<Line<'static>> {
     let row = |label: &str, value: String, color| Line::from(vec![Span::raw(format!("{label:<7} : ")), Span::styled(value, Style::default().fg(color))]);
     let mut lines = vec![row("Wallet", wallet.name.clone(), WARN)];
     let (chain, address) = match kind {

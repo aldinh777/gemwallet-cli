@@ -167,7 +167,9 @@ impl WalletGroups {
 impl LocalState {
     fn insert_or_replace_wallet(&mut self, wallet: &Wallet) {
         if let Some(existing) = self.wallets.iter_mut().find(|item| item.id == wallet.id) {
+            let icon = existing.image_url.take();
             *existing = wallet.clone();
+            existing.image_url = icon;
         } else {
             self.wallet_groups.membership.insert(wallet.id.id(), self.wallet_groups.selected);
             self.wallets.push(wallet.clone());
@@ -683,25 +685,34 @@ impl LocalStore {
         self.commit(&mut current, state)
     }
 
-    pub fn move_wallet(&self, wallet_id: &WalletId, move_up: bool) -> Result<Option<usize>, String> {
+    pub fn move_wallet(&self, wallet_id: &WalletId, target: usize) -> Result<(), String> {
         let mut current = self.lock_state();
         let mut state = current.clone();
         let visible: Vec<_> = state.wallets.iter().enumerate().filter_map(|(index, wallet)| state.wallet_groups.contains(&wallet.id).then_some(index)).collect();
         let position = visible.iter().position(|&index| &state.wallets[index].id == wallet_id).ok_or_else(|| format!("unknown wallet id: {wallet_id}"))?;
-        let new_position = if move_up { position.checked_sub(1) } else { (position + 1 < visible.len()).then_some(position + 1) };
-        let Some(new_position) = new_position else {
-            return Ok(None);
-        };
-
-        state.wallets.swap(visible[position], visible[new_position]);
+        if target >= visible.len() {
+            return Err("Invalid wallet position".into());
+        }
+        if position == target {
+            return Ok(());
+        }
+        if target < position {
+            for i in (target..position).rev() {
+                state.wallets.swap(visible[i], visible[i + 1]);
+            }
+        } else {
+            for i in position..target {
+                state.wallets.swap(visible[i], visible[i + 1]);
+            }
+        }
         for (index, wallet) in state.wallets.iter_mut().enumerate() {
             wallet.index = index as i32;
         }
-        self.commit(&mut current, state)?;
-        Ok(Some(new_position))
+        self.commit(&mut current, state)
     }
 
-    pub fn rename_wallet(&self, wallet_id: &WalletId, new_name: &str) -> Result<Wallet, String> {
+    pub fn edit_wallet(&self, draft: &Wallet, new_name: &str) -> Result<Wallet, String> {
+        let wallet_id = &draft.id;
         let trimmed = new_name.trim();
         if trimmed.is_empty() {
             return Err("Wallet name cannot be empty".to_string());
@@ -712,6 +723,7 @@ impl LocalStore {
             return Err(format!("unknown wallet id: {wallet_id}"));
         };
         wallet.name = trimmed.to_string();
+        wallet.image_url.clone_from(&draft.image_url);
         let updated = wallet.clone();
         self.commit(&mut current, state)?;
         Ok(updated)
@@ -1412,7 +1424,7 @@ mod tests {
     fn test_wallet_groups_migrate_and_reorder_independently() {
         let dir = temp_dir("inactive_wallet_order");
         let store = LocalStore::open(Some(dir.clone())).unwrap();
-        let ids = ["first", "hidden", "last"].map(|name| WalletId::Multicoin(name.into()));
+        let ids = ["first", "hidden", "last", "fourth"].map(|name| WalletId::Multicoin(name.into()));
         for id in &ids {
             let wallet = Wallet {
                 id: id.clone(),
@@ -1428,7 +1440,12 @@ mod tests {
         let store = LocalStore::open(Some(dir.clone())).unwrap();
         assert_eq!(store.wallet_groups(), (vec!["Main".into(), "Inactive".into()], 0));
         assert!(store.change_wallet_group(GroupChange::Delete(0), None).is_err());
-        assert_eq!(store.move_wallet(&ids[2], true).unwrap(), Some(0));
+        assert!(store.move_wallet(&ids[0], 3).is_err());
+        store.move_wallet(&ids[3], 0).unwrap();
+        assert_eq!(store.wallets().iter().map(|w| &w.id).collect::<Vec<_>>(), [&ids[3], &ids[1], &ids[0], &ids[2]]);
+        store.move_wallet(&ids[3], 2).unwrap();
+        store.delete_wallet(&ids[3]).unwrap();
+        store.move_wallet(&ids[2], 0).unwrap();
         assert_eq!(store.active_wallets()[0].id, ids[2]);
         assert_eq!(store.wallets()[1].id, ids[1]);
         store.delete_wallet(&ids[2]).unwrap();
@@ -1658,8 +1675,8 @@ mod tests {
         assert_eq!(reopened.current_wallet().unwrap().name, "Main");
         assert_eq!(reopened.wallet_balances(&wallet.id).get(&Chain::Ethereum.as_asset_id().to_string()).unwrap().balance.available, 42u32.into());
 
-        assert!(reopened.rename_wallet(&wallet.id, "   ").is_err());
-        let renamed = reopened.rename_wallet(&wallet.id, "  Cold Vault  ").unwrap();
+        assert!(reopened.edit_wallet(&wallet, "   ").is_err());
+        let renamed = reopened.edit_wallet(&wallet, "  Cold Vault  ").unwrap();
         assert_eq!(renamed.name, "Cold Vault");
         let reopened_again = LocalStore::open(Some(dir.clone())).unwrap();
         assert_eq!(reopened_again.current_wallet().unwrap().name, "Cold Vault");
