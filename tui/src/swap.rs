@@ -552,6 +552,30 @@ impl SwapForm {
         }
     }
 
+    pub(crate) fn browser_fields(&self, app: &App) -> [(SwapField, &'static str, String); 6] {
+        self.input_fields(app).map(|(field, label, value)| {
+            let value = match field {
+                SwapField::Amount => self.amount.clone(),
+                SwapField::Slippage => self.slippage.clone(),
+                _ => value,
+            };
+            (field, label, value)
+        })
+    }
+
+    pub(crate) fn select_browser_field(&mut self, field: SwapField) {
+        self.field = field as usize;
+    }
+
+    pub(crate) fn browser_confirmation(&self) -> Option<&'static str> {
+        match &self.stage {
+            SwapStage::HighImpact { .. } => Some("Accept high price impact"),
+            SwapStage::Confirm { .. } if self.error.is_some() => Some("Retry review"),
+            SwapStage::Confirm { .. } => Some("Sign and submit swap"),
+            _ => None,
+        }
+    }
+
     pub(crate) fn focused_field(&self) -> SwapField {
         SwapField::FIELDS[self.field]
     }

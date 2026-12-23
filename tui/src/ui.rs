@@ -1298,7 +1298,7 @@ impl DisplayRate {
         self.units_per_usd.map(|rate| usd * rate).filter(|n| n.is_finite() && *n >= 0.0)
     }
 
-    fn balance(&self, usd: f64) -> String {
+    pub(crate) fn balance(&self, usd: f64) -> String {
         self.convert(usd).map_or_else(|| "-".into(), |amount| self.format_converted(amount))
     }
 
@@ -3121,7 +3121,7 @@ fn message_action(frame: &mut Frame, area: Rect, field: MessageField, action: &s
     frame.render_widget(line, area);
 }
 
-fn signing_summary(wallet: &str, account: &primitives::Account) -> Vec<Line<'static>> {
+pub(crate) fn signing_summary(wallet: &str, account: &primitives::Account) -> Vec<Line<'static>> {
     let mut lines = vec![
         message_detail("Wallet", wallet),
         message_detail("Network", ChainAsset::from_chain(account.chain).network_name),
@@ -3376,9 +3376,9 @@ fn render_seed_grid(frame: &mut Frame, area: Rect, words: &[&str], passphrase: O
     }
 }
 
-fn render_utxo_review(frame: &mut Frame, area: Rect, app: &App, asset: &Asset, plan: &primitives::UtxoPlan, memo: Option<&str>) {
+pub(crate) fn utxo_sections(app: &App, asset: &Asset, plan: &primitives::UtxoPlan, memo: Option<&str>, width: usize) -> [(&'static str, Vec<Line<'static>>); 4] {
     let rate = app.display_rate();
-    let width = usize::from(area.width.saturating_sub(4).max(1));
+
     let row = |lines: &mut Vec<Line<'static>>, mut label: String, value: &num_bigint::BigUint| {
         let units = BigNumberFormatter::plain_value(value, asset.decimals).unwrap_or_else(|_| value.to_string());
         let amount = Span::styled(format!("  {units} {}", asset.symbol), Style::default().fg(ACCENT));
@@ -3421,7 +3421,11 @@ fn render_utxo_review(frame: &mut Frame, area: Rect, app: &App, asset: &Asset, p
     summary.push(Line::from(format!("Tag/Memo: {}", memo.unwrap_or("-"))));
     row(&mut summary, "Amount:".into(), &amount);
     row(&mut summary, "Total:".into(), &(amount + plan.fee));
-    let sections = [("From", from), ("Input", inputs), ("Output", outputs), ("", summary)];
+    [("From", from), ("Input", inputs), ("Output", outputs), ("", summary)]
+}
+
+fn render_utxo_review(frame: &mut Frame, area: Rect, app: &App, asset: &Asset, plan: &primitives::UtxoPlan, memo: Option<&str>) {
+    let sections = utxo_sections(app, asset, plan, memo, usize::from(area.width.saturating_sub(4).max(1)));
     let sections = sections.map(|(title, lines)| {
         let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
         let height = paragraph.line_count(area.width.saturating_sub(4)) + 2;
@@ -3601,6 +3605,181 @@ fn render_swap(frame: &mut Frame, area: Rect, app: &App, form: &crate::swap::Swa
     frame.render_widget(footer(), actions);
 }
 
+pub(crate) fn transfer_review(app: &App, prepared: &crate::network::PreparedTransfer) -> Option<(&'static str, Vec<Line<'static>>)> {
+    let rate = app.display_rate();
+    let fee_id = &prepared.load_data.fee.fee_asset;
+    let native = Asset::from_chain(fee_id.chain);
+    let fee_asset = std::iter::once(&prepared.asset)
+        .chain(&app.assets)
+        .chain(WALLET_DEFAULT_ASSETS.iter().map(|entry| entry.asset))
+        .chain(std::iter::once(&native))
+        .find(|asset| &asset.id == fee_id);
+    let fee_value = &prepared.load_data.fee.fee;
+    let (fee, fee_estimate) = if let Some(asset) = fee_asset {
+        let units = BigNumberFormatter::plain_value(fee_value, asset.decimals).unwrap_or_else(|_| fee_value.to_string());
+        (format!("{units} {}", asset.symbol), rate.transaction_estimate(app, fee_value, asset.decimals, fee_id))
+    } else {
+        (format!("{fee_value} atomic units ({fee_id})"), Span::default())
+    };
+    let fee_label = if prepared.chain == Chain::Ton { "Est. fee" } else { "Fee     " };
+    let fee_line = Line::from(vec![Span::raw(format!("{fee_label}: {fee}")), fee_estimate, Span::raw(format!(" ({:?})", prepared.fee_priority))]);
+    let (title, lines) = if let TransactionInputType::Generic { extra, .. } = &prepared.load_input.input_type
+        && primitives::EVMChain::from_chain(prepared.chain).is_none()
+    {
+        let (target, action, _) = execution_labels(prepared.chain);
+        let data = extra.data.as_ref()?;
+        let payload = if uses_hex(prepared.chain) {
+            primitives::hex::encode_with_0x(data)
+        } else {
+            format!("{:?}", String::from_utf8_lossy(data))
+        };
+        let mut lines = vec![
+            Line::from(format!("Network    {}", prepared.chain)),
+            Line::from(format!("Sender     {}", prepared.from_address)),
+            Line::from(format!("{target}   {}", extra.to)),
+            fee_line,
+        ];
+        if accepts_value(prepared.chain) {
+            lines.push(Line::from(format!("Attached   {} {} (base units)", prepared.value, prepared.asset.symbol)));
+        }
+        let metadata = &prepared.load_input.metadata;
+        if let Ok(sequence) = metadata.get_sequence() {
+            lines.push(Line::from(format!("Sequence / round   {sequence}")));
+        }
+        if let Ok(id) = metadata.get_chain_id() {
+            lines.push(Line::from(format!("Chain ID   {id}")));
+        }
+        if let primitives::TransactionLoadMetadata::Polkadot { genesis_hash, transaction_version, .. } = metadata {
+            lines.push(Line::from(format!("Genesis {genesis_hash} / transaction version {transaction_version}")));
+        }
+        if let Some(call) = &prepared.contract_method {
+            lines.push(Line::from(format!("{} {:?}", call.method.signature(), call.arguments)));
+        }
+        let Ok(details) = gemstone::execution::execution_details(&prepared.load_input) else { return None };
+        lines.extend(details.into_iter().map(Line::from));
+        if prepared.load_data.fee.gas_limit > 1u32.into() {
+            let unit = match prepared.chain {
+                Chain::Tron => "Fee limit (SUN)",
+                Chain::Sui => "Estimated gas budget (MIST)",
+                Chain::Solana => "Compute units",
+                _ => "Gas / resource limit",
+            };
+            lines.push(Line::from(format!("{unit} {}", prepared.load_data.fee.gas_limit)));
+        }
+        lines.push(Line::from(format!("{action} ({} bytes)", data.len())));
+        lines.push(Line::from(payload));
+        let warning = match prepared.chain {
+            Chain::Stellar if extra.to.starts_with('C') => "Verify Soroban invocation, arguments and authorized operations.",
+            Chain::Stellar => "Maximum trust limit. A new trustline increases the reserve.",
+            Chain::Tron if data.starts_with(&[0x09, 0x5e, 0xa7, 0xb3]) => "Possible token approval. Verify spender and allowance before signing.",
+            Chain::Xrp => "A new trustline can increase the account reserve.",
+            Chain::Polkadot | Chain::Kusama | Chain::Bittensor => "Undecoded SCALE. Verify every byte, including transfers and permissions.",
+            Chain::InternetComputer => "Canister fees may apply. A request ID only confirms submission.",
+            Chain::Solana => "The fee payer is a writable signer. Check account order and permissions.",
+            _ => "Check the entire call. Fees are estimates. Calls may move assets or grant permissions.",
+        };
+        lines.push(Line::styled(warning, Style::default().fg(WARN)));
+        ("Review Execution", lines)
+    } else if let TransactionInputType::Generic { extra, .. } = &prepared.load_input.input_type {
+        let primitives::TransactionLoadMetadata::Evm { nonce, chain_id, .. } = &prepared.load_input.metadata else {
+            return None;
+        };
+        let Some(data) = &extra.data else { return None };
+        let value = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| format!("{} atomic units", prepared.value));
+        let gas = &prepared.load_data.fee;
+        let mut lines = vec![
+            Line::from(format!("Network    {} (chain ID {chain_id})", prepared.chain)),
+            Line::from(format!("From       {}", prepared.from_address)),
+            Line::from(format!("Contract   {}", extra.to)),
+            Line::from(if prepared.chain == Chain::Tempo {
+                "Value      0".into()
+            } else {
+                format!("Value      {value} {}", prepared.asset.symbol)
+            }),
+            Line::from(format!("Nonce      {nonce}")),
+            Line::from(format!(
+                "Gas limit  {}   Max per gas {}   Priority {} (base units)",
+                gas.gas_limit,
+                gas.gas_price_type.gas_price(),
+                gas.gas_price_type.priority_fee()
+            )),
+            fee_line,
+        ];
+        if fee_id.is_token() {
+            lines.push(Line::from(format!("Fee asset  {fee_id}")));
+        }
+        if let Some(call) = &prepared.contract_method {
+            lines.push(Line::styled(format!("Method     {}", call.method.signature()), Style::default().fg(ACCENT)));
+            for (_, label, value) in call.fields() {
+                lines.push(Line::from(format!("{label}  {value:?}")));
+            }
+        }
+        if let Some(approval) = &extra.approval {
+            let warning = if approval.is_unlimited { "Potentially unlimited approval" } else { "Approval" };
+            lines.push(Line::styled(format!("{warning}   {} (raw units) for {}", approval.value, approval.token), Style::default().fg(WARN)));
+            lines.push(Line::styled(format!("Spender    {}", approval.spender), Style::default().fg(WARN)));
+        }
+        if let Some(operator) = gem_evm::transaction::decode_nft_collection_approval_operator(data) {
+            lines.push(Line::styled(format!("Approve all NFTs for {operator}"), Style::default().fg(WARN)));
+        }
+        if let Some(recipient) = gem_evm::transaction::decode_token_transfer_recipient(data) {
+            lines.push(Line::from(format!("Token recipient  {recipient}")));
+        }
+        lines.push(Line::from(format!("Calldata ({} bytes)", data.len())));
+        lines.push(Line::from(primitives::hex::encode_with_0x(data)));
+        lines.push(Line::styled("Verify the raw call. Gas estimation cannot guarantee its effects.", Style::default().fg(WARN)));
+        ("Review Contract Call", lines)
+    } else if matches!(prepared.load_input.input_type, TransactionInputType::Account { .. }) {
+        let account_type = address_type_label(app, prepared.chain, &prepared.from_address).map(|label| format!("{label} ")).unwrap_or_default();
+        (
+            "Review Activation",
+            vec![
+                Line::from(Span::styled("Confirm Account Activation", Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
+                Line::from(""),
+                Line::from(format!("Chain   : {}", prepared.chain)),
+                Line::from(format!("Account : {}", prepared.from_address)),
+                Line::from(format!("Action  : Deploy {account_type}Account{}", if prepared.chain == Chain::Ton { " (no transfer)" } else { "" })),
+                fee_line,
+            ],
+        )
+    } else {
+        let amount = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| prepared.value.to_string());
+        let estimate = rate.transaction_estimate(app, &prepared.value, prepared.asset.decimals, &prepared.asset.id);
+        let max_note = if prepared.load_input.is_max_value && &prepared.asset.id == fee_id {
+            if matches!(prepared.load_data.fee.gas_price_type, primitives::GasPriceType::Regular { .. }) {
+                "  (MAX after fee, Legacy tx)"
+            } else {
+                "  (MAX after fee)"
+            }
+        } else {
+            ""
+        };
+        let mut transfer_lines = vec![
+            Line::from(Span::styled("Confirm Transaction", Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
+            Line::from(""),
+            Line::from(format!("Chain   : {}", prepared.chain)),
+            Line::from(format!("Asset   : {} ({})", prepared.asset.symbol, prepared.asset.name)),
+            Line::from(format!("From    : {}", prepared.from_address)),
+        ];
+        transfer_lines.push(Line::from(format!("To      : {}", prepared.to_address)));
+        transfer_lines.extend([Line::from(vec![Span::raw(format!("Amount  : {amount} {}", prepared.asset.symbol)), estimate, Span::raw(max_note)]), fee_line]);
+        if &prepared.asset.id == fee_id
+            && let Some(fee_uint) = fee_value.to_biguint()
+        {
+            let total_uint = &prepared.value + fee_uint;
+            let total = BigNumberFormatter::plain_value(&total_uint, prepared.asset.decimals).unwrap_or_else(|_| total_uint.to_string());
+            let estimate = rate.transaction_estimate(app, &total_uint, prepared.asset.decimals, &prepared.asset.id);
+            transfer_lines.push(Line::from(vec![Span::raw(format!("Total   : {total} {}", prepared.asset.symbol)), estimate]));
+        }
+        transfer_lines.push(Line::from(format!("Memo    : {}", prepared.memo.as_deref().unwrap_or("-"))));
+        if let Some((source, name)) = app.recipient_name(prepared.chain, &prepared.to_address, prepared.memo.as_deref()) {
+            transfer_lines.push(Line::from(format!("{source:<8}: {}", shorten_mid(&name, 24, 8))));
+        }
+        ("Review Transfer", transfer_lines)
+    };
+    Some((title, lines))
+}
+
 fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     let box_area = if modal.is_transfer_review() {
         transfer_bounds(area, 96, 32)
@@ -3775,10 +3954,14 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             let mut lines = vec![
                 lock_password_field(passphrase, !*remember_focused),
                 #[cfg(any(target_os = "linux", windows))]
-                Line::styled(
-                    format!("{} Remember me for 24 hours", if *remember { "[x]" } else { "[ ]" }),
-                    Style::default().fg(if *remember_focused { ACCENT } else { Color::Reset }),
-                ),
+                if !app.wallet_service.remember_allowed {
+                    Line::from("Browser session only")
+                } else {
+                    Line::styled(
+                        format!("{} Remember me for 24 hours", if *remember { "[x]" } else { "[ ]" }),
+                        Style::default().fg(if *remember_focused { ACCENT } else { Color::Reset }),
+                    )
+                },
                 Line::from(""),
                 shortcut_hints("[Enter] Unlock   [Esc] Browse Locked").style(Style::default().fg(MUTED)),
                 shortcut_hints("[Ctrl+R] Reset Data").style(Style::default().fg(WARN)),
@@ -3792,175 +3975,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             if let Some(plan) = &prepared.utxo_plan {
                 return render_utxo_review(frame, box_area, app, &prepared.asset, plan, prepared.memo.as_deref());
             }
-            let rate = app.display_rate();
-            let fee_id = &prepared.load_data.fee.fee_asset;
-            let native = Asset::from_chain(fee_id.chain);
-            let fee_asset = std::iter::once(&prepared.asset)
-                .chain(&app.assets)
-                .chain(WALLET_DEFAULT_ASSETS.iter().map(|entry| entry.asset))
-                .chain(std::iter::once(&native))
-                .find(|asset| &asset.id == fee_id);
-            let fee_value = &prepared.load_data.fee.fee;
-            let (fee, fee_estimate) = if let Some(asset) = fee_asset {
-                let units = BigNumberFormatter::plain_value(fee_value, asset.decimals).unwrap_or_else(|_| fee_value.to_string());
-                (format!("{units} {}", asset.symbol), rate.transaction_estimate(app, fee_value, asset.decimals, fee_id))
-            } else {
-                (format!("{fee_value} atomic units ({fee_id})"), Span::default())
-            };
-            let fee_label = if prepared.chain == Chain::Ton { "Est. fee" } else { "Fee     " };
-            let fee_line = Line::from(vec![Span::raw(format!("{fee_label}: {fee}")), fee_estimate, Span::raw(format!(" ({:?})", prepared.fee_priority))]);
-            let (title, lines) = if let TransactionInputType::Generic { extra, .. } = &prepared.load_input.input_type
-                && primitives::EVMChain::from_chain(prepared.chain).is_none()
-            {
-                let (target, action, _) = execution_labels(prepared.chain);
-                let Some(data) = extra.data.as_ref() else { return };
-                let payload = if uses_hex(prepared.chain) {
-                    primitives::hex::encode_with_0x(data)
-                } else {
-                    format!("{:?}", String::from_utf8_lossy(data))
-                };
-                let mut lines = vec![
-                    Line::from(format!("Network    {}", prepared.chain)),
-                    Line::from(format!("Sender     {}", prepared.from_address)),
-                    Line::from(format!("{target}   {}", extra.to)),
-                    fee_line,
-                ];
-                if accepts_value(prepared.chain) {
-                    lines.push(Line::from(format!("Attached   {} {} (base units)", prepared.value, prepared.asset.symbol)));
-                }
-                let metadata = &prepared.load_input.metadata;
-                if let Ok(sequence) = metadata.get_sequence() {
-                    lines.push(Line::from(format!("Sequence / round   {sequence}")));
-                }
-                if let Ok(id) = metadata.get_chain_id() {
-                    lines.push(Line::from(format!("Chain ID   {id}")));
-                }
-                if let primitives::TransactionLoadMetadata::Polkadot { genesis_hash, transaction_version, .. } = metadata {
-                    lines.push(Line::from(format!("Genesis {genesis_hash} / transaction version {transaction_version}")));
-                }
-                if let Some(call) = &prepared.contract_method {
-                    lines.push(Line::from(format!("{} {:?}", call.method.signature(), call.arguments)));
-                }
-                let Ok(details) = gemstone::execution::execution_details(&prepared.load_input) else { return };
-                lines.extend(details.into_iter().map(Line::from));
-                if prepared.load_data.fee.gas_limit > 1u32.into() {
-                    let unit = match prepared.chain {
-                        Chain::Tron => "Fee limit (SUN)",
-                        Chain::Sui => "Estimated gas budget (MIST)",
-                        Chain::Solana => "Compute units",
-                        _ => "Gas / resource limit",
-                    };
-                    lines.push(Line::from(format!("{unit} {}", prepared.load_data.fee.gas_limit)));
-                }
-                lines.push(Line::from(format!("{action} ({} bytes)", data.len())));
-                lines.push(Line::from(payload));
-                let warning = match prepared.chain {
-                    Chain::Stellar if extra.to.starts_with('C') => "Verify Soroban invocation, arguments and authorized operations.",
-                    Chain::Stellar => "Maximum trust limit. A new trustline increases the reserve.",
-                    Chain::Tron if data.starts_with(&[0x09, 0x5e, 0xa7, 0xb3]) => "Possible token approval. Verify spender and allowance before signing.",
-                    Chain::Xrp => "A new trustline can increase the account reserve.",
-                    Chain::Polkadot | Chain::Kusama | Chain::Bittensor => "Undecoded SCALE. Verify every byte, including transfers and permissions.",
-                    Chain::InternetComputer => "Canister fees may apply. A request ID only confirms submission.",
-                    Chain::Solana => "The fee payer is a writable signer. Check account order and permissions.",
-                    _ => "Check the entire call. Fees are estimates. Calls may move assets or grant permissions.",
-                };
-                lines.push(Line::styled(warning, Style::default().fg(WARN)));
-                ("Review Execution", lines)
-            } else if let TransactionInputType::Generic { extra, .. } = &prepared.load_input.input_type {
-                let primitives::TransactionLoadMetadata::Evm { nonce, chain_id, .. } = &prepared.load_input.metadata else { return };
-                let Some(data) = &extra.data else { return };
-                let value = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| format!("{} atomic units", prepared.value));
-                let gas = &prepared.load_data.fee;
-                let mut lines = vec![
-                    Line::from(format!("Network    {} (chain ID {chain_id})", prepared.chain)),
-                    Line::from(format!("From       {}", prepared.from_address)),
-                    Line::from(format!("Contract   {}", extra.to)),
-                    Line::from(if prepared.chain == Chain::Tempo {
-                        "Value      0".into()
-                    } else {
-                        format!("Value      {value} {}", prepared.asset.symbol)
-                    }),
-                    Line::from(format!("Nonce      {nonce}")),
-                    Line::from(format!(
-                        "Gas limit  {}   Max per gas {}   Priority {} (base units)",
-                        gas.gas_limit,
-                        gas.gas_price_type.gas_price(),
-                        gas.gas_price_type.priority_fee()
-                    )),
-                    fee_line,
-                ];
-                if fee_id.is_token() {
-                    lines.push(Line::from(format!("Fee asset  {fee_id}")));
-                }
-                if let Some(call) = &prepared.contract_method {
-                    lines.push(Line::styled(format!("Method     {}", call.method.signature()), Style::default().fg(ACCENT)));
-                    for (_, label, value) in call.fields() {
-                        lines.push(Line::from(format!("{label}  {value:?}")));
-                    }
-                }
-                if let Some(approval) = &extra.approval {
-                    let warning = if approval.is_unlimited { "Potentially unlimited approval" } else { "Approval" };
-                    lines.push(Line::styled(format!("{warning}   {} (raw units) for {}", approval.value, approval.token), Style::default().fg(WARN)));
-                    lines.push(Line::styled(format!("Spender    {}", approval.spender), Style::default().fg(WARN)));
-                }
-                if let Some(operator) = gem_evm::transaction::decode_nft_collection_approval_operator(data) {
-                    lines.push(Line::styled(format!("Approve all NFTs for {operator}"), Style::default().fg(WARN)));
-                }
-                if let Some(recipient) = gem_evm::transaction::decode_token_transfer_recipient(data) {
-                    lines.push(Line::from(format!("Token recipient  {recipient}")));
-                }
-                lines.push(Line::from(format!("Calldata ({} bytes)", data.len())));
-                lines.push(Line::from(primitives::hex::encode_with_0x(data)));
-                lines.push(Line::styled("Verify the raw call. Gas estimation cannot guarantee its effects.", Style::default().fg(WARN)));
-                ("Review Contract Call", lines)
-            } else if matches!(prepared.load_input.input_type, TransactionInputType::Account { .. }) {
-                let account_type = address_type_label(app, prepared.chain, &prepared.from_address).map(|label| format!("{label} ")).unwrap_or_default();
-                (
-                    "Review Activation",
-                    vec![
-                        Line::from(Span::styled("Confirm Account Activation", Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
-                        Line::from(""),
-                        Line::from(format!("Chain   : {}", prepared.chain)),
-                        Line::from(format!("Account : {}", prepared.from_address)),
-                        Line::from(format!("Action  : Deploy {account_type}Account{}", if prepared.chain == Chain::Ton { " (no transfer)" } else { "" })),
-                        fee_line,
-                    ],
-                )
-            } else {
-                let amount = BigNumberFormatter::plain_value(&prepared.value, prepared.asset.decimals).unwrap_or_else(|_| prepared.value.to_string());
-                let estimate = rate.transaction_estimate(app, &prepared.value, prepared.asset.decimals, &prepared.asset.id);
-                let max_note = if prepared.load_input.is_max_value && &prepared.asset.id == fee_id {
-                    if matches!(prepared.load_data.fee.gas_price_type, primitives::GasPriceType::Regular { .. }) {
-                        "  (MAX after fee, Legacy tx)"
-                    } else {
-                        "  (MAX after fee)"
-                    }
-                } else {
-                    ""
-                };
-                let mut transfer_lines = vec![
-                    Line::from(Span::styled("Confirm Transaction", Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
-                    Line::from(""),
-                    Line::from(format!("Chain   : {}", prepared.chain)),
-                    Line::from(format!("Asset   : {} ({})", prepared.asset.symbol, prepared.asset.name)),
-                    Line::from(format!("From    : {}", prepared.from_address)),
-                ];
-                transfer_lines.push(Line::from(format!("To      : {}", prepared.to_address)));
-                transfer_lines.extend([Line::from(vec![Span::raw(format!("Amount  : {amount} {}", prepared.asset.symbol)), estimate, Span::raw(max_note)]), fee_line]);
-                if &prepared.asset.id == fee_id
-                    && let Some(fee_uint) = fee_value.to_biguint()
-                {
-                    let total_uint = &prepared.value + fee_uint;
-                    let total = BigNumberFormatter::plain_value(&total_uint, prepared.asset.decimals).unwrap_or_else(|_| total_uint.to_string());
-                    let estimate = rate.transaction_estimate(app, &total_uint, prepared.asset.decimals, &prepared.asset.id);
-                    transfer_lines.push(Line::from(vec![Span::raw(format!("Total   : {total} {}", prepared.asset.symbol)), estimate]));
-                }
-                transfer_lines.push(Line::from(format!("Memo    : {}", prepared.memo.as_deref().unwrap_or("-"))));
-                if let Some((source, name)) = app.recipient_name(prepared.chain, &prepared.to_address, prepared.memo.as_deref()) {
-                    transfer_lines.push(Line::from(format!("{source:<8}: {}", shorten_mid(&name, 24, 8))));
-                }
-                ("Review Transfer", transfer_lines)
-            };
+            let Some((title, lines)) = transfer_review(app, prepared) else { return };
             let content = Paragraph::new(lines).wrap(Wrap { trim: false });
             let height = content.line_count(box_area.width.saturating_sub(2));
             let (body, offset) = review_popup(frame, box_area, app, title, height);

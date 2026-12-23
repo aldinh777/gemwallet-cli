@@ -1,4 +1,6 @@
 [workspace]
+members = ["../web"]
+default-members = [".", "../web"]
 
 [package]
 name = "gw"
@@ -10,6 +12,7 @@ name = "gw"
 path = "src/main.rs"
 
 [dependencies]
+web = { package = "gw-web", path = "../web" }
 async-trait = "0.1.92"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 crossterm = { version = "0.28.1", features = ["event-stream"] }

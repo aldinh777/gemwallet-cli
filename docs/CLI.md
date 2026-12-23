@@ -9,7 +9,7 @@ Start with [installation](../README.md#quick-start), then choose a task.
 
 | Task | Jump to |
 | --- | --- |
-| Set up | [Create](#create-a-wallet) · [Import](#import-a-wallet) · [Watch](#watch-a-public-address) · [Unlock](#unlock-and-lock) |
+| Set up | [Create](#create-a-wallet) · [Import](#import-a-wallet) · [Watch](#watch-a-public-address) · [Unlock](#unlock-and-lock) · [Browser](#browser-session) |
 | Manage | [Shortcuts](#navigation-and-shortcuts) · [Statistics](#portfolio-and-statistics) · [Nodes](#nodes-and-explorers) |
 | Transact | [Receive](#receive-funds) · [Contacts and transfers](#contacts-and-transfers) · [Swaps](#swaps) · [Sign messages](#sign-and-verify-messages) |
 | Recover | [Backups](#protect-and-restore-your-wallets) · [Account paths](#single-chain-recovery) · [Private keys](#private-key-import) · [Export](#export-keys-and-recovery-phrases) · [Monero](#monero-preview) |
@@ -43,6 +43,25 @@ Enter any BIP-39 passphrase exactly as originally used. The wallet password prot
 ## Watch a public address
 
 Choose **Watch Public Address** to monitor a public address without storing signing keys. Use ← and → to cycle through networks or `/` to search. Paste the public address, then press Enter to import. A [watch-only wallet](development/SETUP.md#watch-a-public-address) can track funds but cannot sign. Monero requires local scanning keys.
+
+## Browser session
+
+Run this on the wallet host to start one browser session.
+
+```sh
+gw --serve
+```
+
+1. Choose a temporary browser password of at least 12 characters. Keep it separate from your wallet password. The terminal lists all detected IPv4 and IPv6 addresses by interface. Only active loopback, private IPv4, unique-local IPv6 and Tailscale addresses get HTTPS URLs on port 8443. Public and link-local addresses are listed as **Not listening**. Connect Tailscale before starting the server. Use a trusted private network and restrict firewall access to your device.
+2. On a trusted desktop browser, open a URL printed by the command. Use the host’s private IP address from another device, for example `https://192.168.1.20:8443/`. From another device on the same tailnet, use the printed Tailscale URL. On the same machine, use `https://127.0.0.1:8443/`.
+3. Each run generates a self-signed certificate in memory. Before accepting the browser warning, view the certificate and compare its full SHA-256 fingerprint with the terminal. Stop if you cannot verify a match.
+4. Sign in with the temporary browser password. Unlock the wallet separately when prompted. Anyone with browser access can interact with the wallet, including its send, export and reset screens. For testing, add `--data-dir PATH` with a new empty directory.
+
+Use **Portfolio** to select an asset, receive by address or QR code, send funds, or request a swap. Check the network, sender, recipient, amount and fee before confirming. **Wallets** manages accounts, groups and messages. **Statistics** shows the current wallet’s allocation. **Contacts** and **Networks** manage addresses and endpoints.
+
+The browser uses its own forms and navigation. Enter sensitive information only on a trusted device. Creating a wallet displays its new recovery phrase in the browser for backup. Use the local terminal for exporting existing secrets, advanced contract operations and encrypted backups. Browser sessions do not use remembered unlock or debug request logging.
+
+The listener accepts one session. **Disconnect**, quitting, closing the tab or about five minutes without input ends the session. Restart the command to connect again. If disconnected during a send, check transaction history before retrying.
 
 ## Unlock and lock
 

@@ -71,15 +71,23 @@ impl Drop for TerminalGuard {
 }
 
 struct Options {
+    serve: bool,
     data_dir: Option<PathBuf>,
     backup: Option<(PathBuf, bool)>,
 }
 
 fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let mut serve = false;
     let mut backup = None;
     let mut data_dir = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--serve" => {
+                if serve {
+                    return Err("Choose one listener".into());
+                }
+                serve = true;
+            }
             "-b" | "--backup" | "-r" | "--restore" => {
                 if backup.is_some() {
                     return Err("Choose one backup operation".into());
@@ -93,8 +101,8 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options, Stri
             }
             "--help" | "-h" => {
                 println!(
-                    "Gem Wallet TUI\n\nUsage: {} [--data-dir PATH] [--backup FILE | --restore FILE]\n\n\
-                     Options:\n  -d, --data-dir PATH  Use this wallet directory\n  -b, --backup FILE    Create an encrypted backup\n  -r, --restore FILE   Restore an encrypted backup\n  -h, --help           Show help",
+                    "Gem Wallet TUI\n\nUsage: {} [--data-dir PATH] [--backup FILE | --restore FILE | --serve]\n\n\
+                     Options:\n  -d, --data-dir PATH  Use this wallet directory\n  -b, --backup FILE    Create an encrypted backup\n  -r, --restore FILE   Restore an encrypted backup\n  --serve              Serve one password-protected HTTPS session on port 8443\n  -h, --help           Show help",
                     env!("CARGO_BIN_NAME")
                 );
                 std::process::exit(0);
@@ -102,12 +110,15 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options, Stri
             other => return Err(format!("unknown argument: {other}")),
         }
     }
-    Ok(Options { data_dir, backup })
+    if serve && backup.is_some() {
+        return Err("Cannot combine browser access and backups".into());
+    }
+    Ok(Options { data_dir, backup, serve })
 }
 
 #[tokio::main]
 async fn main() {
-    let Options { data_dir, backup } = match parse_options(std::env::args().skip(1)) {
+    let Options { data_dir, backup, serve } = match parse_options(std::env::args().skip(1)) {
         Ok(dir) => dir,
         Err(error) => {
             eprintln!("error: {error}");
@@ -123,6 +134,17 @@ async fn main() {
         println!("{}", if import { "Wallet archive restored" } else { "Encrypted backup created" });
         return;
     }
+    let browser = if serve {
+        match web::connect().await {
+            Ok(socket) => Some(socket),
+            Err(error) => {
+                eprintln!("browser listener failed: {error}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
     let store = match LocalStore::open_exclusive(data_dir) {
         Ok(store) => Arc::new(store),
         Err(error) => {
@@ -130,16 +152,30 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    let wallet_service = match WalletService::new(store.clone()) {
+    let wallet_service = match WalletService::open(store.clone(), browser.is_none()) {
         Ok(service) => Arc::new(service),
         Err(error) => {
             eprintln!("failed to initialize keystore: {error}");
             std::process::exit(1);
         }
     };
-    let mut requests = (std::env::var("DEBUG").as_deref() == Ok("1")).then(debug_log::request_logs);
+    let mut requests = (browser.is_none() && std::env::var("DEBUG").as_deref() == Ok("1")).then(debug_log::request_logs);
     let network = Arc::new(WalletNetwork::new(store.clone()));
     network.seed_default_public_nodes().await;
+
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let mut app = App::new(store, wallet_service, network, event_tx);
+    app.debug_log.enabled = requests.is_some();
+    if let Ok(value) = std::env::var("GEMWALLET_REFRESH_SECONDS") {
+        app.refresh_seconds = value.parse::<u32>().ok().filter(|n| *n >= 30).unwrap_or(0);
+    }
+    if let Some(session) = browser {
+        if let Err(error) = session.run(app, event_rx).await {
+            eprintln!("browser session ended: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
 
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -159,12 +195,6 @@ async fn main() {
         }
     };
 
-    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
-    let mut app = App::new(store, wallet_service, network, event_tx);
-    app.debug_log.enabled = requests.is_some();
-    if let Ok(value) = std::env::var("GEMWALLET_REFRESH_SECONDS") {
-        app.refresh_seconds = value.parse::<u32>().ok().filter(|n| *n >= 30).unwrap_or(0);
-    }
     let mut reader = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
 
@@ -223,6 +253,16 @@ async fn main() {
 #[cfg(test)]
 mod cli_tests {
     use super::*;
+
+    #[test]
+    fn browser_accepts_a_wallet_directory_but_excludes_backup_operations() {
+        let parse = |args: &str| parse_options(args.split_whitespace().map(String::from));
+        let options = parse("--serve -d test").unwrap();
+        assert!(options.serve);
+        assert!(parse("--serve --serve").is_err());
+        assert_eq!(options.data_dir, Some(PathBuf::from("test")));
+        assert!(parse("-b file --serve").is_err());
+    }
 
     #[test]
     fn short_and_long_wallet_options() {

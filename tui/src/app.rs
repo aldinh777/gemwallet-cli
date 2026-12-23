@@ -1,3 +1,4 @@
+mod browser;
 use crate::display_currency::{DisplayCurrency, FiatInput};
 pub use block_explorers::MONERO_EXPLORER_URL;
 use gemstone::address::parse_address;
@@ -6432,7 +6433,7 @@ impl App {
                 remember,
             } => match key.code {
                 #[cfg(any(target_os = "linux", windows))]
-                KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => *remember_focused = !*remember_focused,
+                KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down if self.wallet_service.remember_allowed => *remember_focused = !*remember_focused,
                 #[cfg(any(target_os = "linux", windows))]
                 KeyCode::Char(' ') if *remember_focused => *remember = !*remember,
                 KeyCode::Esc => {
@@ -8958,6 +8959,32 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let app = App::new(store, wallet_service, network, tx);
         (app, dir)
+    }
+
+    #[tokio::test]
+    async fn browser_watch_wallet_routes_receive_and_rejects_sending() {
+        use web::Application;
+        let (mut app, dir) = test_app("web_watch");
+        let address = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
+        let action = |name: &str, index: usize, fields: serde_json::Value| serde_json::from_value(serde_json::json!({"revision":1,"name":name,"index":index,"fields":fields})).unwrap();
+        let chain = OnboardingState::key_networks().position(|c| c == Chain::Ethereum).unwrap();
+        app.act(&action("start", 3, serde_json::json!({})));
+        assert_eq!(app.view()["page"], "watch");
+        app.act(&action("key", chain, serde_json::json!({"name":"Read only","secret":address})));
+        let home = app.view();
+        assert_eq!(home["watch"], true);
+        let holding = &home["assets"][0]["holdings"][0];
+        let fields = serde_json::json!({"asset":holding["id"],"address":holding["address"]});
+        app.act(&action("receive", 0, fields.clone()));
+        let receive = app.view();
+        assert_eq!(receive["page"], "receive");
+        assert_eq!(receive["address"], holding["address"]);
+        assert!(!receive["qr"].as_array().unwrap().is_empty());
+        app.act(&action("back", 0, serde_json::json!({})));
+        app.act(&action("send", 0, fields));
+        assert!(!app.is_in_send_view());
+        assert!(app.status_message.as_ref().unwrap().1);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

@@ -100,6 +100,8 @@ impl Session {
 }
 
 pub struct WalletService {
+    #[cfg(any(target_os = "linux", windows))]
+    pub remember_allowed: bool,
     keystore: Arc<GemKeystore>,
     raw_keystore: FileKeystore,
     bip39_keystore: FileKeystore,
@@ -110,13 +112,20 @@ pub struct WalletService {
 }
 
 impl WalletService {
+    #[cfg(test)]
     pub fn new(store: Arc<LocalStore>) -> Result<Self, String> {
+        Self::open(store, true)
+    }
+
+    pub fn open(store: Arc<LocalStore>, _remember_allowed: bool) -> Result<Self, String> {
         crate::rekey::recover(&store)?;
         let keystore_dir = store.keystore_dir().to_path_buf();
         let keystore = GemKeystore::new(keystore_dir.to_string_lossy().to_string()).map_err(|error| format!("failed to open keystore: {error}"))?;
         let raw_keystore = FileKeystore::open(keystore_dir).map_err(|error| format!("failed to open raw keystore: {error}"))?;
         let bip39_keystore = FileKeystore::open(store.bip39_keystore_dir().to_path_buf()).map_err(|error| format!("failed to open bip39 keystore: {error}"))?;
         let service = Self {
+            #[cfg(any(target_os = "linux", windows))]
+            remember_allowed: _remember_allowed,
             keystore,
             raw_keystore,
             bip39_keystore,
@@ -126,7 +135,8 @@ impl WalletService {
             test_revocation: None,
         };
         #[cfg(any(target_os = "linux", windows))]
-        if service.store.has_keys()
+        if service.remember_allowed
+            && service.store.has_keys()
             && let Some((key, password)) = UnlockKey::restore(service.store.keystore_dir())
             && service.check_password(&password).is_ok()
             && key.active()
@@ -185,6 +195,9 @@ impl WalletService {
         self.check_password(&password)?;
         if !self.store.has_keys() {
             return Err("No wallet to unlock".into());
+        }
+        if !self.remember_allowed {
+            return Err("Remote sessions cannot remember unlock".into());
         }
         let key = UnlockKey::remember(self.store.keystore_dir(), &password);
         *self.session() = Some(Session { password, key });

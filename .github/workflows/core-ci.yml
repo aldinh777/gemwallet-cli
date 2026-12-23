@@ -6,6 +6,7 @@ on:
     paths:
       - "core/**"
       - "tui/**"
+      - "web/**"
       - "rust-toolchain.toml"
       - ".github/actions/**"
       - ".github/workflows/core-ci.yml"
@@ -14,6 +15,7 @@ on:
     paths:
       - "core/**"
       - "tui/**"
+      - "web/**"
       - "rust-toolchain.toml"
       - ".github/actions/**"
       - ".github/workflows/core-ci.yml"

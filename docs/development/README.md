@@ -7,6 +7,8 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
+The optional [browser session](../CLI.md#browser-session) has its own responsive interface. The [gw-web package](../../web/) owns HTTPS, password login, browser assets and session lifetime. The [wallet adapter](../../tui/src/app/browser.rs) supplies structured views and handles actions through the existing wallet workflows. The server rejects actions for stale views. Wallet unlock remains separate and lasts at most until disconnect.
+
 The [terminal client](../../tui/src/) and [Core libraries](../../core/README.md) build in separate Rust workspaces. For installation and everyday use, start with the [CLI guide](../CLI.md).
 
 ## Build and verify

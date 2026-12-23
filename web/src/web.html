@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Gem Wallet</title>
+<link rel="stylesheet" href="/wallet.css">
+<script src="/client.js" defer></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="gem" viewBox="0 0 40 40"><path fill="#8266ff" d="M2 14 11 3h18l9 11-18 23z"/><path fill="#b4a7ff" d="m2 14 9-11 4 11zM25 14l4-11 9 11z"/><path fill="#4f35cf" d="M2 14h13l5 23zM25 14h13L20 37z"/><path fill="#e5deff" d="m15 14 5-11 5 11z"/></symbol>
+</svg>
+<div id="login">
+  <section class="welcome">
+    <div class="brand"><svg><use href="#gem"/></svg>Gem Wallet</div>
+    <div class="art"><svg viewBox="0 0 440 410"><g id="contour"></g><use href="#gem" x="160" y="142" width="120" height="120"/></svg></div>
+    <div class="caption">Personal wallet &nbsp; / &nbsp; Browser session</div>
+  </section>
+  <section class="signin">
+    <form autocomplete="off" id="loginForm">
+      <div class="brand small"><svg><use href="#gem"/></svg>Gem Wallet</div>
+      <div class="eyebrow">SECURE SIGN-IN</div>
+      <h1>Connect your wallet</h1>
+      <p>Check the certificate fingerprint against the one shown on your wallet host before signing in.</p>
+      <label>Browser password<input id="password" type="password" required autofocus autocomplete="off" placeholder="Enter your session password"></label>
+      <button class="primary full">Connect <span>→</span></button>
+      <p class="error" id="error" role="alert"></p>
+      <small>Use the password you chose when starting the server. Your wallet password is separate.</small>
+    </form>
+  </section>
+</div>
+<div id="app" hidden>
+  <aside>
+    <div class="brand"><svg><use href="#gem"/></svg>Gem Wallet</div>
+    <nav id="nav"></nav>
+    <div class="session"><span class="dot"></span> Connected<button data-end>Disconnect</button></div>
+  </aside>
+  <main>
+    <header><div class="brand small"><svg><use href="#gem"/></svg>Gem Wallet</div><div id="wallet"></div><div id="tools"></div><button class="small" data-end>Disconnect</button></header>
+    <div id="content"></div>
+  </main>
+</div>
+<dialog id="dialog" aria-labelledby="dialogTitle"></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

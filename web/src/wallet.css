@@ -1,0 +1,136 @@
+*{box-sizing:border-box}
+:root{--ink:#191931;--muted:#686b83;--accent:#6144e7;--line:#e5e5ef;--bg:#f6f7fc;--green:#137c62;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+[hidden]{display:none!important}body,h1,h2,h3,p{margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{display:inline-flex;align-items:center;justify-content:center;gap:9px;background:white;border:1px solid var(--line);border-radius:11px;padding:10px 16px;cursor:pointer;font-weight:600;transition:background .14s}
+button:hover{background:#efecff;color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--accent);border-color:transparent;color:white}
+button.primary:hover{background:#5035cf}
+button.danger,.error{color:#bd3046}
+button.flat{background:transparent;border:0;padding:8px}
+button.flat:hover{background:#eeebff}
+:focus-visible{outline:3px solid #9581ff;outline-offset:2px}
+svg{width:20px;height:20px;flex:none}
+h1{font-size:clamp(26px,3vw,36px);letter-spacing:-.045em;line-height:1.2}
+h2{font-size:22px;letter-spacing:-.03em}h3{font-size:17px}
+p,small,.muted{color:var(--muted)}
+small{font-size:13px;display:block;font-weight:400}
+p{margin:10px 0 20px}
+label{display:block;font-weight:600;margin:16px 0;font-size:14px}
+input,select,textarea{display:block;background:white;border:1px solid #d9d9e6;border-radius:11px;padding:12px;width:100%;margin-top:6px;font-size:16px;font-weight:400}
+input::placeholder{color:#9495a7}textarea{min-height:90px;resize:vertical}
+.full{width:100%;margin-top:8px;padding:13px}
+.brand{font-weight:700;font-size:21px;display:flex;align-items:center;gap:11px;letter-spacing:-.045em}
+.brand svg{width:35px;height:35px}
+.small{display:none}
+#login{min-height:100dvh;display:grid;grid-template-columns:46% 1fr;background:white}
+.welcome{padding:44px 10%;display:flex;flex-direction:column;justify-content:space-between;background:radial-gradient(ellipse at 50% 50%,#463a92,#201b4a 65%,#181636);color:white}
+.art svg{display:block;width:100%;height:auto;max-height:60vh}
+.caption{color:#cdc6ff;font-size:13px;letter-spacing:.08em}
+.signin{display:grid;place-items:center;padding:28px}
+.signin form{width:min(100%,400px)}
+.signin p{line-height:1.7}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.13em;color:var(--accent);margin-bottom:12px}
+#app{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100dvh}
+aside{background:white;border-right:1px solid var(--line);padding:32px 20px;position:sticky;top:0;height:100dvh;display:flex;flex-direction:column}
+aside .brand{padding-left:10px}
+nav{display:grid;gap:6px;margin-top:54px}
+nav button{justify-content:flex-start;color:var(--muted);border:none;gap:14px;padding:13px 16px}
+nav .selected,.tag{background:#efedff;color:#573bce}
+.session{margin-top:auto;font-size:13px;color:var(--muted)}
+.session button{width:100%;margin-top:14px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#24ba8f;margin:0 9px}
+main{min-width:0}
+header{height:84px;display:flex;align-items:center;gap:12px;padding:0 5%;background:white;border-bottom:1px solid var(--line)}
+#wallet{flex:1;min-width:0}
+#wallet button{max-width:100%;justify-content:flex-start}
+#wallet span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tools,.actions,.heading,.inline{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.heading{justify-content:space-between;margin-bottom:20px}
+#content{margin:auto;max-width:1180px;padding:34px 5% 80px}
+.hero{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(115deg,#241e55,#49349c 72%,#7351e2);border-radius:22px;color:white;padding:30px 34px;margin-bottom:26px}
+.hero .waves{position:absolute;right:-4%;top:-30%;width:55%;height:165%;z-index:-1;opacity:.65}
+.hero .amount{font-size:clamp(30px,4vw,48px);letter-spacing:-.05em;font-weight:650;line-height:1.35;overflow-wrap:anywhere}
+.hero .muted,.hero small{color:#ded8ff}
+.hero button{background:#ffffff19;border:1px solid #ffffff32;color:white}
+.hero .actions{margin-top:28px}
+.hero .actions button:first-child,.hero button:hover{background:white;color:#382881}
+.hero .flat{border:0;background:none}
+.card{background:white;border:1px solid var(--line);border-radius:18px;padding:22px;margin-top:16px;box-shadow:0 3px 8px #27235b03}
+.card .heading{margin-bottom:14px}
+.search{width:min(245px,100%);padding:9px 14px;font-size:14px;margin:0;background:#f8f8fc;border-color:var(--line)}
+.row,.asset,.columns{display:flex;align-items:center;gap:13px;padding:16px 4px;border-top:1px solid var(--line);min-width:0}
+.asset,.columns{display:grid;grid-template-columns:1.75fr 1fr 1.25fr 1fr 34px}
+.asset>*,.row>*{min-width:0;overflow-wrap:anywhere}
+.columns{font-size:12px;color:var(--muted);padding:11px 4px;border:none;font-weight:600}
+.end{text-align:right;font-variant-numeric:tabular-nums}
+.row .grow,.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.coin{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:50%;font-weight:700;background:hsl(var(--h) 85% 94%);color:hsl(var(--h) 68% 36%)}
+.left{text-align:left;justify-content:flex-start;display:flex;align-items:center;gap:12px}
+.asset button.left{padding:0;background:none;border:0;overflow-wrap:anywhere}
+.tag{font-size:12px;display:inline-block;padding:4px 9px;border-radius:8px;font-weight:600}
+.good{color:var(--green)}
+.choice{width:100%;text-align:left;padding:14px;margin-top:9px;justify-content:space-between;overflow-wrap:anywhere}
+.choice span{text-align:left}
+.choice small{margin-top:3px}
+.empty{padding:32px 0;text-align:center;color:var(--muted)}
+#toast{position:fixed;bottom:28px;right:28px;max-width:min(400px,85vw);border-radius:12px;background:#211c43;color:white;padding:14px 20px;overflow-wrap:anywhere}
+dialog{width:min(510px,94vw);border:none;color:var(--ink);border-radius:20px;padding:26px;max-height:90dvh;box-shadow:0 24px 100px #14113233}
+dialog::backdrop{background:#15133169;backdrop-filter:blur(4px)}
+dialog .heading{margin-bottom:12px}
+dialog .search{width:100%;margin:8px 0}
+dialog h2{flex:1}
+.flow{max-width:565px;margin:4vh auto;padding:30px}
+.flow .choice{padding:18px}
+.words{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:20px 0}
+.words span,.detail,.notice{background:#f4f4fa;border-radius:10px;padding:12px;overflow-wrap:anywhere;white-space:pre-wrap}
+.words span{font-size:14px}
+.words i{font-style:normal;font-size:11px;color:var(--muted);margin-right:6px}
+.detail{margin:7px 0;unicode-bidi:plaintext}
+.notice{background:#fff6df;color:#815516}
+.check{display:flex;align-items:center;gap:12px}
+.check input{width:20px;height:20px;flex:none;margin:0}
+.qr{width:218px;height:218px;display:block;margin:20px auto}
+.bar{height:9px;border-radius:6px;background:#eeecf8;overflow:hidden;margin:8px 0 18px}
+.bar div{height:100%;background:var(--accent)}
+@media(max-width:850px){
+#app,#login{display:block}
+.welcome,aside>.brand,.session{display:none}
+.small{display:flex}
+.signin{min-height:100dvh}
+.signin .brand{margin-bottom:44px}
+aside{position:fixed;inset:auto 0 0;height:auto;border-top:1px solid var(--line);padding:6px 3px max(6px,env(safe-area-inset-bottom));z-index:3}
+nav{display:flex;margin:0;gap:0;justify-content:space-around}
+nav button{flex-direction:column;font-size:11px;gap:4px;padding:9px 6px}
+header{height:auto;min-height:70px;padding:14px 4%;flex-wrap:wrap;gap:6px}
+header .brand{font-size:0;gap:0}
+header button{font-size:13px;padding:9px}
+#tools{gap:4px}
+#content{padding:22px 4% 110px}
+.hero,.card{padding:18px}
+.hero .actions{gap:7px}
+.actions button{padding:10px}
+.asset,.columns{grid-template-columns:1.5fr 1fr 30px;gap:6px}
+.desktop{display:none}
+.row{flex-wrap:wrap}
+#toast{bottom:98px}
+}
+@media(max-width:480px){
+.card .search{width:100%}
+.hero .actions button{font-size:13px;gap:5px}
+.hero .waves{opacity:.25}
+.words{grid-template-columns:repeat(2,1fr)}
+.coin{width:33px;height:33px;font-size:13px}
+.asset .left span:last-child{max-width:115px}
+#tools{order:3}
+}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.flow h2{margin:12px 0 20px}
+.detail .actions{margin-top:14px}
+nav button:disabled{cursor:default}
+header #wallet{overflow-wrap:anywhere}
+.asset .left span:last-child{min-width:0}
+
+
+.card h3,.heading{overflow-wrap:anywhere}
