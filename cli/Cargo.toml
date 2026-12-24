@@ -1,0 +1,12 @@
+[package]
+name = "gw"
+version = "0.1.0"
+edition = "2024"
+publish = false
+workspace = "../tui"
+
+[dependencies]
+gw-tui = { path = "../tui" }
+gw-web = { path = "../web" }
+wallet_session = { path = "../session" }
+tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread"] }

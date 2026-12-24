@@ -31,13 +31,13 @@ Before editing these areas, identify the security invariants and confirm the cha
 ## Storage and Auth
 
 - Use the [encrypted keystores](../docs/development/KEYSTORE.md) for wallet material and optional BIP-39 passphrases. Keep secrets out of `state.json`, diagnostics, terminal captures and shell arguments.
-- Keep the [Linux](../tui/src/unlock_cache.rs) and [Windows](../tui/src/unlock_cache_windows.rs) unlock caches opt-in and time-limited. Explicit locking must clear remembered access. Preserve separate Core device authentication when working on those services.
+- Keep the [Linux](../session/src/unlock_cache.rs) and [Windows](../session/src/unlock_cache_windows.rs) unlock caches opt-in and time-limited. Explicit locking must clear remembered access. Preserve separate Core device authentication when working on those services.
 - Keep lock, unlock, and session flows aligned with current platform behavior
 - Before adding recovery behavior, classify the stored material as user-owned and irreplaceable or safely regenerable. Never reset seed phrases, imported private keys, wallet passwords, or other irreplaceable material as a generic recovery strategy.
 - Retry only errors known to be transient. Do not catch a broad exception class and retry persistent authentication-tag, integrity, decryption, or key-invalidated failures through the same broken storage path.
 - Scope reset/recovery to the smallest regenerable namespace after tracing every consumer. A device-auth identity failure must not clear wallet secrets, password storage, or unrelated preferences.
 - Describe a recovery fix by the observed paths it covers. Do not imply that one exception mapping or retry handles every platform keystore failure.
-- Handle keystore and keyring errors explicitly. Never interpret unreadable encrypted records as an empty wallet. Preserve directory locking and [password change recovery](../tui/src/rekey.rs).
+- Handle keystore and keyring errors explicitly. Never interpret unreadable encrypted records as an empty wallet. Preserve directory locking and [password change recovery](../session/src/rekey.rs).
 
 ## Cross-Platform Rule
 

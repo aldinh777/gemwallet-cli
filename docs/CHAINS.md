@@ -166,6 +166,6 @@ The tables describe account support. Providers, available routes and the selecte
 
 ### Source references
 
-[Network registry](../core/crates/primitives/src/chain.rs) · [Derivation rules](../core/crates/gem_derivation/src/) · [Key formats](../core/crates/signer/src/private_key/) · [Setup options](../tui/src/app.rs) · [Balance queries](../tui/src/network.rs) · [Provider coverage](development/FEATURES.md)
+[Network registry](../core/crates/primitives/src/chain.rs) · [Derivation rules](../core/crates/gem_derivation/src/) · [Key formats](../core/crates/signer/src/private_key/) · [Setup options](../session/src/app.rs) · [Balance queries](../session/src/network.rs) · [Provider coverage](development/FEATURES.md)
 
 [Back to top](#supported-networks)

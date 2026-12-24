@@ -14,49 +14,7 @@ use crate::app::BackgroundEvent;
 use crate::display_currency::DisplayCurrency;
 use crate::network::{HypercoreTokenBalance, ReferenceMarkets, WalletNetwork, defillama_coin};
 
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub enum PnlRange {
-    #[default]
-    Day,
-    Week,
-    Month,
-    Quarter,
-    Year,
-    Ytd,
-}
-
-impl PnlRange {
-    pub const ALL: [Self; 6] = [Self::Day, Self::Week, Self::Month, Self::Quarter, Self::Year, Self::Ytd];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Day => "24h",
-            Self::Week => "7d",
-            Self::Month => "30d",
-            Self::Quarter => "90d",
-            Self::Year => "1y",
-            Self::Ytd => "YTD",
-        }
-    }
-
-    pub fn cycle(self, forward: bool) -> Self {
-        let count = Self::ALL.len();
-        let index = Self::ALL.iter().position(|range| *range == self).unwrap_or_default();
-        Self::ALL[(index + if forward { 1 } else { count - 1 }) % count]
-    }
-
-    fn cutoff(self, now: DateTime) -> Option<i64> {
-        let days = match self {
-            Self::Day => return None,
-            Self::Week => 7,
-            Self::Month => 30,
-            Self::Quarter => 90,
-            Self::Year => 365,
-            Self::Ytd => return Some(DateTime::from_date(now.date().0, 1, 1)?.timestamp()),
-        };
-        Some(now.timestamp().div_euclid(3600) * 3600 - days * 86400)
-    }
-}
+pub use gemstone::services::portfolio::statistics::PnlRange;
 
 #[derive(Debug)]
 pub struct Snapshot {
@@ -148,7 +106,7 @@ impl History {
         if self.range == PnlRange::Day {
             return token.market_pnl();
         }
-        Some(crate::app::asset_pnl_usd(token.usd_value()?, self.defi_change(token)?))
+        Some(gemstone::services::portfolio::wallet::asset_pnl_usd(token.usd_value()?, self.defi_change(token)?))
     }
 
     pub fn defi_change(&self, token: &HypercoreTokenBalance) -> Option<f64> {
@@ -176,12 +134,12 @@ impl Statistics {
         if self.history.snapshots.get(&range).is_some_and(|snapshot| snapshot.cutoff == cutoff && snapshot.currency == *currency) {
             return;
         }
-        let hypercore = self.accounts.keys().any(|(chain, _)| *chain == Chain::HyperCore);
+        let hypercore = self.group.accounts.keys().any(|(chain, _)| *chain == Chain::HyperCore);
         if hypercore && self.hypercore_balances.is_none() && self.task.is_some() {
             return;
         }
         self.history.snapshots.remove(&range);
-        let mut coins = self.assets.keys().filter_map(coin).collect::<BTreeSet<_>>();
+        let mut coins = self.group.assets.keys().filter_map(coin).collect::<BTreeSet<_>>();
         if hypercore {
             coins.extend(coin(&HYPERCORE_SPOT_USDC_ASSET_ID));
             coins.extend(coin(&HYPERCORE_SPOT_HYPE_ASSET_ID));
@@ -194,7 +152,7 @@ impl Statistics {
             .map(|balances| balances.tokens_with_balance().filter_map(|token| Some((token.index, balances.paths.get(&token.index)?.clone()))).collect())
             .unwrap_or_default();
         let xbt = Chain::BitcoinBlake2b.as_asset_id();
-        let include_xbt = self.assets.contains_key(&xbt) || currency.quote_asset().as_ref() == Some(&xbt);
+        let include_xbt = self.group.assets.contains_key(&xbt) || currency.quote_asset().as_ref() == Some(&xbt);
         let network = network.clone();
         let currency = currency.clone();
         let refresh_id = self.refresh_id;
@@ -249,19 +207,6 @@ mod tests {
         assert_eq!(history.change(&xbt, 225.0, Some(5.0)), None);
         history.select(PnlRange::Day);
         assert_eq!(history.defi_pnl(&token), Some(4000.0));
-    }
-
-    #[test]
-    fn range_cutoffs_and_keyboard_wrap() {
-        let now = DateTime::parse_rfc3339("2024-03-01T11:42:00Z").unwrap();
-        let hour = DateTime::parse_rfc3339("2024-03-01T11:00:00Z").unwrap();
-        assert_eq!(PnlRange::Day.cutoff(now), None);
-        for (range, days) in [(PnlRange::Week, 7), (PnlRange::Month, 30), (PnlRange::Quarter, 90), (PnlRange::Year, 365)] {
-            assert_eq!(range.cutoff(now), Some(hour.timestamp() - days * 86400));
-        }
-        assert_eq!(PnlRange::Ytd.cutoff(now), Some(DateTime::from_date(2024, 1, 1).unwrap().timestamp()));
-        assert_eq!(PnlRange::Day.cycle(false), PnlRange::Ytd);
-        assert_eq!(PnlRange::Ytd.cycle(true), PnlRange::Day);
     }
 
     #[test]

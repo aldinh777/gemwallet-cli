@@ -23,21 +23,21 @@ For a specific network, start with [address types and import formats](../CHAINS.
 
 | Task | Terminal behavior | Implementation |
 | --- | --- | --- |
-| Create or restore an account | Choose a phrase type, key format or watch-only address. Compare the derived address with the original. | [Wallet service](../../tui/src/wallet_service.rs), [derivation](../../core/crates/gem_derivation/src), [key encodings](../../core/crates/signer/src/private_key) |
+| Create or restore an account | Choose a phrase type, key format or watch-only address. Compare the derived address with the original. | [Wallet service](../../session/src/wallet_service.rs), [derivation](../../core/crates/gem_derivation/src), [key encodings](../../core/crates/signer/src/private_key) |
 | Select a network | Each network has an internal ID. EVM networks also have a numeric chain ID. | [Registry](../../core/crates/primitives/src/chain.rs), [configuration](../../core/crates/primitives/src/chain_config.rs) |
-| Refresh balances | Query the configured node and providers for active accounts. Monero scans locally while unlocked. | [Network adapter](../../tui/src/network.rs), [chain providers](../../core/crates/chain_providers/src), [Monero](../../core/crates/gem_monero/src) |
+| Refresh balances | Query the configured node and providers for active accounts. Monero scans locally while unlocked. | [Network adapter](../../session/src/network.rs), [chain providers](../../core/crates/chain_providers/src), [Monero](../../core/crates/gem_monero/src) |
 | Discover tokens | Open Add Token and press `Ctrl+F` on an eligible network. Results can be partial. | [Discovery rules and provider limits](PORTFOLIO.md#networks-and-tokens) |
 | Send | Review the amount, destination, network and fee before local signing. | [Send and recovery](TRANSACTIONS.md#receive), [signer](../../core/crates/signer/src) |
-| Swap | Pick assets and receiving wallet, request quotes and review the route. | [Terminal form](../../tui/src/swap.rs), [review and submission](../../tui/src/network/swap.rs), [Core providers](../../core/crates/swapper/src) |
-| Track payments | Resume checks for saved pending hashes on the active wallet. | [Transaction recovery](TRANSACTIONS.md#transaction-status-and-recovery), [local state](../../tui/src/storage.rs) |
-| Sign messages | Choose the chain and format in Wallets → Export. | [Supported formats](../CLI.md#sign-and-verify-messages), [message handler](../../tui/src/message.rs) |
+| Swap | Pick assets and receiving wallet, request quotes and review the route. | [Swap form](../../session/src/swap.rs), [review and submission](../../session/src/network/swap.rs), [Core providers](../../core/crates/swapper/src) |
+| Track payments | Resume checks for saved pending hashes on the active wallet. | [Transaction recovery](TRANSACTIONS.md#transaction-status-and-recovery), [local state](../../session/src/storage.rs) |
+| Sign messages | Choose the chain and format in Wallets → Export. | [Supported formats](../CLI.md#sign-and-verify-messages), [message handler](../../session/src/message.rs) |
 
 Receive offers [network-specific execution](TRANSACTIONS.md#execution-on-other-networks) through Core transaction providers and signers. See [feature coverage](../CHAINS.md#feature-coverage) for the networks and supported operations.
 
 ## Prices and history
 
 - [Portfolio](PORTFOLIO.md#prices-and-balances) uses current market prices and a 24-hour change. The CLI uses Gem API, CoinGecko and XBT Live for native prices, with DefiLlama as a fallback for supported tokens.
-- [Statistics](PORTFOLIO.md#cli-statistics) uses [historical market data](../../tui/src/network/history.rs) from DefiLlama, Hyperliquid spot candles and XBT Live. Missing history can leave the change unavailable even when the current price is known.
+- [Statistics](PORTFOLIO.md#cli-statistics) uses [historical market data](../../session/src/network/history.rs) from DefiLlama, Hyperliquid spot candles and XBT Live. Missing history can leave the change unavailable even when the current price is known.
 - [Display currency](SETTINGS.md#display-currency) uses USD prices for crypto units and Frankfurter reference rates for EUR, IDR and JPY. Display precision does not change the amount signed.
 
 ## Swap providers

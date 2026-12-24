@@ -22,18 +22,25 @@ Use this map to trace a terminal action to the Rust module that owns it.
 
 | Area | Owner |
 | --- | --- |
-| Terminal events and drawing | [Main loop](../../tui/src/main.rs), [UI](../../tui/src/ui.rs) |
-| Wallet selection and screen state | [App](../../tui/src/app.rs) |
-| Wallet operations and transaction signing | [Wallet service](../../tui/src/wallet_service.rs), [keystore contract](KEYSTORE.md) |
-| Local wallet metadata and cached balances | [Local store](../../tui/src/storage.rs) |
-| Contacts and payment URI parsing | [Contacts](../../tui/src/contacts.rs), [payment decoder](../../core/crates/payment/src) |
-| Signing messages | [Message formats](../../tui/src/message.rs), [wallet service](../../tui/src/wallet_service.rs) |
-| Passwords and archives | [Linux unlock cache](../../tui/src/unlock_cache.rs), [password changes](../../tui/src/rekey.rs), [backups](../../tui/src/backup.rs) |
-| Portfolio and statistics | [Currency](../../tui/src/display_currency.rs), [statistics](../../tui/src/statistics.rs), [price history](../../tui/src/network/history.rs) |
-| Swaps | [Form and quotes](../../tui/src/swap.rs), [review, submission and tracking](../../tui/src/network/swap.rs) |
-| RPC transport | [CLI network adapter](../../tui/src/network.rs), [Core client architecture](../../core/skills/architecture.md) |
+| Command line and frontend selection | [gw](../../cli/src/main.rs) |
+| Terminal events and drawing | [Main loop](../../tui/src/lib.rs), [UI](../../tui/src/ui.rs) |
+| Active wallet, balances, prices and refresh state | [Wallet portfolio](../../core/gemstone/src/services/portfolio/wallet.rs), [holdings](../../core/gemstone/src/services/portfolio/holdings.rs) |
+| Screen navigation, dialogs and background tasks | [Wallet session](../../session/src/app.rs) |
+| Browser sessions and wallet views | [Server](../../web/src/lib.rs), [actions](../../web/src/actions.rs), [views](../../web/src/view.rs), [browser adapter](../../web/src/adapter/mod.rs) |
+| Wallet operations and transaction signing | [Wallet service](../../session/src/wallet_service.rs), [keystore contract](KEYSTORE.md) |
+| Local wallet metadata and cached balances | [Local store](../../session/src/storage.rs) |
+| Contacts and payment URI parsing | [Contacts](../../session/src/contacts.rs), [payment decoder](../../core/crates/payment/src) |
+| Signing messages | [Message formats](../../session/src/message.rs), [wallet service](../../session/src/wallet_service.rs) |
+| Passwords and archives | [Linux unlock cache](../../session/src/unlock_cache.rs), [password changes](../../session/src/rekey.rs), [backups](../../session/src/backup.rs) |
+| Portfolio and statistics | [Currency](../../session/src/display_currency.rs), [statistics](../../session/src/statistics.rs), [price history](../../session/src/network/history.rs) |
+| Swaps | [Quote scheduling](../../core/gemstone/src/services/swap/round.rs), [review](../../core/gemstone/src/services/swap/review.rs), [form](../../session/src/swap.rs), [submission and tracking](../../session/src/network/swap.rs) |
+| RPC transport | [CLI network adapter](../../session/src/network.rs), [Core client architecture](../../core/skills/architecture.md) |
 
 The CLI depends on Core crates directly through Cargo path dependencies. Core owns wire models, chain metadata, derivation, signing, and provider logic. The CLI owns terminal input, routing, rendering, and local persistence. Reuse existing chain and provider owners when adding a capability.
+
+The terminal and browser use the same Gemstone state types. Each invocation opens the data directory exclusively. Terminal mode creates one app and browser mode creates one per session. A successful browser reload resumes that session. The wallet session supplies persisted data and runs network tasks. Core applies their results to the portfolio and group statistics.
+
+Only the `gw` executable depends on both frontends. The terminal translates Crossterm events into [session commands](../../session/src/input.rs). The [browser adapter](../../web/src/adapter/) maps browser actions directly to session operations. Both use the same forms, confirmation gates and [review data](../../session/src/presentation.rs). Keep terminal rendering in `gw-tui`, browser payloads in `gw-web` and local services in `wallet_session`.
 
 ## Domain rules
 

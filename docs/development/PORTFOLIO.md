@@ -136,7 +136,7 @@ A refresh can report an increase relative to an earlier available balance. The C
 
 ## Retired networks
 
-[Local storage](../../tui/src/storage.rs) recognizes historical identifiers for Fantom, Noble, Sei, Abstract, ZetaChain, Blast, World and MAYAChain. The archived state is separate from the encrypted wallet backup. Sei EVM has its own identifier and remains available.
+[Local storage](../../session/src/storage.rs) recognizes historical identifiers for Fantom, Noble, Sei, Abstract, ZetaChain, Blast, World and MAYAChain. The archived state is separate from the encrypted wallet backup. Sei EVM has its own identifier and remains available.
 
 When opening saved state from a version with Blast support, the CLI archives the old state as `state.before-blast-removal.<digest>.json` in the wallet data directory. Blast entries disappear from the active wallet list and caches. The migration leaves the encrypted keystore files in place.
 

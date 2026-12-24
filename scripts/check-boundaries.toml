@@ -1,9 +1,9 @@
 [files.rust]
-include = ["core/**/*.rs", "tui/**/*.rs"]
+include = ["core/**/*.rs", "cli/**/*.rs", "session/**/*.rs", "tui/**/*.rs", "web/**/*.rs"]
 exclude = ["**/target/**"]
 
 [files.cargo]
-include = ["core/**/Cargo.toml", "tui/Cargo.toml"]
+include = ["core/**/Cargo.toml", "cli/Cargo.toml", "session/Cargo.toml", "tui/Cargo.toml", "web/Cargo.toml"]
 exclude = ["core/Cargo.toml", "**/target/**"]
 
 
@@ -34,3 +34,43 @@ kind = "words"
 files = ["AGENTS.md", "skills/task-workflow.md", "skills/engineering-principles.md"]
 under = 3000
 message = "hold {name} words together; keep them under 3,000"
+
+[[rule]]
+id = "gw-tui-only-in-launcher"
+doc = "docs/development/ARCHITECTURE.md § Find the relevant contract and example"
+why = "Each frontend must build independently."
+kind = "dependencies"
+files = "cargo"
+crates = ["gw-tui"]
+dependents = { gw = "*" }
+message = "only the gw launcher may depend on {name}"
+
+[[rule]]
+id = "gw-web-only-in-launcher"
+doc = "docs/development/ARCHITECTURE.md § Find the relevant contract and example"
+why = "Each frontend must build independently."
+kind = "dependencies"
+files = "cargo"
+crates = ["gw-web"]
+dependents = { gw = "*" }
+message = "only the gw launcher may depend on {name}"
+
+[[rule]]
+id = "frontend-source-imports"
+doc = "docs/development/ARCHITECTURE.md § Find the relevant contract and example"
+why = "A path attribute can bypass Cargo and compile another frontend into the current crate."
+kind = "forbid"
+files = ["tui/src/**/*.rs", "web/src/**/*.rs", "session/src/**/*.rs"]
+pattern = 'path\s*=\s*"[^"]*\.\./(web|tui|cli|session)/'
+message = "use the public crate API instead of importing source from {name}"
+examples = { violates = ['#[path = "../../web/adapter/mod.rs"]'], passes = ['#[cfg_attr(windows, path = "unlock_cache_windows.rs")]'] }
+
+[[rule]]
+id = "terminal-libraries"
+doc = "docs/development/ARCHITECTURE.md § Find the relevant contract and example"
+why = "The wallet session and browser must build without the terminal renderer and event library."
+kind = "dependencies"
+files = ["session/Cargo.toml", "web/Cargo.toml"]
+crates = ["crossterm", "ratatui"]
+dependents = {}
+message = "keep {name} in gw-tui"

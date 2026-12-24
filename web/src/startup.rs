@@ -3,10 +3,14 @@ use std::{
     net::{IpAddr, SocketAddr},
 };
 
-use crossterm::style::{Color, Stylize};
 use if_addrs::Interface;
 
-fn paint(text: &str, color: Color) -> String {
+const CYAN: u8 = 96;
+const GREEN: u8 = 92;
+const YELLOW: u8 = 93;
+const GREY: u8 = 90;
+
+fn paint(text: &str, color: u8) -> String {
     if !io::stderr().is_terminal()
         || std::env::var_os("NO_COLOR").is_some()
         || std::env::var("TERM").as_deref() == Ok("dumb")
@@ -14,17 +18,14 @@ fn paint(text: &str, color: Color) -> String {
         return text.to_owned();
     }
     #[cfg(windows)]
-    if !crossterm::ansi_support::supports_ansi() {
+    if std::env::var_os("WT_SESSION").is_none() && std::env::var_os("TERM").is_none() {
         return text.to_owned();
     }
-    text.with(color).to_string()
+    format!("\x1b[{color}m{text}\x1b[39m")
 }
 
 pub fn show(interfaces: &[Interface], addresses: &[IpAddr], port: u16, fingerprint: &[u8]) {
-    eprintln!(
-        "\n  {}  /  Browser access",
-        paint("Gem Wallet", Color::Cyan)
-    );
+    eprintln!("\n  {}  /  Browser access", paint("Gem Wallet", CYAN));
     let mut rows = interfaces
         .iter()
         .map(|interface| {
@@ -49,9 +50,9 @@ pub fn show(interfaces: &[Interface], addresses: &[IpAddr], port: u16, fingerpri
     for (inactive, _, name, ip) in &rows {
         if previous.is_none_or(|(last, _)| last != inactive) {
             let heading = if *inactive {
-                paint("Not listening", Color::DarkGrey)
+                paint("Not listening", GREY)
             } else {
-                paint("Ready", Color::Green)
+                paint("Ready", GREEN)
             };
             eprintln!("\n  {heading}");
         }
@@ -61,13 +62,10 @@ pub fn show(interfaces: &[Interface], addresses: &[IpAddr], port: u16, fingerpri
             name
         };
         let value = if *inactive {
-            paint(&ip.to_string(), Color::DarkGrey)
+            paint(&ip.to_string(), GREY)
         } else {
             let scheme = if ip.is_loopback() { "http" } else { "https" };
-            paint(
-                &format!("{scheme}://{}/", SocketAddr::new(*ip, port)),
-                Color::Cyan,
-            )
+            paint(&format!("{scheme}://{}/", SocketAddr::new(*ip, port)), CYAN)
         };
         eprintln!("  {label:width$}  {value}");
         previous = Some((inactive, name));
@@ -84,7 +82,7 @@ pub fn show(interfaces: &[Interface], addresses: &[IpAddr], port: u16, fingerpri
         "\n  {}",
         paint(
             "Anyone who can reach these addresses can open the wallet interface. Keep these addresses private.",
-            Color::Yellow
+            YELLOW
         )
     );
     waiting();
@@ -93,14 +91,11 @@ pub fn show(interfaces: &[Interface], addresses: &[IpAddr], port: u16, fingerpri
 pub fn waiting() {
     eprintln!(
         "\n  {}    {}\n",
-        paint("Waiting for browser", Color::Green),
-        paint("Ctrl+C to stop", Color::DarkGrey)
+        paint("Waiting for browser", GREEN),
+        paint("Ctrl+C to stop", GREY)
     );
 }
 
 pub fn connected() {
-    eprintln!(
-        "  {}  Browser session started",
-        paint("Connected", Color::Green)
-    );
+    eprintln!("  {}  Browser session started", paint("Connected", GREEN));
 }

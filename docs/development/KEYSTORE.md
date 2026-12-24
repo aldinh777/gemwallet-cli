@@ -31,7 +31,7 @@ The CLI separates account metadata, encrypted signing material and optional BIP-
 
 ## Terminal data directory
 
-The [local store](../../tui/src/storage.rs) manages a single data directory per CLI instance. Select it with `-d` or `GEMWALLET_DATA_DIR`. A running instance holds the directory lock. Treat the entire directory as sensitive.
+The [local store](../../session/src/storage.rs) manages a single data directory per CLI instance. Select it with `-d` or `GEMWALLET_DATA_DIR`. A running instance holds the directory lock. Treat the entire directory as sensitive.
 
 | Location | Contents |
 | --- | --- |
@@ -39,9 +39,9 @@ The [local store](../../tui/src/storage.rs) manages a single data directory per 
 | `keystore/` | Encrypted recovery phrases and imported keys for signing wallets. Watch-only accounts have no signing secret. |
 | `bip39_keystore/` | Optional BIP-39 passphrases encrypted separately under the corresponding keystore IDs. |
 
-The user chooses a wallet password. [Remembered access](../CLI.md#unlock-and-lock) can cache it in the Linux user keyring or Windows Credential Manager for up to 24 hours of access. A BIP-39 passphrase affects derivation and remains separate from this password. [Password changes](../../tui/src/rekey.rs) cover both stores.
+The user chooses a wallet password. [Remembered access](../CLI.md#unlock-and-lock) can cache it in the Linux user keyring or Windows Credential Manager for up to 24 hours of access. A BIP-39 passphrase affects derivation and remains separate from this password. [Password changes](../../session/src/rekey.rs) cover both stores.
 
-A [CLI archive](../../tui/src/backup.rs) packages local state and both stores in an encrypted backup. A single v4 JSON file cannot restore every account setting. See [backup and restore](../CLI.md#protect-and-restore-your-wallets).
+A [CLI archive](../../session/src/backup.rs) packages local state and both stores in an encrypted backup. A single v4 JSON file cannot restore every account setting. See [backup and restore](../CLI.md#protect-and-restore-your-wallets).
 
 ## Core ownership
 
@@ -149,9 +149,9 @@ New BIP-39 mnemonics are generated in `gem_keystore` (`Mnemonic::generate`):
 
 ## Signing
 
-The [CLI wallet service](../../tui/src/wallet_service.rs) checks unlock state and wallet type. For single-chain transactions it matches the sender and chain to a stored account, obtains the account key locally and calls the chain signer. TON signing also uses the saved wallet ID. For multichain accounts with sibling derivation, signing passes the stored account path and any BIP-39 passphrase to Gemstone.
+The [CLI wallet service](../../session/src/wallet_service.rs) checks unlock state and wallet type. For single-chain transactions it matches the sender and chain to a stored account, obtains the account key locally and calls the chain signer. TON signing also uses the saved wallet ID. For multichain accounts with sibling derivation, signing passes the stored account path and any BIP-39 passphrase to Gemstone.
 
-[Message signing](../../tui/src/message.rs) and [swap submission](../../tui/src/network/swap.rs) have their own input and review rules. The [Core signing router](../../core/gemstone/src/signer/chain.rs) handles chain-specific transaction signing. The storage crate stays independent of this dispatch.
+[Message signing](../../session/src/message.rs) and [swap submission](../../session/src/network/swap.rs) have their own input and review rules. The [Core signing router](../../core/gemstone/src/signer/chain.rs) handles chain-specific transaction signing. The storage crate stays independent of this dispatch.
 
 ## Device authentication
 

@@ -3,38 +3,18 @@ use std::time::Instant;
 use futures::{StreamExt, stream};
 use gemstone::gem_swapper::{QuoteDataInput, SwapperError, SwapperQuote};
 use gemstone::services::confirm::{GemConfirmData, GemConfirmFeeSelection, GemConfirmInput, SendInput};
-use gemstone::services::swap::rules::swap_assets;
+use gemstone::services::swap::review::{PreparedSwap, SwapRecipient};
+use gemstone::services::swap::rules::{quote_matches_wallet, swap_assets};
 use gemstone::services::transaction_state::GemPendingTransaction;
 use gemstone::services::transaction_state::rules::{new_hash, pending_nonces, state_update};
 use gemstone::services::transfer::GemTransferData;
 use num_bigint::{BigInt, BigUint};
-use primitives::{Account, Asset, Chain, DateTime, FeePriority, FeeRate, Transaction, TransactionPreloadInput, TransactionState, TransactionType, TransactionUpdate, TransferAmountInput, Wallet, WalletId, WalletType};
+use primitives::{Account, Asset, Chain, DateTime, FeePriority, FeeRate, Transaction, TransactionPreloadInput, TransactionState, TransactionType, TransactionUpdate, Wallet, WalletType};
 
 use primitives::swap::SwapQuoteDataType;
 
 use super::{WalletNetwork, near_public_key_reference};
 use crate::wallet_service::WalletService;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SwapRecipient {
-    pub wallet_id: WalletId,
-    pub name: String,
-    pub address: String,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct PreparedSwap {
-    pub input: SendInput,
-    pub quoted_at: Instant,
-    pub recipient: Option<SwapRecipient>,
-}
-
-impl PreparedSwap {
-    pub fn expired(&self, now: Instant) -> bool {
-        let Ok(swap) = self.input.confirm.input.transfer.input_type.get_swap_data() else { return true };
-        now.saturating_duration_since(self.quoted_at) >= swap.quote.provider_data.provider.mode().quote_lifetime()
-    }
-}
 
 impl WalletNetwork {
     pub(crate) async fn prepare_swap(&self, wallet: &Wallet, quote: SwapperQuote, assets: (Asset, Asset), quoted_at: Instant, recipient: Option<SwapRecipient>) -> Result<PreparedSwap, String> {
@@ -179,29 +159,7 @@ impl WalletNetwork {
         } else {
             return Err("Swap network fee belongs to a different network".into());
         };
-        let capped = |balance: BigUint| loaded.metadata.get_utxo_value().map_or_else(|| balance.clone(), |value| value.min(balance.clone()));
-        let amount = TransferAmountInput {
-            input_type: transfer.input_type.clone(),
-            value: quoted_value,
-            available_value: BigInt::from(capped(available)),
-            fee_asset: loaded.fee.fee_asset.clone(),
-            fee_asset_balance: BigInt::from(capped(fee_balance.clone())),
-            fee: loaded.fee.fee.clone(),
-            is_max_amount: transfer.use_max_amount,
-            destination_account_exists: loaded.metadata.get_is_destination_address_exist().ok(),
-        }
-        .calculate()
-        .map_err(|error| error.to_string())?;
-        if amount.value <= BigInt::ZERO {
-            return Err("No balance remains after the network fee".into());
-        }
-        if swap.data.data_type == SwapQuoteDataType::Contract && chain.chain_type() == primitives::ChainType::Ethereum {
-            let paid_native = if asset.id.is_native() { &amount.value } else { &BigInt::ZERO };
-            let attached = BigInt::from(swap.data.value.clone());
-            if &attached > paid_native && (fee_asset.chain != chain || fee_asset.is_token() || BigInt::from(fee_balance) < attached + &loaded.fee.fee) {
-                return Err("Insufficient native balance for the swap transaction and network fee".into());
-            }
-        }
+        let amount = transfer.review_swap_amount(quoted_value, &loaded, available, fee_balance)?;
         let fee = loaded.fee;
         let input = SendInput {
             wallet: wallet.clone(),
@@ -245,10 +203,10 @@ impl WalletNetwork {
                 prepared.recipient.clone(),
             )
             .await?;
-        let mut input = checked.input;
-        if input.value != previous.value || input.network_fee != previous.network_fee || !super::same_fee(&input.confirm.fee, &previous.confirm.fee) {
+        if !checked.matches_reviewed_amount_and_fee(&previous) {
             return Err("Swap amount or fee changed. Review a new quote.".into());
         }
+        let mut input = checked.input;
         let chain = input.confirm.input.transfer.input_asset().chain();
         let quote = input.swap_quote.as_ref().ok_or("Missing swap quote")?;
         let assets = swap_assets(&input.confirm.input.transfer).map_err(|error| error.to_string())?;
@@ -370,16 +328,6 @@ impl WalletNetwork {
     }
 }
 
-fn quote_matches_wallet(quote: &SwapperQuote, assets: &(Asset, Asset), sender: &str, recipient: &str) -> bool {
-    quote.request.from_asset.asset_id() == assets.0.id
-        && quote.request.to_asset.asset_id() == assets.1.id
-        && quote.request.wallet_address == sender
-        && quote.request.destination_address == recipient
-        && quote.from_value > BigUint::ZERO
-        && quote.from_value <= quote.request.value
-        && quote.to_value > BigUint::ZERO
-}
-
 fn apply_transaction_update(original: Transaction, update: TransactionUpdate) -> Result<Option<(Transaction, Transaction)>, String> {
     let mapped = state_update(update.state, &update.changes, &original).map_err(|error| error.to_string())?;
     let mut updated = original.clone();
@@ -405,23 +353,7 @@ fn apply_transaction_update(original: Transaction, update: TransactionUpdate) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gemstone::gem_swapper::SwapperProviderType;
-    use gemstone::services::swap::rules::quote_request;
     use primitives::{Chain, SwapProvider, TransactionChange, TransactionMetadata, TransactionSwapMetadata};
-
-    #[test]
-    fn test_swap_quote_cannot_replace_the_wallet_destination_or_increase_the_input() {
-        let wallet = Wallet::mock_with_accounts(vec![Account::mock(Chain::Ethereum, "source"), Account::mock(Chain::Solana, "destination")]);
-        let assets = (Asset::from_chain(Chain::Ethereum), Asset::from_chain(Chain::Solana));
-        let request = quote_request(&wallet, &assets.0, &assets.1, 100u32.into(), false, None).unwrap();
-        let mut quote = SwapperQuote::from_route(&request, &SwapperProviderType::new(SwapProvider::NearIntents), 20u32.into(), 100, &(), None).unwrap();
-        assert!(quote_matches_wallet(&quote, &assets, "source", "destination"));
-        quote.request.destination_address = "other".into();
-        assert!(!quote_matches_wallet(&quote, &assets, "source", "destination"));
-        quote.request.destination_address = "destination".into();
-        quote.from_value = 101u32.into();
-        assert!(!quote_matches_wallet(&quote, &assets, "source", "destination"));
-    }
 
     #[test]
     fn ordinary_send_status_preserves_reviewed_fields() {

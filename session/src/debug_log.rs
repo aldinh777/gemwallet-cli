@@ -3,17 +3,18 @@ use std::fmt::Write;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crate::input::{Command, Input};
 use gem_client::ClientError;
 use gem_jsonrpc::types::JsonRpcError;
 use gem_jsonrpc::{RpcResponse, Target};
 use gemstone::alien::AlienError;
 use primitives::AssetId;
-use ratatui::layout::Rect;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use url::Url;
 use zeroize::Zeroizing;
+
+use crate::app::HitTarget;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
@@ -47,7 +48,7 @@ pub struct DebugLog {
     pub filter: Option<LogLevel>,
     pub selected: usize,
     pub offset: usize,
-    pub list_area: Rect,
+    pub list_area: HitTarget,
     pub detail: Option<Arc<LogEntry>>,
     pub detail_scroll: u16,
     pub detail_height: u16,
@@ -99,51 +100,51 @@ impl DebugLog {
         self.detail_scroll = 0;
     }
 
-    pub fn handle_key(&mut self, event: KeyEvent) {
+    pub fn handle_input(&mut self, event: Input) {
         let height = if self.detail.is_some() { self.detail_height } else { self.list_area.height };
-        let (key, step) = crate::app::navigation_key(event, height);
+        let (key, step) = crate::app::navigation_input(event, height);
         if let Some(entry) = &self.detail {
             match key {
-                KeyCode::Char('b') if entry.response.is_some() => self.hide_response = !self.hide_response,
-                KeyCode::Esc | KeyCode::Char('h') => self.detail = None,
-                KeyCode::Char('j') | KeyCode::Down => self.detail_scroll = self.detail_scroll.saturating_add(step as u16),
-                KeyCode::Char('k') | KeyCode::Up => self.detail_scroll = self.detail_scroll.saturating_sub(step as u16),
-                KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(10),
-                KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(10),
-                KeyCode::Home => self.detail_scroll = 0,
-                KeyCode::End => self.detail_scroll = u16::MAX,
+                Command::Character('b') if entry.response.is_some() => self.hide_response = !self.hide_response,
+                Command::Back | Command::Character('h') => self.detail = None,
+                Command::Character('j') | Command::Down => self.detail_scroll = self.detail_scroll.saturating_add(step as u16),
+                Command::Character('k') | Command::Up => self.detail_scroll = self.detail_scroll.saturating_sub(step as u16),
+                Command::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(10),
+                Command::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(10),
+                Command::First => self.detail_scroll = 0,
+                Command::Last => self.detail_scroll = u16::MAX,
                 _ => {}
             }
             return;
         }
         self.filter = match key {
-            KeyCode::Char('a') => None,
-            KeyCode::Char('i') => Some(LogLevel::Info),
-            KeyCode::Char('e') => Some(LogLevel::Error),
-            KeyCode::Enter | KeyCode::Char('l') => {
+            Command::Character('a') => None,
+            Command::Character('i') => Some(LogLevel::Info),
+            Command::Character('e') => Some(LogLevel::Error),
+            Command::Submit | Command::Character('l') => {
                 self.open(self.selected);
                 return;
             }
-            KeyCode::Char('j') | KeyCode::Down => {
+            Command::Character('j') | Command::Down => {
                 let last = self.entries().count().saturating_sub(1);
                 self.selected = (self.selected + step).min(last);
-                if event.code != key {
+                if event.command != key {
                     self.offset = (self.offset + step).min(last.saturating_add(1).saturating_sub(usize::from(height)));
                 }
                 return;
             }
-            KeyCode::Char('k') | KeyCode::Up => {
+            Command::Character('k') | Command::Up => {
                 self.selected = self.selected.saturating_sub(step);
-                if event.code != key {
+                if event.command != key {
                     self.offset = self.offset.saturating_sub(step);
                 }
                 return;
             }
-            KeyCode::Left => {
+            Command::Left => {
                 self.column = self.column.saturating_sub(8);
                 return;
             }
-            KeyCode::Right => {
+            Command::Right => {
                 self.column = self.column.saturating_add(8);
                 return;
             }

@@ -5,9 +5,21 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[dev-dependencies]
+wallet_session = { path = "../session", features = ["testkit"] }
+
 [dependencies]
+wallet_session = { path = "../session" }
+num-bigint = { version = "0.5.1", features = ["std", "serde"] }
+number_formatter = { path = "../core/crates/number_formatter" }
+qrcode = { version = "0.14.1", default-features = false }
+gem_keystore = {path="../core/crates/gem_keystore",features=["mnemonic"]}
+gem_encoding = { path = "../core/crates/gem_encoding" }
+gem_evm = { path = "../core/crates/gem_evm" }
+gemstone = { path = "../core/gemstone" }
+primitives = { path = "../core/crates/primitives" }
+url = "2.5.9"
 axum = { version = "0.8", default-features = false, features = ["http1", "ws"] }
-crossterm = "0.28.1"
 futures-util = "0.3"
 hex = "0.4.3"
 hyper = { version = "1", features = ["server", "http1"] }

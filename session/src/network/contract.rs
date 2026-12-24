@@ -88,56 +88,6 @@ async fn load_execution(network: &WalletNetwork, provider: &dyn ChainTraits, wal
     })
 }
 
-pub(super) fn same_context(a: &TransactionLoadMetadata, b: &TransactionLoadMetadata) -> bool {
-    use TransactionLoadMetadata::*;
-    match (a, b) {
-        (Evm { chain_id: x, nonce: n, .. }, Evm { chain_id: y, nonce: m, .. }) => x == y && n == m,
-        (Cosmos { chain_id: x, account_number: i, sequence: n }, Cosmos { chain_id: y, account_number: j, sequence: m }) => x == y && i == j && n == m,
-        (
-            Polkadot {
-                genesis_hash: x,
-                spec_version: i,
-                transaction_version: t,
-                sequence: n,
-                ..
-            },
-            Polkadot {
-                genesis_hash: y,
-                spec_version: j,
-                transaction_version: u,
-                sequence: m,
-                ..
-            },
-        ) => x == y && i == j && t == u && n == m,
-        (
-            Starknet {
-                chain_id: x,
-                nonce: n,
-                class_hash: i,
-                is_deployed: true,
-                ..
-            },
-            Starknet {
-                chain_id: y,
-                nonce: m,
-                class_hash: j,
-                is_deployed: true,
-                ..
-            },
-        ) => x == y && n == m && i == j,
-        (Algorand { chain_id: x, block_hash: i, .. }, Algorand { chain_id: y, block_hash: j, .. }) => x == y && i == j,
-        (Cardano { .. }, Cardano { .. }) => true,
-        (Sui { message_bytes: x }, Sui { message_bytes: y }) => x == y,
-        (Tron { .. }, Tron { .. }) | (Solana { .. }, Solana { .. }) | (InternetComputer { .. }, InternetComputer { .. }) => true,
-        (Near { sequence: n, .. }, Near { sequence: m, .. })
-        | (Ton { sequence: n, .. }, Ton { sequence: m, .. })
-        | (Xrp { sequence: n, .. }, Xrp { sequence: m, .. })
-        | (Stellar { sequence: n, .. }, Stellar { sequence: m, .. })
-        | (Aptos { sequence: n, .. }, Aptos { sequence: m, .. }) => n == m,
-        _ => false,
-    }
-}
-
 async fn load_contract(client: &EthereumClient<impl Client + Clone>, provider: &dyn ChainTraits, wallet: &Wallet, request: TransactionPreloadInput, value: BigUint, reviewed_price: Option<&GasPriceType>) -> Result<PreparedTransfer, String> {
     let TransactionInputType::Generic { asset, extra, .. } = &request.input_type else {
         return Err("Expected a contract call".into());
@@ -225,22 +175,6 @@ mod tests {
         testkit::signer_mock::{TEST_PRIVATE_KEY, TEST_PRIVATE_KEY_ETHEREUM_ADDRESS},
     };
     use serde_json::{Value, json};
-
-    #[test]
-    fn execution_rechecks_sequence_network_and_resolved_bytes() {
-        let near = |sequence, block_hash: &str| TransactionLoadMetadata::Near { sequence, block_hash: block_hash.into() };
-        assert!(same_context(&near(7, "a"), &near(7, "b")));
-        assert!(!same_context(&near(7, "a"), &near(8, "b")));
-        let cosmos = |id: &str| TransactionLoadMetadata::Cosmos {
-            chain_id: id.into(),
-            sequence: 4,
-            account_number: 2,
-        };
-        assert!(!same_context(&cosmos("cosmoshub-4"), &cosmos("osmosis-1")));
-        let sui = |bytes: &str| TransactionLoadMetadata::Sui { message_bytes: bytes.into() };
-        assert!(!same_context(&sui("a"), &sui("b")));
-        assert!(!same_context(&near(4, "a"), &cosmos("cosmoshub-4")));
-    }
 
     const SENDER: &str = TEST_PRIVATE_KEY_ETHEREUM_ADDRESS;
     const TARGET: &str = "0x2222222222222222222222222222222222222222";

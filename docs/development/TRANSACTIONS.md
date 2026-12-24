@@ -135,7 +135,7 @@ Check the provider, estimated and minimum amounts received, slippage, network fe
 
 ### Quote checks
 
-The [review code](../../tui/src/network/swap.rs) checks both asset IDs, the sender and destination, and that the quoted amounts are positive. The input cannot exceed the request. When another wallet receives the swap, the address must still belong to that wallet on the receiving network.
+The [review code](../../core/gemstone/src/services/swap/rules.rs) checks both asset IDs, the sender and destination, and that the quoted amounts are positive. The input cannot exceed the request. When another wallet receives the swap, the address must still belong to that wallet on the receiving network.
 
 The provider mode determines the quote lifetime. When Max changes the spendable native amount after fees, eligible routes need a new quote for that amount. A refreshed quote must still match the selected route.
 
@@ -145,7 +145,7 @@ The provider mode determines the quote lifetime. When Max changes the spendable 
 - Check approval details separately from the proposed swap. A completed approval alone does not mean the trade succeeded.
 - If submission is interrupted, follow [transaction recovery](#transaction-status-and-recovery) before trying again.
 
-The [terminal swap flow](../../tui/src/swap.rs) works with [Core swap providers](../../core/crates/swapper/src). See the [provider checklist](../../core/skills/swapper-checklist.md) for route and contract validation.
+The [terminal swap flow](../../session/src/swap.rs) works with [Core swap providers](../../core/crates/swapper/src). See the [provider checklist](../../core/skills/swapper-checklist.md) for route and contract validation.
 
 ## Transaction status and recovery
 

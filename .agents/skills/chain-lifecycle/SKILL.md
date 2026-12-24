@@ -38,16 +38,16 @@ Create `core/crates/gem_<chain>/` (`default = []`, `rpc`, `signer`, plus both un
 `Chain::all()` populates UI lists dynamically through `gemstone`, `chain_providers`, `coingecko`, and `gem_derivation`. Still inspect:
 
 - `tui/src/ui.rs`: Confirm panel widths (such as `render_nodes`) fit long `"Network Name (chain_id)"` labels cleanly in `TestBackend`.
-- `tui/src/wallet_service.rs` & `tui/src/network.rs`: Add derivation, address validation, default node, explorer, and CoinGecko ID assertions.
+- `session/src/wallet_service.rs` & `session/src/network.rs`: Add derivation, address validation, default node, explorer, and CoinGecko ID assertions.
 
 ## Updating Default RPC Nodes or Price Feeds
 
 1. Update `core/crates/primitives/src/node_config.rs`, `core/Settings.yaml`, and `core/apps/dynode/chains.yml` together.
-2. Update `tui/src/network.rs` (`seed_default_public_nodes`) with the retired URL so existing user stores migrate off broken/rate-limited defaults while preserving custom endpoints.
+2. Update `session/src/network.rs` (`seed_default_public_nodes`) with the retired URL so existing user stores migrate off broken/rate-limited defaults while preserving custom endpoints.
 
 ## Removing or Disabling Support
 
-Follow [Release Process](../../../skills/release-process.md#removing-or-disabling-support) for persistence migrations, and clean up `derivation_expectations.json`, `node_probes`, `Settings.yaml`, `dynode`, and `tui/src/network.rs` node migrations so no stale probe or URL remains.
+Follow [Release Process](../../../skills/release-process.md#removing-or-disabling-support) for persistence migrations, and clean up `derivation_expectations.json`, `node_probes`, `Settings.yaml`, `dynode`, and `session/src/network.rs` node migrations so no stale probe or URL remains.
 
 ## Documentation
 

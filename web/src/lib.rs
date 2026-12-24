@@ -1,5 +1,4 @@
 use axum::extract::ws::Message;
-use serde::Deserialize;
 use std::{io, time::Duration};
 use tokio::{
     sync::mpsc,
@@ -19,39 +18,16 @@ pub trait Application {
     fn export_values(&self) -> Vec<(&str, &str)>;
 }
 
+mod actions;
+mod adapter;
 mod icons;
 mod server;
 mod startup;
+pub mod view;
+
+pub use actions::Action;
 pub use icons::{bundled_icon, token_icon};
 pub use server::{Session, serve};
-
-#[derive(Deserialize)]
-pub struct Action {
-    revision: u64,
-    pub name: String,
-    #[serde(default)]
-    pub index: usize,
-    #[serde(default)]
-    fields: std::collections::HashMap<String, String>,
-}
-
-impl Action {
-    pub fn field(&self, name: &str) -> &str {
-        self.fields
-            .get(name)
-            .map(String::as_str)
-            .unwrap_or_default()
-    }
-}
-
-impl Drop for Action {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        for value in self.fields.values_mut() {
-            value.zeroize();
-        }
-    }
-}
 
 impl Session {
     pub async fn run<A: Application>(
@@ -125,4 +101,16 @@ impl Session {
         }
         Ok(())
     }
+}
+
+pub async fn serve_wallet(
+    store: std::sync::Arc<wallet_session::storage::LocalStore>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    serve(store.data_dir().join("token-icons"), |session| async {
+        let (mut app, events) = wallet_session::open_app(store.clone(), false).await?;
+        let result = session.run(&mut app, events).await;
+        app.wallet_service.clear_session();
+        result
+    })
+    .await
 }

@@ -38,7 +38,7 @@ Audit a swapper provider in `crates/swapper/src/<provider>/provider.rs` against 
 ### 6. Swap Result Tracking
 
 - [ ] `get_swap_result()` maps provider status to `SwapResult` / `SwapStatus` and handles completed, pending, and failed/refunded states
-- [ ] Completed results carry `TransactionSwapMetadata` with the assets, raw amounts and provider. Verify that [CLI pending transaction updates](../../tui/src/network/swap.rs) preserve the original payment details and record the settled amount.
+- [ ] Completed results carry `TransactionSwapMetadata` with the assets, raw amounts and provider. Verify that [CLI pending transaction updates](../../session/src/network/swap.rs) preserve the original payment details and record the settled amount.
 
 ### 7. Error Mapping
 

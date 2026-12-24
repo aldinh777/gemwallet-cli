@@ -1,3 +1,4 @@
+use gemstone::services::portfolio::wallet::FetchStatus;
 use gemstone::services::preferences::GemPreferencesStore;
 use num_bigint::BigUint;
 use number_formatter::{BigNumberFormatter, Decimal};
@@ -5,7 +6,7 @@ use prices::providers::frankfurter::FiatQuote;
 use primitives::{Asset, AssetId, Chain};
 use serde::{Deserialize, Serialize};
 
-use crate::app::{App, BackgroundEvent, FetchStatus, Modal, Tab};
+use crate::app::{App, BackgroundEvent, Modal, Tab};
 use crate::network::WalletNetwork;
 
 use crate::statistics::native_quote_chain;
@@ -84,7 +85,7 @@ impl DisplayCurrency {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct FiatInput {
+pub struct FiatInput {
     pub currency: DisplayCurrency,
     asset: AssetId,
 }
@@ -116,9 +117,9 @@ impl FiatInput {
         let amount = Self::parse(text)?;
         let key = asset.to_string();
         let unavailable = "Refresh prices or press f to enter crypto";
-        let price = app.statistics.display_price(asset, app.prices.get(&key)).ok_or(unavailable)?;
+        let price = app.statistics.group.display_price(asset, app.portfolio.prices.get(&key)).ok_or(unavailable)?;
         let age = primitives::DateTime::now().timestamp() - price.updated_at.timestamp();
-        if !(0..300).contains(&age) || matches!(app.price_statuses.get(&key), Some(FetchStatus::Failed(_))) {
+        if !(0..300).contains(&age) || matches!(app.portfolio.price_statuses.get(&key), Some(FetchStatus::Failed(_))) {
             return Err(unavailable);
         }
         let fx = if self.currency == DisplayCurrency::Usd {
@@ -184,11 +185,11 @@ impl App {
     pub fn display_rate(&self) -> DisplayRate {
         let fiat = self.fiat_quote();
         let quote = self.display_currency.quote_asset().and_then(|id| {
-            let wallet_price = self.prices.get(&id.to_string()).filter(|price| price.price.is_finite() && price.price > 0.0);
+            let wallet_price = self.portfolio.prices.get(&id.to_string()).filter(|price| price.price.is_finite() && price.price > 0.0);
             if self.tab == Tab::Statistics {
-                self.statistics.market_price(&id).or(wallet_price)
+                self.statistics.group.market_price(&id).or(wallet_price)
             } else {
-                wallet_price.or_else(|| self.statistics.market_price(&id))
+                wallet_price.or_else(|| self.statistics.group.market_price(&id))
             }
         });
         let multiplier = match &self.display_currency {
@@ -219,7 +220,7 @@ impl App {
     }
 
     pub fn display_price_assets(&self) -> Vec<Asset> {
-        let mut assets = self.assets.clone();
+        let mut assets = self.portfolio.assets.clone();
         assets.extend(self.local_scan_asset());
         if let Some(id) = self.display_currency.quote_asset()
             && !assets.iter().any(|a| a.id == id)
@@ -227,7 +228,7 @@ impl App {
             let base = if id.is_native() {
                 Some(Asset::from_chain(id.chain))
             } else {
-                self.wallets.iter().flat_map(|wallet| self.store.wallet_assets(&wallet.id)).find(|a| a.id == id)
+                self.portfolio.wallets.iter().flat_map(|wallet| self.store.wallet_assets(&wallet.id)).find(|a| a.id == id)
             };
             assets.extend(base);
         }
@@ -236,14 +237,14 @@ impl App {
 
     pub fn open_display_currency(&mut self) {
         let mut tracked = std::collections::HashMap::new();
-        for wallet in &self.wallets {
+        for wallet in &self.portfolio.wallets {
             for asset in self.store.wallet_assets(&wallet.id) {
                 if wallet.account(asset.chain()).is_some() {
                     tracked.entry(DisplayCurrency::quote_id(asset.id)).or_insert(asset.symbol);
                 }
             }
         }
-        if self.wallets.iter().any(|wallet| self.store.monero_enabled(&wallet.id)) {
+        if self.portfolio.wallets.iter().any(|wallet| self.store.monero_enabled(&wallet.id)) {
             let asset = Asset::from_chain(Chain::Monero);
             tracked.insert(asset.id, asset.symbol);
         }

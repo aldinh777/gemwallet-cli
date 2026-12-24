@@ -2,6 +2,7 @@ use gem_evm::contract_method::ContractMethod;
 use gem_evm::transaction::{EvmTransactionKind, decode_calldata, decode_calldata_kind};
 use gemstone::address::parse_address;
 use gemstone::execution::{accepts_value, uses_hex, validate_execution};
+use gemstone::services::transfer::MethodCall;
 use num_bigint::BigUint;
 use number_formatter::BigNumberFormatter;
 use primitives::{ApplicationMetadata, ApplicationMetadataSource, Asset, Chain, EVMChain, TransactionInputType, TransactionPreloadInput, TransferDataExtra, hex, known_assets::TEMPO_PATHUSD};
@@ -17,22 +18,6 @@ pub enum ContractField {
     Argument(usize),
     Value,
     Review,
-}
-
-#[derive(Debug, Clone)]
-pub struct MethodCall {
-    pub method: ContractMethod,
-    pub arguments: Vec<String>,
-}
-
-impl MethodCall {
-    pub fn fields(&self) -> impl Iterator<Item = (usize, String, &str)> {
-        self.method
-            .argument_types()
-            .zip(&self.arguments)
-            .enumerate()
-            .map(|(index, (ty, value))| (index, format!("Arg {} ({ty})", index + 1), value.as_str()))
-    }
 }
 
 pub struct ContractForm {

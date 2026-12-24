@@ -1,0 +1,60 @@
+[package]
+name = "wallet_session"
+workspace = "../tui"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[features]
+testkit = []
+
+[dependencies]
+bitflags = "2.13.1"
+async-trait = "0.1.92"
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+dirs = "6.0.0"
+ed25519-dalek = { version = "3.0.0", default-features = false }
+futures = "0.3.33"
+num-bigint = { version = "0.5.1", features = ["std", "serde"] }
+rand = "0.9.5"
+secp256k1 = { version = "0.29.1", features = ["recovery", "global-context"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["preserve_order"] }
+tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread"] }
+url = "2.5.9"
+zeroize = "1.9.0"
+
+block_explorers = { path = "../core/crates/block_explorers" }
+chain_traits = { path = "../core/crates/chain_traits" }
+coingecko = { path = "../core/crates/coingecko" }
+gem_api = { path = "../core/crates/gem_api" }
+gem_client = { path = "../core/crates/gem_client" }
+gem_derivation = { path = "../core/crates/gem_derivation" }
+gem_evm = { path = "../core/crates/gem_evm" }
+gem_hash = { path = "../core/crates/gem_hash" }
+gem_hypercore = { path = "../core/crates/gem_hypercore" }
+gem_encoding = { path = "../core/crates/gem_encoding" }
+gem_jsonrpc = { path = "../core/crates/gem_jsonrpc" }
+gem_keystore = { path = "../core/crates/gem_keystore", features = [
+  "mnemonic",
+  "storage",
+] }
+gem_monero = { path = "../core/crates/gem_monero", features = ["rpc"] }
+gem_near = { path = "../core/crates/gem_near", features = ["rpc"] }
+gem_reqwest = { path = "../core/crates/gem_reqwest" }
+gem_solana = { path = "../core/crates/gem_solana" }
+gem_stellar = { path = "../core/crates/gem_stellar" }
+gem_uuid = { path = "../core/crates/gem_uuid" }
+gem_xrp = { path = "../core/crates/gem_xrp" }
+gemstone = { path = "../core/gemstone" }
+number_formatter = { path = "../core/crates/number_formatter" }
+payment = { path = "../core/crates/payment" }
+prices = { path = "../core/crates/prices" }
+primitives = { path = "../core/crates/primitives" }
+signer = { path = "../core/crates/signer" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2.189"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_SystemInformation"] }

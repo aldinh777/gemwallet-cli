@@ -112,7 +112,7 @@ pub struct WalletService {
 }
 
 impl WalletService {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn new(store: Arc<LocalStore>) -> Result<Self, String> {
         Self::open(store, true)
     }

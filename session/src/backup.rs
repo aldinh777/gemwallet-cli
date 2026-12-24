@@ -3,8 +3,6 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use gem_keystore::{FileKeystore, Keystore, KeystoreId};
 use primitives::WalletType;
 use serde::{Deserialize, Serialize};
@@ -129,34 +127,7 @@ fn restore(source: &Path, destination: &Path, password: &[u8]) -> io::Result<()>
     Ok(())
 }
 
-fn prompt(label: &str) -> io::Result<Zeroizing<String>> {
-    eprint!("{label}: ");
-    enable_raw_mode()?;
-    let result = (|| {
-        let mut password = Zeroizing::new(String::new());
-        loop {
-            let Event::Key(key) = event::read()? else { continue };
-            if key.kind == KeyEventKind::Release {
-                continue;
-            }
-            match key.code {
-                KeyCode::Enter if !password.is_empty() => return Ok(password),
-                KeyCode::Esc => return Err(io::Error::other("Cancelled")),
-                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return Err(io::Error::other("Cancelled")),
-                KeyCode::Char(ch) if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => password.push(ch),
-                KeyCode::Backspace => {
-                    password.pop();
-                }
-                _ => {}
-            }
-        }
-    })();
-    disable_raw_mode()?;
-    eprintln!();
-    result
-}
-
-pub fn run(data_dir: Option<std::path::PathBuf>, file: &Path, import: bool) -> io::Result<()> {
+pub fn run(data_dir: Option<std::path::PathBuf>, file: &Path, import: bool, prompt: impl Fn(&str) -> io::Result<Zeroizing<String>>) -> io::Result<()> {
     if import {
         let destination = data_dir.ok_or_else(|| io::Error::other("Specify a new --data-dir for restore"))?;
         let password = prompt("Password at backup time")?;

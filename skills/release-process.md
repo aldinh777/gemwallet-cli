@@ -8,7 +8,7 @@ Use when versioning, tagging, or publishing releases, and when removing or disab
 
 ## Local CLI installation
 
-`just deploy` builds `gw` from [tui/Cargo.toml](../tui/Cargo.toml) and installs it under `~/.local/bin/`. It does not publish a release. The CLI package version is independent of the Core workspace.
+`just deploy` builds `gw` from [cli/Cargo.toml](../cli/Cargo.toml) and installs it under `~/.local/bin/`. It does not publish a release. The CLI package version is independent of the Core workspace.
 
 ## Versioning
 

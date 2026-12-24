@@ -1,6 +1,6 @@
 # Bundled SVG icons
 
-The web server embeds the SVGs in [icons.rs](../src/icons.rs) at compile time. Native filenames use the [chain ID](../../docs/CHAINS.md). The [browser adapter](../../tui/src/app/browser.rs) matches tokens using Core’s chain and contract IDs. A ticker alone cannot identify a token.
+The web server embeds the SVGs in [icons.rs](../src/icons.rs) at compile time. Native filenames use the [chain ID](../../docs/CHAINS.md). The [browser view](../src/view.rs) matches tokens using Core’s chain and contract IDs. A ticker alone cannot identify a token.
 
 Only reviewed local files are served as SVG. Keep them self-contained with a viewBox, vector shapes and local gradients or masks. Check each icon in both themes at mobile size and at high zoom. Other tokens use the server’s PNG, WebP and JPEG cache and fall back to colored initials.
 

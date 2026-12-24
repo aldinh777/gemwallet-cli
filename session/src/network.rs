@@ -23,6 +23,9 @@ use gemstone::alien::AlienProvider;
 use gemstone::config::public::API_URL;
 use gemstone::gateway::{ChainClientFactory, GemGateway};
 use gemstone::services::node::{GemNodeService, rules as node_rules};
+pub use gemstone::services::portfolio::wallet::PriceFetchOutcome;
+pub use gemstone::services::transfer::PreparedTransfer;
+use gemstone::services::transfer::{resolve_transfer_amount, select_transfer_gas_price};
 use gemstone::{gem_swapper::GemSwapper, services::swap::GemSwapService};
 use num_bigint::{BigInt, BigUint};
 use number_formatter::{BigNumberFormatter, Decimal};
@@ -31,14 +34,25 @@ use prices::providers::frankfurter::{self, FiatQuote};
 use primitives::node::Node;
 use primitives::node_config::get_nodes_for_chain;
 use primitives::{
-    Account, AccountDataType, Asset, AssetBalance, AssetId, Balance, BroadcastOptions, Chain, DateTime, EVMChain, FeePriority, FeeRate, GasPriceType, Price, PriceProvider, SignerInput, Transaction, TransactionDirection,
-    TransactionInputType, TransactionLoadData, TransactionLoadInput, TransactionLoadMetadata, TransactionPreloadInput, TransactionState, TransactionType, TransferAmountInput, Wallet,
+    Account, AccountDataType, Asset, AssetBalance, AssetId, Balance, BroadcastOptions, Chain, DateTime, EVMChain, FeePriority, FeeRate, Price, PriceProvider, SignerInput, Transaction, TransactionDirection, TransactionInputType,
+    TransactionLoadInput, TransactionLoadMetadata, TransactionPreloadInput, TransactionState, TransactionType, Wallet,
 };
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
 use crate::debug_log::{client_error_reason, error_reason, provider_error_reason};
 use crate::storage::{LocalStore, validate_outputs};
+
+pub(crate) struct TransferRequest<'a> {
+    pub asset: Asset,
+    pub from_address: Option<&'a str>,
+    pub recipient: &'a str,
+    pub value: BigUint,
+    pub memo: Option<String>,
+    pub is_max_value: bool,
+    pub priority: FeePriority,
+    pub payments: Vec<primitives::TransactionUtxoInput>,
+}
 
 const FASTNEAR_API_URL: &str = "https://api.fastnear.com";
 const FASTNEAR_TRANSFERS_URL: &str = "https://transfers.main.fastnear.com";
@@ -81,51 +95,6 @@ struct FastNearPublicKeyResponse {
     account_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
-pub struct PreparedTransfer {
-    pub contract_method: Option<Box<crate::contract::MethodCall>>,
-    pub utxo_plan: Option<Box<primitives::UtxoPlan>>,
-    pub chain: Chain,
-    pub asset: Asset,
-    pub from_address: String,
-    pub to_address: String,
-    pub value: BigUint,
-    pub memo: Option<String>,
-    pub fee_priority: FeePriority,
-    pub load_input: TransactionLoadInput,
-    pub load_data: TransactionLoadData,
-}
-
-fn same_fee(a: &primitives::TransactionFee, b: &primitives::TransactionFee) -> bool {
-    a.fee == b.fee && a.fee_asset == b.fee_asset && a.gas_price_type == b.gas_price_type && a.gas_limit == b.gas_limit && a.options == b.options
-}
-
-impl PreparedTransfer {
-    pub fn matches_review(&self, other: &Self) -> bool {
-        if let TransactionInputType::Generic { extra, .. } = &self.load_input.input_type {
-            let TransactionInputType::Generic { extra: updated, .. } = &other.load_input.input_type else { return false };
-            if !contract::same_context(&self.load_input.metadata, &other.load_input.metadata) || extra.to != updated.to || extra.data != updated.data {
-                return false;
-            }
-        }
-        self.utxo_plan == other.utxo_plan
-            && self.chain == other.chain
-            && self.asset.id == other.asset.id
-            && self.from_address == other.from_address
-            && self.load_input.metadata.payments() == other.load_input.metadata.payments()
-            && self.to_address == other.to_address
-            && self.value == other.value
-            && self.memo == other.memo
-            && self.load_input.is_max_value == other.load_input.is_max_value
-            && std::mem::discriminant(&self.load_input.input_type) == std::mem::discriminant(&other.load_input.input_type)
-            && same_fee(&self.load_data.fee, &other.load_data.fee)
-    }
-
-    pub fn signer_input(&self) -> SignerInput {
-        SignerInput::new(self.load_input.clone(), self.load_data.fee.clone())
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChainScanStatus {
     Scanning,
@@ -142,12 +111,6 @@ pub struct BalanceFetchUpdate {
 }
 
 const MISSING_24H_CHANGE: f64 = -100.0;
-
-#[derive(Debug, Clone, Default)]
-pub struct PriceFetchOutcome {
-    pub prices: HashMap<String, Price>,
-    pub errors: HashMap<String, String>,
-}
 
 #[derive(Debug)]
 pub struct StatisticsAccountBalances {
@@ -264,8 +227,6 @@ pub use history::XbtReference;
 mod swap;
 mod transport;
 pub(crate) use transport::http_client;
-
-pub(crate) use swap::{PreparedSwap, SwapRecipient};
 
 #[derive(Debug, Default)]
 pub struct TokenDiscovery {
@@ -972,18 +933,17 @@ impl WalletNetwork {
         provider.get_token_data(token_id).await.map_err(|error| error.to_string())
     }
 
-    pub async fn prepare_transfer(
-        &self,
-        wallet: &Wallet,
-        asset: Asset,
-        from_address: Option<&str>,
-        recipient: &str,
-        value: BigUint,
-        memo: Option<String>,
-        is_max_value: bool,
-        priority: FeePriority,
-        payments: Vec<primitives::TransactionUtxoInput>,
-    ) -> Result<PreparedTransfer, String> {
+    pub(crate) async fn prepare_transfer(&self, wallet: &Wallet, request: TransferRequest<'_>) -> Result<PreparedTransfer, String> {
+        let TransferRequest {
+            asset,
+            from_address,
+            recipient,
+            value,
+            memo,
+            is_max_value,
+            priority,
+            payments,
+        } = request;
         let chain = asset.chain();
         let account = wallet
             .accounts
@@ -1192,14 +1152,16 @@ impl WalletNetwork {
             TransactionInputType::Transfer { .. } => {
                 self.prepare_transfer(
                     wallet,
-                    review.asset.clone(),
-                    Some(&review.from_address),
-                    &review.to_address,
-                    review.value.clone(),
-                    review.memo.clone(),
-                    review.load_input.is_max_value,
-                    review.fee_priority,
-                    review.load_input.metadata.payments().to_vec(),
+                    TransferRequest {
+                        asset: review.asset.clone(),
+                        from_address: Some(&review.from_address),
+                        recipient: &review.to_address,
+                        value: review.value.clone(),
+                        memo: review.memo.clone(),
+                        is_max_value: review.load_input.is_max_value,
+                        priority: review.fee_priority,
+                        payments: review.load_input.metadata.payments().to_vec(),
+                    },
                 )
                 .await
             }
@@ -1304,7 +1266,7 @@ fn merge_discovered_accounts(base: &[Account], discovered: &[Account]) -> Vec<Ac
     merged
 }
 
-pub(crate) fn supports_token_discovery(chain: Chain) -> bool {
+pub fn supports_token_discovery(chain: Chain) -> bool {
     use primitives::ChainType;
 
     // The TUI uses RPC-only EVM providers, except for the custom lookups in discover_tokens.
@@ -1357,47 +1319,10 @@ pub fn near_public_key_reference(wallet: &Wallet, account: &Account) -> Option<S
         .and_then(|hex_account| address_to_public_key(&hex_account.address).ok())
 }
 
-pub fn select_transfer_gas_price(chain: Chain, asset: &Asset, is_max_value: bool, gas_price_type: GasPriceType) -> GasPriceType {
-    let Some(evm_chain) = EVMChain::from_chain(chain) else {
-        return gas_price_type;
-    };
-    if is_max_value && asset.id.is_native() {
-        let bumped = gas_price_type.with_base_fee_increase(evm_chain.chain_stack().max_amount_base_fee_increase_percent());
-        GasPriceType::regular(bumped.total_fee())
-    } else {
-        gas_price_type.with_base_fee_increase(100)
-    }
-}
-
 async fn account_outputs(provider: &dyn ChainTraits, address: String) -> Result<(AssetBalance, Vec<AccountOutput>), String> {
     let (coin, outputs) = tokio::try_join!(provider.get_balance_coin(address.clone()), provider.get_account_outputs(address)).map_err(|error| error.to_string())?;
     validate_outputs(outputs.iter().map(|output| &output.utxo))?;
     Ok((coin, outputs))
-}
-
-pub fn resolve_transfer_amount(asset: &Asset, value: &BigUint, available_value: &BigUint, fee_asset: &AssetId, fee_asset_balance: &BigUint, load_data: &TransactionLoadData, is_max_value: bool) -> Result<BigUint, String> {
-    let spendable = |bal: &BigUint| -> BigInt {
-        let bal = BigInt::from(bal.clone());
-        match load_data.metadata.get_utxo_value() {
-            Some(utxo_val) => bal.min(BigInt::from(utxo_val)),
-            None => bal,
-        }
-    };
-
-    let transfer_amount = TransferAmountInput {
-        input_type: TransactionInputType::Transfer { asset: asset.clone() },
-        value: BigInt::from(value.clone()),
-        available_value: spendable(available_value),
-        fee_asset: fee_asset.clone(),
-        fee_asset_balance: spendable(fee_asset_balance),
-        fee: load_data.fee.fee.clone(),
-        is_max_amount: is_max_value,
-        destination_account_exists: load_data.metadata.get_is_destination_address_exist().ok(),
-    }
-    .calculate()
-    .map_err(|error| error.to_string())?;
-
-    transfer_amount.value.to_biguint().filter(|amount| *amount > BigUint::ZERO).ok_or_else(|| "insufficient balance after network fee".to_string())
 }
 
 async fn fetch_xbt_usd_price(client: &impl Client) -> Result<Price, String> {
@@ -1531,7 +1456,6 @@ fn rejected_price_asset_index(error: &ClientError) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use primitives::{AssetType, GasPriceType, TransactionFee, TransactionLoadMetadata};
 
     #[test]
     fn test_sum_hypercore_balances_preserves_precision_and_token_identity() {
@@ -1693,66 +1617,6 @@ mod tests {
         assert_eq!(outcome.prices["solana"].price, 120.0);
         assert_eq!(outcome.errors.len(), 1);
         assert_eq!(outcome.errors["ethereum_unknown"], "HTTP 422 · Asset ID rejected by Gem API");
-    }
-
-    #[test]
-    fn test_resolve_transfer_amount_deducts_fee_for_max_native_send() {
-        let eth = Asset::from_chain(Chain::Ethereum);
-        let one_eth = BigUint::from(1_000_000_000_000_000_000u128);
-        let fee = BigInt::from(210_000_000_000_000u128);
-        let load_data = TransactionLoadData {
-            fee: TransactionFee::new_gas_price_type(GasPriceType::eip1559(BigInt::from(10_000_000_000u64), BigInt::ZERO), fee, BigInt::from(21_000u64), HashMap::new(), eth.id.clone()),
-            metadata: TransactionLoadMetadata::None,
-        };
-
-        let send_value = resolve_transfer_amount(&eth, &one_eth, &one_eth, &eth.id, &one_eth, &load_data, true).unwrap();
-        assert_eq!(send_value, BigUint::from(999_790_000_000_000_000u128));
-
-        // Non-max send of full balance fails cleanly instead of producing an unbroadcastable tx
-        let non_max_err = resolve_transfer_amount(&eth, &one_eth, &one_eth, &eth.id, &one_eth, &load_data, false).unwrap_err();
-        assert!(non_max_err.contains("insufficient"));
-    }
-
-    #[test]
-    fn test_resolve_transfer_amount_checks_gas_for_token_max_send() {
-        let usdc = Asset::new(
-            AssetId::from_token(Chain::Ethereum, "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"),
-            "USD Coin".to_string(),
-            "USDC".to_string(),
-            6,
-            AssetType::ERC20,
-        );
-        let eth_id = Chain::Ethereum.as_asset_id();
-        let token_bal = BigUint::from(5_000_000u64);
-        let fee = BigInt::from(500_000_000_000_000u128);
-        let load_data = TransactionLoadData {
-            fee: TransactionFee::new_gas_price_type(GasPriceType::eip1559(BigInt::from(10_000_000_000u64), BigInt::ZERO), fee, BigInt::from(50_000u64), HashMap::new(), eth_id.clone()),
-            metadata: TransactionLoadMetadata::None,
-        };
-
-        // Token max keeps full token amount when native ETH covers gas
-        let ok_amount = resolve_transfer_amount(&usdc, &token_bal, &token_bal, &eth_id, &BigUint::from(1_000_000_000_000_000u128), &load_data, true).unwrap();
-        assert_eq!(ok_amount, token_bal);
-
-        // Fails if native ETH is insufficient for gas
-        let gas_err = resolve_transfer_amount(&usdc, &token_bal, &token_bal, &eth_id, &BigUint::from(100u64), &load_data, true).unwrap_err();
-        assert!(gas_err.contains("insufficient"));
-    }
-
-    #[test]
-    fn test_select_transfer_gas_price_uses_legacy_for_evm_native_max() {
-        let eth = Asset::from_chain(Chain::Ethereum);
-        let rate = GasPriceType::eip1559(BigInt::from(20_000_000_000u64), BigInt::from(1_000_000_000u64));
-
-        assert_eq!(select_transfer_gas_price(Chain::Ethereum, &eth, true, rate.clone()), GasPriceType::regular(BigInt::from(21_000_000_000u64)));
-        assert_eq!(
-            select_transfer_gas_price(Chain::Ethereum, &eth, false, rate),
-            GasPriceType::eip1559(BigInt::from(40_000_000_000u64), BigInt::from(1_000_000_000u64))
-        );
-
-        let sol = Asset::from_chain(Chain::Solana);
-        let sol_rate = GasPriceType::solana(BigInt::from(5_000u64), BigInt::from(100u64), BigInt::from(10u64));
-        assert_eq!(select_transfer_gas_price(Chain::Solana, &sol, true, sol_rate.clone()), sol_rate);
     }
 
     #[test]

@@ -22,7 +22,7 @@ The terminal uses Core’s payment request decoder. The device and merchant prot
 
 ### Pasting a payment request
 
-In [Contacts](TRANSACTIONS.md#contacts), focus Address and paste a plain address or a supported payment URI. The [contact editor](../../tui/src/contacts.rs) passes the text to Core’s [payment decoder](../../core/crates/payment/src). For a decoded payment request it uses the recipient, network and supported memo. It discards the amount. Changing the address or network clears the old memo.
+In [Contacts](TRANSACTIONS.md#contacts), focus Address and paste a plain address or a supported payment URI. The [contact editor](../../session/src/contacts.rs) passes the text to Core’s [payment decoder](../../core/crates/payment/src). For a decoded payment request it uses the recipient, network and supported memo. It discards the amount. Changing the address or network clears the old memo.
 
 Review the saved address and memo before using the contact in [Send](TRANSACTIONS.md#send). Pasting a request never authorizes payment. The QR code on Receive shares an address. There is no camera scanner or operating-system URL handler in the CLI.
 
@@ -38,7 +38,7 @@ Review the saved address and memo before using the contact in [Send](TRANSACTION
 
 ## Device services in Core
 
-The CLI manages [local wallet state](../../tui/src/storage.rs), [password access](../CLI.md#unlock-and-lock) and [provider requests](../../tui/src/network.rs) directly. Running `gw` does not register a device, subscribe wallet addresses to push notifications or start the device WebSocket. Refreshes can still send addresses to the selected providers.
+The CLI manages [local wallet state](../../session/src/storage.rs), [password access](../CLI.md#unlock-and-lock) and [provider requests](../../session/src/network.rs) directly. Running `gw` does not register a device, subscribe wallet addresses to push notifications or start the device WebSocket. Refreshes can still send addresses to the selected providers.
 
 The following protocol applies to clients using the Gemstone device service. A device signature authenticates the client. A wallet signature separately proves control of an account.
 

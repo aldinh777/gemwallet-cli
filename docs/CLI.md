@@ -26,7 +26,7 @@ Choose **Create Wallet** during setup or press `a` in Wallets to open the menu. 
 
 Press Enter on any field, including Chain, to generate a fresh phrase. Back up the words in order and record the network and phrase type. Enter the three requested words from your written copy before saving. Press Esc during verification to see the phrase again. Keep any optional BIP-39 passphrase separately. For Monero, record the restore height too. The default of 0 scans from the beginning, which can take a long time.
 
-A new Multichain wallet starts with [five networks](../tui/src/wallet_service.rs) — Bitcoin, Ethereum, Solana, BNB Smart Chain and TRON. Press `a` in Portfolio to add more [supported networks](CHAINS.md).
+A new Multichain wallet starts with [five networks](../session/src/wallet_service.rs) — Bitcoin, Ethereum, Solana, BNB Smart Chain and TRON. Press `a` in Portfolio to add more [supported networks](CHAINS.md).
 
 See [creation settings](development/SETUP.md#cli-wallet-creation) and [phrase types by network](CHAINS.md#import-formats).
 

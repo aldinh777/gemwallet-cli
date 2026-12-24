@@ -258,7 +258,7 @@ impl LocalStore {
         Self::load(Some(dir), Some(lease))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn open(data_dir: Option<PathBuf>) -> Result<Self, String> {
         Self::load(data_dir, None)
     }
@@ -908,7 +908,7 @@ impl LocalStore {
         self.lock_state().account_balances.get(&wallet_id.id()).cloned().unwrap_or_default()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn save_balances(&self, wallet_id: &WalletId, updates: Vec<AssetBalance>) -> Result<(), String> {
         let mut current = self.lock_state();
         let mut state = current.clone();

@@ -1,4 +1,4 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::input::{Command, Input, Modifiers};
 use gemstone::{
     address::parse_address,
     config::chain::is_memo_supported,
@@ -160,15 +160,15 @@ impl ContactEditor {
         }
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent) {
-        match (&mut self.network_search, key.code) {
-            (Some(_), KeyCode::Esc) => self.network_search = None,
-            (Some(search), KeyCode::Up) => search.selected = search.selected.saturating_sub(1),
-            (Some(search), KeyCode::Down) => {
+    pub fn handle_input(&mut self, key: Input) {
+        match (&mut self.network_search, key.command) {
+            (Some(_), Command::Back) => self.network_search = None,
+            (Some(search), Command::Up) => search.selected = search.selected.saturating_sub(1),
+            (Some(search), Command::Down) => {
                 let count = search.matches().count();
                 search.selected = (search.selected + 1).min(count.saturating_sub(1));
             }
-            (Some(search), KeyCode::Enter) => {
+            (Some(search), Command::Submit) => {
                 let selected = search.matches().nth(search.selected);
                 if let Some(chain) = selected {
                     self.select_network(chain);
@@ -176,35 +176,35 @@ impl ContactEditor {
                     self.field = ContactField::Address;
                 }
             }
-            (None, KeyCode::Enter | KeyCode::Char('/' | ' ') | KeyCode::Left | KeyCode::Right) if self.field == ContactField::Network => {
+            (None, Command::Submit | Command::Character('/' | ' ') | Command::Left | Command::Right) if self.field == ContactField::Network => {
                 let chains = Chain::all();
                 let current = chains.iter().position(|chain| *chain == self.recipient.chain).unwrap_or_default();
-                if matches!(key.code, KeyCode::Enter | KeyCode::Char('/')) {
+                if matches!(key.command, Command::Submit | Command::Character('/')) {
                     self.network_search = Some(NetworkSearch { query: String::new(), selected: current });
                 } else {
-                    let step = if key.code == KeyCode::Left { chains.len() - 1 } else { 1 };
+                    let step = if key.command == Command::Left { chains.len() - 1 } else { 1 };
                     self.select_network(chains[(current + step) % chains.len()]);
                 }
             }
-            (None, KeyCode::Down | KeyCode::Enter | KeyCode::Up | KeyCode::Tab | KeyCode::BackTab) => {
+            (None, Command::Down | Command::Submit | Command::Up | Command::NextField | Command::PreviousField) => {
                 let fields: Vec<_> = self.fields().collect();
                 let current = fields.iter().position(|field| *field == self.field).unwrap_or_default();
-                let step = if matches!(key.code, KeyCode::Up | KeyCode::BackTab) { fields.len() - 1 } else { 1 };
+                let step = if matches!(key.command, Command::Up | Command::PreviousField) { fields.len() - 1 } else { 1 };
                 self.field = fields[(current + step) % fields.len()];
             }
-            (_, KeyCode::Char('u')) if key.modifiers == KeyModifiers::CONTROL => {
+            (_, Command::Character('u')) if key.modifiers == Modifiers::CONTROL => {
                 if let Some(input) = self.input() {
                     input.clear();
                     self.error = None;
                 }
             }
-            (_, KeyCode::Backspace) => {
+            (_, Command::Erase) => {
                 if let Some(input) = self.input() {
                     input.pop();
                     self.error = None;
                 }
             }
-            (_, KeyCode::Char(ch)) if !ch.is_control() && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) => {
+            (_, Command::Character(ch)) if !ch.is_control() && (key.modifiers.is_empty() || key.modifiers == Modifiers::SHIFT) => {
                 if let Some(input) = self.input() {
                     input.push(ch);
                     self.error = None;
