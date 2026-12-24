@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**10 of 58 networks tested** · 48 untested
+**14 of 58 networks tested** · 1 awaiting retest · 44 untested
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -23,8 +23,15 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] Sui (SUI) · `sui`
 - [x] HyperCore (HYPE) · `hypercore`
 - [x] HyperEVM (HYPE) · `hyperliquid`
+- [x] Avalanche (AVAX) · `avalanchec`
+- [x] Monad (MON) · `monad`
+- [x] Polygon (POL) · `polygon`
 
 Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only.
+
+## Awaiting a wallet retest
+
+- [x] BNB Chain (BNB) · `smartchain` · Retest Binplorer and the recent-block RPC fallback after rate limits (429).
 
 ## Untested
 
@@ -45,21 +52,17 @@ These networks currently support manual hash lookup only. Leave them unchecked u
 
 - [ ] Arbitrum (ETH) · `arbitrum`
 - [ ] Arc (USDC) · `arc`
-- [ ] Avalanche (AVAX) · `avalanchec`
 - [ ] Base (ETH) · `base`
 - [ ] Berachain (BERA) · `berachain`
-- [ ] BNB Chain (BNB) · `smartchain`
 - [ ] Celo (CELO) · `celo`
 - [ ] Gnosis Chain (xDai) · `gnosis`
 - [ ] Ink (ETH) · `ink`
 - [ ] Linea (ETH) · `linea`
 - [ ] Manta (ETH) · `manta`
 - [ ] Mantle (MNT) · `mantle`
-- [ ] Monad (MON) · `monad`
 - [ ] opBNB (BNB) · `opbnb`
 - [ ] Optimism (ETH) · `optimism`
 - [ ] Plasma (XPL) · `plasma`
-- [ ] Polygon (POL) · `polygon`
 - [ ] Robinhood (ETH) · `robinhood`
 - [ ] Sei EVM (SEI) · `seievm`
 - [ ] Sonic (S) · `sonic`

@@ -220,7 +220,9 @@ fn sum_hypercore_balances(balances: impl IntoIterator<Item = (i64, String)>) -> 
 }
 
 mod contract;
+mod evm_history;
 mod history;
+mod monad_history;
 mod transactions;
 pub use history::ReferenceMarkets;
 #[cfg(test)]

@@ -363,18 +363,22 @@ async fn multi_recipient_send_review() {
 }
 
 #[tokio::test]
-async fn hyper_history_discloses_lookup_before_fetch() {
+async fn history_discloses_lookup_before_fetch() {
     use ratatui::{Terminal, backend::TestBackend};
-    for (chain, notice) in [
-        (Chain::Hyperliquid, "Fetch shares this address and your IP with HypurrScan"),
-        (Chain::HyperCore, "Fetch and Add check recent trades and transfers by address."),
+    for (chain, symbol, notice) in [
+        (Chain::Hyperliquid, "HYPE", "Fetch shares this address and your IP with HypurrScan"),
+        (Chain::HyperCore, "HYPE", "Fetch and Add check recent trades and transfers by address."),
+        (Chain::SmartChain, "BNB", "Fetch shares this address and your IP with Binplorer"),
+        (Chain::AvalancheC, "AVAX", "Fetch shares this address with Routescan"),
+        (Chain::Polygon, "POL", "Token transfers may be missing"),
+        (Chain::Monad, "MON", "Token transfers may be missing"),
     ] {
-        let (mut app, dir) = test_app("hyper_history");
-        app.wallet_service.watch_address("Hyper", chain, "0xBA4D1d35bCe0e8F28E5a3403e7a0b996c5d50AC4").unwrap();
+        let (mut app, dir) = test_app("history_notice");
+        app.wallet_service.watch_address("History", chain, "0xBA4D1d35bCe0e8F28E5a3403e7a0b996c5d50AC4").unwrap();
         app.reload_active_wallet_data();
         app.onboarding = None;
         app.tab = Tab::Portfolio;
-        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "HYPE".into(), chain_index: 0 };
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: symbol.into(), chain_index: 0 };
         app.handle_input(Command::Character('t').into());
         let mut terminal = Terminal::new(TestBackend::new(100, 28)).unwrap();
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();

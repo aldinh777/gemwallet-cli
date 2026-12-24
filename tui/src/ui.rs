@@ -3117,8 +3117,13 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
     match &history.mode {
         HistoryMode::Browse => {
             lines.push(Line::from("[f] Fetch  [a] Add hash  [↑/↓] Select  [Esc] Close").fg(Color::Cyan));
-            if history.chain == Chain::Ethereum {
+            if matches!(history.chain, Chain::Ethereum | Chain::AvalancheC) {
                 lines.push(Line::from("Fetch shares this address with Routescan").fg(MUTED));
+            } else if history.chain == Chain::SmartChain {
+                lines.push(Line::from("Fetch shares this address and your IP with Binplorer").fg(MUTED));
+                lines.push(Line::from("RPC fallback checks only the last 4096 blocks.").fg(MUTED));
+            } else if matches!(history.chain, Chain::Polygon | Chain::Monad) {
+                lines.push(Line::from("Checks 3 recent account changes. Token transfers may be missing.").fg(MUTED));
             } else if history.chain == Chain::Hyperliquid {
                 lines.push(Line::from("Fetch shares this address and your IP with HypurrScan").fg(MUTED));
             } else if history.chain == Chain::Sui {

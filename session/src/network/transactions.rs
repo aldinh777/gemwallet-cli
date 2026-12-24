@@ -18,6 +18,31 @@ pub(crate) enum HistoryRequest {
 }
 
 #[derive(Deserialize)]
+struct BinplorerTransaction {
+    hash: String,
+}
+
+async fn binplorer_history(address: &str) -> Result<Vec<TransactionIdRequest>, String> {
+    let path = format!("/getAddressTransactions/{address}?apiKey=freekey&limit={LIMIT}&showZeroValues=true");
+    let rows = http_client("https://api.binplorer.com".into())
+        .get::<Vec<BinplorerTransaction>>(&path)
+        .await
+        .map_err(|error| crate::debug_log::client_error_reason(&error))?;
+    Ok(rows.into_iter().take(LIMIT).map(|tx| TransactionIdRequest::new(Chain::SmartChain, tx.hash, None)).collect())
+}
+
+async fn bsc_history(node: String, address: &str) -> Result<Vec<TransactionIdRequest>, String> {
+    match binplorer_history(address).await {
+        Ok(rows) => Ok(rows),
+        Err(reason) => match super::evm_history::native_history(Chain::SmartChain, node, address).await {
+            Ok(rows) if rows.is_empty() => Err(format!("Binplorer unavailable · {reason}. No matches in the last 4096 blocks.")),
+            Ok(rows) => Ok(rows),
+            Err(rpc) => Err(format!("Binplorer unavailable · {reason}. {rpc}")),
+        },
+    }
+}
+
+#[derive(Deserialize)]
 struct HypurrScanPage {
     success: bool,
     transactions: Vec<HypurrScanTransaction>,
@@ -41,8 +66,7 @@ struct RoutescanTransaction {
 }
 
 impl RoutescanPage {
-    fn ethereum_requests(self) -> Result<Vec<TransactionIdRequest>, String> {
-        let chain = Chain::Ethereum;
+    fn requests(self, chain: Chain) -> Result<Vec<TransactionIdRequest>, String> {
         if self.items.iter().any(|item| item.chain_id != chain.network_id()) {
             return Err("Routescan returned transactions for a different network".into());
         }
@@ -85,7 +109,7 @@ fn checked_transaction(chain: Chain, address: &str, expected: Option<&str>, mut 
     Ok(row)
 }
 
-async fn resolve(provider: &dyn ChainTraits, chain: Chain, address: &str, request: TransactionIdRequest) -> Result<Transaction, String> {
+async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, chain: Chain, address: &str, request: TransactionIdRequest) -> Result<Transaction, String> {
     if request.chain != chain || !valid_hash(chain, &request.hash) {
         return Err("Invalid transaction hash for this network".into());
     }
@@ -93,8 +117,18 @@ async fn resolve(provider: &dyn ChainTraits, chain: Chain, address: &str, reques
     let transaction = provider
         .get_transaction_by_hash(request)
         .await
-        .map_err(|_| "RPC transaction lookup failed")?
+        .map_err(|error| format!("RPC transaction lookup failed · {}", crate::debug_log::provider_error_reason(error.as_ref())))?
         .ok_or("Transaction unavailable, unconfirmed or unsupported")?;
+    if chain == Chain::Monad
+        && transaction.id.chain == chain
+        && transaction.asset_id.chain == chain
+        && transaction.state == primitives::TransactionState::Confirmed
+        && transaction.hash().eq_ignore_ascii_case(&hash)
+        && !transaction.addresses().iter().any(|party| party.eq_ignore_ascii_case(address))
+    {
+        let payout = super::monad_history::received_mon(network.active_url(chain), address, &transaction).await?;
+        return checked_transaction(chain, address, Some(&hash), payout);
+    }
     checked_transaction(chain, address, Some(&hash), transaction)
 }
 
@@ -165,15 +199,19 @@ impl WalletNetwork {
             self.provider(chain).map_err(|_| "RPC setup failed")?
         };
         if let HistoryRequest::Hash(hash) = request {
-            let transaction = resolve(provider.as_ref(), chain, address, TransactionIdRequest::new(chain, hash, None)).await?;
+            let transaction = resolve(self, provider.as_ref(), chain, address, TransactionIdRequest::new(chain, hash, None)).await?;
             return Ok((vec![transaction], 0));
         }
-        let result = if chain == Chain::Ethereum {
+        let result = if matches!(chain, Chain::Ethereum | Chain::AvalancheC) {
             let page = http_client("https://api.routescan.io".into())
                 .get::<RoutescanPage>(&format!("/v2/network/mainnet/evm/{}/address/{address}/transactions?limit={LIMIT}", chain.network_id()))
                 .await
                 .map_err(|error| format!("Routescan history lookup failed · {}", crate::debug_log::client_error_reason(&error)))?;
-            TransactionsResult::TransactionRequests(page.ethereum_requests()?)
+            TransactionsResult::TransactionRequests(page.requests(chain)?)
+        } else if chain == Chain::SmartChain {
+            TransactionsResult::TransactionRequests(bsc_history(self.active_url(chain), address).await?)
+        } else if matches!(chain, Chain::Polygon | Chain::Monad) {
+            TransactionsResult::TransactionRequests(super::evm_history::native_history(chain, self.active_url(chain), address).await?)
         } else if chain == Chain::Hyperliquid {
             let query = serde_json::json!({"address": address, "limit": LIMIT});
             let page: HypurrScanPage = http_client("https://trace.hypurrscan.io".into())
@@ -196,12 +234,18 @@ impl WalletNetwork {
             TransactionsResult::Transactions(rows) => rows.into_iter().take(LIMIT).map(|row| checked_transaction(chain, address, None, row)).collect(),
             TransactionsResult::TransactionRequests(requests) => {
                 stream::iter(requests.into_iter().take(LIMIT))
-                    .map(|request| resolve(provider.as_ref(), chain, address, request))
-                    .buffer_unordered(4)
+                    .map(|request| resolve(self, provider.as_ref(), chain, address, request))
+                    .buffer_unordered(if chain == Chain::SmartChain { 2 } else { 4 })
                     .collect()
                     .await
             }
         };
+        if chain.chain_type() == ChainType::Ethereum
+            && results.iter().all(Result::is_err)
+            && let Some(Err(error)) = results.first()
+        {
+            return Err(error.clone());
+        }
         let total = results.len();
         let rows: Vec<_> = results.into_iter().filter_map(Result::ok).collect();
         let skipped = total - rows.len();
@@ -262,12 +306,67 @@ mod tests {
         check_live_history(Chain::Ethereum, "0x000000000000000000000000000000000000dead").await;
     }
 
+    #[tokio::test]
+    #[ignore = "queries public Avalanche C-Chain history"]
+    async fn evm_batch_avalanche_history_live() {
+        check_live_history(Chain::AvalancheC, "0x5f451d56c4f177c32068f5692e932f8d12bc572b").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "queries public Polygon history"]
+    async fn evm_batch_polygon_history_live() {
+        check_live_history(Chain::Polygon, "0x0a5485a453695624a74a5ebe5e89b98014fd66af").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "queries Binplorer directly without RPC fallback"]
+    async fn binplorer_history_live() {
+        let rows = binplorer_history("0x34b1b946e55c5aa1fe4c4b3dc313ff17f8af8149").await.unwrap();
+        assert!(!rows.is_empty() && rows.len() <= LIMIT);
+        assert!(rows.iter().all(|row| row.chain == Chain::SmartChain && valid_hash(row.chain, &row.hash)));
+    }
+
+    #[tokio::test]
+    #[ignore = "queries public BSC history"]
+    async fn evm_batch_bsc_history_live() {
+        check_live_history(Chain::SmartChain, "0x34b1b946e55c5aa1fe4c4b3dc313ff17f8af8149").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "queries public Monad history"]
+    async fn evm_batch_monad_history_live() {
+        check_live_history(Chain::Monad, "0xeef71771795da727cd7988cb9d4570025432b0ba").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "queries a confirmed contract payout on Monad"]
+    async fn evm_batch_monad_payout_history_live() {
+        let address = "0x1b68626dca36c7fe922fd2d55e4f631d962de19c";
+        let hash = "0xeeb27e511fbde41168f55cfa6e6a3269e4f09abba685f8ffd656f978cdf18e11";
+        let rpc = gem_jsonrpc::JsonRpcClient::new(http_client("https://rpc.monad.xyz".into()));
+        let hashes = crate::network::monad_history::payout_hashes(&rpc, 0x7f6cbc1, address).await.unwrap();
+        assert!(hashes.iter().any(|h| h == hash));
+        let dir = std::env::temp_dir().join(format!("gw_monad_payout_{}", std::process::id()));
+        let store = Arc::new(crate::storage::LocalStore::open(Some(dir.clone())).unwrap());
+        let network = WalletNetwork::new(store);
+        let (rows, _) = network.transaction_history(Chain::Monad, address, HistoryRequest::Hash(hash.into())).await.unwrap();
+        assert_eq!(rows[0].value, 0x1a5e27eef13e0000u128.into());
+        assert_eq!(rows[0].to, address);
+        assert_eq!(rows[0].asset_id, Chain::Monad.as_asset_id());
+        drop(network);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
-    fn routescan_history_requires_ethereum_chain_id() {
+    fn routescan_history_requires_selected_chain_id() {
         let page: RoutescanPage = serde_json::from_str(r#"{"items":[{"chainId":"1","id":"0xabc"}]}"#).unwrap();
-        assert_eq!(page.ethereum_requests().unwrap()[0].hash, "0xabc");
+        assert!(page.requests(Chain::AvalancheC).is_err());
+        let avalanche: RoutescanPage = serde_json::from_str(r#"{"items":[{"chainId":"43114","id":"0xabc"}]}"#).unwrap();
+        let requests = avalanche.requests(Chain::AvalancheC).unwrap();
+        assert_eq!(requests[0].chain, Chain::AvalancheC);
+        assert_eq!(requests[0].hash, "0xabc");
         let wrong: RoutescanPage = serde_json::from_str(r#"{"items":[{"chainId":"8453","id":"0xabc"}]}"#).unwrap();
-        assert!(wrong.ethereum_requests().is_err());
+        assert!(wrong.requests(Chain::Ethereum).is_err());
     }
 
     async fn check_live_history(chain: Chain, address: &str) {

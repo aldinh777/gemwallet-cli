@@ -3205,7 +3205,9 @@ impl App {
                             }
                             history.rows = self.store.transaction_history(&history.wallet_id, history.chain, &history.address);
                             history.selected = single.and_then(|id| history.rows.iter().position(|row| row.id == id)).unwrap_or_default();
-                            if count == 0 && skipped == 0 {
+                            if count == 0 && skipped == 0 && history.chain == Chain::Monad {
+                                "No matching MON payments found. Try Add hash for older activity.".into()
+                            } else if count == 0 && skipped == 0 {
                                 "No results. Provider coverage varies.".into()
                             } else {
                                 format!("{count} matched, {skipped} unavailable or unrelated")
