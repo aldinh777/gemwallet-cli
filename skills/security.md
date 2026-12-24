@@ -1,10 +1,8 @@
 # Security
 
-Gem Wallet is a crypto wallet. Security-sensitive changes require extra scrutiny even when the code change looks small.
-
 ## Establish Security Invariants Before Editing
 
-Before editing these areas, identify the security invariants and confirm the change is within the requested task. Proceed with authorized work that preserves them. Ask only when a necessary security behavior change is outside scope or the task leaves that decision unresolved.
+Identify invariants before editing. Proceed within authorization when they hold. Resolve out-of-scope or undecided security changes with the user.
 
 - Seed phrases, private keys, backup material, wallet import and export
 - Transaction construction, signing, simulation, and submission
@@ -18,15 +16,13 @@ Before editing these areas, identify the security invariants and confirm the cha
 - Never log, print, persist, or transmit secret material outside the approved secure-storage path
 - Limit secret copies to the local operation that needs them. Use zeroizing buffers and clear drafts on exit. Address previews may derive accounts locally but must never persist the draft or start a network scan.
 - Never add test fixtures containing real secrets, production credentials, or reusable wallet material
-- Send a provider API key in a request header, never in the URL path or query: URLs land in logs, caches, metrics and error messages. When a provider has no header form, use its JSON body form; the URL is only for providers that document neither.
+- Use request headers for provider API keys. If unsupported, use the JSON body. Only use URLs if the provider documents neither option. URLs can leak through logs, caches, metrics and errors.
 - Pin every third-party GitHub Action and reusable workflow to a full commit SHA with its version in a trailing comment; a tag can be moved to other code after review
 - Do not weaken existing confirmation, signing, simulation, or authentication checks for convenience
 - Keep transaction-critical values explicit: chain, asset, amount, recipient, fee, nonce, calldata, and signature context must not become ambiguous
 - Validate external input defensively and prefer existing parsers, mappers, and domain types over ad hoc string handling
-- Prefer fail-closed behavior when security state is missing, invalid, or unsupported
-- Treat provider-returned spenders, routers, transaction targets, calldata, and approval metadata as untrusted. Validate authority against an independent provider-and-chain policy before constructing an approval, and bind the final transaction target to the validated route.
-- A swap provider declares the contracts its swaps may call or approve on each network, and the shared check refuses quote data that names anything else before it is signed. A provider that cannot declare, because it deposits to an address made per swap or builds the whole transaction on the device, stays unbound on purpose and the product doc's binding table says so.
-- Exact approval amount reduces exposure but does not make an attacker-selected spender safe. Permit2 and multi-call approval flows require separate validation of each authority boundary.
+- Distrust provider spenders, routers, targets, calldata and approval metadata. Before constructing an approval, validate each authority independently against provider-and-chain policy, including every Permit2 and multi-call step. Exact amounts cannot authorize spenders. Bind the final target to the validated route.
+- Declare callable and approvable contracts per network. Reject mismatched quote data before signing. Document unbound providers (per-swap deposits or on-device construction) in the product binding table.
 
 ## Storage and Auth
 
@@ -39,18 +35,9 @@ Before editing these areas, identify the security invariants and confirm the cha
 - Describe a recovery fix by the observed paths it covers. Do not imply that one exception mapping or retry handles every platform keystore failure.
 - Handle keystore and keyring errors explicitly. Never interpret unreadable encrypted records as an empty wallet. Preserve directory locking and [password change recovery](../session/src/rekey.rs).
 
-## Cross-Platform Rule
-
-Apply [Core and TUI contracts](cross-platform-awareness.md) to security and transaction changes. Verify the Core API and its terminal caller.
-
 ## Optional External Security Skills
 
-For deeper security review, an agent may load external security skill packs when they are installed or available in its environment. These are optional aids, not substitutes for this repository's rules or platform verification.
-
-- [Trail of Bits Skills](https://github.com/trailofbits/skills): security research, vulnerability detection, audit workflows, static analysis, supply-chain review, constant-time analysis, zeroization audit, and related skills.
-- [NVIDIA SkillSpector](https://github.com/NVIDIA/SkillSpector): scanner for AI agent skills that can help detect malicious patterns, unsafe instructions, and security risks in skill definitions.
-
-Consider relevant available external skills for deeper review of these areas. Loading a skill does not expand the task into a repository-wide audit. Do not install or run external tools in a way that uploads secrets, private code, wallet data, signing payloads, or credentials without explicit approval.
+[Trail of Bits](https://github.com/trailofbits/skills) offers audit workflows and [SkillSpector](https://github.com/NVIDIA/SkillSpector) checks agent skills. Keep reviews in scope and retain repository verification. Never install or run tools that upload secrets, private code, wallet data, signing payloads or credentials without explicit approval.
 
 ## Review Checklist
 

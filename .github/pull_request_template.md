@@ -1,14 +1,14 @@
-<!-- One row per thing a CLI user, Core caller or Dynode operator sees: the case, what should happen, what happened on main, what happens now. A short value in each cell, the value itself and never "wrong" or "fixed". Last, the nearest case that stays the same. Delete the table only when the change shows nowhere: a refactor, tests, docs. -->
+<!-- For visible changes, give actual values for each CLI, Core or Dynode case, then the nearest unchanged case. Before uses main. Remove the table only for invisible changes. Include Before and After terminal captures with test data for every screen change. -->
 
 | What | Expected | Before | After |
 | ---- | -------- | ------ | ----- |
 |      |          |        |       |
 
-**Why:** <!-- What goes wrong today, in a few plain sentences or numbered steps a reader can retell, with one concrete case: the amount, screen or network. For a refactor, the rule written twice or the code nothing calls. For a feature, what the user could not do. -->
+**Why:** <!-- Describe the problem in plain sentences or steps with a concrete amount, screen or network. For refactors identify duplication or dead code. For features explain what was missing. -->
 
-**What changed:** <!-- The fix in a sentence: what happens now, not the function that changed. One sentence per independent change; a numbered list in reading order when there are several or the diff is large. End with "No behavior change" when that is so. -->
+**What changed:** <!-- Describe the outcome in one sentence per change. Number multiple changes or large diffs in reading order. End with "No behavior change" when applicable. -->
 
-**Proof:** <!-- What was tested, one result per Proof of Done row (skills/quality-checks.md): the test that fails on main, a terminal flow with test data, before and after measurements. What was not run, in one line. A result, not the commands that produced it. -->
+**Proof:** <!-- Give each applicable result from skills/quality-checks.md, such as a test failing on main, a terminal flow or before/after measurements. Note skipped checks in one line. -->
 
 <!-- Only when it applies, one line each:
 **Behavior change:** what terminal users or Core callers see differently and no table row carries.

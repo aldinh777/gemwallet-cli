@@ -60,17 +60,7 @@ The metadata is plaintext and can be inspected without a password, but it is tru
 | `crypto.cipher`     | AES-256-GCM nonce and tag length                       |
 | `crypto.ciphertext` | Hex ciphertext with the GCM tag appended               |
 
-Current defaults:
-
-| Parameter            |      Value |
-| -------------------- | ---------: |
-| Argon2id memory      | 19,456 KiB |
-| Argon2id iterations  |          2 |
-| Argon2id parallelism |          1 |
-| Argon2id salt length |   16 bytes |
-| Derived key length   |   32 bytes |
-| AES-GCM nonce length |   12 bytes |
-| AES-GCM tag length   |   16 bytes |
+The JSON example uses the [current defaults](src/storage/constants.rs). Generate a fresh random salt and nonce for each encryption.
 
 The implementation caps the ciphertext at 64 KiB, the whole file at 128 KiB, and password input at 1 MiB.
 

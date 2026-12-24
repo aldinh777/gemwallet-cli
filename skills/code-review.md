@@ -1,19 +1,17 @@
 # Code Review
 
-Apply these repository-specific checks within the agent's native review workflow and output format. Review only unless fixes are requested; topic and platform guides remain the source of truth.
+Use the native review format and [Task Workflow](task-workflow.md). Review only unless fixes are requested.
 
 ## Setup and Scope
 
-1. Follow [Task Workflow](task-workflow.md) and `AGENTS.md` precedence. Read each affected platform guide and [Security](security.md) for wallet-critical flows or external payload parsing.
-2. Fix the review range: the PR's actual base and head commits, explicitly identifying the PR from a detached checkout. For large refactors, establish the architectural starting point and affected surfaces. Refresh affected evidence if the head moves, or mark it stale; do not claim coverage beyond completed review work.
-3. Read the diff, changed files, callers, exports, configuration, and relevant documented examples.
-4. Keep the original feature contract across rounds. Recheck the complete patch for missed defects and regressions from fixes. Restore invariants at all affected sites without expanding unrelated additions into new requirements. Stop when behavior is correct, focused checks pass, and no material defect or required check remains unresolved.
+1. Identify the PR explicitly in detached checkouts. Refresh evidence when the head moves or mark it stale. Claim only completed coverage.
+2. Inspect the diff, changed files, callers, exports, configuration and documented examples.
+3. Preserve the original feature contract across rounds. Recheck the complete patch for omissions and regressions. For authorized fixes, restore invariants at all affected sites and rerun required checks before closing.
 
 ## Correctness and Consistency
 
 - Derive expected behavior from the task, current contracts, and callers. For non-trivial changes, challenge assumptions with reachable counterexamples: empty or malformed inputs, unsupported assets, repeated operations, partial failure, a wallet switch during an async request, a superseded quote, or cancellation before persistence.
-- Trace behavior through decoding, transaction construction, signing, app consumption, and runtime loading as applicable. Registrations, generated types, and successful builds alone do not establish runtime support.
-- Apply [Fix Causes, Not Symptoms](engineering-principles.md#fix-causes-not-symptoms); verify producer fixes and any explicitly temporary symptom relief.
+- Trace decoding, transaction construction, signing, app consumption and runtime loading. Verify producer fixes and explicitly temporary workarounds.
 - Apply [Cross-Platform Awareness](cross-platform-awareness.md) for Core APIs, terminal callers and persisted formats. Generated outputs must trace to source inputs. Check stale callers, missing migrations or localization keys, and feature-flag behavior.
 - Check numeric input and output under comma-decimal locales and non-Latin digits such as `٥٠`, following the [number-parsing contract](../docs/development/ARCHITECTURE.md#number-parsing-human-input-vs-machine-strings).
 - Tests may share the implementation's assumptions. Reproduce useful checks and probe missed scenarios; confirm tests fail when the protected rule is inverted. Preserve error context and fail closed when safe continuation is impossible.
@@ -21,8 +19,7 @@ Apply these repository-specific checks within the agent's native review workflow
 
 ## Design and Style
 
-Apply [Engineering Principles](engineering-principles.md) and platform conventions against the existing owner and documented examples. Each new abstraction or public symbol needs a current consumer or required contract. Flag unnecessary wrappers, duplicate paths, and hypothetical infrastructure; keep unrelated refactors out.
-
+Check new abstractions and public symbols against [Engineering Principles](engineering-principles.md), platform conventions and current consumers.
 
 ## Security
 
@@ -40,7 +37,7 @@ Report findings by severity with file and line references. Each correctness/secu
 
 For explicit repository-contract violations, cite the rule and concrete mismatch; rate by demonstrated impact. Style preferences, speculation, duplication, or missing tests alone are not correctness findings. Optional cleanup belongs in the author's cleanup rounds.
 
-Separate verification gaps (uncovered scenarios, missing regression coverage, skipped checks) from pre-existing bugs verified against the base. Gaps are not proof of defects; required checks still gate completion. Report exact commands run, skipped, or blocked. If no findings remain, say so and disclose residual risks or gaps.
+Separate verification gaps (uncovered scenarios, missing regression coverage, skipped checks) from pre-existing bugs verified against the base. Report exact commands run, skipped, or blocked. If no findings remain, say so and disclose residual risks or gaps.
 
 Use native severity labels when available; otherwise:
 
@@ -48,5 +45,3 @@ Use native severity labels when available; otherwise:
 - High: likely user-facing regressions, parity breaks, broken builds, missing migrations, invalid bindings
 - Medium: edge-case correctness bugs or incorrect error handling
 - Low: minor correctness bugs with limited impact
-
-For authorized fixes, make the smallest complete patch within scope, run affected [Quality Checks](quality-checks.md), and re-review the diff.

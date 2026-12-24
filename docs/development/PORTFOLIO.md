@@ -58,17 +58,15 @@ From Portfolio overview, press `h` or Escape to open Wallets. Press Enter or `l`
 
 In the Wallets table, **Type** shows **Multichain** or **Singlechain**. **Derived From** shows **Seed Phrase**, **Address**, or the network followed by **Private Key**, such as **Bitcoin Private Key** or **TON Private Key**. A sibling wallet shows the source wallet name and account number there.
 
-On Linux or Windows, type the wallet password, press ↓ to focus **Remember me for 24 hours**, then press `Space` to check it and `Enter` to unlock. Reopening the CLI does not extend the deadline. Press uppercase `L` on a main screen to lock and forget it early. While editing text, `L` types a letter. Leave the box unchecked to unlock only for the current run. If the system cannot save the unlock, the wallet still opens for this run. Press `Enter` or `Esc` to dismiss the warning popup.
+See [unlock and lock](../CLI.md#unlock-and-lock) for remembered access, platform storage, expiry and failure behavior. Use remembered access only on a trusted account. Other programs running as your user may read the saved password.
 
-Use this option only on a trusted account. Other programs running as your user may read the saved password. Linux uses the user keyring. Windows uses Credential Manager for the current sign-in session. Signing out clears the entry. If the CLI is closed when the 24 hours end, it rejects the expired entry and tries to delete it on the next launch.
+Wallets highlights the active wallet in place. [Export](../CLI.md#export-keys-and-recovery-phrases) requires a fresh password check before each reveal. Account export uses the selected derivation path and identifies the network, address and other wallet networks sharing the key.
 
-The Wallets tab opens with the active wallet highlighted in its current position. The Wallets tab puts seed phrase and account private-key export under Export. The user re-enters the wallet password before either secret is revealed. Account export uses the selected account's derivation path and shows the network, address, and any other wallet networks that share the key.
-
-On the private-key screen, click a key or use Up/Down or `j`/`k` to select it. Click the copy button or press `y` to copy just the selected value. Seed phrase export always opens with the numbered grid and any BIP-39 passphrase masked. Click Show or Hide or press `s` to toggle visibility. In either state, click Copy seed phrase or press `y` to copy all the words in order without the separate BIP-39 passphrase. The CLI requests one paste on the local Wayland clipboard using `wl-copy --sensitive --paste-once` with a 60-second timeout. Clipboard managers can ignore the sensitive flag. The CLI disables secret copying outside supported local sessions. Press `h` or Escape to clear the keys and return to the selected account in the chain list. A fresh password check is required to reveal a key again. Enter clears the keys and closes the screen.
+Click a private key to select it and the copy button to copy only that key. Seed phrases and passphrases start masked. Copying the phrase excludes the passphrase even when visible. The CLI disables secret copying outside supported local sessions. On Wayland, `wl-copy --sensitive --paste-once` serves one paste for up to 60 seconds. Clipboard managers can ignore the sensitive flag. Press `h` or Escape to clear keys and return to the selected account, or Enter to clear keys and close.
 
 An enabled Monero account appears under Export Private Key. After password verification, the wallet verifies the keys against the selected Monero address and shows the private spend key and private view key separately in hexadecimal.
 
-Choose Sign Message or Verify Message in Export (`e`), then select the chain. The form opens with that chain’s signature format. Up and Down move between fields. Enter adds a newline in the message or activates the focused action. Use `l` to open a menu item or activate Review or Verify and `h` to go back. Only Enter approves the signature on the final review. Signing requires an unlocked wallet and a review of the account, signature format, and exact message before the user approves. Verification uses only the claimed signer, original message, and signature and is available while locked. Both actions support EVM personal messages, Solana Ed25519, Stellar SEP-53, NEAR NEP-413, and the Gem XRP message format. NEAR signing checks the selected account’s full-access key against the configured node. Offline NEAR verification checks the signature against an implicit address or a supplied public key. Spaces and line breaks are part of the message.
+[Message signing and verification](../CLI.md#sign-and-verify-messages) use the selected chain’s signature format. Press `l` to open a menu item or activate Review or Verify, and `h` to go back. Signing requires an unlocked wallet. Check the account, format and exact message. Only Enter approves the final review. Verification works while locked using the claimed signer, original message bytes and signature. NEAR signing checks the account’s full-access key against the configured node. Offline verification accepts an implicit address or supplied public key.
 
 ## Portfolio and assets
 
@@ -124,13 +122,9 @@ Clicking an asset or pressing Enter opens its detail. The detail shows the combi
 
 One running CLI holds the data directory until exit. Changes to saved wallet state are reflected in the terminal after the write succeeds. A password change prepares and verifies encrypted copies of the wallet keys and optional passphrases. A restart discards unfinished preparation or completes a committed replacement before opening the wallets. Reset checks both keystores first and reports unreadable entries or failed deletions.
 
-Press `V` on a main page to mask asset quantities, converted values, totals and personal gains or losses with `****`. Navigation and background updates continue. Press `V` again to reveal balances. The setting applies to all wallets and groups and persists across locks and restarts.
+The [balance mask](../CLI.md#navigation-and-shortcuts) replaces quantities, converted values, totals and personal gains or losses with `****` across wallets and groups. Navigation and background updates continue. Asset names, prices, addresses, history, payment amounts and fees stay visible. Max can reveal the available amount. Narrow terminals show three columns and stack address details below networks.
 
-Asset names, market prices, addresses, transaction history, payment amounts and fees remain visible. Choosing Max can reveal the available amount in the payment form.
-
-Press `?` for page shortcuts and `Ctrl+F` to find local wallets, addresses, assets, contacts and saved transactions. Narrow terminals show a three-column portfolio and stack the address details below the network list.
-
-Use `gw --backup FILE` to create an encrypted snapshot of local wallet state and both keystores. Restore with `gw --restore FILE --data-dir NEW_DIRECTORY` and the password used at backup time. The CLI authenticates the archive and checks the keys before publishing the restored directory. It refuses to replace existing directories or backup files.
+[Backup and restore](../CLI.md#protect-and-restore-your-wallets) covers local state and both keystores. The CLI authenticates the archive and checks keys before publishing the restored directory. Existing directories and backup files cannot be overwritten.
 
 A refresh can report an increase relative to an earlier available balance. The CLI warns about unrefreshed data, failed requests and balances or prices five minutes old. To refresh periodically while the portfolio overview is visible, set `GEMWALLET_REFRESH_SECONDS` to at least 30.
 
@@ -138,10 +132,12 @@ A refresh can report an increase relative to an earlier available balance. The C
 
 [Local storage](../../session/src/storage.rs) recognizes historical identifiers for Fantom, Noble, Sei, Abstract, ZetaChain, Blast, World and MAYAChain. The archived state is separate from the encrypted wallet backup. Sei EVM has its own identifier and remains available.
 
-When opening saved state from a version with Blast support, the CLI archives the old state as `state.before-blast-removal.<digest>.json` in the wallet data directory. Blast entries disappear from the active wallet list and caches. The migration leaves the encrypted keystore files in place.
+For Blast, World Chain and MAYAChain, upgrades archive old state in the wallet data directory and keep encrypted keystores intact. Retired accounts, dedicated wallets and cached activity disappear from active use.
 
-World Chain is retired in Core and the CLI. On upgrade the CLI archives the old state as `state.before-world-removal.<digest>.json` and removes World Chain accounts, cached activity, and node settings from active use. Wallets dedicated to World Chain disappear from the wallet list. The migration keeps their encrypted keystore files in place.
-
-MAYAChain is retired in Core and the CLI. On upgrade the CLI archives the old state as `state.before-mayachain-removal.<digest>.json` and removes MAYAChain accounts, contact addresses, cached activity, and node settings from active use. Wallets dedicated to MAYAChain disappear from the wallet list. The migration keeps their encrypted keystore files in place.
+| Network | Archive | Additional removals |
+| --- | --- | --- |
+| Blast | `state.before-blast-removal.<digest>.json` | — |
+| World Chain | `state.before-world-removal.<digest>.json` | Node settings |
+| MAYAChain | `state.before-mayachain-removal.<digest>.json` | Node settings and contact addresses |
 
 [Back to top](#wallets-and-portfolio)

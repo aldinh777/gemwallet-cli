@@ -1,7 +1,6 @@
 # Common Issues
 
 Use when a review or build failure points at one of these known anti-patterns, or before adding a constant, hex helper, or debt marker.
-Known anti-patterns found in the codebase and their fixes.
 
 ## `alloy_primitives::hex` — Use `primitives::hex`
 
@@ -10,10 +9,6 @@ Always import `primitives::hex` for hex encoding and decoding. Existing direct `
 ## Duplicate Constants
 
 Before defining a new constant, check `crates/primitives/src/asset_constants.rs` for existing definitions. Reuse rather than redefine.
-
-## `println!` in Service Code
-
-Replace any `println!` in `apps/` with `tracing::info!` / `tracing::error!` and structured fields; see [Defensive Programming](defensive-programming.md).
 
 ## Tron Energy Estimation
 

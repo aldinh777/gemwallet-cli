@@ -1,11 +1,11 @@
 ---
 name: chain-lifecycle
-description: Efficient workflow for adding, updating RPC nodes or pricing, and removing blockchain networks across Core and TUI in gemwallet-cli. Use when onboarding EVM, Cosmos, UTXO, or new ChainType networks, replacing failing default RPC endpoints, or deprecating chains.
+description: Add or retire networks, change RPC defaults or update prices across Core and the CLI.
 ---
 
 # Chain Lifecycle
 
-Use when adding a network, changing default RPC nodes or price feeds, or removing chain support in this Core + TUI repository. Follow the Core boundary rules in [New Chain Checklist](../../../core/skills/new-chain-checklist.md) and deprecation rules in [Release Process](../../../skills/release-process.md#removing-or-disabling-support).
+Follow [Core chain boundaries](../../../core/skills/new-chain-checklist.md) for additions.
 
 ## Preflight (Do Before Editing)
 
@@ -15,7 +15,7 @@ Use when adding a network, changing default RPC nodes or price feeds, or removin
 
 ## Fast-Path File Map
 
-Skip repository-wide `rg` sweeps by updating these exact layers in dependency order:
+Inspect applicable layers in dependency order.
 
 ### 1. Family Chains (Existing `ChainType`: EVM, Cosmos, Bitcoin-like)
 
@@ -55,7 +55,7 @@ Check [network IDs, formats and defaults](../../../docs/CHAINS.md) against the a
 
 ## Closing Verification Order
 
-Update `core/crates/gem_derivation/testdata/derivation_expectations.json` before running tests (one entry per `Chain::all()`). Then run in order to avoid redundant rebuilds:
+Keep one `core/crates/gem_derivation/testdata/derivation_expectations.json` entry per `Chain::all()` member. Run in order:
 
 1. Targeted unit & derivation checks (`gem_<chain> --all-features`, `primitives`, `gem_derivation`, `node_probes`, `block_explorers`, `coingecko`, `gemstone`).
 2. `cargo check --manifest-path core/Cargo.toml --workspace` (catches `dynode` and remaining binary/app match arms).

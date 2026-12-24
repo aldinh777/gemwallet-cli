@@ -70,33 +70,9 @@ File path:
 
 ## v4 file format
 
-JSON layout (see [crates/gem_keystore/README.md](../../core/crates/gem_keystore/README.md) for the full example):
+The [v4 JSON example](../../core/crates/gem_keystore/README.md#file-format) gives the fields and [storage defaults](../../core/crates/gem_keystore/src/storage/constants.rs). See [secret payload](#secret-payload) for each authenticated `kind`.
 
-```json
-{
-  "version": 4,
-  "id": "<uuid v5>",
-  "kind": "mnemonic | private_key",
-  "crypto": {
-    "kdf": {
-      "algorithm": "argon2id",
-      "memory_kib": 19456,
-      "iterations": 2,
-      "parallelism": 1,
-      "salt": "<hex>",
-      "output_len": 32
-    },
-    "cipher": { "algorithm": "aes-256-gcm", "nonce": "<hex>", "tag_len": 16 },
-    "ciphertext": "<hex, tag appended>"
-  }
-}
-```
-
-The plaintext inside the ciphertext is the raw secret bytes (UTF-8 phrase or raw bytes), interpreted by the authenticated `kind`.
-
-Security rules:
-
-- The metadata is plaintext but every field except `crypto.ciphertext` is authenticated as AES-GCM AAD, via a canonical re-serialization of the parsed values (reformatting the JSON is harmless; changing any value fails authentication).
+- Treat plaintext metadata as untrusted until AES-GCM authenticates the canonical parsed values. JSON reformatting preserves authentication. Changing any value invalidates it.
 - Managed reads require the authenticated `id` to match the filename id.
 - Metadata from `list`, `get_meta`, or `inspect` is not proof of migration success.
 - Passworded `verify` or a real decrypt is required before trusting a file for migration state.
@@ -104,13 +80,7 @@ Security rules:
 - Reads cap file and ciphertext sizes before parsing; writes reject anything the read cap would refuse later.
 - Unknown versions, invalid ids, invalid KDF/cipher params, malformed files, and auth failures return typed errors.
 
-Current crypto:
-
-- Argon2id defaults to 19 MiB of memory, two iterations and parallelism one. See the [storage constants](../../core/crates/gem_keystore/src/storage/constants.rs).
-- Random 16-byte salt per encryption.
-- AES-256-GCM with random 12-byte nonce and 16-byte tag.
-- Temp-file write, fsync, atomic rename, directory sync.
-- Secret files are created with owner read/write permissions.
+Generate a fresh random salt and nonce per encryption. Write an owner-only temporary file, fsync it, rename atomically and sync the directory.
 
 ## Concurrency
 
@@ -184,8 +154,7 @@ The following rules describe Core’s legacy v3 migration APIs. The CLI archive 
 - Routine maintenance paths must call Rust APIs returning non-secret outputs.
 - Keep signing material within the local signing path. Return signed records to the submission code.
 - Mnemonic/private-key export is only for explicit backup/recovery UI.
-- Deleting a wallet must remove every on-disk secret copy (v4 and any v3) before wallet metadata; retain the shared app-wide password.
-- Header inspection is diagnostic only and never migration proof.
+- Follow [migration and deletion ordering](#migration-semantics) and [header authentication rules](#v4-file-format).
 - All path construction must go through validated keystore ids.
 - Keep v3 parsing capped and typed-error based.
 - Keep WalletCore references out of production keystore flows except explicit legacy migration support during rollout.
@@ -193,6 +162,6 @@ The following rules describe Core’s legacy v3 migration APIs. The CLI archive 
 
 ## Verification
 
-Run `just core test gem_keystore` from the repository root. In `core/`, use `cargo bench -p gem_keystore --features storage` for encryption and decryption measurements. Test migrations and restores only with disposable fixtures. Header inspection alone cannot establish ownership or integrity.
+Run `just core test gem_keystore` from the repository root. See [benchmarks](../../core/crates/gem_keystore/README.md#benchmarks) for encryption and decryption measurements. Test migrations and restores only with disposable fixtures.
 
 [Back to top](#wallet-storage-and-gem-keystore-v4)

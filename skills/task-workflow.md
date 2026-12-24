@@ -1,48 +1,33 @@
 # Task Workflow
 
-Use for every task. Follow the requested scope, ground changes in existing code, and verify the result.
-
-Do not hard-wrap prose in docs, skills, commit messages, or PR bodies. Keep one paragraph per block and one list item per line; leave code, tables, and headings as they are.
+Apply to every task. Keep prose unwrapped in docs, skills, commits and PRs. Use one paragraph per block and one list item per line. Preserve code, tables and headings.
 
 ## 1. Establish the Task Contract
 
-- Classify the request: investigate, review, implement, or publish. Investigation and review are read-only unless fixes are requested. Publication follows [Commits and Pull Requests](commits-and-pull-requests.md#publication-boundaries); authorization already given in the session remains valid.
-- Confirm repository, checkout, branch, and `git status --short`. Preserve unrelated changes; avoid stashing the user's tree. If unavoidable, label the stash and verify it before restoring.
-- Fetch remote state only when needed. Record the exact base/head for a review; compare PRs against their own bases, using `git range-diff` when they differ. Inventory review threads separately.
-- Load applicable platform guides and the relevant topic sections once. Use the [architecture index](../docs/development/ARCHITECTURE.md#find-the-relevant-contract-and-example) instead of reading every design document. State assumptions affecting scope, security, or compatibility.
-- Before changing behavior, read the area's [Product](../docs/development/README.md) page. Raise any necessary change to a stated rule with the user as a product decision before editing. Record durable user-facing rules there in the same change, not release-specific additions, minimum app versions or implementation details.
+- Investigations and reviews stay read-only unless fixes are requested. Leave changes uncommitted and external systems unchanged unless authorized. Follow [publication boundaries](commits-and-pull-requests.md#publication-boundaries). Honor authorization already given in this session.
+- Confirm repository, checkout, branch and `git status --short`. Preserve unrelated edits. Avoid stashing. If unavoidable, label and verify the stash before restoring.
+- Fetch only when needed. Record exact review base and head. Compare PRs against their own bases, using `git range-diff` when bases differ. Inventory threads separately.
+- State scope, security and compatibility assumptions. Before changing behavior, read the area's [product page](../docs/development/README.md). Resolve changes to stated product rules with the user before editing. Document durable user-facing rules there alongside the change. Omit release notes, minimum app versions and implementation details.
 
 ## 2. Ground the Change Before Editing
 
-- Read the entry point, owner, immediate callers, analogue, and relevant tests/testkit. Check the analogue against current contracts before reusing it.
-- For behavior changes, state the intended change, owner, reference, and checks in a brief progress update; this does not require approval or a design document.
-- Trace the involved layers from input through the domain rule to its consumer. Declarations, generated models, and registrations alone do not prove behavior.
-- Before adding a type, helper, service, module, or dependency, identify why the existing owner cannot handle the requirement. Apply [Engineering Principles](engineering-principles.md#abstractions-must-earn-their-place).
-- For large refactors or audits, identify the architectural starting point and affected surfaces, then freeze the review range. Keep observed behavior, proposals, and upstream compatibility claims distinct.
+- Trace input through the owner to consumers. Check entry point, immediate callers, comparable code and tests/testkit against current contracts. Declarations, generated models and registrations alone cannot prove behavior.
+- For behavior changes, briefly share intent, owner, reference and checks. No separate approval or design document required.
+- For large refactors or audits, identify architectural baseline and affected surfaces, then freeze the range. Separate observations, proposals and upstream compatibility claims.
 
 ## 3. Run a Tight Implementation Loop
 
-- Change the owner and its tests before consumers. Follow [Cross-Platform Awareness](cross-platform-awareness.md) and preserve working checkpoints between layers.
-- Apply [Token Efficiency](../AGENTS.md#token-efficiency) throughout the task. When the user requests delegation, assign independent tasks with narrow scope and concise results.
-- When a design is rejected, re-examine ownership and remove that path before replacing it. Resolve failures from evidence, not stacked workarounds.
-- Keep output focused. After compaction, recover scope, changes, decisions, and checks from the checkpoint and diff; reread guidance only if missing, changed, or newly relevant.
-- Before closing checks, review the task diff for unnecessary abstractions, duplicate paths, dead code, stale fixtures, unused imports, inconsistent naming and debugging leftovers. Every new symbol needs a current consumer or contract. Keep cleanup within the task.
+- Change the owner and tests before consumers. Keep working checkpoints between layers. Revisit ownership and remove rejected designs before replacing them.
+- Before closing checks, inspect the task diff for unnecessary abstractions, duplicate paths, dead code, stale fixtures, unused imports, inconsistent naming and debugging leftovers. Keep cleanup in scope.
 
 ## 4. Verify the Actual Result
 
-- Run applicable [Quality Checks](quality-checks.md), including the [Security checklist](security.md#review-checklist) for wallet-critical changes. Execution and reporting requirements live there.
-- After switching branches, confirm builds use the current workspace and lockfile.
-- Passing checks are not done: prove the result for each change kind with [Proof of Done](quality-checks.md#proof-of-done).
+After branch switches confirm the workspace and lockfile. Follow [Quality Checks](quality-checks.md) through [Proof of Done](quality-checks.md#proof-of-done).
 
 ## 5. Hand Off a Reproducible State
 
-- Confirm final status and review any changes since the first review, including formatter edits. Report changes, commands, results, risks and reasons for missing proof. For wallet-critical flows, explicitly surface skipped records, swallowed errors, and untested branches.
-- Leave changes uncommitted and external systems unchanged unless the user authorized those actions.
-- Local checks are the gate, not CI. Push only after every applicable local check passes, then let CI run in the background and start the next task instead of waiting on it. Name the checks that only CI can run in the handoff, and treat a CI failure as a finding for the next commit.
-- A PR body fills in [the PR template](../.github/pull_request_template.md), whoever or whatever opens it: `gh pr create --body` does not read that file, so read it first. Title and body follow [Commits](commits-and-pull-requests.md#commits): everyday words, never the mechanism. Keep its What, Expected, Before and After table for every change someone can see, and its Before and After terminal captures for every screen change.
+Confirm final status and review subsequent edits, including formatter changes. Report changes, commands, results, risks and reasons for missing proof. For wallet-critical work, disclose skipped records, swallowed errors and untested branches. Identify CI-only checks.
 
 ## 6. Maintain Agent Guidance
 
-- At handoff, evaluate corrections and costly discoveries. Fix demonstrably wrong guidance during implementation or authorized guidance work; investigations and reviews stay read-only. Otherwise propose the lesson's home. Memory aids retrieval, not policy.
-- Keep procedures in `skills/`, platform rules beside the platform, current contracts in `docs/`, and rationale in decision records. Never retain temporary paths, credentials, transient status, or unverified workarounds.
-- Use [Guidance Refresh](../.agents/skills/guidance-refresh/SKILL.md) for periodic history sweeps. Verify guidance changes with the documentation checks in [Quality Checks](quality-checks.md).
+At handoff, evaluate corrections and costly discoveries. Fix demonstrably wrong guidance during implementation or authorized guidance work. Otherwise suggest where the lesson belongs. Keep procedures in `skills/`, platform rules beside the platform, contracts in `docs/` and rationale in decision records. Exclude temporary paths, credentials, transient status and unverified workarounds. Use [Guidance Refresh](../.agents/skills/guidance-refresh/SKILL.md) for periodic sweeps.

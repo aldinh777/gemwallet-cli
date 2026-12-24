@@ -127,7 +127,7 @@ On Amount, `f` uses the same fiat conversion as Send for the paying asset. Chang
 
 ### Receiving wallet
 
-In the terminal, the receive picker groups enabled assets by saved wallet on swap-enabled networks. Choosing an asset also chooses the wallet that receives it. NEAR Intents, Across, THORChain, Chainflip vault swaps, and Relay direct EVM deposits can pay out to another saved address when the route supports it. Changing the receiving address invalidates the old quote. Confirmation shows the receiving wallet and full address. Origin-chain refunds go to the paying address.
+In the terminal, the receive picker groups enabled assets by saved wallet on swap-enabled networks. Choosing an asset also chooses the wallet that receives it. Only [eligible swap routes](../CLI.md#swaps) can pay another saved address. Changing the receiving address invalidates the old quote. Confirmation shows the receiving wallet and full address. Origin-chain refunds go to the paying address.
 
 ### Review
 

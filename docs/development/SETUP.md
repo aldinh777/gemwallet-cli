@@ -57,29 +57,31 @@ In both forms, Enter on Chain moves to the address or private-key field. If the 
 
 The address box stays visible throughout phrase entry. The CLI previews the receiving address locally once the phrase passes its checksum and the derivation settings are valid. Editing the phrase, BIP-39 passphrase, network, path or contract clears the preview. Multichain import shows the Ethereum address used to identify the wallet during entry. The Import hint is gray until the address preview is ready, any required restore height is valid and focus leaves Chain. Press Enter to review it alongside the Bitcoin Native SegWit and Solana addresses. Press Enter again to continue or Esc to edit. Previewing never saves the wallet or starts a network scan.
 
+For single-chain phrase imports, use ← and → on Phrase Type or Contract where available. Verify the receiving address before saving. BIP-39 supports 12, 15, 18, 21 or 24 words, an optional passphrase and an editable path. Polyseed, Monero Legacy, Algorand Native and TON Native hide Phrase Size and the BIP-39 passphrase and show a disabled path. The wallet password protects all stored phrases.
+
 ### Monero single-chain phrase import
 
-Choose Singlechain and search for Monero or XMR. Use the left and right arrows on Phrase Type to choose BIP-39 (default), Polyseed (16 English words), or Monero Legacy (25 English words including the checksum). For Polyseed, enter each full word or at least its first four letters. Export shows the full words. Changing the Monero phrase type clears the word grid. Encrypted Polyseeds, custom Polyseed features and legacy seed offsets are unsupported.
+Choose Singlechain and search for Monero or XMR. Choose BIP-39 (default), Polyseed (16 English words), or Monero Legacy (25 English words including the checksum). For Polyseed, enter each full word or at least its first four letters. Export shows the full words. Changing the Monero phrase type clears the word grid. Encrypted Polyseeds, custom Polyseed features and legacy seed offsets are unsupported.
 
-BIP-39 supports 12, 15, 18, 21 or 24 words, an optional BIP-39 passphrase and an editable derivation path. The default is `m/44'/128'/0'/0/0`, matching the first Monero account in a multichain wallet. Polyseed and Monero Legacy derive directly. The path stays visible in gray and cannot be edited. Phrase Size and the BIP-39 passphrase are hidden. The wallet lock password protects the stored phrase for all three types.
+The default BIP-39 path is `m/44'/128'/0'/0/0`, matching the first multichain Monero account. Polyseed and Monero Legacy derive directly.
 
 Enter a restore block height at or before the first payment. A later height can miss earlier payments. Verify the receiving address before continuing. Export Seed Phrase shows the original words and recovery settings after password verification. Export Private Key shows the spend and view keys.
 
 ### Starknet single-chain phrase import
 
-Use the left and right arrows on Contract to choose OpenZeppelin (default), Argent, Braavos, OKX, or Custom. Changing the contract preserves the derivation path. Verify the receiving address before continuing. Only the selected address is imported.
+Choose OpenZeppelin (default), Argent, Braavos, OKX, or Custom. Changing the contract preserves the derivation path. Verify the receiving address before continuing. Only the selected address is imported.
 
 For Custom, enter a nonzero class hash and a JSON array of constructor values, such as `[0, "$pubkey", "0x1"]`. Quote hexadecimal values and integers larger than 64 bits. Use `[]` for an empty constructor. The CLI uses the derived public key as the salt and substitutes it for each `"$pubkey"`. Keep the class hash, constructor and path for recovery. The CLI can display an unknown contract’s address and balance, but signing and activation are disabled unless the address matches a supported preset for the derived key.
 
 ### Algorand single-chain phrase import
 
-Use the left and right arrows on Phrase Type to switch between BIP-39 (default) and Algorand Native. Algorand Native takes 25 English words and restores one address. The path stays visible in gray and cannot be edited. Phrase Size and the BIP-39 passphrase are hidden. Verify the address before saving. The wallet encrypts the phrase so you can export it later.
+Choose BIP-39 (default) or Algorand Native. Algorand Native restores one address from 25 English words. The wallet encrypts the phrase for later export.
 
 ### TON single-chain phrase import
 
-Use the left and right arrows on Phrase Type to switch between BIP-39 and TON Native. For BIP-39, use the same arrows on Phrase Size to select 12, 15, 18, 21 or 24 words. TON Native always uses 24 words and hides Phrase Size. Choose the format used by the original wallet. Word count alone cannot identify it. TON Native checks the TON seed version and derives the key directly. The path stays visible in gray and cannot be edited. The BIP-39 passphrase is hidden. Only TON Native phrases without a separate mnemonic password are supported. The wallet lock password still protects the stored phrase.
+Match the original format. Word count alone cannot distinguish BIP-39 from TON Native. Use ← and → on Phrase Size for BIP-39. TON Native requires 24 words without a separate mnemonic password. It checks the TON seed version and derives the key directly.
 
-Use the left and right arrows on Contract to choose V4R2 (default), W5, or Custom. Changing the contract keeps the derivation path. Verify the receiving address before continuing. Only this address is imported. For V4R2 and W5, Fetch Addresses can add the other version later.
+Choose V4R2 (default), W5, or Custom. Changing the contract keeps the derivation path. Verify the receiving address before continuing. Only this address is imported. For V4R2 and W5, Fetch Addresses can add the other version later.
 
 For V4R2 and W5, Wallet ID starts at the mainnet default for the selected version (`698983191` for V4R2 and `2147483409` for W5). Press Ctrl+U to clear it and enter the full unsigned 32-bit ID in decimal or with a `0x` prefix. W5 expects the complete wallet ID, including the network context. Changing the ID changes the address. Keep the version, wallet ID, phrase type and any BIP-39 derivation path for recovery.
 

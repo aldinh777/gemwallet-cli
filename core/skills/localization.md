@@ -1,6 +1,6 @@
 # Localization
 
-Use when changing messages produced by Core services, including alerts, rewards and support. The terminal currently renders its own copy in Rust. See [localization scope](../../skills/localization.md).. The shared wallet catalog is maintained separately. See the [repository localization guide](../../skills/localization.md).
+Use when changing messages produced by Core services, including alerts, rewards and support. See [localization scope](../../skills/localization.md) for terminal copy and shared wallet catalogs.
 
 Strings live in the `localizer` crate (Fluent `.ftl`, read with `gem_fluent` and resolved by the crate itself), one file per language at `crates/localizer/i18n/<lang>/localizer.ftl`. The build script picks up every language folder and fails the build on a file it cannot read. `en` is the canonical key set and fallback. Maintain translations directly; there is no download step.
 
