@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**33 of 58 networks tested** · 25 untested
+**39 of 58 networks tested** · 19 untested
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -46,6 +46,12 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] TRON (TRX) · `tron`
 - [x] Bitcoin Cash (BCH) · `bitcoincash`
 - [x] Litecoin (LTC) · `litecoin`
+- [x] Berachain (BERA) · `berachain`
+- [x] Linea (ETH) · `linea`
+- [x] zkSync (ETH) · `zksync`
+- [x] Ink (ETH) · `ink`
+- [x] Unichain (ETH) · `unichain`
+- [x] Manta (ETH) · `manta`
 
 Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only. HyperEVM, X Layer and TRON passed both native and token history checks, including SPYx on X Layer and USDT on TRON.
 
@@ -60,12 +66,8 @@ Monero history comes from the local scan. Ethereum coverage applies to Ethereum 
 These networks support native coin history by hash only. Token Fetch can query recent transfer logs when the selected RPC supports them. The checklist tracks native coverage.
 
 - [ ] Arc (USDC) · `arc`
-- [ ] Berachain (BERA) · `berachain`
 - [ ] Celo (CELO) · `celo`
 - [ ] Gnosis Chain (xDai) · `gnosis`
-- [ ] Ink (ETH) · `ink`
-- [ ] Linea (ETH) · `linea`
-- [ ] Manta (ETH) · `manta`
 - [ ] Mantle (MNT) · `mantle`
 - [ ] opBNB (BNB) · `opbnb`
 - [ ] Plasma (XPL) · `plasma`
@@ -73,8 +75,6 @@ These networks support native coin history by hash only. Token Fetch can query r
 - [ ] Sonic (S) · `sonic`
 - [ ] Stable (USDT0) · `stable`
 - [ ] Tempo (USD) · `tempo`
-- [ ] Unichain (ETH) · `unichain`
-- [ ] zkSync (ETH) · `zksync`
 
 ### Cosmos family
 

@@ -86,7 +86,7 @@ pub(super) async fn sample_batch<C: Client + Clone, Q: ToJsonRpcRequest + Clone 
     // Pace the combined batch by sampled heights, including time already spent on the RPC.
     let interval = match chain {
         Chain::Monad => Duration::from_millis(120 * (heights as u64).max(3)),
-        Chain::Base => Duration::from_millis(110 * heights as u64),
+        _ if paced_batches(chain) => Duration::from_millis(110 * heights as u64),
         _ => return state_batch(rpc, queries).await,
     };
     let deadline = tokio::time::Instant::now() + interval;
@@ -113,7 +113,14 @@ fn subdivisions(start: u64, end: u64, parts: u64) -> impl Iterator<Item = u64> {
 }
 
 pub fn uses_native_history(chain: Chain) -> bool {
-    matches!(chain, Chain::Arbitrum | Chain::Base | Chain::Monad | Chain::Optimism | Chain::Polygon | Chain::Robinhood | Chain::XLayer)
+    matches!(
+        chain,
+        Chain::Arbitrum | Chain::Base | Chain::Berachain | Chain::Ink | Chain::Linea | Chain::Manta | Chain::Monad | Chain::Optimism | Chain::Polygon | Chain::Robinhood | Chain::Unichain | Chain::XLayer | Chain::ZkSync
+    )
+}
+
+fn paced_batches(chain: Chain) -> bool {
+    matches!(chain, Chain::Monad | Chain::Base | Chain::Berachain | Chain::Ink)
 }
 
 pub(super) fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
@@ -125,8 +132,9 @@ pub(super) fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
     };
     let mut heights = vec![start, head];
     let offsets: &[u64] = match chain {
-        Chain::Arbitrum | Chain::Base | Chain::Monad | Chain::Optimism | Chain::XLayer | Chain::Hyperliquid => &[64, 4096, 262_144],
         Chain::Robinhood => &[4096],
+        Chain::Polygon => &[],
+        _ if uses_native_history(chain) || chain == Chain::Hyperliquid => &[64, 4096, 262_144],
         _ => &[],
     };
     heights.extend(offsets.iter().copied().filter(|&distance| distance < head - start).map(|distance| head - distance));
@@ -136,8 +144,8 @@ pub(super) fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
 pub(super) fn next_heights(chain: Chain, ranges: &[(u64, u64)]) -> Vec<u64> {
     let parts = match (chain, ranges.len()) {
         (Chain::Robinhood, 2 | 3) => 2,
-        (Chain::Monad | Chain::Base, 3) => 2,
-        (Chain::Monad | Chain::Base, 2) => 3,
+        (_, 3) if paced_batches(chain) => 2,
+        (_, 2) if paced_batches(chain) => 3,
         _ => 4,
     };
     ranges.iter().flat_map(|&(start, end)| subdivisions(start, end, parts)).collect()
@@ -164,7 +172,7 @@ pub(super) async fn native_history(chain: Chain, node: String, address: &str) ->
             let balances = state_batch(&rpc, balances).await?;
             tokio::time::sleep(Duration::from_millis(350)).await;
             (balances, state_batch(&rpc, nonces()).await?)
-        } else if matches!(chain, Chain::Monad | Chain::Base) {
+        } else if paced_batches(chain) {
             let mut values = sample_batch(&rpc, chain, heights.len(), balances.into_iter().chain(nonces()).collect()).await?;
             let nonces = values.split_off(heights.len());
             (values, nonces)
@@ -238,11 +246,24 @@ mod tests {
     #[test]
     fn native_history_finds_sparse_and_recent_changes_in_bounded_batches() {
         let head = 150_000_000;
-        for chain in [Chain::Arbitrum, Chain::Base, Chain::Monad, Chain::Optimism, Chain::Robinhood] {
+        for chain in [
+            Chain::Arbitrum,
+            Chain::Base,
+            Chain::Monad,
+            Chain::Optimism,
+            Chain::Robinhood,
+            Chain::Berachain,
+            Chain::Linea,
+            Chain::ZkSync,
+            Chain::Ink,
+            Chain::Unichain,
+            Chain::Manta,
+        ] {
+            assert!(uses_native_history(chain));
             let start = if chain == Chain::Arbitrum { 22_207_817 } else { 0 };
             let limit = match chain {
                 Chain::Robinhood => 3,
-                Chain::Monad | Chain::Base => 5,
+                Chain::Monad | Chain::Base | Chain::Berachain | Chain::Ink => 5,
                 _ => 9,
             };
             for blocks in [vec![start + 42], vec![head - 3, head - 200, head - 5000], vec![start + 23, start + 22, start + 21]] {

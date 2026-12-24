@@ -376,6 +376,12 @@ async fn history_discloses_lookup_before_fetch() {
         (Chain::SmartChain, "BNB", "Fetch shares this address and your IP with Binplorer"),
         (Chain::AvalancheC, "AVAX", "Fetch shares this address with Routescan"),
         (Chain::XLayer, "OKB", "Checks up to 3 recent OKB balance changes"),
+        (Chain::ZkSync, "ETH", "Fetch and Add use https://mainnet.era.zksync.io"),
+        (Chain::Ink, "ETH", "Fetch and Add use https://rpc-gel.inkonchain.com"),
+        (Chain::Berachain, "BERA", "Checks 3 recent account changes"),
+        (Chain::Linea, "ETH", "Checks 3 recent account changes"),
+        (Chain::Manta, "ETH", "Checks 3 recent account changes"),
+        (Chain::Unichain, "ETH", "Checks 3 recent account changes"),
         (Chain::Arbitrum, "ETH", "Token transfers may be missing"),
         (Chain::Optimism, "ETH", "Token transfers may be missing"),
         (Chain::Robinhood, "ETH", "Token transfers may be missing"),
@@ -485,6 +491,36 @@ async fn check_token_history_live(logs: &mut mpsc::Receiver<wallet_session::debu
     assert!(history.rows.is_empty());
     drop(app);
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "queries public EVM history, run alone"]
+async fn evm_address_history_live() {
+    check_history_live(&[
+        (Chain::Berachain, "0x305833cadd13a6d7febc6619304a6943a9a1ed22"),
+        (Chain::Linea, "0x5006d8d4e3e96c445882327921151190f7b34a7c"),
+        (Chain::ZkSync, "0x28c6c06298d514db089934071355e5743bf21d60"),
+        (Chain::Ink, "0xda958246561bef5e2f02a3163e5d2373f71e2423"),
+        (Chain::Unichain, "0xe75e6a3c6a329107482f820d07d07777040a1b49"),
+        (Chain::Manta, "0x5e43bdfca1f1e5857d85b1a52302f99ef0b4d501"),
+    ])
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "queries public EVM token history, run alone"]
+async fn evm_token_history_live() {
+    let mut logs = wallet_session::debug_log::request_logs();
+    for (chain, address, contract, symbol, decimals) in [
+        (Chain::Berachain, "0xad7b9583a24346065fcd5731bdd600719497d285", "0x779Ded0c9e1022225f8E0630b35a9b54bE713736", "USDT", 6),
+        (Chain::Linea, "0x5913d4c220b4793264433c2c884586a875a9c07a", "0x176211869cA2b568f2A7D4EE941E073a821EE1ff", "USDC.e", 6),
+        (Chain::ZkSync, "0x96adcfcd221fef6419ff6375b6bccad02e3bdd23", "0x3355df6D4c9C3035724Fd0e3914dE96A5a83aaf4", "USDC.e", 6),
+        (Chain::Ink, "0x360e68faccca8ca495c1b759fd9eee466db9fb32", "0x2D270e6886d130D724215A266106e6832161EAEd", "USDC", 6),
+        (Chain::Unichain, "0x1f98400000000000000000000000000000000004", "0x078D782b760474a361dDA0AF3839290b0EF57AD6", "USDC", 6),
+        (Chain::Manta, "0x4ee80f182e8633f1e93b6d918496270014d4c6a0", "0x0dc808adcE2099A9F62AA87D9670745AbA741746", "WETH", 18),
+    ] {
+        check_token_history_live(&mut logs, chain, address, contract, symbol, decimals).await;
+    }
 }
 
 #[tokio::test]

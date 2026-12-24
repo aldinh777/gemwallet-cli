@@ -231,6 +231,14 @@ async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, asset: &As
     checked_transaction(asset, address, Some(&hash), transaction)
 }
 
+fn archive_history_url(chain: Chain, node: &str) -> Option<&'static str> {
+    match (chain, node.trim_end_matches('/')) {
+        (Chain::ZkSync, "https://zksync.drpc.org") => Some("https://mainnet.era.zksync.io"),
+        (Chain::Ink, "https://rpc-qnd.inkonchain.com") => Some("https://rpc-gel.inkonchain.com"),
+        _ => None,
+    }
+}
+
 fn zelcore_history_url(chain: Chain, node: &str) -> Option<&'static str> {
     let url = match chain {
         Chain::Bitcoin => "https://blockbook.btc.zelcore.io",
@@ -256,6 +264,10 @@ impl WalletNetwork {
 
     pub fn token_history_uses_publicnode(&self, chain: Chain) -> bool {
         chain == Chain::Hyperliquid && erc20::uses_publicnode(chain, &self.active_url(chain))
+    }
+
+    pub fn history_archive_rpc(&self, chain: Chain) -> Option<&'static str> {
+        archive_history_url(chain, &self.active_url(chain))
     }
 
     pub fn history_uses_zelcore(&self, chain: Chain) -> bool {
@@ -312,18 +324,21 @@ impl WalletNetwork {
         if chain == Chain::HyperCore {
             return self.hypercore_history(asset, address, request).await;
         }
+        let node = self.active_url(chain);
+        let archive = archive_history_url(chain, &node);
+        let node = archive.map(String::from).unwrap_or(node);
         if chain.chain_type() == ChainType::Ethereum
             && let Some(contract) = asset.token_id.as_deref()
         {
-            return erc20::history(self.active_url(chain), asset, contract, address, request).await;
+            return erc20::history(node, asset, contract, address, request).await;
         }
         let provider: Arc<dyn ChainTraits> = if chain == Chain::Sui {
             let transport = AlienGrpcTransport::new(Arc::new(super::transport::Transport::new()));
-            let client = SuiClient::new_with_transport(self.active_url(chain), Arc::new(transport));
+            let client = SuiClient::new_with_transport(node.clone(), Arc::new(transport));
             let indexer = SuiIndexer::new(http_client("https://graphql.mainnet.sui.io/graphql".into()));
             Arc::new(SuiProvider::new(client, Box::new(indexer)))
-        } else if let Some(url) = zelcore_history_url(chain, &self.active_url(chain)) {
-            self.chain_factory.create_with_url(chain, url.into()).map_err(|_| "Zelcore history provider setup failed")?
+        } else if let Some(url) = archive.or_else(|| zelcore_history_url(chain, &node)) {
+            self.chain_factory.create_with_url(chain, url.into()).map_err(|_| "History provider setup failed")?
         } else {
             self.provider(chain).map_err(|_| "RPC setup failed")?
         };
@@ -341,9 +356,9 @@ impl WalletNetwork {
                 .map_err(|error| format!("Routescan history lookup failed · {}", crate::debug_log::client_error_reason(&error)))?;
             TransactionsResult::TransactionRequests(page.requests(chain)?)
         } else if chain == Chain::SmartChain {
-            TransactionsResult::TransactionRequests(bsc_history(self.active_url(chain), address).await?)
+            TransactionsResult::TransactionRequests(bsc_history(node, address).await?)
         } else if super::uses_native_history(chain) {
-            TransactionsResult::TransactionRequests(super::evm_history::native_history(chain, self.active_url(chain), address).await?)
+            TransactionsResult::TransactionRequests(super::evm_history::native_history(chain, node, address).await?)
         } else if chain == Chain::Hyperliquid {
             let query = serde_json::json!({"address": address, "limit": LIMIT});
             let page: HypurrScanPage = http_client("https://trace.hypurrscan.io".into())
@@ -441,6 +456,16 @@ mod tests {
         assert_eq!((fetch.rows.len(), fetch.skipped, fetch.archive_denied), (1, 0, 1));
         let error = HistoryFetch::from_results(Chain::SmartChain, vec![Err(LookupError::Other("Unavailable".into())), Err(LookupError::ArchiveDenied)]).unwrap_err();
         assert_eq!(error, "RPC denied archive access. Select an archive node.");
+    }
+
+    #[test]
+    fn history_replaces_only_the_affected_default_rpcs() {
+        for (chain, target) in [(Chain::ZkSync, "https://mainnet.era.zksync.io"), (Chain::Ink, "https://rpc-gel.inkonchain.com")] {
+            let nodes = primitives::node_config::get_nodes_for_chain(chain);
+            assert_eq!(archive_history_url(chain, &nodes[0].url), Some(target));
+            assert_eq!(archive_history_url(chain, "https://custom.example"), None);
+            assert_eq!(archive_history_url(Chain::Ethereum, &nodes[0].url), None);
+        }
     }
 
     #[test]

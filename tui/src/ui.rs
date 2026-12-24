@@ -3128,6 +3128,9 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
         };
         lines.push(Line::from(notice).fg(MUTED));
     }
+    if let Some(url) = app.network.history_archive_rpc(chain) {
+        lines.push(Line::from(format!("Fetch and Add use {url} for historical data.")).fg(MUTED));
+    }
     if app.network.history_uses_zelcore(chain) {
         lines.push(Line::from("Fetch sends the address to Zelcore. Add sends the hash.").fg(MUTED));
     }
