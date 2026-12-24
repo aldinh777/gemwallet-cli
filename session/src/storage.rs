@@ -1108,11 +1108,15 @@ impl LocalStore {
         }
         let mut state = current.clone();
         let saved = state.transaction_history.entry(wallet.id()).or_default();
+        let erc20 = asset.is_token() && asset.chain.chain_type() == primitives::ChainType::Ethereum;
         for row in rows {
             if row.id.chain != asset.chain || !crate::network::same_history_asset(&row.asset_id, asset) {
                 return Err("History asset mismatch".into());
             }
-            saved.retain(|old| old.address != address || old.id != row.id || !crate::network::same_history_asset(&old.asset_id, asset));
+            saved.retain(|old| {
+                let same_parties = old.from.eq_ignore_ascii_case(&row.from) && old.to.eq_ignore_ascii_case(&row.to);
+                old.address != address || old.id != row.id || !crate::network::same_history_asset(&old.asset_id, asset) || (erc20 && !same_parties)
+            });
             saved.push(HistoryEntry {
                 address: address.to_owned(),
                 id: row.id,
@@ -1459,7 +1463,11 @@ mod tests {
         let mut token = tx.clone();
         token.asset_id = Asset::mock_ethereum_usdc().id;
         assert!(store.save_history(&wallet.id, &token.asset_id, "address", vec![tx.clone()]).is_err());
-        store.save_history(&wallet.id, &token.asset_id, "address", vec![token.clone()]).unwrap();
+        let mut split = token.clone();
+        split.to = "second receiver".into();
+        for _ in 0..2 {
+            store.save_history(&wallet.id, &token.asset_id, "address", vec![token.clone(), split.clone()]).unwrap();
+        }
         let mut second = tx.clone();
         second.id.hash = "second".into();
         store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![second]).unwrap();
@@ -1478,7 +1486,8 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].value, tx.value);
         let tokens = store.transaction_history(&wallet.id, &token.asset_id, "address");
-        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens.len(), 2);
+        assert_eq!(tokens[1].to, split.to);
         assert_eq!(tokens[0].asset_id, token.asset_id);
         assert_eq!(tokens[0].id, tx.id);
         tx.state = primitives::TransactionState::Confirmed;

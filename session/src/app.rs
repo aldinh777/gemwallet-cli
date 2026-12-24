@@ -3198,7 +3198,7 @@ impl App {
                         Err(error) => error,
                         Ok(HistoryFetch { rows, skipped, archive_denied }) => {
                             let count = rows.len();
-                            let single = (count == 1).then(|| rows[0].id.clone());
+                            let single = rows.first().filter(|first| rows.iter().all(|row| row.id == first.id)).map(|first| first.id.clone());
                             if let Err(error) = self.store.save_history(&history.wallet_id, &history.asset.id, &history.address, rows) {
                                 history.status = format!("History not saved: {error}");
                                 return;

@@ -13,6 +13,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
+const HYPEREVM_ARCHIVE: &str = "https://hyperliquid-rpc.publicnode.com";
+
+pub(super) fn uses_publicnode(chain: Chain, node: &str) -> bool {
+    chain == Chain::Hyperliquid && matches!(node.trim_end_matches('/'), "https://rpc.hyperliquid.xyz/evm" | HYPEREVM_ARCHIVE)
+}
+
 #[derive(Deserialize)]
 struct Page {
     status: String,
@@ -93,8 +99,8 @@ async fn token_blocks<C: Client + Clone>(rpc: &JsonRpcClient<C>, chain: Chain, c
     let data = format!("0x70a08231{:0>64}", &address[2..]);
     let mut heights = evm_history::initial_heights(chain, head);
     let mut balances = BTreeMap::new();
-    if chain == Chain::Monad {
-        // Monad genesis has no gas available for eth_call.
+    if matches!(chain, Chain::Monad | Chain::Hyperliquid) {
+        // Monad genesis has no call gas. PublicNode has no HyperEVM genesis state.
         heights.retain(|height| *height != 0);
         balances.insert(0, "0".repeat(64));
     }
@@ -155,10 +161,10 @@ async fn log_hashes<C: Client + Clone>(rpc: &JsonRpcClient<C>, address: &str, co
     Ok(logs.into_iter().map(|(_, _, hash)| hash).collect())
 }
 
-async fn recent_hashes<C: Client + Clone>(rpc: &JsonRpcClient<C>, chain: Chain, address: &str, contract: &str) -> Result<Vec<String>, String> {
+async fn recent_hashes<C: Client + Clone>(rpc: &JsonRpcClient<C>, chain: Chain, address: &str, contract: &str, archive: bool) -> Result<Vec<String>, String> {
     let tip = quantity(&rpc.request::<String, _>(EthereumRpc::BlockNumber).await.map_err(rpc_error)?)?;
     let head = tip.saturating_sub(if chain == Chain::Monad { 32 } else { 2 });
-    if !evm_history::uses_native_history(chain) {
+    if !archive && !evm_history::uses_native_history(chain) {
         return log_hashes(rpc, address, contract, head.saturating_sub(999), head).await;
     }
     let blocks = token_blocks(rpc, chain, contract, address, head).await?;
@@ -201,7 +207,7 @@ struct Header {
     header: BlockHeader,
 }
 
-async fn resolve<C: Client + Clone>(rpc: &JsonRpcClient<C>, asset: &AssetId, address: &str, hash: String) -> Result<Transaction, LookupError> {
+async fn resolve<C: Client + Clone>(rpc: &JsonRpcClient<C>, asset: &AssetId, address: &str, hash: String) -> Result<Vec<Transaction>, LookupError> {
     let lookup = || rpc.request::<Option<Receipt>, _>(EthereumRpc::GetTransactionReceipt { hash: hash.clone() });
     let mut response = lookup().await.map_err(|error| LookupError::rpc(&error))?;
     // Public RPC replicas can return null for an indexed, confirmed receipt.
@@ -225,10 +231,8 @@ async fn resolve<C: Client + Clone>(rpc: &JsonRpcClient<C>, asset: &AssetId, add
             .filter_map(|log| log.erc20_transfer(asset.chain))
             .filter(|t| super::same_history_asset(&t.asset_id, asset) && (t.from == address || t.to == address)),
     );
-    let mut transfers = transfers.into_iter();
-    let transfer = transfers.next().ok_or(LookupError::DifferentAsset)?;
-    if transfers.next().is_some() {
-        return Err(LookupError::Other("Multiple token transfers with different parties in this transaction".into()));
+    if transfers.is_empty() {
+        return Err(LookupError::DifferentAsset);
     }
     let block = rpc
         .request::<Header, _>(EthereumRpc::GetBlockByNumber {
@@ -241,22 +245,27 @@ async fn resolve<C: Client + Clone>(rpc: &JsonRpcClient<C>, asset: &AssetId, add
         return Err(LookupError::Other("Token receipt block mismatch".into()));
     }
     let time = DateTime::from_timestamp(block.header.timestamp.try_into().map_err(|_| LookupError::Other("Invalid block timestamp".into()))?);
-    let tx = Transaction::new(
-        hash.clone(),
-        asset.clone(),
-        transfer.from,
-        transfer.to,
-        None,
-        TransactionType::Transfer,
-        receipt.get_state(),
-        receipt.get_fee(),
-        asset.chain.as_asset_id(),
-        transfer.value,
-        None,
-        None,
-        time,
-    );
-    checked_transaction(asset, address, Some(&hash), tx)
+    transfers
+        .into_iter()
+        .map(|transfer| {
+            let tx = Transaction::new(
+                hash.clone(),
+                asset.clone(),
+                transfer.from,
+                transfer.to,
+                None,
+                TransactionType::Transfer,
+                receipt.get_state(),
+                receipt.get_fee(),
+                asset.chain.as_asset_id(),
+                transfer.value,
+                None,
+                None,
+                time,
+            );
+            checked_transaction(asset, address, Some(&hash), tx)
+        })
+        .collect()
 }
 
 pub(super) async fn history(node: String, asset: &AssetId, contract: &str, address: &str, request: HistoryRequest) -> Result<HistoryFetch, String> {
@@ -268,19 +277,20 @@ pub(super) async fn history(node: String, asset: &AssetId, contract: &str, addre
     {
         return Err("Invalid transaction hash for this network".into());
     }
-    let rpc = JsonRpcClient::new(http_client(node));
+    let archive = uses_publicnode(chain, &node);
+    let rpc = JsonRpcClient::new(http_client(if archive { HYPEREVM_ARCHIVE.into() } else { node }));
     let network = rpc.request::<String, _>(EthereumRpc::ChainId).await.map_err(rpc_error)?;
     if Some(quantity(&network)?) != chain.network_id_value() {
         return Err("History RPC returned a different network".into());
     }
     let hashes = match request {
         HistoryRequest::Hash(hash) => {
-            let row = resolve(&rpc, asset, &address, hash).await.map_err(LookupError::message)?;
-            return Ok(HistoryFetch { rows: vec![row], ..Default::default() });
+            let rows = resolve(&rpc, asset, &address, hash).await.map_err(LookupError::message)?;
+            return Ok(HistoryFetch { rows, ..Default::default() });
         }
         HistoryRequest::Address if matches!(chain, Chain::Ethereum | Chain::AvalancheC) => indexed_hashes(chain, &address, &contract).await?,
         HistoryRequest::Address if chain == Chain::SmartChain => binplorer_hashes(&address, &contract).await?,
-        HistoryRequest::Address => recent_hashes(&rpc, chain, &address, &contract).await?,
+        HistoryRequest::Address => recent_hashes(&rpc, chain, &address, &contract, archive).await?,
     };
     if hashes.iter().any(|hash| !valid_hash(chain, hash)) {
         return Err("Invalid token transaction hash".into());
@@ -288,13 +298,28 @@ pub(super) async fn history(node: String, asset: &AssetId, contract: &str, addre
     let mut seen = HashSet::new();
     let hashes = hashes.into_iter().filter(|hash| seen.insert(hash.to_ascii_lowercase())).take(LIMIT);
     let results: Vec<_> = stream::iter(hashes).map(|hash| resolve(&rpc, asset, &address, hash)).buffer_unordered(2).collect().await;
-    HistoryFetch::from_results(chain, results)
+    let mut entries = Vec::new();
+    for result in results {
+        match result {
+            Ok(rows) => entries.extend(rows.into_iter().map(Ok)),
+            Err(error) => entries.push(Err(error)),
+        }
+    }
+    HistoryFetch::from_results(chain, entries)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use primitives::node_config::get_nodes_for_chain;
+
+    #[test]
+    fn publicnode_only_replaces_the_default_hyperevm_token_rpc() {
+        let node = get_nodes_for_chain(Chain::Hyperliquid).remove(0);
+        assert!(uses_publicnode(Chain::Hyperliquid, &node.url));
+        assert!(!uses_publicnode(Chain::Hyperliquid, "https://custom.example/evm"));
+        assert!(!uses_publicnode(Chain::XLayer, &node.url));
+    }
 
     #[tokio::test]
     async fn token_history_verifies_receipt_contract_address_hash_and_block() {
@@ -304,6 +329,8 @@ mod tests {
         let other = AssetId::token(Chain::Ethereum, TOKEN_DAI_ADDRESS);
         let rpc = mock_jsonrpc_client(|method, _| {
             let mut receipt = TransactionReceipt::mock_with_log(Log::mock_erc20_transfer(TOKEN_USDC_ADDRESS, TOKEN_DAI_ADDRESS, TEST_ADDRESS, 42));
+            receipt.logs.push(Log::mock_erc20_transfer(TOKEN_USDC_ADDRESS, TEST_ADDRESS, TOKEN_DAI_ADDRESS, 2));
+            receipt.logs.push(Log::mock_erc20_transfer(TOKEN_USDC_ADDRESS, TEST_ADDRESS, TOKEN_DAI_ADDRESS, 3));
             receipt.logs.push(Log::mock_erc20_transfer(TOKEN_DAI_ADDRESS, TEST_ADDRESS, TOKEN_USDC_ADDRESS, 7));
             match method {
                 "eth_getTransactionReceipt" => Ok(json!({"transactionHash":TEST_TRANSACTION_ID,"status":"0x1","gasUsed":"0x5208","effectiveGasPrice":"0x1","blockNumber":"0x3e8","blockHash":receipt.block_hash,"logs":receipt.logs})),
@@ -311,10 +338,15 @@ mod tests {
                 _ => panic!("unexpected RPC method"),
             }
         });
-        let row = resolve(&rpc, &asset, TEST_ADDRESS, TEST_TRANSACTION_ID.into()).await.unwrap();
+        let rows = resolve(&rpc, &asset, TEST_ADDRESS, TEST_TRANSACTION_ID.into()).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, rows[1].id);
+        assert_eq!(rows[1].value, 5u32.into());
+        assert_eq!(rows[1].direction, primitives::TransactionDirection::Outgoing);
+        let row = &rows[0];
         assert_eq!(row.value, 42u32.into());
         assert_eq!(row.direction, primitives::TransactionDirection::Incoming);
-        let row = resolve(&rpc, &other, TEST_ADDRESS, TEST_TRANSACTION_ID.into()).await.unwrap();
+        let row = resolve(&rpc, &other, TEST_ADDRESS, TEST_TRANSACTION_ID.into()).await.unwrap().remove(0);
         assert_eq!(row.value, 7u32.into());
         assert_eq!(row.direction, primitives::TransactionDirection::Outgoing);
         assert_eq!(resolve(&rpc, &asset, TOKEN_USDC_ADDRESS, TEST_TRANSACTION_ID.into()).await, Err(LookupError::DifferentAsset));

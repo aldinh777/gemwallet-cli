@@ -43,7 +43,7 @@ pub(super) fn quantity(value: &str) -> Result<u64, String> {
 }
 
 fn rate_limited(error: &JsonRpcError) -> bool {
-    error.code == 429 || error.message.starts_with("HTTP error: status 429")
+    error.code == 429 || (error.code == -32005 && error.message.to_ascii_lowercase().contains("rate")) || error.message.starts_with("HTTP error: status 429")
 }
 
 pub(super) fn rpc_error(error: JsonRpcError) -> String {
@@ -113,7 +113,7 @@ fn subdivisions(start: u64, end: u64, parts: u64) -> impl Iterator<Item = u64> {
 }
 
 pub fn uses_native_history(chain: Chain) -> bool {
-    matches!(chain, Chain::Arbitrum | Chain::Base | Chain::Monad | Chain::Optimism | Chain::Polygon | Chain::Robinhood)
+    matches!(chain, Chain::Arbitrum | Chain::Base | Chain::Monad | Chain::Optimism | Chain::Polygon | Chain::Robinhood | Chain::XLayer)
 }
 
 pub(super) fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
@@ -125,7 +125,7 @@ pub(super) fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
     };
     let mut heights = vec![start, head];
     let offsets: &[u64] = match chain {
-        Chain::Arbitrum | Chain::Base | Chain::Monad | Chain::Optimism => &[64, 4096, 262_144],
+        Chain::Arbitrum | Chain::Base | Chain::Monad | Chain::Optimism | Chain::XLayer | Chain::Hyperliquid => &[64, 4096, 262_144],
         Chain::Robinhood => &[4096],
         _ => &[],
     };
@@ -156,24 +156,26 @@ pub(super) async fn native_history(chain: Chain, node: String, address: &str) ->
     let mut samples = BTreeMap::new();
     let blocks = loop {
         let balances: Vec<_> = heights.iter().map(|&height| StateAt(method::ETH_GET_BALANCE, address, height)).collect();
-        let nonces: Vec<_> = heights.iter().map(|&height| StateAt(method::ETH_GET_TRANSACTION_COUNT, address, height)).collect();
-        let (balances, nonces) = if chain == Chain::SmartChain {
+        let nonces = || heights.iter().map(|&height| StateAt(method::ETH_GET_TRANSACTION_COUNT, address, height)).collect::<Vec<_>>();
+        let (balances, nonces) = if chain == Chain::XLayer {
+            // Gas-free calls advance the nonce and can displace all actual OKB transfers.
+            (state_batch(&rpc, balances).await?, Vec::new())
+        } else if chain == Chain::SmartChain {
             let balances = state_batch(&rpc, balances).await?;
             tokio::time::sleep(Duration::from_millis(350)).await;
-            (balances, state_batch(&rpc, nonces).await?)
+            (balances, state_batch(&rpc, nonces()).await?)
         } else if matches!(chain, Chain::Monad | Chain::Base) {
-            let mut values = sample_batch(&rpc, chain, heights.len(), balances.into_iter().chain(nonces).collect()).await?;
+            let mut values = sample_batch(&rpc, chain, heights.len(), balances.into_iter().chain(nonces()).collect()).await?;
             let nonces = values.split_off(heights.len());
             (values, nonces)
         } else {
-            futures::try_join!(state_batch(&rpc, balances), state_batch(&rpc, nonces))?
+            futures::try_join!(state_batch(&rpc, balances), state_batch(&rpc, nonces()))?
         };
-        let values = balances.into_iter().zip(nonces);
-        for (height, (balance, nonce)) in heights.into_iter().zip(values) {
+        for (index, (height, balance)) in heights.into_iter().zip(balances).enumerate() {
             if !balance.strip_prefix("0x").is_some_and(|hex| (1..=64).contains(&hex.len()) && hex.bytes().all(|c| c.is_ascii_hexdigit())) {
                 return Err("Invalid balance from history RPC".into());
             }
-            quantity(&nonce)?;
+            let nonce = nonces.get(index).map(|value| quantity(value)).transpose()?;
             samples.insert(height, (balance, nonce));
         }
         let ranges = changes(&samples);
@@ -224,6 +226,8 @@ mod tests {
 
     #[test]
     fn history_search_respects_available_state() {
+        assert!(uses_native_history(Chain::XLayer));
+        assert!(!uses_native_history(Chain::Hyperliquid));
         assert_eq!(initial_heights(Chain::SmartChain, 10_000), [5904, 10_000]);
         assert_eq!(initial_heights(Chain::SmartChain, 20), [0, 20]);
         assert_eq!(initial_heights(Chain::Polygon, 10_000), [0, 10_000]);
@@ -267,6 +271,13 @@ mod tests {
         let rows = native_history(Chain::SmartChain, node.url, address).await.unwrap();
         assert!(!rows.is_empty());
         assert!(rows.iter().all(|row| row.chain == Chain::SmartChain));
+    }
+
+    #[test]
+    fn distinguishes_rpc_throttling_from_log_range_limits() {
+        let limited = |message: &str| rate_limited(&JsonRpcError { code: -32005, message: message.into() });
+        assert!(limited("Rate Limited"));
+        assert!(!limited("block range too large"));
     }
 
     #[tokio::test]

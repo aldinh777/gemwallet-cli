@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**28 of 58 networks tested** · 30 untested
+**30 of 58 networks tested** · 28 untested
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -41,8 +41,10 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] Cardano (ADA) · `cardano`
 - [x] Polkadot (DOT) · `polkadot`
 - [x] Injective (INJ) · `injective`
+- [x] Dogecoin (DOGE) · `doge`
+- [x] X Layer (OKB) · `xlayer`
 
-Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only.
+Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only. HyperEVM and X Layer passed both native and token history checks, including SPYx on X Layer.
 
 ## Untested
 
@@ -50,7 +52,6 @@ Monero history comes from the local scan. Ethereum coverage applies to Ethereum 
 
 - [ ] Bitcoin Cash (BCH) · `bitcoincash`
 - [ ] Dash (DASH) · `dash`
-- [ ] Dogecoin (DOGE) · `doge`
 - [ ] Litecoin (LTC) · `litecoin`
 
 ### EVM
@@ -72,7 +73,6 @@ These networks support native coin history by hash only. Token Fetch can query r
 - [ ] Stable (USDT0) · `stable`
 - [ ] Tempo (USD) · `tempo`
 - [ ] Unichain (ETH) · `unichain`
-- [ ] X Layer (OKB) · `xlayer`
 - [ ] zkSync (ETH) · `zksync`
 
 ### Cosmos family

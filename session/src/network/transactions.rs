@@ -142,6 +142,7 @@ fn checked_transaction(asset: &AssetId, address: &str, expected: Option<&str>, m
     if transaction.id.chain != chain || transaction.asset_id.chain != chain || !valid_hash(chain, transaction.hash()) || expected.is_some_and(|hash| !matches(hash, transaction.hash())) {
         return Err(LookupError::Other("Provider returned a mismatched transaction".into()));
     }
+    let mut swap_direction = None;
     if let Some(metadata) = transaction.asset_transfers_metadata() {
         let transfers = TransactionAssetTransfer::combine(
             metadata
@@ -167,9 +168,11 @@ fn checked_transaction(asset: &AssetId, address: &str, expected: Option<&str>, m
         && let Some(swap) = transaction.swap_metadata()
     {
         if same_history_asset(&swap.from_asset, asset) && matches(&transaction.from, address) {
+            swap_direction = Some(primitives::TransactionDirection::Outgoing);
             transaction.asset_id = swap.from_asset;
             transaction.value = swap.from_value;
         } else if same_history_asset(&swap.to_asset, asset) && matches(&transaction.to, address) {
+            swap_direction = Some(primitives::TransactionDirection::Incoming);
             transaction.asset_id = swap.to_asset;
             transaction.value = swap.to_value;
         } else {
@@ -183,7 +186,11 @@ fn checked_transaction(asset: &AssetId, address: &str, expected: Option<&str>, m
     if evm {
         transaction.id.hash.make_ascii_lowercase();
     }
-    let row = transaction.finalize(parties);
+    let mut row = transaction.finalize(parties);
+    // A swap can pay its output to the same wallet that supplied the input.
+    if let Some(direction) = swap_direction {
+        row.direction = direction;
+    }
     if row.asset_id.chain != chain || [&row.from, &row.to, &row.asset_id.to_string()].iter().any(|field| field.chars().any(char::is_control)) {
         return Err(LookupError::Other("Invalid transaction details".into()));
     }
@@ -220,6 +227,7 @@ async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, asset: &As
 fn zelcore_history_url(chain: Chain, node: &str) -> Option<&'static str> {
     let url = match chain {
         Chain::Bitcoin => "https://blockbook.btc.zelcore.io",
+        Chain::Doge => "https://blockbook.doge.zelcore.io",
         Chain::Zcash => "https://blockbook.zec.zelcore.io",
         _ => return None,
     };
@@ -235,6 +243,10 @@ impl WalletNetwork {
             Chain::Injective => Some("Injective Explorer"),
             _ => None,
         }
+    }
+
+    pub fn token_history_uses_publicnode(&self, chain: Chain) -> bool {
+        chain == Chain::Hyperliquid && erc20::uses_publicnode(chain, &self.active_url(chain))
     }
 
     pub fn history_uses_zelcore(&self, chain: Chain) -> bool {
@@ -423,10 +435,12 @@ mod tests {
     fn zelcore_history_preserves_custom_nodes_and_networks() {
         for region in NodeRegion::all() {
             assert_eq!(zelcore_history_url(Chain::Bitcoin, &region.url(Chain::Bitcoin)), Some("https://blockbook.btc.zelcore.io"));
+            assert_eq!(zelcore_history_url(Chain::Doge, &region.url(Chain::Doge)), Some("https://blockbook.doge.zelcore.io"));
             assert_eq!(zelcore_history_url(Chain::Zcash, &region.url(Chain::Zcash)), Some("https://blockbook.zec.zelcore.io"));
             assert_eq!(zelcore_history_url(Chain::Zcash, &region.url(Chain::Bitcoin)), None);
             assert_eq!(zelcore_history_url(Chain::Litecoin, &region.url(Chain::Litecoin)), None);
         }
+        assert_eq!(zelcore_history_url(Chain::Doge, "https://custom.example/doge"), None);
         assert_eq!(zelcore_history_url(Chain::Bitcoin, "https://custom.example/bitcoin"), None);
         assert_eq!(zelcore_history_url(Chain::Zcash, "https://custom.example/zcash"), None);
         assert_eq!(zelcore_history_url(Chain::Bitcoin, "https://gemnodes.com/bitcoin/custom"), None);
@@ -598,6 +612,20 @@ mod tests {
         assert!(checked_transaction(&native, "receiver", None, mixed).is_err());
         assert!(same_history_asset(&token, &AssetId::token(Chain::Ethereum, "0x514910771AF9Ca656af840dff83E8264EcF986CA")));
         assert!(!same_history_asset(&AssetId::token(Chain::Solana, "Abc"), &AssetId::token(Chain::Solana, "abc")));
+    }
+
+    #[test]
+    fn history_uses_swap_side_for_same_wallet_swaps() {
+        let mut tx = Transaction::mock_swap();
+        tx.id.hash = format!("0x{}", "ab".repeat(32));
+        tx.to.clone_from(&tx.from);
+        let mut swap = tx.swap_metadata().unwrap();
+        swap.to_asset = primitives::Asset::mock_ethereum_usdc().id;
+        tx.metadata = Some(serde_json::to_value(&swap).unwrap());
+        let outgoing = checked_transaction(&swap.from_asset, "from", None, tx.clone()).unwrap();
+        let incoming = checked_transaction(&swap.to_asset, "from", None, tx).unwrap();
+        assert_eq!(outgoing.direction, primitives::TransactionDirection::Outgoing);
+        assert_eq!(incoming.direction, primitives::TransactionDirection::Incoming);
     }
 
     #[test]

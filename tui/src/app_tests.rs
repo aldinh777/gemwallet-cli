@@ -374,6 +374,7 @@ async fn history_discloses_lookup_before_fetch() {
         (Chain::HyperCore, "HYPE", "Fetch and Add check recent trades and transfers by address."),
         (Chain::SmartChain, "BNB", "Fetch shares this address and your IP with Binplorer"),
         (Chain::AvalancheC, "AVAX", "Fetch shares this address with Routescan"),
+        (Chain::XLayer, "OKB", "Checks up to 3 recent OKB balance changes"),
         (Chain::Arbitrum, "ETH", "Token transfers may be missing"),
         (Chain::Optimism, "ETH", "Token transfers may be missing"),
         (Chain::Robinhood, "ETH", "Token transfers may be missing"),
@@ -402,24 +403,35 @@ async fn history_discloses_lookup_before_fetch() {
 #[ignore = "checks Ethereum LINK history with public providers, run alone"]
 async fn link_history_live() {
     let mut logs = wallet_session::debug_log::request_logs();
-    let (mut app, dir) = test_app("link_history");
+    check_token_history_live(&mut logs, Chain::Ethereum, "0x28c6c06298d514db089934071355e5743bf21d60", "0x514910771af9ca656af840dff83e8264ecf986ca", "LINK", 18).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Dogecoin and X Layer providers, run alone"]
+async fn doge_xlayer_history_live() {
+    check_history_live(&[(Chain::Doge, "DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L"), (Chain::XLayer, "0xd382cf611164ecbede5d9abeb718699e3d48f960")]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries HyperEVM and X Layer public token providers, run alone"]
+async fn hyper_xlayer_tokens_live() {
+    let mut logs = wallet_session::debug_log::request_logs();
+    check_token_history_live(&mut logs, Chain::XLayer, "0x04826a5ac8e2bcce5b60ff3ca8287ccbc4e2555c", "0x779Ded0c9e1022225f8E0630b35a9b54bE713736", "USDT", 6).await;
+    check_token_history_live(&mut logs, Chain::Hyperliquid, "0xbd19e19e4b70eb7f248695a42208bc1edbbfb57d", "0x5555555555555555555555555555555555555555", "WHYPE", 18).await;
+}
+
+async fn check_token_history_live(logs: &mut mpsc::Receiver<wallet_session::debug_log::LogEntry>, chain: Chain, address: &str, contract: &str, symbol: &str, decimals: u32) {
+    let (mut app, dir) = test_app("token_history");
     let (tx, mut rx) = mpsc::unbounded_channel();
     app.event_tx = tx;
-    let address = "0x28c6c06298d514db089934071355e5743bf21d60";
-    let link = Asset::new(
-        AssetId::token(Chain::Ethereum, "0x514910771af9ca656af840dff83e8264ecf986ca"),
-        "Chainlink".into(),
-        "LINK".into(),
-        18,
-        primitives::AssetType::ERC20,
-    );
-    app.wallet_service.watch_address("History", Chain::Ethereum, address).unwrap();
+    let token = Asset::new(AssetId::token(chain, contract), symbol.into(), symbol.into(), decimals, primitives::AssetType::ERC20);
+    app.wallet_service.watch_address("History", chain, address).unwrap();
     app.reload_active_wallet_data();
-    app.store.add_asset(&app.portfolio.active_wallet.as_ref().unwrap().id, link.clone()).unwrap();
+    app.store.add_asset(&app.portfolio.active_wallet.as_ref().unwrap().id, token.clone()).unwrap();
     app.reload_active_wallet_data();
     app.onboarding = None;
     app.tab = Tab::Portfolio;
-    app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "LINK".into(), chain_index: 0 };
+    app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: symbol.into(), chain_index: 0 };
     app.handle_input(Command::Character('t').into());
     app.handle_input(Command::Character('f').into());
     for lookup in ["Fetch", "Add"] {
@@ -431,11 +443,12 @@ async fn link_history_live() {
             assert!(log.level == wallet_session::debug_log::LogLevel::Info, "{} {:?}", log.message, details.note);
             count += 1;
         }
+        assert!(count > 0, "{symbol} {lookup} missing request logs");
         app.handle_background(event);
         let Some(Modal::History(history)) = &app.modal else { panic!("history closed") };
         assert!(!history.rows.is_empty(), "{}", history.status);
-        assert!(history.rows.iter().all(|row| row.asset_id == link.id));
-        eprintln!("LINK {lookup} {count} HTTP 200 · {}", history.status);
+        assert!(history.rows.iter().all(|row| row.asset_id == token.id));
+        eprintln!("{symbol} {lookup} {count} HTTP 200 · {}", history.status);
         if lookup == "Fetch" {
             let hash = history.rows[0].id.hash.clone();
             app.handle_input(Command::Character('a').into());
@@ -446,7 +459,10 @@ async fn link_history_live() {
         }
     }
     app.handle_input(Command::Back.into());
-    app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "ETH".into(), chain_index: 0 };
+    app.portfolio_screen = PortfolioScreen::AssetReceive {
+        symbol: Asset::from_chain(chain).symbol,
+        chain_index: 0,
+    };
     app.handle_input(Command::Character('t').into());
     let Some(Modal::History(history)) = &app.modal else { panic!("history closed") };
     assert!(history.rows.is_empty());

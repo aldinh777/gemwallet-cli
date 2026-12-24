@@ -3111,6 +3111,9 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
     let mut lines = vec![Line::from(history.address.as_str())];
     if let Some(token) = history.asset.token_id() {
         lines.push(Line::from(format!("Token: {token}")).fg(MUTED));
+        if app.network.token_history_uses_publicnode(chain) {
+            lines.push(Line::from("Fetch sends the address and contract to PublicNode. Add sends the hash.").fg(MUTED));
+        }
     }
     if chain == Chain::HyperCore {
         lines.push(Line::from("Fetch and Add check recent trades and transfers by address.").fg(MUTED));
@@ -3146,12 +3149,14 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
                     lines.push(Line::from("RPC fallback checks only the last 4096 blocks.").fg(MUTED));
                 }
             } else if history.asset.id.is_token() && chain.chain_type() == primitives::ChainType::Ethereum {
-                let notice = if wallet_session::network::uses_native_history(chain) {
-                    "Checks the last 3 token balance changes on the selected RPC."
+                let notice = if wallet_session::network::uses_native_history(chain) || app.network.token_history_uses_publicnode(chain) {
+                    "Checks up to 3 recent token balance changes."
                 } else {
                     "Checks token transfers in the last 1,000 blocks on the selected RPC."
                 };
                 lines.push(Line::from(notice).fg(MUTED));
+            } else if chain == Chain::XLayer {
+                lines.push(Line::from("Checks up to 3 recent OKB balance changes.").fg(MUTED));
             } else if wallet_session::network::uses_native_history(chain) {
                 lines.push(Line::from("Checks 3 recent account changes. Token transfers may be missing.").fg(MUTED));
             } else if chain == Chain::Hyperliquid {
