@@ -44,6 +44,16 @@ fn price_impact_tone(impact_type: SwapPriceImpactType) -> GemValueTone {
     }
 }
 
+pub fn quote_matches_wallet(quote: &Quote, assets: &(Asset, Asset), sender: &str, recipient: &str) -> bool {
+    quote.request.from_asset.asset_id() == assets.0.id
+        && quote.request.to_asset.asset_id() == assets.1.id
+        && quote.request.wallet_address == sender
+        && quote.request.destination_address == recipient
+        && quote.from_value > BigUint::ZERO
+        && quote.from_value <= quote.request.value
+        && quote.to_value > BigUint::ZERO
+}
+
 pub fn quote_request(wallet: &Wallet, from_asset: &Asset, to_asset: &Asset, value: BigUint, use_max_amount: bool, slippage_bps: Option<u32>) -> Result<QuoteRequest, SwapperError> {
     quote_request_to(wallet, from_asset, to_asset, value, use_max_amount, slippage_bps, None)
 }
@@ -523,6 +533,21 @@ mod tests {
     use crate::models::custom_types::GemBigInt;
     use primitives::swap::SwapData;
     use primitives::{Account, AssetId, Chain};
+    use swapper::ProviderType;
+
+    #[test]
+    fn test_swap_quote_cannot_replace_the_wallet_destination_or_increase_the_input() {
+        let wallet = Wallet::mock_with_accounts(vec![Account::mock(Chain::Ethereum, "source"), Account::mock(Chain::Solana, "destination")]);
+        let assets = (Asset::from_chain(Chain::Ethereum), Asset::from_chain(Chain::Solana));
+        let request = quote_request(&wallet, &assets.0, &assets.1, 100u32.into(), false, None).unwrap();
+        let mut quote = Quote::from_route(&request, &ProviderType::new(SwapperProvider::NearIntents), 20u32.into(), 100, &(), None).unwrap();
+        assert!(quote_matches_wallet(&quote, &assets, "source", "destination"));
+        quote.request.destination_address = "other".into();
+        assert!(!quote_matches_wallet(&quote, &assets, "source", "destination"));
+        quote.request.destination_address = "destination".into();
+        quote.from_value = 101u32.into();
+        assert!(!quote_matches_wallet(&quote, &assets, "source", "destination"));
+    }
 
     #[test]
     fn test_quote_request_uses_wallet_accounts_and_slippage() {

@@ -1,7 +1,10 @@
+pub mod holdings;
 pub mod model;
 pub mod rules;
 pub mod session;
+pub mod statistics;
 pub mod store;
+pub mod wallet;
 
 use std::sync::Arc;
 

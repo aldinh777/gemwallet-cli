@@ -1,5 +1,7 @@
 pub mod model;
 pub mod quote;
+pub mod review;
+pub mod round;
 pub mod rules;
 pub mod session;
 pub mod slippage;

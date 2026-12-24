@@ -124,6 +124,26 @@ pub enum SecretExport {
     None,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WalletAction {
+    Seed,
+    PrivateKey,
+    Sign,
+    Verify,
+}
+
+impl WalletAction {
+    pub fn options(wallet: &Wallet) -> &'static [Self] {
+        match (&wallet.id, wallet.wallet_type) {
+            (_, WalletType::View) => &[Self::Verify],
+            (WalletId::Single(Chain::Monero, _), WalletType::Single) => &[Self::Seed, Self::PrivateKey, Self::Verify],
+            (WalletId::PrivateKey(Chain::Monero, _), WalletType::PrivateKey) => &[Self::PrivateKey, Self::Verify],
+            (_, WalletType::PrivateKey) => &[Self::PrivateKey, Self::Sign, Self::Verify],
+            (_, WalletType::Single | WalletType::Multicoin) => &[Self::Seed, Self::PrivateKey, Self::Sign, Self::Verify],
+        }
+    }
+}
+
 pub fn secret_export(wallet: &Wallet) -> SecretExport {
     match wallet.wallet_type {
         WalletType::Multicoin | WalletType::Single => SecretExport::Words,
