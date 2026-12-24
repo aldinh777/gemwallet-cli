@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 mod erc20;
 mod indexed;
+mod tron;
 
 const LIMIT: usize = 20;
 
@@ -119,7 +120,7 @@ fn valid_hash(chain: Chain, hash: &str) -> bool {
     let hex = |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
     match chain {
         Chain::Bittensor | Chain::Polkadot => return hash.strip_prefix("0x").is_some_and(hex),
-        Chain::Injective | Chain::Cardano => return hex(hash),
+        Chain::Injective | Chain::Cardano | Chain::Tron => return hex(hash),
         _ => {}
     }
     match chain.chain_type() {
@@ -293,6 +294,9 @@ impl WalletNetwork {
         let chain = asset.chain;
         if address.is_empty() || !address.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':')) {
             return Err("Invalid address for history lookup".into());
+        }
+        if chain == Chain::Tron {
+            return tron::history(self, asset, address, request).await;
         }
         if let Some(name) = self.history_indexer(chain) {
             return indexed::history(self, asset, address, request).await.map_err(|reason| format!("{name} · {reason}"));

@@ -6061,6 +6061,7 @@ dependencies = [
  "gem_solana",
  "gem_stellar",
  "gem_sui",
+ "gem_tron",
  "gem_uuid",
  "gem_xrp",
  "gemstone",

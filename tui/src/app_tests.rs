@@ -366,6 +366,7 @@ async fn multi_recipient_send_review() {
 async fn history_discloses_lookup_before_fetch() {
     use ratatui::{Terminal, backend::TestBackend};
     for (chain, symbol, notice) in [
+        (Chain::Tron, "TRX", "Fetch sends the address to TronGrid"),
         (Chain::Bittensor, "TAO", "Fetch and Add send the address to api.tao.com"),
         (Chain::Polkadot, "DOT", "Fetch and Add send the address to Statescan"),
         (Chain::Cardano, "ADA", "Fetch sends the address to Koios"),
@@ -383,7 +384,10 @@ async fn history_discloses_lookup_before_fetch() {
         (Chain::Monad, "MON", "Token transfers may be missing"),
     ] {
         let (mut app, dir) = test_app("history_notice");
-        let address = INDEXED_ADDRESSES.iter().find(|(network, _)| *network == chain).map_or("0xBA4D1d35bCe0e8F28E5a3403e7a0b996c5d50AC4", |(_, address)| *address);
+        let address = match chain {
+            Chain::Tron => TRON_ADDRESS,
+            _ => INDEXED_ADDRESSES.iter().find(|(network, _)| *network == chain).map_or("0xBA4D1d35bCe0e8F28E5a3403e7a0b996c5d50AC4", |(_, address)| *address),
+        };
         app.wallet_service.watch_address("History", chain, address).unwrap();
         app.reload_active_wallet_data();
         app.onboarding = None;
@@ -420,11 +424,18 @@ async fn hyper_xlayer_tokens_live() {
     check_token_history_live(&mut logs, Chain::Hyperliquid, "0xbd19e19e4b70eb7f248695a42208bc1edbbfb57d", "0x5555555555555555555555555555555555555555", "WHYPE", 18).await;
 }
 
+#[tokio::test]
+#[ignore = "queries public TRON history, run alone"]
+async fn tron_token_history_live() {
+    let mut logs = wallet_session::debug_log::request_logs();
+    check_token_history_live(&mut logs, Chain::Tron, "TFdTEn9dJuqh351y8fyJ3eMmghFsZNwakb", primitives::asset_constants::TRON_USDT_TOKEN_ID, "USDT", 6).await;
+}
+
 async fn check_token_history_live(logs: &mut mpsc::Receiver<wallet_session::debug_log::LogEntry>, chain: Chain, address: &str, contract: &str, symbol: &str, decimals: u32) {
     let (mut app, dir) = test_app("token_history");
     let (tx, mut rx) = mpsc::unbounded_channel();
     app.event_tx = tx;
-    let token = Asset::new(AssetId::token(chain, contract), symbol.into(), symbol.into(), decimals, primitives::AssetType::ERC20);
+    let token = Asset::new(AssetId::token(chain, contract), symbol.into(), symbol.into(), decimals, chain.default_asset_type().unwrap());
     app.wallet_service.watch_address("History", chain, address).unwrap();
     app.reload_active_wallet_data();
     app.store.add_asset(&app.portfolio.active_wallet.as_ref().unwrap().id, token.clone()).unwrap();
@@ -488,6 +499,13 @@ async fn indexed_history_live() {
     check_history_live(INDEXED_ADDRESSES).await;
 }
 
+#[tokio::test]
+#[ignore = "queries public TRX history, run alone"]
+async fn tron_native_history_live() {
+    check_history_live(&[(Chain::Tron, TRON_ADDRESS)]).await;
+}
+
+const TRON_ADDRESS: &str = "TBKwjUtXVsX1r724C1V52nocBgtioDjx9u";
 const INDEXED_ADDRESSES: &[(Chain, &str)] = &[
     (Chain::Injective, "inj13u6g7vqgw074mgmf2ze2cadzvkz9snlwcrtq8a"),
     (Chain::Bittensor, "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"),

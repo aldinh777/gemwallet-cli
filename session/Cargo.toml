@@ -45,6 +45,7 @@ gem_reqwest = { path = "../core/crates/gem_reqwest" }
 gem_solana = { path = "../core/crates/gem_solana" }
 gem_stellar = { path = "../core/crates/gem_stellar" }
 gem_sui = { path = "../core/crates/gem_sui", features = ["rpc"] }
+gem_tron = { path = "../core/crates/gem_tron", features = ["rpc"] }
 gem_uuid = { path = "../core/crates/gem_uuid" }
 gem_xrp = { path = "../core/crates/gem_xrp" }
 gemstone = { path = "../core/gemstone" }

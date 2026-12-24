@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**30 of 58 networks tested** · 28 untested
+**31 of 58 networks tested** · 27 untested
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -43,8 +43,9 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] Injective (INJ) · `injective`
 - [x] Dogecoin (DOGE) · `doge`
 - [x] X Layer (OKB) · `xlayer`
+- [x] TRON (TRX) · `tron`
 
-Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only. HyperEVM and X Layer passed both native and token history checks, including SPYx on X Layer.
+Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only. HyperEVM, X Layer and TRON passed both native and token history checks, including SPYx on X Layer and USDT on TRON.
 
 ## Untested
 
@@ -91,4 +92,3 @@ These networks support native coin history by hash only. Token Fetch can query r
 
 - [ ] Algorand (ALGO) · `algorand`
 - [ ] Aptos (APT) · `aptos`
-- [ ] TRON (TRX) · `tron`

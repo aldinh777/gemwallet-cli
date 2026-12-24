@@ -54,7 +54,9 @@ For EVM tokens, Fetch checks incoming and outgoing transfers for the selected co
 
 Fetch and Add verify EVM token transfers against successful receipts and the matching block on the history RPC. Approvals do not count as transfers. The wallet combines transfers between the same parties in one transaction and shows separate rows for different sender and recipient pairs. A single hash can appear in multiple asset histories with the amount for each asset.
 
-Solana token history queries accounts for the selected mint. Closed token accounts may be missing. TRON token history requests transfers for the selected contract. Where providers return a mixed history page, only matching assets appear. Older entries may require Add by hash.
+TRON Fetch sends the address to TronGrid and includes the selected contract for TRC-20 tokens. It reads up to 20 confirmed records. TRX history includes direct payments and TRX sent with contract calls. Token history includes transfers for the selected contract and excludes approvals. Add sends the hash to the selected RPC and checks receipt logs for token transfers.
+
+Solana token history queries accounts for the selected mint. Closed token accounts may be missing. Where providers return a mixed history page, only matching assets appear. Older entries may require Add by hash.
 
 For received MON, Fetch checks the block’s call trace when a balance change has no direct transaction. Fetch and Add can verify a contract payment through the selected node’s transaction trace. The node must support call tracing. Reverted calls and payments with multiple senders are excluded.
 

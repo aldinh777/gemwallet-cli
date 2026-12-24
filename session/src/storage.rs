@@ -1108,14 +1108,18 @@ impl LocalStore {
         }
         let mut state = current.clone();
         let saved = state.transaction_history.entry(wallet.id()).or_default();
-        let erc20 = asset.is_token() && asset.chain.chain_type() == primitives::ChainType::Ethereum;
+        let split_transfers = asset.is_token() && matches!(asset.chain.chain_type(), primitives::ChainType::Ethereum | primitives::ChainType::Tron);
         for row in rows {
             if row.id.chain != asset.chain || !crate::network::same_history_asset(&row.asset_id, asset) {
                 return Err("History asset mismatch".into());
             }
             saved.retain(|old| {
-                let same_parties = old.from.eq_ignore_ascii_case(&row.from) && old.to.eq_ignore_ascii_case(&row.to);
-                old.address != address || old.id != row.id || !crate::network::same_history_asset(&old.asset_id, asset) || (erc20 && !same_parties)
+                let same_parties = if asset.chain == Chain::Tron {
+                    old.from == row.from && old.to == row.to
+                } else {
+                    old.from.eq_ignore_ascii_case(&row.from) && old.to.eq_ignore_ascii_case(&row.to)
+                };
+                old.address != address || old.id != row.id || !crate::network::same_history_asset(&old.asset_id, asset) || (split_transfers && !same_parties)
             });
             saved.push(HistoryEntry {
                 address: address.to_owned(),

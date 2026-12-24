@@ -3134,7 +3134,14 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
     match &history.mode {
         HistoryMode::Browse => {
             lines.push(Line::from("[f] Fetch  [a] Add hash  [↑/↓] Select  [Esc] Close").fg(Color::Cyan));
-            if matches!(chain, Chain::Ethereum | Chain::AvalancheC) {
+            if chain == Chain::Tron {
+                let notice = if history.asset.id.is_token() {
+                    "Fetch sends the address and token contract to TronGrid."
+                } else {
+                    "Fetch sends the address to TronGrid for confirmed TRX transfers."
+                };
+                lines.push(Line::from(notice).fg(MUTED));
+            } else if matches!(chain, Chain::Ethereum | Chain::AvalancheC) {
                 let notice = if history.asset.id.is_token() {
                     "Fetch shares this address and token contract with Routescan"
                 } else {
