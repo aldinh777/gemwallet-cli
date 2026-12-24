@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**14 of 58 networks tested** · 44 untested
+**18 of 58 networks tested** · 40 untested
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -27,6 +27,10 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] Monad (MON) · `monad`
 - [x] Polygon (POL) · `polygon`
 - [x] BNB Chain (BNB) · `smartchain`
+- [x] Arbitrum (ETH) · `arbitrum`
+- [x] Optimism (ETH) · `optimism`
+- [x] Robinhood (ETH) · `robinhood`
+- [x] Base (ETH) · `base`
 
 Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only.
 
@@ -47,9 +51,7 @@ Monero history comes from the local scan. Ethereum coverage applies to Ethereum 
 
 These networks currently support manual hash lookup only. Leave them unchecked until address fetching is available and tested.
 
-- [ ] Arbitrum (ETH) · `arbitrum`
 - [ ] Arc (USDC) · `arc`
-- [ ] Base (ETH) · `base`
 - [ ] Berachain (BERA) · `berachain`
 - [ ] Celo (CELO) · `celo`
 - [ ] Gnosis Chain (xDai) · `gnosis`
@@ -58,9 +60,7 @@ These networks currently support manual hash lookup only. Leave them unchecked u
 - [ ] Manta (ETH) · `manta`
 - [ ] Mantle (MNT) · `mantle`
 - [ ] opBNB (BNB) · `opbnb`
-- [ ] Optimism (ETH) · `optimism`
 - [ ] Plasma (XPL) · `plasma`
-- [ ] Robinhood (ETH) · `robinhood`
 - [ ] Sei EVM (SEI) · `seievm`
 - [ ] Sonic (S) · `sonic`
 - [ ] Stable (USDT0) · `stable`

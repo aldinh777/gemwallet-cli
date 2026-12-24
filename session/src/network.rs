@@ -221,6 +221,7 @@ fn sum_hypercore_balances(balances: impl IntoIterator<Item = (i64, String)>) -> 
 
 mod contract;
 mod evm_history;
+pub use evm_history::uses_native_history;
 mod history;
 mod monad_history;
 mod transactions;
@@ -285,6 +286,7 @@ impl WalletNetwork {
             let is_retired_default = matches!(
                 (chain, current.as_deref()),
                 (Chain::Near, Some("https://rpc.mainnet.near.org"))
+                    | (Chain::Arbitrum, Some("https://arb1.arbitrum.io/rpc"))
                     | (Chain::SmartChain, Some("https://bsc.publicnode.com"))
                     | (Chain::Robinhood, Some("https://rpc.mainnet.chain.robinhood.com"))
                     | (Chain::OpBNB, Some("https://opbnb.drpc.org"))
@@ -1755,6 +1757,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gemwallet_tui_nodes_{nanos}"));
         let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
 
+        gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_arbitrum".into(), "https://arb1.arbitrum.io/rpc".into()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_smartchain".into(), "https://bsc.publicnode.com".into()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_near".into(), "https://rpc.mainnet.near.org".into()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_robinhood".to_string(), "https://rpc.mainnet.chain.robinhood.com".to_string()).unwrap();
@@ -1767,6 +1770,7 @@ mod tests {
         network.seed_default_public_nodes().await;
 
         assert_eq!(gemstone::services::preferences::GemPreferencesStore::get(store.as_ref(), "node_world".to_string()), None);
+        assert_eq!(network.active_url(Chain::Arbitrum), "https://arbitrum-one.public.blastapi.io");
         assert_eq!(network.active_url(Chain::SmartChain), "https://bsc-mainnet.public.blastapi.io");
         assert_eq!(network.active_url(Chain::Near), "https://free.rpc.fastnear.com");
         assert_eq!(network.active_url(Chain::Robinhood), "https://robinhood.drpc.org");

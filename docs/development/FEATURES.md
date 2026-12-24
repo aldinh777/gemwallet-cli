@@ -36,6 +36,7 @@ Receive offers [network-specific execution](TRANSACTIONS.md#execution-on-other-n
 
 ## Prices and history
 
+- Arbitrum, Base, Monad, Optimism, Polygon and Robinhood use the selected RPC for native transaction history. Arbitrum defaults to BlastAPI for historical state.
 - BSC uses BlastAPI’s public RPC by default to verify historical transactions found through Binplorer.
 - [Transaction history](TRANSACTIONS.md#receive) on Receive includes HyperCore trades and transfers and manual HyperEVM fetches through HypurrScan.
 

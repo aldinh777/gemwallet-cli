@@ -245,7 +245,7 @@ impl WalletNetwork {
             TransactionsResult::TransactionRequests(page.requests(chain)?)
         } else if chain == Chain::SmartChain {
             TransactionsResult::TransactionRequests(bsc_history(self.active_url(chain), address).await?)
-        } else if matches!(chain, Chain::Polygon | Chain::Monad) {
+        } else if super::uses_native_history(chain) {
             TransactionsResult::TransactionRequests(super::evm_history::native_history(chain, self.active_url(chain), address).await?)
         } else if chain == Chain::Hyperliquid {
             let query = serde_json::json!({"address": address, "limit": LIMIT});

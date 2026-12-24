@@ -132,6 +132,10 @@ chains:
     urls:
       - url: https://bsc-mainnet.public.blastapi.io
 
+  - chain: arbitrum
+    urls:
+      - url: https://arbitrum-one.public.blastapi.io
+
   # Optimism
   - chain: optimism
     urls:

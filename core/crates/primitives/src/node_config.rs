@@ -91,7 +91,7 @@ pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
             Node::new("https://rest.cosmos.directory/cosmoshub", NodePriority::High),
         ],
         Chain::Osmosis => vec![Node::new("https://osmosis-rest.publicnode.com", NodePriority::High), Node::new("https://osmosis-api.polkachu.com", NodePriority::High)],
-        Chain::Arbitrum => vec![Node::new("https://arb1.arbitrum.io/rpc", NodePriority::High), Node::new("https://arbitrum-one.publicnode.com", NodePriority::High)],
+        Chain::Arbitrum => vec![Node::new("https://arbitrum-one.public.blastapi.io", NodePriority::High), Node::new("https://arbitrum-one.publicnode.com", NodePriority::High)],
         Chain::Ton => vec![Node::new("https://toncenter.com", NodePriority::High)],
         Chain::Tron => vec![
             Node::new("https://api.trongrid.io", NodePriority::High),

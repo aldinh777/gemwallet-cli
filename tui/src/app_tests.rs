@@ -370,6 +370,10 @@ async fn history_discloses_lookup_before_fetch() {
         (Chain::HyperCore, "HYPE", "Fetch and Add check recent trades and transfers by address."),
         (Chain::SmartChain, "BNB", "Fetch shares this address and your IP with Binplorer"),
         (Chain::AvalancheC, "AVAX", "Fetch shares this address with Routescan"),
+        (Chain::Arbitrum, "ETH", "Token transfers may be missing"),
+        (Chain::Optimism, "ETH", "Token transfers may be missing"),
+        (Chain::Robinhood, "ETH", "Token transfers may be missing"),
+        (Chain::Base, "ETH", "Token transfers may be missing"),
         (Chain::Polygon, "POL", "Token transfers may be missing"),
         (Chain::Monad, "MON", "Token transfers may be missing"),
     ] {
@@ -384,6 +388,68 @@ async fn history_discloses_lookup_before_fetch() {
         terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
         let screen = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
         assert!(screen.contains(notice), "{chain}");
+        drop(app);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "queries public rollup history, run alone"]
+async fn rollup_history_live() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut logs = wallet_session::debug_log::request_logs();
+    let mut terminal = Terminal::new(TestBackend::new(140, 32)).unwrap();
+    for (chain, address) in [
+        (Chain::Arbitrum, "0x11fd9010c7e903ab62c40e5969912fb9bfe67072"),
+        (Chain::Optimism, "0xdc45db93c3fc37272f40812bba9c4bad91344b46"),
+        (Chain::Robinhood, "0x062b7d68d25b56726eb8ae4822ad96a2fdda76f1"),
+        (Chain::Base, "0x30766dda5db058000dc640b61524239568a1ee00"),
+    ] {
+        let (mut app, dir) = test_app("rollup_history");
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        app.event_tx = tx;
+        app.wallet_service.watch_address("History", chain, address).unwrap();
+        app.reload_active_wallet_data();
+        app.onboarding = None;
+        app.tab = Tab::Portfolio;
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "ETH".into(), chain_index: 0 };
+        app.handle_input(Command::Character('t').into());
+        let start = std::time::Instant::now();
+        app.handle_input(Command::Character('f').into());
+        let mut fetched_hash = None;
+        for lookup in ["Fetch", "Add"] {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(45), rx.recv()).await.unwrap().unwrap();
+            let mut count = 0;
+            while let Ok(log) = logs.try_recv() {
+                let details = log.request.as_ref().unwrap();
+                assert_eq!(details.status, Some(200), "{chain} {} {:?}", log.message, details.note);
+                assert!(log.level == wallet_session::debug_log::LogLevel::Info, "{chain} {} {:?}", log.message, details.note);
+                count += 1;
+            }
+            assert!(count > 0);
+            let BackgroundEvent::HistoryFound(_, result) = &event else { panic!("expected history event") };
+            let fetch = result.as_ref().unwrap();
+            assert_eq!((fetch.skipped, fetch.archive_denied), (0, 0));
+            assert!(!fetch.rows.is_empty());
+            app.handle_background(event);
+            let Some(Modal::History(history)) = &app.modal else { panic!("history closed") };
+            assert_eq!(history.chain, chain);
+            let row = &history.rows[history.selected];
+            assert_eq!(row.id.chain, chain);
+            eprintln!("{chain} {lookup} {count} HTTP 200 after {:?}", start.elapsed());
+            let hash = row.id.hash.clone();
+            terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+            let screen = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+            assert!(screen.contains(&hash));
+            if let Some(expected) = fetched_hash.take() {
+                assert_eq!(hash, expected);
+            } else {
+                app.handle_input(Command::Character('a').into());
+                app.handle_paste(&hash);
+                fetched_hash = Some(hash);
+                app.handle_input(Command::Submit.into());
+            }
+        }
         drop(app);
         fs::remove_dir_all(dir).unwrap();
     }

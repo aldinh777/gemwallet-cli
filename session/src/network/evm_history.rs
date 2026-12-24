@@ -99,19 +99,32 @@ fn subdivisions(start: u64, end: u64, parts: u64) -> impl Iterator<Item = u64> {
     (1..parts).map(move |i| step * i).take_while(move |offset| *offset < width).map(move |offset| start + offset)
 }
 
+pub fn uses_native_history(chain: Chain) -> bool {
+    matches!(chain, Chain::Arbitrum | Chain::Base | Chain::Monad | Chain::Optimism | Chain::Polygon | Chain::Robinhood)
+}
+
 fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
-    let start = if chain == Chain::SmartChain { head.saturating_sub(4096) } else { 0 };
+    const ARBITRUM_NITRO_GENESIS: u64 = 22_207_817;
+    let start = match chain {
+        Chain::SmartChain => head.saturating_sub(4096),
+        Chain::Arbitrum => ARBITRUM_NITRO_GENESIS.min(head),
+        _ => 0,
+    };
     let mut heights = vec![start, head];
-    if chain == Chain::Monad {
-        heights.extend([64, 4096, 262_144].into_iter().filter(|&distance| distance < head).map(|distance| head - distance));
-    }
+    let offsets: &[u64] = match chain {
+        Chain::Arbitrum | Chain::Base | Chain::Monad | Chain::Optimism => &[64, 4096, 262_144],
+        Chain::Robinhood => &[4096],
+        _ => &[],
+    };
+    heights.extend(offsets.iter().copied().filter(|&distance| distance < head - start).map(|distance| head - distance));
     heights
 }
 
 fn next_heights(chain: Chain, ranges: &[(u64, u64)]) -> Vec<u64> {
     let parts = match (chain, ranges.len()) {
-        (Chain::Monad, 3) => 2,
-        (Chain::Monad, 2) => 3,
+        (Chain::Robinhood, 2 | 3) => 2,
+        (Chain::Monad | Chain::Base, 3) => 2,
+        (Chain::Monad | Chain::Base, 2) => 3,
         _ => 4,
     };
     ranges.iter().flat_map(|&(start, end)| subdivisions(start, end, parts)).collect()
@@ -135,7 +148,7 @@ pub(super) async fn native_history(chain: Chain, node: String, address: &str) ->
             let balances = state_batch(&rpc, balances).await?;
             tokio::time::sleep(Duration::from_millis(350)).await;
             (balances, state_batch(&rpc, nonces).await?)
-        } else if chain == Chain::Monad {
+        } else if matches!(chain, Chain::Monad | Chain::Base) {
             // Pace the combined batch by sampled heights, including time already spent on the RPC.
             let deadline = tokio::time::Instant::now() + Duration::from_millis(110 * heights.len() as u64);
             let mut values = state_batch(&rpc, balances.into_iter().chain(nonces).collect()).await?;
@@ -200,30 +213,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bsc_fallback_limits_only_bsc_to_recent_blocks() {
+    fn history_search_respects_available_state() {
         assert_eq!(initial_heights(Chain::SmartChain, 10_000), [5904, 10_000]);
         assert_eq!(initial_heights(Chain::SmartChain, 20), [0, 20]);
         assert_eq!(initial_heights(Chain::Polygon, 10_000), [0, 10_000]);
         assert_eq!(initial_heights(Chain::Monad, 64), [0, 64]);
+        assert_eq!(initial_heights(Chain::Arbitrum, 22_207_900), [22_207_817, 22_207_900, 22_207_836]);
     }
 
     #[test]
-    fn monad_finds_sparse_and_recent_changes_in_bounded_batches() {
+    fn native_history_finds_sparse_and_recent_changes_in_bounded_batches() {
         let head = 150_000_000;
-        for blocks in [vec![42], vec![head - 3, head - 200, head - 5000], vec![23, 22, 21]] {
-            let mut samples = BTreeMap::new();
-            let mut heights = initial_heights(Chain::Monad, head);
-            let mut rounds = 0;
-            while !heights.is_empty() {
-                rounds += 1;
-                assert!(heights.len() <= 5 && rounds <= 32);
-                for height in heights {
-                    let nonce = blocks.iter().filter(|&&block| block <= height).count();
-                    samples.insert(height, ("0".into(), nonce.to_string()));
+        for chain in [Chain::Arbitrum, Chain::Base, Chain::Monad, Chain::Optimism, Chain::Robinhood] {
+            let start = if chain == Chain::Arbitrum { 22_207_817 } else { 0 };
+            let limit = match chain {
+                Chain::Robinhood => 3,
+                Chain::Monad | Chain::Base => 5,
+                _ => 9,
+            };
+            for blocks in [vec![start + 42], vec![head - 3, head - 200, head - 5000], vec![start + 23, start + 22, start + 21]] {
+                let mut samples = BTreeMap::new();
+                let mut heights = initial_heights(chain, head);
+                let mut rounds = 0;
+                while !heights.is_empty() {
+                    rounds += 1;
+                    assert!(heights.len() <= limit && rounds <= 32);
+                    for height in heights {
+                        let nonce = blocks.iter().filter(|&&block| block <= height).count();
+                        samples.insert(height, ("0".into(), nonce.to_string()));
+                    }
+                    heights = next_heights(chain, &changes(&samples));
                 }
-                heights = next_heights(Chain::Monad, &changes(&samples));
+                assert_eq!(changes(&samples), blocks.into_iter().map(|block| (block - 1, block)).collect::<Vec<_>>());
             }
-            assert_eq!(changes(&samples), blocks.into_iter().map(|block| (block - 1, block)).collect::<Vec<_>>());
         }
     }
 

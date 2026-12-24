@@ -238,7 +238,7 @@ chains:
   optimism:
     url: https://mainnet.optimism.io
   arbitrum:
-    url: https://arb1.arbitrum.io/rpc
+    url: https://arbitrum-one.public.blastapi.io
   base:
     url: https://mainnet.base.org
   opbnb:
