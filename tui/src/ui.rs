@@ -3115,6 +3115,16 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
     if chain == Chain::HyperCore {
         lines.push(Line::from("Fetch and Add check recent trades and transfers by address.").fg(MUTED));
     }
+    if let Some(name) = app.network.history_indexer(chain) {
+        let notice = if chain == Chain::Polkadot {
+            "Fetch and Add send the address to Statescan. Add may also send the hash.".into()
+        } else if chain == Chain::Bittensor {
+            format!("Fetch and Add send the address to {name}. Add also sends the hash.")
+        } else {
+            format!("Fetch sends the address to {name}. Add sends the hash.")
+        };
+        lines.push(Line::from(notice).fg(MUTED));
+    }
     if app.network.history_uses_zelcore(chain) {
         lines.push(Line::from("Fetch sends the address to Zelcore. Add sends the hash.").fg(MUTED));
     }

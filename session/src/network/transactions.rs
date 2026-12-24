@@ -11,6 +11,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 mod erc20;
+mod indexed;
 
 const LIMIT: usize = 20;
 
@@ -116,6 +117,11 @@ impl RoutescanPage {
 
 fn valid_hash(chain: Chain, hash: &str) -> bool {
     let hex = |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
+    match chain {
+        Chain::Bittensor | Chain::Polkadot => return hash.strip_prefix("0x").is_some_and(hex),
+        Chain::Injective | Chain::Cardano => return hex(hash),
+        _ => {}
+    }
     match chain.chain_type() {
         ChainType::Ethereum => hash.strip_prefix("0x").is_some_and(hex),
         ChainType::HyperCore => {
@@ -221,6 +227,16 @@ fn zelcore_history_url(chain: Chain, node: &str) -> Option<&'static str> {
 }
 
 impl WalletNetwork {
+    pub fn history_indexer(&self, chain: Chain) -> Option<&'static str> {
+        match chain {
+            Chain::Cardano if NodeRegion::all().into_iter().any(|region| region.url(chain) == self.active_url(chain).trim_end_matches('/')) => Some("Koios"),
+            Chain::Polkadot => Some("Statescan"),
+            Chain::Bittensor => Some("api.tao.com"),
+            Chain::Injective => Some("Injective Explorer"),
+            _ => None,
+        }
+    }
+
     pub fn history_uses_zelcore(&self, chain: Chain) -> bool {
         zelcore_history_url(chain, &self.active_url(chain)).is_some()
     }
@@ -265,6 +281,9 @@ impl WalletNetwork {
         let chain = asset.chain;
         if address.is_empty() || !address.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':')) {
             return Err("Invalid address for history lookup".into());
+        }
+        if let Some(name) = self.history_indexer(chain) {
+            return indexed::history(self, asset, address, request).await.map_err(|reason| format!("{name} · {reason}"));
         }
         if chain == Chain::HyperCore {
             return self.hypercore_history(asset, address, request).await;

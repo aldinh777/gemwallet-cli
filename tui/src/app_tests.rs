@@ -366,6 +366,10 @@ async fn multi_recipient_send_review() {
 async fn history_discloses_lookup_before_fetch() {
     use ratatui::{Terminal, backend::TestBackend};
     for (chain, symbol, notice) in [
+        (Chain::Bittensor, "TAO", "Fetch and Add send the address to api.tao.com"),
+        (Chain::Polkadot, "DOT", "Fetch and Add send the address to Statescan"),
+        (Chain::Cardano, "ADA", "Fetch sends the address to Koios"),
+        (Chain::Injective, "INJ", "Fetch sends the address to Injective Explorer"),
         (Chain::Hyperliquid, "HYPE", "Fetch shares this address and your IP with HypurrScan"),
         (Chain::HyperCore, "HYPE", "Fetch and Add check recent trades and transfers by address."),
         (Chain::SmartChain, "BNB", "Fetch shares this address and your IP with Binplorer"),
@@ -378,7 +382,8 @@ async fn history_discloses_lookup_before_fetch() {
         (Chain::Monad, "MON", "Token transfers may be missing"),
     ] {
         let (mut app, dir) = test_app("history_notice");
-        app.wallet_service.watch_address("History", chain, "0xBA4D1d35bCe0e8F28E5a3403e7a0b996c5d50AC4").unwrap();
+        let address = INDEXED_ADDRESSES.iter().find(|(network, _)| *network == chain).map_or("0xBA4D1d35bCe0e8F28E5a3403e7a0b996c5d50AC4", |(_, address)| *address);
+        app.wallet_service.watch_address("History", chain, address).unwrap();
         app.reload_active_wallet_data();
         app.onboarding = None;
         app.tab = Tab::Portfolio;
@@ -452,23 +457,44 @@ async fn link_history_live() {
 #[tokio::test]
 #[ignore = "queries public rollup history, run alone"]
 async fn rollup_history_live() {
-    use ratatui::{Terminal, backend::TestBackend};
-    let mut logs = wallet_session::debug_log::request_logs();
-    let mut terminal = Terminal::new(TestBackend::new(140, 32)).unwrap();
-    for (chain, address) in [
+    check_history_live(&[
         (Chain::Arbitrum, "0x11fd9010c7e903ab62c40e5969912fb9bfe67072"),
         (Chain::Optimism, "0x6a9c2449c32779f89d0ccafd746152e237c1bdf2"),
         (Chain::Robinhood, "0x3840a44b5a9dfe68415b24523a6861012663320a"),
         (Chain::Base, "0x6a3657d0217db1642c58d9a6ae08ed1986283d98"),
-    ] {
-        let (mut app, dir) = test_app("rollup_history");
+    ])
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "live public history providers"]
+async fn indexed_history_live() {
+    check_history_live(INDEXED_ADDRESSES).await;
+}
+
+const INDEXED_ADDRESSES: &[(Chain, &str)] = &[
+    (Chain::Injective, "inj13u6g7vqgw074mgmf2ze2cadzvkz9snlwcrtq8a"),
+    (Chain::Bittensor, "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"),
+    (Chain::Cardano, "addr1qyqjpcfjflpqll0vyg6l5tznrgkw3lrlh8jty72urjj8ps8m902swnza7hdqz3sgpkcff36wdr3qhre4ukfpxdqcyqtsu26p49"),
+    (Chain::Polkadot, "17EXpJ5YV6vVXMYARj2E5fNCcvjrkofRBMbqFbVbzqQSs5a"),
+];
+
+async fn check_history_live(cases: &[(Chain, &str)]) {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut logs = wallet_session::debug_log::request_logs();
+    let mut terminal = Terminal::new(TestBackend::new(140, 32)).unwrap();
+    for &(chain, address) in cases {
+        let (mut app, dir) = test_app("live_history");
         let (tx, mut rx) = mpsc::unbounded_channel();
         app.event_tx = tx;
         app.wallet_service.watch_address("History", chain, address).unwrap();
         app.reload_active_wallet_data();
         app.onboarding = None;
         app.tab = Tab::Portfolio;
-        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "ETH".into(), chain_index: 0 };
+        app.portfolio_screen = PortfolioScreen::AssetReceive {
+            symbol: primitives::Asset::from_chain(chain).symbol,
+            chain_index: 0,
+        };
         app.handle_input(Command::Character('t').into());
         let start = std::time::Instant::now();
         app.handle_input(Command::Character('f').into());

@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**18 of 58 networks tested** · 40 untested
+**28 of 58 networks tested** · 30 untested
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -31,6 +31,16 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] Optimism (ETH) · `optimism`
 - [x] Robinhood (ETH) · `robinhood`
 - [x] Base (ETH) · `base`
+- [x] Starknet (STRK) · `starknet`
+- [x] XRP (XRP) · `xrp`
+- [x] Stellar (XLM) · `stellar`
+- [x] Kaspa (KAS) · `kaspa`
+- [x] TON (GRAM) · `ton`
+- [x] Internet Computer (ICP) · `internetcomputer`
+- [x] Bittensor (TAO) · `bittensor`
+- [x] Cardano (ADA) · `cardano`
+- [x] Polkadot (DOT) · `polkadot`
+- [x] Injective (INJ) · `injective`
 
 Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only.
 
@@ -42,10 +52,6 @@ Monero history comes from the local scan. Ethereum coverage applies to Ethereum 
 - [ ] Dash (DASH) · `dash`
 - [ ] Dogecoin (DOGE) · `doge`
 - [ ] Litecoin (LTC) · `litecoin`
-
-### Kaspa
-
-- [ ] Kaspa (KAS) · `kaspa`
 
 ### EVM
 
@@ -74,24 +80,15 @@ These networks support native coin history by hash only. Token Fetch can query r
 - [ ] Axelar (AXL) · `axelar`
 - [ ] Celestia (TIA) · `celestia`
 - [ ] Cosmos (ATOM) · `cosmos`
-- [ ] Injective (INJ) · `injective`
 - [ ] Osmosis (OSMO) · `osmosis`
 - [ ] THORChain (RUNE) · `thorchain`
 
 ### Substrate
 
-- [ ] Bittensor (TAO) · `bittensor`
 - [ ] Kusama (KSM) · `kusama`
-- [ ] Polkadot (DOT) · `polkadot`
 
 ### Other networks
 
 - [ ] Algorand (ALGO) · `algorand`
 - [ ] Aptos (APT) · `aptos`
-- [ ] Cardano (ADA) · `cardano`
-- [ ] Internet Computer (ICP) · `internetcomputer`
-- [ ] Starknet (STRK) · `starknet`
-- [ ] Stellar (XLM) · `stellar`
-- [ ] TON (GRAM) · `ton`
 - [ ] TRON (TRX) · `tron`
-- [ ] XRP (XRP) · `xrp`
