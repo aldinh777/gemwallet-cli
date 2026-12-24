@@ -3106,33 +3106,53 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
     use ratatui::style::Stylize;
     use wallet_session::app::HistoryMode;
 
+    let chain = history.asset.chain();
     let rows = &history.rows;
     let mut lines = vec![Line::from(history.address.as_str())];
-    if history.chain == Chain::HyperCore {
+    if let Some(token) = history.asset.token_id() {
+        lines.push(Line::from(format!("Token: {token}")).fg(MUTED));
+    }
+    if chain == Chain::HyperCore {
         lines.push(Line::from("Fetch and Add check recent trades and transfers by address.").fg(MUTED));
     }
-    if app.network.history_uses_zelcore(history.chain) {
+    if app.network.history_uses_zelcore(chain) {
         lines.push(Line::from("Fetch sends the address to Zelcore. Add sends the hash.").fg(MUTED));
     }
     match &history.mode {
         HistoryMode::Browse => {
             lines.push(Line::from("[f] Fetch  [a] Add hash  [↑/↓] Select  [Esc] Close").fg(Color::Cyan));
-            if matches!(history.chain, Chain::Ethereum | Chain::AvalancheC) {
-                lines.push(Line::from("Fetch shares this address with Routescan").fg(MUTED));
-            } else if history.chain == Chain::SmartChain {
-                lines.push(Line::from("Fetch shares this address and your IP with Binplorer").fg(MUTED));
-                lines.push(Line::from("RPC fallback checks only the last 4096 blocks.").fg(MUTED));
-            } else if wallet_session::network::uses_native_history(history.chain) {
+            if matches!(chain, Chain::Ethereum | Chain::AvalancheC) {
+                let notice = if history.asset.id.is_token() {
+                    "Fetch shares this address and token contract with Routescan"
+                } else {
+                    "Fetch shares this address with Routescan"
+                };
+                lines.push(Line::from(notice).fg(MUTED));
+            } else if chain == Chain::SmartChain {
+                if history.asset.id.is_token() {
+                    lines.push(Line::from("Fetch shares this address, token contract and your IP with Binplorer").fg(MUTED));
+                } else {
+                    lines.push(Line::from("Fetch shares this address and your IP with Binplorer").fg(MUTED));
+                    lines.push(Line::from("RPC fallback checks only the last 4096 blocks.").fg(MUTED));
+                }
+            } else if history.asset.id.is_token() && chain.chain_type() == primitives::ChainType::Ethereum {
+                let notice = if wallet_session::network::uses_native_history(chain) {
+                    "Checks the last 3 token balance changes on the selected RPC."
+                } else {
+                    "Checks token transfers in the last 1,000 blocks on the selected RPC."
+                };
+                lines.push(Line::from(notice).fg(MUTED));
+            } else if wallet_session::network::uses_native_history(chain) {
                 lines.push(Line::from("Checks 3 recent account changes. Token transfers may be missing.").fg(MUTED));
-            } else if history.chain == Chain::Hyperliquid {
+            } else if chain == Chain::Hyperliquid {
                 lines.push(Line::from("Fetch shares this address and your IP with HypurrScan").fg(MUTED));
-            } else if history.chain == Chain::Sui {
+            } else if chain == Chain::Sui {
                 lines.push(Line::from("Fetch shares this address with graphql.mainnet.sui.io").fg(MUTED));
             }
         }
         HistoryMode::Hash(hash) => {
             lines.push(Line::from("[Enter] Check hash  [Esc] Cancel").fg(Color::Cyan));
-            if history.chain == Chain::Sui {
+            if chain == Chain::Sui {
                 lines.push(Line::from("If RPC fails, graphql.mainnet.sui.io receives the hash").fg(MUTED));
             }
             lines.push(Line::from(format!("Hash: {hash}▏")));
@@ -3144,7 +3164,7 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
     }
     if let Some(row) = rows.get(history.selected) {
         let activity = |entry: &wallet_session::storage::HistoryEntry| {
-            if history.chain == Chain::HyperCore && entry.id.hash.contains(':') {
+            if chain == Chain::HyperCore && entry.id.hash.contains(':') {
                 "Trade".to_owned()
             } else {
                 format!("{:?}", entry.direction)
@@ -3153,12 +3173,9 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
         lines.push(Line::from(format!("{} of {}   {}   {:?}", history.selected + 1, rows.len(), activity(row), row.state)).fg(Color::Green));
         lines.push(Line::from(row.id.hash.as_str()));
         let amount = |row: &wallet_session::storage::HistoryEntry| {
-            if let Some(asset) = app.portfolio.assets.iter().find(|asset| asset.id == row.asset_id)
-                && let Ok(value) = BigNumberFormatter::plain_value(&row.value, asset.decimals)
-            {
-                return format!("{value} {}", asset.symbol);
-            }
-            format!("{} base units", row.value)
+            BigNumberFormatter::plain_value(&row.value, history.asset.decimals)
+                .map(|value| format!("{value} {}", history.asset.symbol))
+                .unwrap_or_else(|_| format!("{} base units", row.value))
         };
         lines.push(Line::from(format!("{}   {}", amount(row), row.asset_id)));
         lines.push(Line::from(format!("From: {}", row.from)));
@@ -3176,7 +3193,7 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
     } else if matches!(history.mode, HistoryMode::Browse) {
         lines.push(Line::from("No transactions loaded").fg(MUTED));
     }
-    let block = Block::bordered().title(format!("Transaction history — {}", history.chain));
+    let block = Block::bordered().title(format!("Transaction history — {} · {}", history.asset.symbol, chain));
     frame.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }
 

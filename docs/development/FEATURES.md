@@ -38,7 +38,7 @@ Receive offers [network-specific execution](TRANSACTIONS.md#execution-on-other-n
 
 - Arbitrum, Base, Monad, Optimism, Polygon and Robinhood use the selected RPC for native transaction history. Arbitrum defaults to BlastAPI for historical state.
 - BSC uses BlastAPI’s public RPC by default to verify historical transactions found through Binplorer.
-- [Transaction history](TRANSACTIONS.md#receive) on Receive includes HyperCore trades and transfers and manual HyperEVM fetches through HypurrScan.
+- [Transaction history](TRANSACTIONS.md#receive) on Receive separates native coins and individual tokens. It includes HyperCore trades and transfers and manual HyperEVM fetches through HypurrScan.
 
 - [Portfolio](PORTFOLIO.md#prices-and-balances) uses current market prices and a 24-hour change. The CLI uses Gem API, CoinGecko and XBT Live for native prices, with DefiLlama as a fallback for supported tokens.
 - [Statistics](PORTFOLIO.md#cli-statistics) uses [historical market data](../../session/src/network/history.rs) from DefiLlama, Hyperliquid spot candles and XBT Live. Missing history can leave the change unavailable even when the current price is known.

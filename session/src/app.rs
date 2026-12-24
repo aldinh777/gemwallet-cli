@@ -1270,7 +1270,7 @@ pub enum PickerScan<T> {
 pub struct TransactionHistory {
     wallet_id: WalletId,
     pub rows: Vec<crate::storage::HistoryEntry>,
-    pub chain: Chain,
+    pub asset: Asset,
     pub address: String,
     pub selected: usize,
     pub mode: HistoryMode,
@@ -1294,7 +1294,7 @@ impl Drop for TransactionHistory {
 impl TransactionHistory {
     fn append(&mut self, text: &str) {
         if let HistoryMode::Hash(hash) = &mut self.mode {
-            if hash.len() + text.len() > 128 || !text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') || (self.chain == Chain::HyperCore && b == b':')) {
+            if hash.len() + text.len() > 128 || !text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') || (self.asset.chain() == Chain::HyperCore && b == b':')) {
                 self.status = "Invalid hash input".into();
                 hash.clear();
             } else {
@@ -3199,15 +3199,15 @@ impl App {
                         Ok(HistoryFetch { rows, skipped, archive_denied }) => {
                             let count = rows.len();
                             let single = (count == 1).then(|| rows[0].id.clone());
-                            if let Err(error) = self.store.save_history(&history.wallet_id, history.chain, &history.address, rows) {
+                            if let Err(error) = self.store.save_history(&history.wallet_id, &history.asset.id, &history.address, rows) {
                                 history.status = format!("History not saved: {error}");
                                 return;
                             }
-                            history.rows = self.store.transaction_history(&history.wallet_id, history.chain, &history.address);
+                            history.rows = self.store.transaction_history(&history.wallet_id, &history.asset.id, &history.address);
                             history.selected = single.and_then(|id| history.rows.iter().position(|row| row.id == id)).unwrap_or_default();
                             if archive_denied > 0 {
                                 format!("{count} matched, {archive_denied} denied archive access, {skipped} unavailable")
-                            } else if count == 0 && skipped == 0 && history.chain == Chain::Monad {
+                            } else if count == 0 && skipped == 0 && history.asset.id == Chain::Monad.as_asset_id() {
                                 "No matching MON payments found. Try Add hash for older activity.".into()
                             } else if count == 0 && skipped == 0 {
                                 "No results. Provider coverage varies.".into()
@@ -4452,8 +4452,8 @@ impl App {
                 }
                 self.modal = Some(Modal::History(Box::new(TransactionHistory {
                     wallet_id: wallet.id.clone(),
-                    rows: self.store.transaction_history(&wallet.id, selected.asset.chain(), &selected.address),
-                    chain: selected.asset.chain(),
+                    rows: self.store.transaction_history(&wallet.id, &selected.asset.id, &selected.address),
+                    asset: selected.asset.clone(),
                     address: selected.address.clone(),
                     selected: 0,
                     mode: HistoryMode::Browse,
@@ -6103,11 +6103,11 @@ impl App {
                 if let Some(request) = request {
                     let network = self.network.clone();
                     let tx = self.event_tx.clone();
-                    let chain = history.chain;
+                    let asset = history.asset.id.clone();
                     let address = history.address.clone();
                     history.status.clear();
                     history.mode = HistoryMode::Loading(tokio::spawn(async move {
-                        let result = network.transaction_history(chain, &address, request).await;
+                        let result = network.transaction_history(&asset, &address, request).await;
                         let _ = tx.send(BackgroundEvent::HistoryFound(tokio::task::id(), result));
                     }));
                 }

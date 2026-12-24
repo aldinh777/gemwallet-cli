@@ -6,11 +6,17 @@ use gem_hypercore::rpc::client::HyperCoreClient;
 use gem_jsonrpc::grpc::AlienGrpcTransport;
 use gem_sui::rpc::{SuiClient, SuiIndexer, SuiProvider};
 use primitives::node_config::NodeRegion;
-use primitives::{Chain, ChainType, Transaction, TransactionIdRequest};
+use primitives::{AssetId, Chain, ChainType, Transaction, TransactionIdRequest, TransactionType, transaction_metadata_types::TransactionAssetTransfer};
 use serde::Deserialize;
 use std::sync::Arc;
 
+mod erc20;
+
 const LIMIT: usize = 20;
+
+pub(crate) fn same_history_asset(left: &AssetId, right: &AssetId) -> bool {
+    left == right || (left.chain == right.chain && left.chain.chain_type() == ChainType::Ethereum && left.token_id.as_deref().zip(right.token_id.as_deref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)))
+}
 
 #[derive(Debug, Default)]
 pub struct HistoryFetch {
@@ -21,6 +27,7 @@ pub struct HistoryFetch {
 
 #[derive(Debug, PartialEq)]
 enum LookupError {
+    DifferentAsset,
     ArchiveDenied,
     Other(String),
 }
@@ -38,6 +45,7 @@ impl LookupError {
 
     fn message(self) -> String {
         match self {
+            Self::DifferentAsset => "Transaction does not involve the selected asset".into(),
             Self::ArchiveDenied => "RPC denied archive access. Select an archive node.".into(),
             Self::Other(message) => message,
         }
@@ -121,27 +129,66 @@ fn valid_hash(chain: Chain, hash: &str) -> bool {
     }
 }
 
-fn checked_transaction(chain: Chain, address: &str, expected: Option<&str>, mut transaction: Transaction) -> Result<Transaction, String> {
+fn checked_transaction(asset: &AssetId, address: &str, expected: Option<&str>, mut transaction: Transaction) -> Result<Transaction, LookupError> {
+    let chain = asset.chain;
     let evm = matches!(chain.chain_type(), ChainType::Ethereum | ChainType::HyperCore);
     let matches = |a: &str, b: &str| a == b || (evm && a.eq_ignore_ascii_case(b));
     if transaction.id.chain != chain || transaction.asset_id.chain != chain || !valid_hash(chain, transaction.hash()) || expected.is_some_and(|hash| !matches(hash, transaction.hash())) {
-        return Err("Provider returned a mismatched transaction".into());
+        return Err(LookupError::Other("Provider returned a mismatched transaction".into()));
+    }
+    if let Some(metadata) = transaction.asset_transfers_metadata() {
+        let transfers = TransactionAssetTransfer::combine(
+            metadata
+                .asset_transfers
+                .into_iter()
+                .filter(|transfer| same_history_asset(&transfer.asset_id, asset) && (matches(&transfer.from, address) || matches(&transfer.to, address))),
+        );
+        let mut transfers = transfers.into_iter();
+        if let Some(transfer) = transfers.next() {
+            if transfers.next().is_some() {
+                return Err(LookupError::Other("Multiple transfers with different parties in this transaction".into()));
+            }
+            transaction.asset_id = transfer.asset_id;
+            transaction.from = transfer.from;
+            transaction.to = transfer.to;
+            transaction.value = transfer.value;
+            transaction.transaction_type = TransactionType::Transfer;
+        } else if !same_history_asset(&transaction.asset_id, asset) || transaction.value == 0u32.into() {
+            return Err(LookupError::DifferentAsset);
+        }
+        transaction.metadata = None;
+    } else if transaction.transaction_type == TransactionType::Swap
+        && let Some(swap) = transaction.swap_metadata()
+    {
+        if same_history_asset(&swap.from_asset, asset) && matches(&transaction.from, address) {
+            transaction.asset_id = swap.from_asset;
+            transaction.value = swap.from_value;
+        } else if same_history_asset(&swap.to_asset, asset) && matches(&transaction.to, address) {
+            transaction.asset_id = swap.to_asset;
+            transaction.value = swap.to_value;
+        } else {
+            return Err(LookupError::DifferentAsset);
+        }
     }
     let parties = transaction.addresses().into_iter().filter(|party| matches(party, address)).collect::<Vec<_>>();
     if parties.is_empty() {
-        return Err("Transaction does not involve this address".into());
+        return Err(LookupError::Other("Transaction does not involve this address".into()));
     }
     if evm {
         transaction.id.hash.make_ascii_lowercase();
     }
     let row = transaction.finalize(parties);
     if row.asset_id.chain != chain || [&row.from, &row.to, &row.asset_id.to_string()].iter().any(|field| field.chars().any(char::is_control)) {
-        return Err("Invalid transaction details".into());
+        return Err(LookupError::Other("Invalid transaction details".into()));
+    }
+    if !same_history_asset(&row.asset_id, asset) {
+        return Err(LookupError::DifferentAsset);
     }
     Ok(row)
 }
 
-async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, chain: Chain, address: &str, request: TransactionIdRequest) -> Result<Transaction, LookupError> {
+async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, asset: &AssetId, address: &str, request: TransactionIdRequest) -> Result<Transaction, LookupError> {
+    let chain = asset.chain;
     if request.chain != chain || !valid_hash(chain, &request.hash) {
         return Err(LookupError::Other("Invalid transaction hash for this network".into()));
     }
@@ -159,9 +206,9 @@ async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, chain: Cha
         && !transaction.addresses().iter().any(|party| party.eq_ignore_ascii_case(address))
     {
         let payout = super::monad_history::received_mon(network.active_url(chain), address, &transaction).await.map_err(LookupError::Other)?;
-        return checked_transaction(chain, address, Some(&hash), payout).map_err(LookupError::Other);
+        return checked_transaction(asset, address, Some(&hash), payout);
     }
-    checked_transaction(chain, address, Some(&hash), transaction).map_err(LookupError::Other)
+    checked_transaction(asset, address, Some(&hash), transaction)
 }
 
 fn zelcore_history_url(chain: Chain, node: &str) -> Option<&'static str> {
@@ -178,7 +225,7 @@ impl WalletNetwork {
         zelcore_history_url(chain, &self.active_url(chain)).is_some()
     }
 
-    async fn hypercore_history(&self, address: &str, request: HistoryRequest) -> Result<HistoryFetch, String> {
+    async fn hypercore_history(&self, asset: &AssetId, address: &str, request: HistoryRequest) -> Result<HistoryFetch, String> {
         let chain = Chain::HyperCore;
         if let HistoryRequest::Hash(hash) = &request
             && !valid_hash(chain, hash)
@@ -199,8 +246,9 @@ impl WalletNetwork {
             {
                 continue;
             }
-            match checked_transaction(chain, address, None, row) {
+            match checked_transaction(asset, address, None, row) {
                 Ok(row) => matched.push(row),
+                Err(LookupError::DifferentAsset) => continue,
                 Err(_) => skipped += 1,
             }
             if matched.len() == LIMIT {
@@ -208,17 +256,23 @@ impl WalletNetwork {
             }
         }
         if matches!(request, HistoryRequest::Hash(_)) && matched.is_empty() {
-            return Err("Hash not found in recent HyperCore activity for this address".into());
+            return Err("Hash not found in recent HyperCore activity for this address and asset".into());
         }
         Ok(HistoryFetch { rows: matched, skipped, archive_denied: 0 })
     }
 
-    pub(crate) async fn transaction_history(&self, chain: Chain, address: &str, request: HistoryRequest) -> Result<HistoryFetch, String> {
+    pub(crate) async fn transaction_history(&self, asset: &AssetId, address: &str, request: HistoryRequest) -> Result<HistoryFetch, String> {
+        let chain = asset.chain;
         if address.is_empty() || !address.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':')) {
             return Err("Invalid address for history lookup".into());
         }
         if chain == Chain::HyperCore {
-            return self.hypercore_history(address, request).await;
+            return self.hypercore_history(asset, address, request).await;
+        }
+        if chain.chain_type() == ChainType::Ethereum
+            && let Some(contract) = asset.token_id.as_deref()
+        {
+            return erc20::history(self.active_url(chain), asset, contract, address, request).await;
         }
         let provider: Arc<dyn ChainTraits> = if chain == Chain::Sui {
             let transport = AlienGrpcTransport::new(Arc::new(super::transport::Transport::new()));
@@ -231,7 +285,7 @@ impl WalletNetwork {
             self.provider(chain).map_err(|_| "RPC setup failed")?
         };
         if let HistoryRequest::Hash(hash) = request {
-            let transaction = resolve(self, provider.as_ref(), chain, address, TransactionIdRequest::new(chain, hash, None)).await.map_err(LookupError::message)?;
+            let transaction = resolve(self, provider.as_ref(), asset, address, TransactionIdRequest::new(chain, hash, None)).await.map_err(LookupError::message)?;
             return Ok(HistoryFetch {
                 rows: vec![transaction],
                 ..Default::default()
@@ -261,15 +315,18 @@ impl WalletNetwork {
             return Err("Address lookup unavailable here. Add a hash instead.".into());
         } else {
             provider
-                .get_transactions_by_address(TransactionsRequest::new(address.to_owned(), LIMIT))
+                .get_transactions_by_address(TransactionsRequest {
+                    asset_id: Some(asset.clone()),
+                    ..TransactionsRequest::new(address.to_owned(), LIMIT)
+                })
                 .await
                 .map_err(|error| format!("Address history lookup failed · {}", crate::debug_log::provider_error_reason(error.as_ref())))?
         };
         let results: Vec<_> = match result {
-            TransactionsResult::Transactions(rows) => rows.into_iter().take(LIMIT).map(|row| checked_transaction(chain, address, None, row).map_err(LookupError::Other)).collect(),
+            TransactionsResult::Transactions(rows) => rows.into_iter().take(LIMIT).map(|row| checked_transaction(asset, address, None, row)).collect(),
             TransactionsResult::TransactionRequests(requests) => {
                 stream::iter(requests.into_iter().take(LIMIT))
-                    .map(|request| resolve(self, provider.as_ref(), chain, address, request))
+                    .map(|request| resolve(self, provider.as_ref(), asset, address, request))
                     .buffer_unordered(if chain == Chain::SmartChain { 2 } else { 4 })
                     .collect()
                     .await
@@ -286,6 +343,7 @@ impl HistoryFetch {
         for result in results {
             match result {
                 Ok(row) => fetch.rows.push(row),
+                Err(LookupError::DifferentAsset) => continue,
                 Err(LookupError::ArchiveDenied) => fetch.archive_denied += 1,
                 Err(error) => {
                     fetch.skipped += 1;
@@ -313,7 +371,7 @@ mod tests {
     #[ignore = "checks public history providers, run alone"]
     async fn history_http_status_live() {
         let mut logs = crate::debug_log::request_logs();
-        for (chain, address) in [(Chain::SmartChain, "0x34b1b946e55c5aa1fe4c4b3dc313ff17f8af8149"), (Chain::Monad, "0xeef71771795da727cd7988cb9d4570025432b0ba")] {
+        for (chain, address) in [(Chain::SmartChain, "0x6f4caf45800bd163c4711bc13ff3108571fceea7"), (Chain::Monad, "0xeef71771795da727cd7988cb9d4570025432b0ba")] {
             let started = std::time::Instant::now();
             check_live_history(chain, address).await;
             let mut count = 0;
@@ -414,7 +472,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "queries public BSC history"]
     async fn evm_batch_bsc_history_live() {
-        check_live_history(Chain::SmartChain, "0x34b1b946e55c5aa1fe4c4b3dc313ff17f8af8149").await;
+        check_live_history(Chain::SmartChain, "0x6f4caf45800bd163c4711bc13ff3108571fceea7").await;
     }
 
     #[tokio::test]
@@ -434,7 +492,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gw_monad_payout_{}", std::process::id()));
         let store = Arc::new(crate::storage::LocalStore::open(Some(dir.clone())).unwrap());
         let network = WalletNetwork::new(store);
-        let rows = network.transaction_history(Chain::Monad, address, HistoryRequest::Hash(hash.into())).await.unwrap().rows;
+        let rows = network.transaction_history(&Chain::Monad.as_asset_id(), address, HistoryRequest::Hash(hash.into())).await.unwrap().rows;
         assert_eq!(rows[0].value, 0x1a5e27eef13e0000u128.into());
         assert_eq!(rows[0].to, address);
         assert_eq!(rows[0].asset_id, Chain::Monad.as_asset_id());
@@ -459,10 +517,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gw_{chain}_history_{nanos}"));
         let store = std::sync::Arc::new(crate::storage::LocalStore::open(Some(dir.clone())).unwrap());
         let network = WalletNetwork::new(store);
-        let rows = network.transaction_history(chain, address, HistoryRequest::Address).await.unwrap().rows;
+        let rows = network.transaction_history(&chain.as_asset_id(), address, HistoryRequest::Address).await.unwrap().rows;
         assert!(!rows.is_empty(), "No history for the public {chain} fixture");
+        assert!(rows.iter().all(|row| row.asset_id == chain.as_asset_id()));
         let tx = rows.iter().find(|row| row.state == primitives::TransactionState::Confirmed).unwrap();
-        let matched = network.transaction_history(chain, address, HistoryRequest::Hash(tx.hash().into())).await.unwrap();
+        let matched = network.transaction_history(&chain.as_asset_id(), address, HistoryRequest::Hash(tx.hash().into())).await.unwrap();
         assert_eq!(matched.skipped, 0);
         assert_eq!(matched.rows[0].id, tx.id);
         drop(network);
@@ -477,7 +536,7 @@ mod tests {
         };
         let mut tx = Transaction::mock_utxo(vec![output("sender", 100)], vec![output("other", 30), output("mine", 60)]);
         tx.id.hash = "ab".repeat(32);
-        let row = checked_transaction(Chain::Bitcoin, "mine", None, tx).unwrap();
+        let row = checked_transaction(&Chain::Bitcoin.as_asset_id(), "mine", None, tx).unwrap();
         assert_eq!(row.direction, primitives::TransactionDirection::Incoming);
         assert_eq!(row.value, 60u32.into());
     }
@@ -490,10 +549,36 @@ mod tests {
         row.asset_id.chain = Chain::HyperCore;
         row.id.hash = format!("{digest}:42");
         row.from = "0xAbC".into();
-        assert!(checked_transaction(Chain::HyperCore, "0xabc", None, row.clone()).is_ok());
-        assert!(checked_transaction(Chain::HyperCore, "other", None, row).is_err());
+        assert!(checked_transaction(&Chain::HyperCore.as_asset_id(), "0xabc", None, row.clone()).is_ok());
+        assert!(checked_transaction(&Chain::HyperCore.as_asset_id(), "other", None, row).is_err());
         assert!(!valid_hash(Chain::HyperCore, &format!("{digest}:not-an-order")));
         assert!(!valid_hash(Chain::Hyperliquid, &format!("{digest}:42")));
+    }
+
+    #[test]
+    fn transaction_history_separates_native_and_token_transfers() {
+        let native = Chain::Ethereum.as_asset_id();
+        let token = AssetId::token(Chain::Ethereum, "0x514910771af9ca656af840dff83e8264ecf986ca");
+        let other = primitives::Asset::mock_ethereum_usdc().id;
+        let mut tx = Transaction::mock();
+        tx.id.hash = format!("0x{}", "ab".repeat(32));
+        assert_eq!(checked_transaction(&token, "0xto", Some(tx.hash()), tx.clone()), Err(LookupError::DifferentAsset));
+        tx.asset_id = token.clone();
+        assert_eq!(checked_transaction(&native, "0xto", None, tx.clone()), Err(LookupError::DifferentAsset));
+        assert_eq!(checked_transaction(&other, "0xto", None, tx.clone()), Err(LookupError::DifferentAsset));
+        let transfer = |asset_id, value: u32| TransactionAssetTransfer {
+            asset_id,
+            from: "sender".into(),
+            to: "receiver".into(),
+            value: value.into(),
+        };
+        let mut mixed = Transaction::mock_with_asset_transfers(vec![transfer(other.clone(), 5), transfer(token.clone(), 9)]);
+        mixed.id.hash = tx.id.hash;
+        assert_eq!(checked_transaction(&token, "receiver", None, mixed.clone()).unwrap().value, 9u32.into());
+        assert_eq!(checked_transaction(&other, "receiver", None, mixed.clone()).unwrap().value, 5u32.into());
+        assert!(checked_transaction(&native, "receiver", None, mixed).is_err());
+        assert!(same_history_asset(&token, &AssetId::token(Chain::Ethereum, "0x514910771AF9Ca656af840dff83E8264EcF986CA")));
+        assert!(!same_history_asset(&AssetId::token(Chain::Solana, "Abc"), &AssetId::token(Chain::Solana, "abc")));
     }
 
     #[test]
@@ -503,15 +588,15 @@ mod tests {
         let hash = format!("0x{}", "ab".repeat(32));
         tx.id.hash.clone_from(&hash);
         tx.to = "0xABC".into();
-        assert!(checked_transaction(chain, "0xabc", Some(&hash), tx.clone()).is_ok());
-        assert!(checked_transaction(chain, "0xfrom", Some(&hash), tx.clone()).is_ok());
-        assert!(checked_transaction(chain, "other", Some(&hash), tx.clone()).is_err());
-        assert!(checked_transaction(chain, "0xabc", Some("wrong"), tx.clone()).is_err());
-        assert!(checked_transaction(Chain::Base, "0xabc", None, tx.clone()).is_err());
+        assert!(checked_transaction(&chain.as_asset_id(), "0xabc", Some(&hash), tx.clone()).is_ok());
+        assert!(checked_transaction(&chain.as_asset_id(), "0xfrom", Some(&hash), tx.clone()).is_ok());
+        assert!(checked_transaction(&chain.as_asset_id(), "other", Some(&hash), tx.clone()).is_err());
+        assert!(checked_transaction(&chain.as_asset_id(), "0xabc", Some("wrong"), tx.clone()).is_err());
+        assert!(checked_transaction(&Chain::Base.as_asset_id(), "0xabc", None, tx.clone()).is_err());
         tx.id.hash = "ab".repeat(32);
         tx.id.chain = Chain::Bitcoin;
         tx.asset_id.chain = Chain::Bitcoin;
-        assert!(checked_transaction(Chain::Bitcoin, "0xabc", None, tx).is_err());
+        assert!(checked_transaction(&Chain::Bitcoin.as_asset_id(), "0xabc", None, tx).is_err());
         assert!(!valid_hash(chain, "../bad"));
         assert!(valid_hash(Chain::Sui, &gem_encoding::encode_base58([5u8; 32])));
         assert!(!valid_hash(Chain::Sui, &gem_encoding::encode_base58([5u8; 31])));

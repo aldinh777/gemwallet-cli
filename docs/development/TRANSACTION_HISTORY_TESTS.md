@@ -49,7 +49,7 @@ Monero history comes from the local scan. Ethereum coverage applies to Ethereum 
 
 ### EVM
 
-These networks currently support manual hash lookup only. Leave them unchecked until address fetching is available and tested.
+These networks support native coin history by hash only. Token Fetch can query recent transfer logs when the selected RPC supports them. The checklist tracks native coverage.
 
 - [ ] Arc (USDC) · `arc`
 - [ ] Berachain (BERA) · `berachain`

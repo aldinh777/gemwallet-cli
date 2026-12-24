@@ -38,7 +38,7 @@ struct BlockTransaction {
     to: Option<String>,
 }
 
-fn quantity(value: &str) -> Result<u64, String> {
+pub(super) fn quantity(value: &str) -> Result<u64, String> {
     value.strip_prefix("0x").and_then(|hex| u64::from_str_radix(hex, 16).ok()).ok_or_else(|| "Invalid RPC quantity".into())
 }
 
@@ -53,7 +53,7 @@ pub(super) fn rpc_error(error: JsonRpcError) -> String {
     format!("History RPC failed · {}", crate::debug_log::provider_error_reason(&error))
 }
 
-async fn state_batch<C: Client + Clone>(rpc: &JsonRpcClient<C>, queries: Vec<StateAt<'_>>) -> Result<Vec<String>, String> {
+async fn state_batch<C: Client + Clone, Q: ToJsonRpcRequest + Clone + Send + Sync>(rpc: &JsonRpcClient<C>, queries: Vec<Q>) -> Result<Vec<String>, String> {
     let mut pending: Vec<_> = queries.into_iter().enumerate().collect();
     let mut values = vec![String::new(); pending.len()];
     for delay in [0, 1, 2, 4] {
@@ -82,8 +82,21 @@ async fn state_batch<C: Client + Clone>(rpc: &JsonRpcClient<C>, queries: Vec<Sta
     Err("History RPC rate limited. Try again later.".into())
 }
 
+pub(super) async fn sample_batch<C: Client + Clone, Q: ToJsonRpcRequest + Clone + Send + Sync>(rpc: &JsonRpcClient<C>, chain: Chain, heights: usize, queries: Vec<Q>) -> Result<Vec<String>, String> {
+    // Pace the combined batch by sampled heights, including time already spent on the RPC.
+    let interval = match chain {
+        Chain::Monad => Duration::from_millis(120 * (heights as u64).max(3)),
+        Chain::Base => Duration::from_millis(110 * heights as u64),
+        _ => return state_batch(rpc, queries).await,
+    };
+    let deadline = tokio::time::Instant::now() + interval;
+    let values = state_batch(rpc, queries).await?;
+    tokio::time::sleep_until(deadline).await;
+    Ok(values)
+}
+
 // Account nonces also expose outgoing payments when the balance returns to its prior value.
-fn changes(samples: &BTreeMap<u64, (String, String)>) -> Vec<(u64, u64)> {
+pub(super) fn changes<T: PartialEq>(samples: &BTreeMap<u64, T>) -> Vec<(u64, u64)> {
     samples
         .iter()
         .rev()
@@ -103,7 +116,7 @@ pub fn uses_native_history(chain: Chain) -> bool {
     matches!(chain, Chain::Arbitrum | Chain::Base | Chain::Monad | Chain::Optimism | Chain::Polygon | Chain::Robinhood)
 }
 
-fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
+pub(super) fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
     const ARBITRUM_NITRO_GENESIS: u64 = 22_207_817;
     let start = match chain {
         Chain::SmartChain => head.saturating_sub(4096),
@@ -120,7 +133,7 @@ fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
     heights
 }
 
-fn next_heights(chain: Chain, ranges: &[(u64, u64)]) -> Vec<u64> {
+pub(super) fn next_heights(chain: Chain, ranges: &[(u64, u64)]) -> Vec<u64> {
     let parts = match (chain, ranges.len()) {
         (Chain::Robinhood, 2 | 3) => 2,
         (Chain::Monad | Chain::Base, 3) => 2,
@@ -149,10 +162,7 @@ pub(super) async fn native_history(chain: Chain, node: String, address: &str) ->
             tokio::time::sleep(Duration::from_millis(350)).await;
             (balances, state_batch(&rpc, nonces).await?)
         } else if matches!(chain, Chain::Monad | Chain::Base) {
-            // Pace the combined batch by sampled heights, including time already spent on the RPC.
-            let deadline = tokio::time::Instant::now() + Duration::from_millis(110 * heights.len() as u64);
-            let mut values = state_batch(&rpc, balances.into_iter().chain(nonces).collect()).await?;
-            tokio::time::sleep_until(deadline).await;
+            let mut values = sample_batch(&rpc, chain, heights.len(), balances.into_iter().chain(nonces).collect()).await?;
             let nonces = values.split_off(heights.len());
             (values, nonces)
         } else {
@@ -240,7 +250,7 @@ mod tests {
                     assert!(heights.len() <= limit && rounds <= 32);
                     for height in heights {
                         let nonce = blocks.iter().filter(|&&block| block <= height).count();
-                        samples.insert(height, ("0".into(), nonce.to_string()));
+                        samples.insert(height, ("0".to_string(), nonce.to_string()));
                     }
                     heights = next_heights(chain, &changes(&samples));
                 }
@@ -285,7 +295,7 @@ mod tests {
 
     #[test]
     fn finds_newest_native_changes_even_with_equal_balances() {
-        let mut samples = BTreeMap::from([(0, ("0".into(), "0".into())), (100, ("0".into(), "4".into()))]);
+        let mut samples: BTreeMap<u64, (String, String)> = BTreeMap::from([(0, ("0".into(), "0".into())), (100, ("0".into(), "4".into()))]);
         for _ in 0..5 {
             for (start, end) in changes(&samples) {
                 for height in subdivisions(start, end, 4) {

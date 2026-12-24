@@ -30,5 +30,6 @@ pub struct TronGridTransaction {
 #[derive(Debug, Clone, Serialize)]
 pub struct TransactionsQuery {
     pub limit: usize,
+    pub contract_address: Option<String>,
     pub fingerprint: Option<String>,
 }

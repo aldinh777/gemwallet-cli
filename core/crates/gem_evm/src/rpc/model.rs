@@ -2,13 +2,16 @@ use alloy_primitives::B256;
 use alloy_sol_types::SolEvent;
 use num_bigint::{BigInt, BigUint};
 use primitives::{
-    Chain, EVMChain, TransactionState,
+    AssetId, Chain, EVMChain, TransactionState,
     contract_constants::{ARC_SYSTEM_LOG_ADDRESS, EVM_ZERO_BLOCK_HASH, ZKSYNC_L2_BASE_TOKEN_ADDRESS},
     decode_hex,
+    transaction_metadata_types::TransactionAssetTransfer,
 };
 use serde::{Deserialize, Serialize};
 use serde_serializers::{bigint_from_hex_str, deserialize_biguint_from_hex_str, deserialize_biguint_from_option_hex_str, deserialize_u64_from_str, deserialize_u64_from_str_or_int};
 use std::{borrow::Cow, collections::HashMap, str::FromStr};
+
+use super::transaction_payload::{Erc20TransferPayload, TRANSFER_TOPIC};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -122,6 +125,21 @@ pub struct Log {
 }
 
 impl Log {
+    pub const ERC20_TRANSFER_TOPIC: &'static str = TRANSFER_TOPIC;
+
+    pub fn erc20_transfer(&self, chain: Chain) -> Option<TransactionAssetTransfer> {
+        if self.data.strip_prefix("0x")?.len() != 64 || self.topics.iter().skip(1).any(|topic| topic.len() != 66 || !topic.starts_with("0x000000000000000000000000")) {
+            return None;
+        }
+        let transfer = Erc20TransferPayload::from_log(self)?;
+        Some(TransactionAssetTransfer {
+            asset_id: AssetId::token(chain, transfer.contract_address),
+            from: transfer.from,
+            to: transfer.to,
+            value: transfer.value,
+        })
+    }
+
     pub fn decode_event<E: SolEvent>(&self) -> Option<E> {
         let topics = self.topics.iter().map(|topic| B256::from_str(topic)).collect::<Result<Vec<_>, _>>().ok()?;
         E::decode_raw_log_validate(topics, &decode_hex(&self.data).ok()?).ok()
@@ -219,6 +237,18 @@ mod tests {
     use primitives::testkit::json_rpc::load_json_rpc_result;
 
     use super::*;
+
+    #[test]
+    fn test_erc20_transfer_requires_canonical_words() {
+        let tx = Transaction::mock();
+        let mut log = Log::mock_erc20_transfer(&tx.from, &tx.from, &tx.from, 42);
+        assert_eq!(log.erc20_transfer(Chain::Ethereum).unwrap().value, BigUint::from(42u32));
+        log.data.push_str("00");
+        assert_eq!(log.erc20_transfer(Chain::Ethereum), None);
+        log.data.truncate(66);
+        log.topics[1].replace_range(2..3, "1");
+        assert_eq!(log.erc20_transfer(Chain::Ethereum), None);
+    }
 
     #[test]
     fn test_root_call_error_detects_top_level_revert_only() {

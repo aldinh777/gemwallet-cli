@@ -394,6 +394,62 @@ async fn history_discloses_lookup_before_fetch() {
 }
 
 #[tokio::test]
+#[ignore = "checks Ethereum LINK history with public providers, run alone"]
+async fn link_history_live() {
+    let mut logs = wallet_session::debug_log::request_logs();
+    let (mut app, dir) = test_app("link_history");
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    app.event_tx = tx;
+    let address = "0x28c6c06298d514db089934071355e5743bf21d60";
+    let link = Asset::new(
+        AssetId::token(Chain::Ethereum, "0x514910771af9ca656af840dff83e8264ecf986ca"),
+        "Chainlink".into(),
+        "LINK".into(),
+        18,
+        primitives::AssetType::ERC20,
+    );
+    app.wallet_service.watch_address("History", Chain::Ethereum, address).unwrap();
+    app.reload_active_wallet_data();
+    app.store.add_asset(&app.portfolio.active_wallet.as_ref().unwrap().id, link.clone()).unwrap();
+    app.reload_active_wallet_data();
+    app.onboarding = None;
+    app.tab = Tab::Portfolio;
+    app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "LINK".into(), chain_index: 0 };
+    app.handle_input(Command::Character('t').into());
+    app.handle_input(Command::Character('f').into());
+    for lookup in ["Fetch", "Add"] {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv()).await.unwrap().unwrap();
+        let mut count = 0;
+        while let Ok(log) = logs.try_recv() {
+            let details = log.request.as_ref().unwrap();
+            assert_eq!(details.status, Some(200), "{} {:?}", log.message, details.note);
+            assert!(log.level == wallet_session::debug_log::LogLevel::Info, "{} {:?}", log.message, details.note);
+            count += 1;
+        }
+        app.handle_background(event);
+        let Some(Modal::History(history)) = &app.modal else { panic!("history closed") };
+        assert!(!history.rows.is_empty(), "{}", history.status);
+        assert!(history.rows.iter().all(|row| row.asset_id == link.id));
+        eprintln!("LINK {lookup} {count} HTTP 200 · {}", history.status);
+        if lookup == "Fetch" {
+            let hash = history.rows[0].id.hash.clone();
+            app.handle_input(Command::Character('a').into());
+            app.handle_paste(&hash);
+            app.handle_input(Command::Submit.into());
+        } else {
+            assert!(history.status.starts_with("1 matched"));
+        }
+    }
+    app.handle_input(Command::Back.into());
+    app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "ETH".into(), chain_index: 0 };
+    app.handle_input(Command::Character('t').into());
+    let Some(Modal::History(history)) = &app.modal else { panic!("history closed") };
+    assert!(history.rows.is_empty());
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 #[ignore = "queries public rollup history, run alone"]
 async fn rollup_history_live() {
     use ratatui::{Terminal, backend::TestBackend};
@@ -401,9 +457,9 @@ async fn rollup_history_live() {
     let mut terminal = Terminal::new(TestBackend::new(140, 32)).unwrap();
     for (chain, address) in [
         (Chain::Arbitrum, "0x11fd9010c7e903ab62c40e5969912fb9bfe67072"),
-        (Chain::Optimism, "0xdc45db93c3fc37272f40812bba9c4bad91344b46"),
-        (Chain::Robinhood, "0x062b7d68d25b56726eb8ae4822ad96a2fdda76f1"),
-        (Chain::Base, "0x30766dda5db058000dc640b61524239568a1ee00"),
+        (Chain::Optimism, "0x6a9c2449c32779f89d0ccafd746152e237c1bdf2"),
+        (Chain::Robinhood, "0x3840a44b5a9dfe68415b24523a6861012663320a"),
+        (Chain::Base, "0x6a3657d0217db1642c58d9a6ae08ed1986283d98"),
     ] {
         let (mut app, dir) = test_app("rollup_history");
         let (tx, mut rx) = mpsc::unbounded_channel();
@@ -433,9 +489,10 @@ async fn rollup_history_live() {
             assert!(!fetch.rows.is_empty());
             app.handle_background(event);
             let Some(Modal::History(history)) = &app.modal else { panic!("history closed") };
-            assert_eq!(history.chain, chain);
+            assert_eq!(history.asset.chain(), chain);
             let row = &history.rows[history.selected];
             assert_eq!(row.id.chain, chain);
+            assert!(history.rows.iter().all(|row| row.asset_id == chain.as_asset_id()));
             eprintln!("{chain} {lookup} {count} HTTP 200 after {:?}", start.elapsed());
             let hash = row.id.hash.clone();
             terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();

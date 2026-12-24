@@ -126,7 +126,7 @@ Select an asset in Portfolio and press Enter. Confirm the [network and address t
 
 **Balance** includes funds that may be staked, locked or frozen. Check **Available** in the breakdown when planning a payment and allow for fees. Press `s` to send or `w` to [swap](#swaps).
 
-Press `t` on Receive for [transaction history](development/TRANSACTIONS.md#receive). Monero history updates from the local scan while unlocked. On other networks, press `f` to share the selected address with its history provider or `a` to check a hash. The wallet saves results locally and shows them on your next visit. Network coverage varies.
+Press `t` on Receive for the selected asset’s [transaction history](development/TRANSACTIONS.md#receive). Each token has its own history, separate from the native coin. Monero history updates from the local scan while unlocked. On other networks, press `f` to share the selected address with its history provider or `a` to check a hash. The wallet saves results locally and shows them on your next visit. Network coverage varies.
 
 On an [EVM network](CHAINS.md#evm), press `e` for [Execute Contract](development/TRANSACTIONS.md#execute-contract) beside Copy Address above the QR code. Enter the contract address and a method signature such as `transfer(address,uint256)`. Press Enter to fill in each argument, or paste raw hex calldata in Method instead. Check the full review before pressing `y` to sign and broadcast. A call can transfer tokens or grant spending permissions even when the native value is zero.
 

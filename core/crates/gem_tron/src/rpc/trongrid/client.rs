@@ -50,6 +50,7 @@ impl<C: Client> TronGridClient<C> {
             let page_limit = (limit - transactions.len()).min(page_size);
             let query = TransactionsQuery {
                 limit: page_limit,
+                contract_address: None,
                 fingerprint: fingerprint.clone(),
             };
             let page: Data<Vec<TronGridTransaction>> = self.send(target(address.to_string(), query)).await?;
@@ -87,7 +88,22 @@ impl<C: Client> TronGridClient<C> {
 #[async_trait]
 impl<C: Client> ChainTransactions for TronGridClient<C> {
     async fn get_transactions_by_address(&self, request: TransactionsRequest) -> Result<TransactionsResult, Box<dyn Error + Sync + Send>> {
-        let TransactionsRequest { address, limit, .. } = request;
+        let TransactionsRequest { address, limit, asset_id, .. } = request;
+        if let Some(asset) = asset_id {
+            let transactions = if let Some(contract) = asset.token_id {
+                self.get_transaction_pages(&address, limit, TRANSACTIONS_PAGE_SIZE, |address, query| TronGridTarget::GetTrc20Transactions {
+                    address,
+                    query: TransactionsQuery {
+                        contract_address: Some(contract.clone()),
+                        ..query
+                    },
+                })
+                .await?
+            } else {
+                self.get_transactions(&address, limit).await?
+            };
+            return Ok(TransactionsResult::TransactionRequests(TronGridMapper::map_transaction_requests(transactions, Vec::new(), limit)));
+        }
         let (transactions, trc20_transactions) = futures::try_join!(self.get_transactions(&address, limit), self.get_trc20_transactions(&address, limit))?;
         Ok(TransactionsResult::TransactionRequests(TronGridMapper::map_transaction_requests(transactions, trc20_transactions, limit)))
     }
@@ -105,11 +121,29 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use gem_client::testkit::MockClient;
+    use primitives::asset_constants::{TRON_USDT_ASSET_ID, TRON_USDT_TOKEN_ID};
 
     use super::*;
 
     const TRANSACTIONS_RESPONSE: &str = include_str!("../../../testdata/transactions_by_address.json");
     const TRANSACTIONS_PAGE_2_RESPONSE: &str = include_str!("../../../testdata/transactions_by_address_page_2.json");
+
+    #[tokio::test]
+    async fn test_token_history_requests_only_selected_contract() {
+        let client = TronGridClient::new(
+            MockClient::new().with_get(|path| {
+                assert_eq!(path, format!("/v1/accounts/address/transactions/trc20?limit=2&contract_address={TRON_USDT_TOKEN_ID}"));
+                Ok(include_bytes!("../../../testdata/trc20_transactions_by_address.json").to_vec())
+            }),
+            String::new(),
+        );
+        let request = TransactionsRequest {
+            asset_id: Some(TRON_USDT_ASSET_ID.clone()),
+            ..TransactionsRequest::new("address".into(), 2)
+        };
+        let result = client.get_transactions_by_address(request).await.unwrap();
+        assert!(!result.transaction_requests().unwrap().is_empty());
+    }
 
     #[tokio::test]
     async fn test_get_transaction_pages() {

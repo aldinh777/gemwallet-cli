@@ -1087,18 +1087,18 @@ impl LocalStore {
             .filter(|tx| matches!(tx.transaction_type, TransactionType::Swap | TransactionType::Transfer | TransactionType::AssetActivation) && !tx.state.is_completed())
     }
 
-    pub(crate) fn transaction_history(&self, wallet: &WalletId, chain: Chain, address: &str) -> Vec<HistoryEntry> {
+    pub(crate) fn transaction_history(&self, wallet: &WalletId, asset: &AssetId, address: &str) -> Vec<HistoryEntry> {
         self.lock_state()
             .transaction_history
             .get(&wallet.id())
             .into_iter()
             .flatten()
-            .filter(|row| row.id.chain == chain && row.address == address)
+            .filter(|row| row.id.chain == asset.chain && row.address == address && crate::network::same_history_asset(&row.asset_id, asset))
             .cloned()
             .collect()
     }
 
-    pub(crate) fn save_history(&self, wallet: &WalletId, chain: Chain, address: &str, rows: Vec<Transaction>) -> Result<(), String> {
+    pub(crate) fn save_history(&self, wallet: &WalletId, asset: &AssetId, address: &str, rows: Vec<Transaction>) -> Result<(), String> {
         if rows.is_empty() {
             return Ok(());
         }
@@ -1109,10 +1109,10 @@ impl LocalStore {
         let mut state = current.clone();
         let saved = state.transaction_history.entry(wallet.id()).or_default();
         for row in rows {
-            if row.id.chain != chain || row.asset_id.chain != chain {
-                return Err("History network mismatch".into());
+            if row.id.chain != asset.chain || !crate::network::same_history_asset(&row.asset_id, asset) {
+                return Err("History asset mismatch".into());
             }
-            saved.retain(|old| old.address != address || old.id != row.id);
+            saved.retain(|old| old.address != address || old.id != row.id || !crate::network::same_history_asset(&old.asset_id, asset));
             saved.push(HistoryEntry {
                 address: address.to_owned(),
                 id: row.id,
@@ -1454,33 +1454,41 @@ mod tests {
         let chain = Chain::Ethereum;
         let mut tx = Transaction::mock();
         tx.state = primitives::TransactionState::Pending;
-        store.save_history(&wallet.id, chain, "address", vec![tx.clone(), tx.clone()]).unwrap();
-        store.save_history(&wallet.id, chain, "also-mine", vec![tx.clone()]).unwrap();
+        store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![tx.clone(), tx.clone()]).unwrap();
+        store.save_history(&wallet.id, &chain.as_asset_id(), "also-mine", vec![tx.clone()]).unwrap();
+        let mut token = tx.clone();
+        token.asset_id = Asset::mock_ethereum_usdc().id;
+        assert!(store.save_history(&wallet.id, &token.asset_id, "address", vec![tx.clone()]).is_err());
+        store.save_history(&wallet.id, &token.asset_id, "address", vec![token.clone()]).unwrap();
         let mut second = tx.clone();
         second.id.hash = "second".into();
-        store.save_history(&wallet.id, chain, "address", vec![second]).unwrap();
+        store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![second]).unwrap();
         store.upsert_wallet(other.clone(), vec![]).unwrap();
         store.set_current_wallet_id(other.id.clone()).unwrap();
-        assert!(store.save_history(&wallet.id, chain, "address", vec![tx.clone()]).is_err());
+        assert!(store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![tx.clone()]).is_err());
         drop(store);
 
         let store = LocalStore::open_exclusive(Some(dir.clone())).unwrap();
-        assert!(store.transaction_history(&other.id, chain, "address").is_empty());
+        assert!(store.transaction_history(&other.id, &chain.as_asset_id(), "address").is_empty());
         store.set_current_wallet_id(wallet.id.clone()).unwrap();
-        assert!(store.transaction_history(&wallet.id, Chain::Base, "address").is_empty());
-        assert!(store.transaction_history(&wallet.id, chain, "other").is_empty());
+        assert!(store.transaction_history(&wallet.id, &Chain::Base.as_asset_id(), "address").is_empty());
+        assert!(store.transaction_history(&wallet.id, &chain.as_asset_id(), "other").is_empty());
         assert!(store.pending_transactions(&wallet.id).next().is_none());
-        let rows = store.transaction_history(&wallet.id, chain, "address");
+        let rows = store.transaction_history(&wallet.id, &chain.as_asset_id(), "address");
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].value, tx.value);
+        let tokens = store.transaction_history(&wallet.id, &token.asset_id, "address");
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].asset_id, token.asset_id);
+        assert_eq!(tokens[0].id, tx.id);
         tx.state = primitives::TransactionState::Confirmed;
-        store.save_history(&wallet.id, chain, "address", vec![tx.clone()]).unwrap();
-        let rows = store.transaction_history(&wallet.id, chain, "address");
+        store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![tx.clone()]).unwrap();
+        let rows = store.transaction_history(&wallet.id, &chain.as_asset_id(), "address");
         assert_eq!(rows.len(), 2);
         assert_eq!(rows.iter().find(|row| row.id == tx.id).unwrap().state, tx.state);
-        assert_eq!(store.transaction_history(&wallet.id, chain, "also-mine")[0].state, primitives::TransactionState::Pending);
+        assert_eq!(store.transaction_history(&wallet.id, &chain.as_asset_id(), "also-mine")[0].state, primitives::TransactionState::Pending);
         store.delete_wallet(&wallet.id).unwrap();
-        assert!(store.transaction_history(&wallet.id, chain, "address").is_empty());
+        assert!(store.transaction_history(&wallet.id, &chain.as_asset_id(), "address").is_empty());
         drop(store);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1492,11 +1500,11 @@ mod tests {
         let wallet = Wallet::mock();
         store.upsert_wallet(wallet.clone(), vec![]).unwrap();
         let mut tx = Transaction::mock();
-        store.save_history(&wallet.id, Chain::Ethereum, "address", vec![tx.clone()]).unwrap();
+        store.save_history(&wallet.id, &Chain::Ethereum.as_asset_id(), "address", vec![tx.clone()]).unwrap();
         fs::create_dir(dir.join("state.json.tmp")).unwrap();
         tx.id.hash = "second".into();
-        assert!(store.save_history(&wallet.id, Chain::Ethereum, "address", vec![tx]).is_err());
-        assert_eq!(store.transaction_history(&wallet.id, Chain::Ethereum, "address").len(), 1);
+        assert!(store.save_history(&wallet.id, &Chain::Ethereum.as_asset_id(), "address", vec![tx]).is_err());
+        assert_eq!(store.transaction_history(&wallet.id, &Chain::Ethereum.as_asset_id(), "address").len(), 1);
         drop(store);
         fs::remove_dir_all(dir).unwrap();
     }
