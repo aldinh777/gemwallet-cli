@@ -232,7 +232,7 @@ chains:
   ethereum:
     url: https://eth-pokt.nodies.app
   smartchain:
-    url: https://bsc-dataseed1.bnbchain.org
+    url: https://bsc-mainnet.public.blastapi.io
   polygon:
     url: https://rpc-mainnet.matic.quiknode.pro
   optimism:

@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**14 of 58 networks tested** · 1 awaiting retest · 44 untested
+**14 of 58 networks tested** · 44 untested
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -26,12 +26,9 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] Avalanche (AVAX) · `avalanchec`
 - [x] Monad (MON) · `monad`
 - [x] Polygon (POL) · `polygon`
+- [x] BNB Chain (BNB) · `smartchain`
 
 Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only.
-
-## Awaiting a wallet retest
-
-- [x] BNB Chain (BNB) · `smartchain` · Retest Binplorer and the recent-block RPC fallback after rate limits (429).
 
 ## Untested
 

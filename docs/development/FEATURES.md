@@ -36,6 +36,7 @@ Receive offers [network-specific execution](TRANSACTIONS.md#execution-on-other-n
 
 ## Prices and history
 
+- BSC uses BlastAPI’s public RPC by default to verify historical transactions found through Binplorer.
 - [Transaction history](TRANSACTIONS.md#receive) on Receive includes HyperCore trades and transfers and manual HyperEVM fetches through HypurrScan.
 
 - [Portfolio](PORTFOLIO.md#prices-and-balances) uses current market prices and a 24-hour change. The CLI uses Gem API, CoinGecko and XBT Live for native prices, with DefiLlama as a fallback for supported tokens.

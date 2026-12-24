@@ -128,6 +128,10 @@ chains:
       - url: https://rpc.ankr.com/eth
       - url: https://ethereum-rpc.publicnode.com
 
+  - chain: smartchain
+    urls:
+      - url: https://bsc-mainnet.public.blastapi.io
+
   # Optimism
   - chain: optimism
     urls:

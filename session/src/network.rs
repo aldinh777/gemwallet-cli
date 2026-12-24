@@ -227,6 +227,7 @@ mod transactions;
 pub use history::ReferenceMarkets;
 #[cfg(test)]
 pub use history::XbtReference;
+pub use transactions::HistoryFetch;
 pub(crate) use transactions::HistoryRequest;
 mod swap;
 mod transport;
@@ -284,6 +285,7 @@ impl WalletNetwork {
             let is_retired_default = matches!(
                 (chain, current.as_deref()),
                 (Chain::Near, Some("https://rpc.mainnet.near.org"))
+                    | (Chain::SmartChain, Some("https://bsc.publicnode.com"))
                     | (Chain::Robinhood, Some("https://rpc.mainnet.chain.robinhood.com"))
                     | (Chain::OpBNB, Some("https://opbnb.drpc.org"))
                     | (Chain::Polkadot, Some("https://polkadot-relay-rest-api.parity.io"))
@@ -1753,6 +1755,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gemwallet_tui_nodes_{nanos}"));
         let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
 
+        gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_smartchain".into(), "https://bsc.publicnode.com".into()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_near".into(), "https://rpc.mainnet.near.org".into()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_robinhood".to_string(), "https://rpc.mainnet.chain.robinhood.com".to_string()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_opbnb".to_string(), "https://opbnb.drpc.org".to_string()).unwrap();
@@ -1764,6 +1767,7 @@ mod tests {
         network.seed_default_public_nodes().await;
 
         assert_eq!(gemstone::services::preferences::GemPreferencesStore::get(store.as_ref(), "node_world".to_string()), None);
+        assert_eq!(network.active_url(Chain::SmartChain), "https://bsc-mainnet.public.blastapi.io");
         assert_eq!(network.active_url(Chain::Near), "https://free.rpc.fastnear.com");
         assert_eq!(network.active_url(Chain::Robinhood), "https://robinhood.drpc.org");
         assert_eq!(network.active_url(Chain::OpBNB), "https://opbnb-mainnet-rpc.bnbchain.org");

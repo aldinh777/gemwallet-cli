@@ -31,7 +31,7 @@ use crate::contacts::{ContactEditor, ContactField, ContactRecipient, RecipientCh
 use crate::contract::{ContractField, ContractForm};
 use crate::debug_log::{DebugLog, LogLevel, error_reason};
 use crate::message::MessageFormat;
-use crate::network::{BalanceFetchUpdate, ChainScanStatus, HistoryRequest, HypercoreBalances, HypercoreTokenBalance, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, TransferRequest, WalletNetwork};
+use crate::network::{BalanceFetchUpdate, ChainScanStatus, HistoryFetch, HistoryRequest, HypercoreBalances, HypercoreTokenBalance, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, TransferRequest, WalletNetwork};
 
 use crate::statistics::{Statistics, StatisticsUpdate};
 use crate::storage::{GroupChange, LocalStore};
@@ -1576,7 +1576,7 @@ pub enum BackgroundEvent {
         refresh_id: u64,
         outcome: PriceFetchOutcome,
     },
-    HistoryFound(tokio::task::Id, Result<(Vec<primitives::Transaction>, usize), String>),
+    HistoryFound(tokio::task::Id, Result<HistoryFetch, String>),
     OutputsFound(tokio::task::Id, Result<(AssetBalance, Vec<AccountOutput>), String>),
     TokensFound(tokio::task::Id, Result<crate::network::TokenDiscovery, String>),
     TokenAdded {
@@ -3196,7 +3196,7 @@ impl App {
                     history.mode = HistoryMode::Browse;
                     history.status = match result {
                         Err(error) => error,
-                        Ok((rows, skipped)) => {
+                        Ok(HistoryFetch { rows, skipped, archive_denied }) => {
                             let count = rows.len();
                             let single = (count == 1).then(|| rows[0].id.clone());
                             if let Err(error) = self.store.save_history(&history.wallet_id, history.chain, &history.address, rows) {
@@ -3205,7 +3205,9 @@ impl App {
                             }
                             history.rows = self.store.transaction_history(&history.wallet_id, history.chain, &history.address);
                             history.selected = single.and_then(|id| history.rows.iter().position(|row| row.id == id)).unwrap_or_default();
-                            if count == 0 && skipped == 0 && history.chain == Chain::Monad {
+                            if archive_denied > 0 {
+                                format!("{count} matched, {archive_denied} denied archive access, {skipped} unavailable")
+                            } else if count == 0 && skipped == 0 && history.chain == Chain::Monad {
                                 "No matching MON payments found. Try Add hash for older activity.".into()
                             } else if count == 0 && skipped == 0 {
                                 "No results. Provider coverage varies.".into()

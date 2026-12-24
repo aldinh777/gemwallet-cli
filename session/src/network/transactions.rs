@@ -12,6 +12,38 @@ use std::sync::Arc;
 
 const LIMIT: usize = 20;
 
+#[derive(Debug, Default)]
+pub struct HistoryFetch {
+    pub rows: Vec<Transaction>,
+    pub skipped: usize,
+    pub archive_denied: usize,
+}
+
+#[derive(Debug, PartialEq)]
+enum LookupError {
+    ArchiveDenied,
+    Other(String),
+}
+
+impl LookupError {
+    fn rpc(error: &(dyn std::error::Error + 'static)) -> Self {
+        if let Some(rpc) = error.downcast_ref::<gem_jsonrpc::types::JsonRpcError>()
+            && rpc.code == -32602
+            && rpc.message.starts_with("Archive requests require a personal token")
+        {
+            return Self::ArchiveDenied;
+        }
+        Self::Other(format!("RPC transaction lookup failed · {}", crate::debug_log::provider_error_reason(error)))
+    }
+
+    fn message(self) -> String {
+        match self {
+            Self::ArchiveDenied => "RPC denied archive access. Select an archive node.".into(),
+            Self::Other(message) => message,
+        }
+    }
+}
+
 pub(crate) enum HistoryRequest {
     Address,
     Hash(String),
@@ -109,16 +141,16 @@ fn checked_transaction(chain: Chain, address: &str, expected: Option<&str>, mut 
     Ok(row)
 }
 
-async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, chain: Chain, address: &str, request: TransactionIdRequest) -> Result<Transaction, String> {
+async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, chain: Chain, address: &str, request: TransactionIdRequest) -> Result<Transaction, LookupError> {
     if request.chain != chain || !valid_hash(chain, &request.hash) {
-        return Err("Invalid transaction hash for this network".into());
+        return Err(LookupError::Other("Invalid transaction hash for this network".into()));
     }
     let hash = request.hash.clone();
     let transaction = provider
         .get_transaction_by_hash(request)
         .await
-        .map_err(|error| format!("RPC transaction lookup failed · {}", crate::debug_log::provider_error_reason(error.as_ref())))?
-        .ok_or("Transaction unavailable, unconfirmed or unsupported")?;
+        .map_err(|error| LookupError::rpc(error.as_ref()))?
+        .ok_or_else(|| LookupError::Other("Transaction unavailable, unconfirmed or unsupported".into()))?;
     if chain == Chain::Monad
         && transaction.id.chain == chain
         && transaction.asset_id.chain == chain
@@ -126,10 +158,10 @@ async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, chain: Cha
         && transaction.hash().eq_ignore_ascii_case(&hash)
         && !transaction.addresses().iter().any(|party| party.eq_ignore_ascii_case(address))
     {
-        let payout = super::monad_history::received_mon(network.active_url(chain), address, &transaction).await?;
-        return checked_transaction(chain, address, Some(&hash), payout);
+        let payout = super::monad_history::received_mon(network.active_url(chain), address, &transaction).await.map_err(LookupError::Other)?;
+        return checked_transaction(chain, address, Some(&hash), payout).map_err(LookupError::Other);
     }
-    checked_transaction(chain, address, Some(&hash), transaction)
+    checked_transaction(chain, address, Some(&hash), transaction).map_err(LookupError::Other)
 }
 
 fn zelcore_history_url(chain: Chain, node: &str) -> Option<&'static str> {
@@ -146,7 +178,7 @@ impl WalletNetwork {
         zelcore_history_url(chain, &self.active_url(chain)).is_some()
     }
 
-    async fn hypercore_history(&self, address: &str, request: HistoryRequest) -> Result<(Vec<Transaction>, usize), String> {
+    async fn hypercore_history(&self, address: &str, request: HistoryRequest) -> Result<HistoryFetch, String> {
         let chain = Chain::HyperCore;
         if let HistoryRequest::Hash(hash) = &request
             && !valid_hash(chain, hash)
@@ -178,10 +210,10 @@ impl WalletNetwork {
         if matches!(request, HistoryRequest::Hash(_)) && matched.is_empty() {
             return Err("Hash not found in recent HyperCore activity for this address".into());
         }
-        Ok((matched, skipped))
+        Ok(HistoryFetch { rows: matched, skipped, archive_denied: 0 })
     }
 
-    pub(crate) async fn transaction_history(&self, chain: Chain, address: &str, request: HistoryRequest) -> Result<(Vec<Transaction>, usize), String> {
+    pub(crate) async fn transaction_history(&self, chain: Chain, address: &str, request: HistoryRequest) -> Result<HistoryFetch, String> {
         if address.is_empty() || !address.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':')) {
             return Err("Invalid address for history lookup".into());
         }
@@ -199,8 +231,11 @@ impl WalletNetwork {
             self.provider(chain).map_err(|_| "RPC setup failed")?
         };
         if let HistoryRequest::Hash(hash) = request {
-            let transaction = resolve(self, provider.as_ref(), chain, address, TransactionIdRequest::new(chain, hash, None)).await?;
-            return Ok((vec![transaction], 0));
+            let transaction = resolve(self, provider.as_ref(), chain, address, TransactionIdRequest::new(chain, hash, None)).await.map_err(LookupError::message)?;
+            return Ok(HistoryFetch {
+                rows: vec![transaction],
+                ..Default::default()
+            });
         }
         let result = if matches!(chain, Chain::Ethereum | Chain::AvalancheC) {
             let page = http_client("https://api.routescan.io".into())
@@ -231,7 +266,7 @@ impl WalletNetwork {
                 .map_err(|error| format!("Address history lookup failed · {}", crate::debug_log::provider_error_reason(error.as_ref())))?
         };
         let results: Vec<_> = match result {
-            TransactionsResult::Transactions(rows) => rows.into_iter().take(LIMIT).map(|row| checked_transaction(chain, address, None, row)).collect(),
+            TransactionsResult::Transactions(rows) => rows.into_iter().take(LIMIT).map(|row| checked_transaction(chain, address, None, row).map_err(LookupError::Other)).collect(),
             TransactionsResult::TransactionRequests(requests) => {
                 stream::iter(requests.into_iter().take(LIMIT))
                     .map(|request| resolve(self, provider.as_ref(), chain, address, request))
@@ -240,22 +275,72 @@ impl WalletNetwork {
                     .await
             }
         };
-        if chain.chain_type() == ChainType::Ethereum
-            && results.iter().all(Result::is_err)
-            && let Some(Err(error)) = results.first()
-        {
-            return Err(error.clone());
+        HistoryFetch::from_results(chain, results)
+    }
+}
+
+impl HistoryFetch {
+    fn from_results(chain: Chain, results: Vec<Result<Transaction, LookupError>>) -> Result<Self, String> {
+        let mut fetch = Self::default();
+        let mut first_error = None;
+        for result in results {
+            match result {
+                Ok(row) => fetch.rows.push(row),
+                Err(LookupError::ArchiveDenied) => fetch.archive_denied += 1,
+                Err(error) => {
+                    fetch.skipped += 1;
+                    first_error.get_or_insert(error);
+                }
+            }
         }
-        let total = results.len();
-        let rows: Vec<_> = results.into_iter().filter_map(Result::ok).collect();
-        let skipped = total - rows.len();
-        Ok((rows, skipped))
+        if fetch.rows.is_empty() && chain.chain_type() == ChainType::Ethereum {
+            if fetch.archive_denied > 0 {
+                return Err(LookupError::ArchiveDenied.message());
+            }
+            if let Some(error) = first_error {
+                return Err(error.message());
+            }
+        }
+        Ok(fetch)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "checks public history providers, run alone"]
+    async fn history_http_status_live() {
+        let mut logs = crate::debug_log::request_logs();
+        for (chain, address) in [(Chain::SmartChain, "0x34b1b946e55c5aa1fe4c4b3dc313ff17f8af8149"), (Chain::Monad, "0xeef71771795da727cd7988cb9d4570025432b0ba")] {
+            let started = std::time::Instant::now();
+            check_live_history(chain, address).await;
+            let mut count = 0;
+            while let Ok(log) = logs.try_recv() {
+                let details = log.request.as_ref().unwrap();
+                assert_eq!(details.status, Some(200), "{} {:?}", log.message, details.note);
+                assert!(log.level == crate::debug_log::LogLevel::Info, "{} {:?}", log.message, details.note);
+                count += 1;
+            }
+            assert!(count > 0);
+            eprintln!("{chain} {count} HTTP 200 in {:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn archive_denial_keeps_verified_rows_and_excludes_provider_text() {
+        let error = gem_jsonrpc::types::JsonRpcError::from(gem_client::ClientError::Http {
+            status: 403,
+            body: br#"{"id":1,"error":{"code":-32602,"message":"Archive requests require a personal token. Get one at: example"}}"#.to_vec(),
+        });
+        let denied = LookupError::rpc(&error);
+        assert_eq!(denied, LookupError::ArchiveDenied);
+        let fetch = HistoryFetch::from_results(Chain::SmartChain, vec![Ok(Transaction::mock()), Err(denied)]).unwrap();
+        assert_eq!((fetch.rows.len(), fetch.skipped, fetch.archive_denied), (1, 0, 1));
+        let error = HistoryFetch::from_results(Chain::SmartChain, vec![Err(LookupError::Other("Unavailable".into())), Err(LookupError::ArchiveDenied)]).unwrap_err();
+        assert_eq!(error, "RPC denied archive access. Select an archive node.");
+    }
 
     #[test]
     fn zelcore_history_preserves_custom_nodes_and_networks() {
@@ -349,7 +434,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gw_monad_payout_{}", std::process::id()));
         let store = Arc::new(crate::storage::LocalStore::open(Some(dir.clone())).unwrap());
         let network = WalletNetwork::new(store);
-        let (rows, _) = network.transaction_history(Chain::Monad, address, HistoryRequest::Hash(hash.into())).await.unwrap();
+        let rows = network.transaction_history(Chain::Monad, address, HistoryRequest::Hash(hash.into())).await.unwrap().rows;
         assert_eq!(rows[0].value, 0x1a5e27eef13e0000u128.into());
         assert_eq!(rows[0].to, address);
         assert_eq!(rows[0].asset_id, Chain::Monad.as_asset_id());
@@ -374,12 +459,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gw_{chain}_history_{nanos}"));
         let store = std::sync::Arc::new(crate::storage::LocalStore::open(Some(dir.clone())).unwrap());
         let network = WalletNetwork::new(store);
-        let (rows, _) = network.transaction_history(chain, address, HistoryRequest::Address).await.unwrap();
+        let rows = network.transaction_history(chain, address, HistoryRequest::Address).await.unwrap().rows;
         assert!(!rows.is_empty(), "No history for the public {chain} fixture");
         let tx = rows.iter().find(|row| row.state == primitives::TransactionState::Confirmed).unwrap();
-        let (matched, skipped) = network.transaction_history(chain, address, HistoryRequest::Hash(tx.hash().into())).await.unwrap();
-        assert_eq!(skipped, 0);
-        assert_eq!(matched[0].id, tx.id);
+        let matched = network.transaction_history(chain, address, HistoryRequest::Hash(tx.hash().into())).await.unwrap();
+        assert_eq!(matched.skipped, 0);
+        assert_eq!(matched.rows[0].id, tx.id);
         drop(network);
         std::fs::remove_dir_all(dir).unwrap();
     }

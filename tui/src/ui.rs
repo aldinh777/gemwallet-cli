@@ -5176,12 +5176,25 @@ mod tests {
         let mut row = primitives::Transaction::mock();
         row.id.chain = Chain::Arbitrum;
         row.asset_id.chain = Chain::Arbitrum;
-        app.handle_background(wallet_session::app::BackgroundEvent::HistoryFound(canceled, Ok((vec![row.clone()], 0))));
+        app.handle_background(wallet_session::app::BackgroundEvent::HistoryFound(
+            canceled,
+            Ok(wallet_session::network::HistoryFetch {
+                rows: vec![row.clone()],
+                ..Default::default()
+            }),
+        ));
         assert_eq!(request_id(&app), current);
-        app.handle_background(wallet_session::app::BackgroundEvent::HistoryFound(current, Ok((vec![row.clone(), row], 1))));
+        app.handle_background(wallet_session::app::BackgroundEvent::HistoryFound(
+            current,
+            Ok(wallet_session::network::HistoryFetch {
+                rows: vec![row.clone(), row],
+                skipped: 1,
+                archive_denied: 1,
+            }),
+        ));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let history = buffer_text(terminal.backend().buffer());
-        assert!(history.contains("1 of 1") && history.contains("1 unavailable") && history.contains("0x1234567890abcdef"));
+        assert!(history.contains("1 of 1") && history.contains("1 unavailable") && history.contains("archive access") && history.contains("0x1234567890abcdef"));
         app.handle_input(Command::Back.into());
         app.handle_input(Command::Character('t').into());
         terminal.draw(|frame| render(frame, &mut app)).unwrap();

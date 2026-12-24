@@ -81,7 +81,7 @@ pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
             Node::new("https://ethereum-rpc.polkachu.com", NodePriority::High),
             Node::new("https://eth.merkle.io", NodePriority::High),
         ],
-        Chain::SmartChain => vec![Node::new("https://bsc.publicnode.com", NodePriority::High), Node::new("https://bsc.merkle.io", NodePriority::High)],
+        Chain::SmartChain => vec![Node::new("https://bsc-mainnet.public.blastapi.io", NodePriority::High), Node::new("https://bsc.merkle.io", NodePriority::High)],
         Chain::Solana => vec![Node::new("https://api.mainnet-beta.solana.com", NodePriority::High)],
         Chain::Polygon => vec![Node::new("https://polygon.drpc.org", NodePriority::High)],
         Chain::Thorchain => vec![Node::new("https://gateway.liquify.com/chain/thorchain_api", NodePriority::High)],

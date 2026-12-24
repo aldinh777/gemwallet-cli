@@ -13,15 +13,15 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 #[derive(Clone)]
-struct BalanceAt<'a>(&'a str, u64);
+struct StateAt<'a>(&'static str, &'a str, u64);
 
-impl ToJsonRpcRequest for BalanceAt<'_> {
+impl ToJsonRpcRequest for StateAt<'_> {
     fn method(&self) -> &'static str {
-        method::ETH_GET_BALANCE
+        self.0
     }
 
     fn params(&self) -> Value {
-        json!([self.0, format!("0x{:x}", self.1)])
+        json!([self.1, format!("0x{:x}", self.2)])
     }
 }
 
@@ -53,7 +53,7 @@ pub(super) fn rpc_error(error: JsonRpcError) -> String {
     format!("History RPC failed · {}", crate::debug_log::provider_error_reason(&error))
 }
 
-async fn state_batch<C: Client + Clone, Q: ToJsonRpcRequest + Clone + Send + Sync>(rpc: &JsonRpcClient<C>, queries: Vec<Q>) -> Result<Vec<String>, String> {
+async fn state_batch<C: Client + Clone>(rpc: &JsonRpcClient<C>, queries: Vec<StateAt<'_>>) -> Result<Vec<String>, String> {
     let mut pending: Vec<_> = queries.into_iter().enumerate().collect();
     let mut values = vec![String::new(); pending.len()];
     for delay in [0, 1, 2, 4] {
@@ -93,14 +93,28 @@ fn changes(samples: &BTreeMap<u64, (String, String)>) -> Vec<(u64, u64)> {
         .collect()
 }
 
-fn subdivisions(start: u64, end: u64) -> impl Iterator<Item = u64> {
+fn subdivisions(start: u64, end: u64, parts: u64) -> impl Iterator<Item = u64> {
     let width = end - start;
-    let step = width.div_ceil(4);
-    (1..4).map(move |i| step * i).take_while(move |offset| *offset < width).map(move |offset| start + offset)
+    let step = width.div_ceil(parts);
+    (1..parts).map(move |i| step * i).take_while(move |offset| *offset < width).map(move |offset| start + offset)
 }
 
-fn start_height(chain: Chain, head: u64) -> u64 {
-    if chain == Chain::SmartChain { head.saturating_sub(4096) } else { 0 }
+fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
+    let start = if chain == Chain::SmartChain { head.saturating_sub(4096) } else { 0 };
+    let mut heights = vec![start, head];
+    if chain == Chain::Monad {
+        heights.extend([64, 4096, 262_144].into_iter().filter(|&distance| distance < head).map(|distance| head - distance));
+    }
+    heights
+}
+
+fn next_heights(chain: Chain, ranges: &[(u64, u64)]) -> Vec<u64> {
+    let parts = match (chain, ranges.len()) {
+        (Chain::Monad, 3) => 2,
+        (Chain::Monad, 2) => 3,
+        _ => 4,
+    };
+    ranges.iter().flat_map(|&(start, end)| subdivisions(start, end, parts)).collect()
 }
 
 pub(super) async fn native_history(chain: Chain, node: String, address: &str) -> Result<Vec<TransactionIdRequest>, String> {
@@ -112,24 +126,27 @@ pub(super) async fn native_history(chain: Chain, node: String, address: &str) ->
     // Monad's public nodes can announce the tip before historical state is readable.
     let lag = if chain == Chain::Monad { 32 } else { 2 };
     let head = quantity(&head)?.saturating_sub(lag);
-    let mut heights = vec![start_height(chain, head), head];
+    let mut heights = initial_heights(chain, head);
     let mut samples = BTreeMap::new();
     let blocks = loop {
-        // Space the two batches to respect Monad's public RPC limits.
-        if chain == Chain::Monad {
-            tokio::time::sleep(Duration::from_millis(500.max(heights.len() as u64 * 110))).await;
-        }
-        let balances = heights.iter().map(|&height| BalanceAt(address, height)).collect();
-        let nonces = heights.iter().map(|&height| EthereumRpc::GetTransactionCountAt { address: address.to_owned(), height }).collect();
+        let balances: Vec<_> = heights.iter().map(|&height| StateAt(method::ETH_GET_BALANCE, address, height)).collect();
+        let nonces: Vec<_> = heights.iter().map(|&height| StateAt(method::ETH_GET_TRANSACTION_COUNT, address, height)).collect();
         let (balances, nonces) = if chain == Chain::SmartChain {
             let balances = state_batch(&rpc, balances).await?;
             tokio::time::sleep(Duration::from_millis(350)).await;
             (balances, state_batch(&rpc, nonces).await?)
+        } else if chain == Chain::Monad {
+            // Pace the combined batch by sampled heights, including time already spent on the RPC.
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(110 * heights.len() as u64);
+            let mut values = state_batch(&rpc, balances.into_iter().chain(nonces).collect()).await?;
+            tokio::time::sleep_until(deadline).await;
+            let nonces = values.split_off(heights.len());
+            (values, nonces)
         } else {
             futures::try_join!(state_batch(&rpc, balances), state_batch(&rpc, nonces))?
         };
         let values = balances.into_iter().zip(nonces);
-        for (height, (balance, nonce)) in heights.drain(..).zip(values) {
+        for (height, (balance, nonce)) in heights.into_iter().zip(values) {
             if !balance.strip_prefix("0x").is_some_and(|hex| (1..=64).contains(&hex.len()) && hex.bytes().all(|c| c.is_ascii_hexdigit())) {
                 return Err("Invalid balance from history RPC".into());
             }
@@ -137,16 +154,13 @@ pub(super) async fn native_history(chain: Chain, node: String, address: &str) ->
             samples.insert(height, (balance, nonce));
         }
         let ranges = changes(&samples);
-        heights.extend(ranges.iter().flat_map(|&(start, end)| subdivisions(start, end)));
+        heights = next_heights(chain, &ranges);
         if heights.is_empty() {
             break ranges;
         }
     };
     if blocks.is_empty() {
         return Ok(Vec::new());
-    }
-    if chain == Chain::Monad {
-        tokio::time::sleep(Duration::from_secs(1)).await;
     }
     let results = stream::iter(blocks)
         .map(|(_, number)| {
@@ -187,17 +201,38 @@ mod tests {
 
     #[test]
     fn bsc_fallback_limits_only_bsc_to_recent_blocks() {
-        assert_eq!(start_height(Chain::SmartChain, 10_000), 5904);
-        assert_eq!(start_height(Chain::SmartChain, 20), 0);
-        assert_eq!(start_height(Chain::Polygon, 10_000), 0);
-        assert_eq!(start_height(Chain::Monad, 10_000), 0);
+        assert_eq!(initial_heights(Chain::SmartChain, 10_000), [5904, 10_000]);
+        assert_eq!(initial_heights(Chain::SmartChain, 20), [0, 20]);
+        assert_eq!(initial_heights(Chain::Polygon, 10_000), [0, 10_000]);
+        assert_eq!(initial_heights(Chain::Monad, 64), [0, 64]);
+    }
+
+    #[test]
+    fn monad_finds_sparse_and_recent_changes_in_bounded_batches() {
+        let head = 150_000_000;
+        for blocks in [vec![42], vec![head - 3, head - 200, head - 5000], vec![23, 22, 21]] {
+            let mut samples = BTreeMap::new();
+            let mut heights = initial_heights(Chain::Monad, head);
+            let mut rounds = 0;
+            while !heights.is_empty() {
+                rounds += 1;
+                assert!(heights.len() <= 5 && rounds <= 32);
+                for height in heights {
+                    let nonce = blocks.iter().filter(|&&block| block <= height).count();
+                    samples.insert(height, ("0".into(), nonce.to_string()));
+                }
+                heights = next_heights(Chain::Monad, &changes(&samples));
+            }
+            assert_eq!(changes(&samples), blocks.into_iter().map(|block| (block - 1, block)).collect::<Vec<_>>());
+        }
     }
 
     #[tokio::test]
-    #[ignore = "queries recent BSC blocks through PublicNode"]
+    #[ignore = "queries recent BSC blocks through BlastAPI"]
     async fn recent_bsc_history_live() {
         let address = "0x34b1b946e55c5aa1fe4c4b3dc313ff17f8af8149";
-        let rows = native_history(Chain::SmartChain, "https://bsc.publicnode.com".into(), address).await.unwrap();
+        let node = primitives::node_config::get_nodes_for_chain(Chain::SmartChain).remove(0);
+        let rows = native_history(Chain::SmartChain, node.url, address).await.unwrap();
         assert!(!rows.is_empty());
         assert!(rows.iter().all(|row| row.chain == Chain::SmartChain));
     }
@@ -222,7 +257,7 @@ mod tests {
             };
             Ok(serde_json::to_vec(&reply).unwrap())
         });
-        let results = state_batch(&JsonRpcClient::new(client), (1..=3).map(|height| BalanceAt("address", height)).collect()).await.unwrap();
+        let results = state_batch(&JsonRpcClient::new(client), (1..=3).map(|height| StateAt(method::ETH_GET_BALANCE, "address", height)).collect()).await.unwrap();
         assert_eq!(results, ["0x1", "0x2", "0x0"]);
     }
 
@@ -231,12 +266,12 @@ mod tests {
         let mut samples = BTreeMap::from([(0, ("0".into(), "0".into())), (100, ("0".into(), "4".into()))]);
         for _ in 0..5 {
             for (start, end) in changes(&samples) {
-                for height in subdivisions(start, end) {
+                for height in subdivisions(start, end, 4) {
                     samples.insert(height, ("0".into(), (height / 25).to_string()));
                 }
             }
         }
         assert_eq!(changes(&samples), [(99, 100), (74, 75), (49, 50)]);
-        assert_eq!(subdivisions(99, 100).count(), 0);
+        assert_eq!(subdivisions(99, 100, 4).count(), 0);
     }
 }
