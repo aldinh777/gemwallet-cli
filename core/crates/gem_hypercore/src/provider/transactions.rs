@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use chain_traits::{ChainBlockTransactions, ChainTransaction, ChainTransactions, TransactionsRequest, TransactionsResult};
 use gem_evm::address::ethereum_address_checksum;
 use primitives::{Transaction, TransactionIdRequest};
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::error::Error;
 
@@ -11,7 +12,7 @@ use crate::{
     models::{order::UserFill, spot::SpotMeta, transaction_id::HyperCoreSignedOrderId},
     provider::{
         transaction_state_mapper::ACTION_HISTORY_QUERY_LOOKBACK_MS,
-        transactions_mapper::{map_signed_order_fills, map_user_fills},
+        transactions_mapper::{map_ledger_transfer, map_signed_order_fills, map_user_fills},
     },
     rpc::client::HyperCoreClient,
 };
@@ -47,6 +48,18 @@ impl<C: Client> ChainTransactions for HyperCoreClient<C> {
             None => transactions,
         };
         Ok(TransactionsResult::Transactions(transactions))
+    }
+}
+
+impl<C: Client> HyperCoreClient<C> {
+    pub async fn wallet_history(&self, address: &str) -> Result<(Vec<Transaction>, usize), Box<dyn Error + Send + Sync>> {
+        let (fills, ledger, meta) = futures::try_join!(self.recent_fills(address), self.transfer_history(address), self.get_spot_meta())?;
+        let total = fills.iter().map(|fill| fill.oid).collect::<HashSet<_>>().len() + ledger.len();
+        let mut rows = map_user_fills(address, fills, Some(&meta));
+        rows.extend(ledger.into_iter().filter_map(|entry| map_ledger_transfer(address, entry, &meta.tokens)));
+        rows.sort_by_key(|row| Reverse(row.created_at));
+        let skipped = total - rows.len();
+        Ok((rows, skipped))
     }
 }
 

@@ -92,10 +92,38 @@ pub struct UserFeeSchedule {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LedgerUpdate {
+pub struct LedgerUpdate<T = LedgerDelta> {
     pub time: u64,
     pub hash: String,
-    pub delta: LedgerDelta,
+    pub delta: T,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub(crate) enum HistoryDelta {
+    #[serde(alias = "send")]
+    SpotTransfer {
+        token: String,
+        amount: String,
+        user: String,
+        destination: String,
+        fee: String,
+        fee_token: Option<String>,
+    },
+    InternalTransfer {
+        user: String,
+        destination: String,
+        usdc: String,
+    },
+    Deposit {
+        usdc: String,
+    },
+    Withdraw {
+        usdc: String,
+        fee: String,
+    },
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -14,6 +14,9 @@ pub enum InfoRequest {
     DelegatorSummary {
         user: String,
     },
+    UserFills {
+        user: String,
+    },
     UserFillsByTime {
         user: String,
         start_time: i64,

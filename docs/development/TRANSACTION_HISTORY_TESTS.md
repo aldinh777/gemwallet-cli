@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**8 of 58 networks tested** · 50 untested
+**10 of 58 networks tested** · 48 untested
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -21,6 +21,8 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] Solana (SOL) · `solana`
 - [x] Near (NEAR) · `near`
 - [x] Sui (SUI) · `sui`
+- [x] HyperCore (HYPE) · `hypercore`
+- [x] HyperEVM (HYPE) · `hyperliquid`
 
 Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only.
 
@@ -49,7 +51,6 @@ These networks currently support manual hash lookup only. Leave them unchecked u
 - [ ] BNB Chain (BNB) · `smartchain`
 - [ ] Celo (CELO) · `celo`
 - [ ] Gnosis Chain (xDai) · `gnosis`
-- [ ] HyperEVM (HYPE) · `hyperliquid`
 - [ ] Ink (ETH) · `ink`
 - [ ] Linea (ETH) · `linea`
 - [ ] Manta (ETH) · `manta`
@@ -88,7 +89,6 @@ These networks currently support manual hash lookup only. Leave them unchecked u
 - [ ] Algorand (ALGO) · `algorand`
 - [ ] Aptos (APT) · `aptos`
 - [ ] Cardano (ADA) · `cardano`
-- [ ] Hyperliquid (HYPE) · `hypercore`
 - [ ] Internet Computer (ICP) · `internetcomputer`
 - [ ] Starknet (STRK) · `starknet`
 - [ ] Stellar (XLM) · `stellar`

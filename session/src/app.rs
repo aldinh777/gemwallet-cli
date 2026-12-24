@@ -1294,7 +1294,7 @@ impl Drop for TransactionHistory {
 impl TransactionHistory {
     fn append(&mut self, text: &str) {
         if let HistoryMode::Hash(hash) = &mut self.mode {
-            if hash.len() + text.len() > 128 || !text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+            if hash.len() + text.len() > 128 || !text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') || (self.chain == Chain::HyperCore && b == b':')) {
                 self.status = "Invalid hash input".into();
                 hash.clear();
             } else {

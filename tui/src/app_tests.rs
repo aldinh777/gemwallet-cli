@@ -363,6 +363,29 @@ async fn multi_recipient_send_review() {
 }
 
 #[tokio::test]
+async fn hyper_history_discloses_lookup_before_fetch() {
+    use ratatui::{Terminal, backend::TestBackend};
+    for (chain, notice) in [
+        (Chain::Hyperliquid, "Fetch shares this address and your IP with HypurrScan"),
+        (Chain::HyperCore, "Fetch and Add check recent trades and transfers by address."),
+    ] {
+        let (mut app, dir) = test_app("hyper_history");
+        app.wallet_service.watch_address("Hyper", chain, "0xBA4D1d35bCe0e8F28E5a3403e7a0b996c5d50AC4").unwrap();
+        app.reload_active_wallet_data();
+        app.onboarding = None;
+        app.tab = Tab::Portfolio;
+        app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "HYPE".into(), chain_index: 0 };
+        app.handle_input(Command::Character('t').into());
+        let mut terminal = Terminal::new(TestBackend::new(100, 28)).unwrap();
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let screen = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(screen.contains(notice), "{chain}");
+        drop(app);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn sui_history_discloses_indexer_before_lookup() {
     use ratatui::{Terminal, backend::TestBackend};
     let (mut app, dir) = test_app("sui_history");

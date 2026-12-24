@@ -15,7 +15,7 @@ use crate::models::{
     position::AssetPositions,
     referral::Referral,
     spot::{OrderbookResponse, SpotMeta, SpotMetaAndAssetContexts},
-    user::{AgentSession, DelegatorHistoryUpdate, LedgerUpdate, UserAbstractionMode, UserFee, UserRole},
+    user::{AgentSession, DelegatorHistoryUpdate, HistoryDelta, LedgerUpdate, UserAbstractionMode, UserFee, UserRole},
 };
 use async_trait::async_trait;
 use chain_traits::{
@@ -107,6 +107,14 @@ impl<C: Client> HyperCoreClient<C> {
 
     pub async fn get_stake_balance(&self, user: &str) -> Result<StakeBalance, Box<dyn Error + Send + Sync>> {
         self.info(InfoRequest::DelegatorSummary { user: user.to_string() }).await
+    }
+
+    pub(crate) async fn recent_fills(&self, user: &str) -> Result<Vec<UserFill>, Box<dyn Error + Send + Sync>> {
+        self.info(InfoRequest::UserFills { user: user.to_string() }).await
+    }
+
+    pub(crate) async fn transfer_history(&self, user: &str) -> Result<Vec<LedgerUpdate<HistoryDelta>>, Box<dyn Error + Send + Sync>> {
+        self.info(InfoRequest::UserNonFundingLedgerUpdates { user: user.to_string(), start_time: 0 }).await
     }
 
     pub async fn get_user_fills_by_time(&self, user: &str, start_time: i64) -> Result<Vec<UserFill>, Box<dyn Error + Send + Sync>> {

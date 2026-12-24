@@ -2,6 +2,7 @@ use super::{WalletNetwork, http_client};
 use chain_traits::{ChainTraits, TransactionsRequest, TransactionsResult};
 use futures::{StreamExt, stream};
 use gem_client::ClientExt;
+use gem_hypercore::rpc::client::HyperCoreClient;
 use gem_jsonrpc::grpc::AlienGrpcTransport;
 use gem_sui::rpc::{SuiClient, SuiIndexer, SuiProvider};
 use primitives::node_config::NodeRegion;
@@ -14,6 +15,17 @@ const LIMIT: usize = 20;
 pub(crate) enum HistoryRequest {
     Address,
     Hash(String),
+}
+
+#[derive(Deserialize)]
+struct HypurrScanPage {
+    success: bool,
+    transactions: Vec<HypurrScanTransaction>,
+}
+
+#[derive(Deserialize)]
+struct HypurrScanTransaction {
+    tx_hash: String,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +54,10 @@ fn valid_hash(chain: Chain, hash: &str) -> bool {
     let hex = |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
     match chain.chain_type() {
         ChainType::Ethereum => hash.strip_prefix("0x").is_some_and(hex),
+        ChainType::HyperCore => {
+            let (digest, order) = hash.split_once(':').map_or((hash, None), |(digest, order)| (digest, Some(order)));
+            digest.strip_prefix("0x").is_some_and(hex) && order.is_none_or(|id| id.parse::<u64>().is_ok_and(|value| value.to_string() == id))
+        }
         ChainType::Solana => (64..=88).contains(&hash.len()) && gem_encoding::decode_base58(hash).is_ok_and(|bytes| bytes.len() == 64),
         ChainType::Sui => (32..=44).contains(&hash.len()) && gem_encoding::decode_base58(hash).is_ok_and(|bytes| bytes.len() == 32),
         ChainType::Bitcoin => hex(hash),
@@ -50,7 +66,7 @@ fn valid_hash(chain: Chain, hash: &str) -> bool {
 }
 
 fn checked_transaction(chain: Chain, address: &str, expected: Option<&str>, mut transaction: Transaction) -> Result<Transaction, String> {
-    let evm = chain.chain_type() == ChainType::Ethereum;
+    let evm = matches!(chain.chain_type(), ChainType::Ethereum | ChainType::HyperCore);
     let matches = |a: &str, b: &str| a == b || (evm && a.eq_ignore_ascii_case(b));
     if transaction.id.chain != chain || transaction.asset_id.chain != chain || !valid_hash(chain, transaction.hash()) || expected.is_some_and(|hash| !matches(hash, transaction.hash())) {
         return Err("Provider returned a mismatched transaction".into());
@@ -96,9 +112,47 @@ impl WalletNetwork {
         zelcore_history_url(chain, &self.active_url(chain)).is_some()
     }
 
+    async fn hypercore_history(&self, address: &str, request: HistoryRequest) -> Result<(Vec<Transaction>, usize), String> {
+        let chain = Chain::HyperCore;
+        if let HistoryRequest::Hash(hash) = &request
+            && !valid_hash(chain, hash)
+        {
+            return Err("Invalid HyperCore transaction hash".into());
+        }
+        let client = HyperCoreClient::new(http_client(self.active_url(chain)));
+        let (rows, unsupported) = client
+            .wallet_history(address)
+            .await
+            .map_err(|error| format!("HyperCore history lookup failed · {}", crate::debug_log::provider_error_reason(error.as_ref())))?;
+        let mut skipped = if matches!(request, HistoryRequest::Address) { unsupported } else { 0 };
+        let mut matched = Vec::new();
+        for row in rows {
+            if let HistoryRequest::Hash(hash) = &request
+                && !row.hash().eq_ignore_ascii_case(hash)
+                && !row.hash().split_once(':').is_some_and(|(digest, _)| digest.eq_ignore_ascii_case(hash))
+            {
+                continue;
+            }
+            match checked_transaction(chain, address, None, row) {
+                Ok(row) => matched.push(row),
+                Err(_) => skipped += 1,
+            }
+            if matched.len() == LIMIT {
+                break;
+            }
+        }
+        if matches!(request, HistoryRequest::Hash(_)) && matched.is_empty() {
+            return Err("Hash not found in recent HyperCore activity for this address".into());
+        }
+        Ok((matched, skipped))
+    }
+
     pub(crate) async fn transaction_history(&self, chain: Chain, address: &str, request: HistoryRequest) -> Result<(Vec<Transaction>, usize), String> {
         if address.is_empty() || !address.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':')) {
             return Err("Invalid address for history lookup".into());
+        }
+        if chain == Chain::HyperCore {
+            return self.hypercore_history(address, request).await;
         }
         let provider: Arc<dyn ChainTraits> = if chain == Chain::Sui {
             let transport = AlienGrpcTransport::new(Arc::new(super::transport::Transport::new()));
@@ -120,6 +174,16 @@ impl WalletNetwork {
                 .await
                 .map_err(|error| format!("Routescan history lookup failed · {}", crate::debug_log::client_error_reason(&error)))?;
             TransactionsResult::TransactionRequests(page.ethereum_requests()?)
+        } else if chain == Chain::Hyperliquid {
+            let query = serde_json::json!({"address": address, "limit": LIMIT});
+            let page: HypurrScanPage = http_client("https://trace.hypurrscan.io".into())
+                .post("/api/v1/indexed/transactions", &query)
+                .await
+                .map_err(|error| format!("HypurrScan history lookup failed · {}", crate::debug_log::client_error_reason(&error)))?;
+            if !page.success {
+                return Err("HypurrScan history lookup failed".into());
+            }
+            TransactionsResult::TransactionRequests(page.transactions.into_iter().take(LIMIT).map(|tx| TransactionIdRequest::new(chain, tx.tx_hash, None)).collect())
         } else if chain.chain_type() == ChainType::Ethereum {
             return Err("Address lookup unavailable here. Add a hash instead.".into());
         } else {
@@ -181,6 +245,18 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "queries public HyperEVM mainnet history"]
+    async fn hyperevm_history_live() {
+        check_live_history(Chain::Hyperliquid, "0xBA4D1d35bCe0e8F28E5a3403e7a0b996c5d50AC4").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "queries public HyperCore mainnet history"]
+    async fn hypercore_history_live() {
+        check_live_history(Chain::HyperCore, "0xBA4D1d35bCe0e8F28E5a3403e7a0b996c5d50AC4").await;
+    }
+
+    #[tokio::test]
     #[ignore = "queries public Ethereum mainnet history"]
     async fn ethereum_history_live() {
         check_live_history(Chain::Ethereum, "0x000000000000000000000000000000000000dead").await;
@@ -220,6 +296,20 @@ mod tests {
         let row = checked_transaction(Chain::Bitcoin, "mine", None, tx).unwrap();
         assert_eq!(row.direction, primitives::TransactionDirection::Incoming);
         assert_eq!(row.value, 60u32.into());
+    }
+
+    #[test]
+    fn hypercore_history_accepts_scoped_fill_ids() {
+        let digest = format!("0x{}", "ab".repeat(32));
+        let mut row = Transaction::mock();
+        row.id.chain = Chain::HyperCore;
+        row.asset_id.chain = Chain::HyperCore;
+        row.id.hash = format!("{digest}:42");
+        row.from = "0xAbC".into();
+        assert!(checked_transaction(Chain::HyperCore, "0xabc", None, row.clone()).is_ok());
+        assert!(checked_transaction(Chain::HyperCore, "other", None, row).is_err());
+        assert!(!valid_hash(Chain::HyperCore, &format!("{digest}:not-an-order")));
+        assert!(!valid_hash(Chain::Hyperliquid, &format!("{digest}:42")));
     }
 
     #[test]

@@ -14,9 +14,12 @@ use crate::models::response::TransactionBroadcastResponse;
 use crate::models::spot::SpotMeta;
 use crate::models::token::SpotToken;
 use crate::models::transaction_id::{HyperCoreSignedOrderId, HyperCoreTransactionId};
+use crate::models::user::{HistoryDelta, LedgerUpdate};
 use crate::perpetual_formatter::usdc_value;
 use crate::provider::fee_calculator::builder_fee_rate;
 use crate::provider::transaction_state_mapper::{order_action_fill, prepare_perpetual_fill};
+use gem_evm::address::validate_address;
+use primitives::known_assets::HYPERCORE_PERPETUAL_USDC;
 
 const BUILDER_FEE_RATE_TOLERANCE: f64 = 0.01;
 const PREVIOUS_BUILDER_FEE_BPS: [u32; 2] = [43, 50];
@@ -45,6 +48,76 @@ pub fn map_signed_transaction_broadcast(request: &[u8], response: serde_json::Va
 pub fn map_signed_order_fills(order: &HyperCoreSignedOrderId, fills: Vec<UserFill>) -> Vec<UserFill> {
     let order_id = order.oid.or_else(|| order_action_fill(&fills, order.nonce).map(|fill| fill.oid));
     fills.into_iter().filter(|fill| Some(fill.oid) == order_id).collect()
+}
+
+fn ledger_amount(amount: String, decimals: u32) -> Option<BigUint> {
+    if decimals > u128::MAX.ilog10() || !amount.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    BigNumberFormatter::value_from_amount_exact(amount, decimals).ok()
+}
+
+fn ledger_token<'a>(tokens: &'a [SpotToken], name: &str) -> Option<&'a SpotToken> {
+    let mut matches = tokens.iter().filter(|item| item.name == name);
+    let token = matches.next()?;
+    matches.next().is_none().then_some(token)
+}
+
+pub(crate) fn map_ledger_transfer(address: &str, entry: LedgerUpdate<HistoryDelta>, tokens: &[SpotToken]) -> Option<Transaction> {
+    if let HistoryDelta::SpotTransfer { user, destination, .. } | HistoryDelta::InternalTransfer { user, destination, .. } = &entry.delta
+        && (!validate_address(user) || !validate_address(destination))
+    {
+        return None;
+    }
+    let usdc = &*HYPERCORE_PERPETUAL_USDC;
+    let (from, to, asset_id, amount, decimals, fee, fee_id) = match entry.delta {
+        HistoryDelta::SpotTransfer {
+            token,
+            amount,
+            user,
+            destination,
+            fee,
+            fee_token,
+        } => {
+            let asset = ledger_token(tokens, &token)?;
+            let id = asset.asset_id(Chain::HyperCore);
+            let fee_asset = match fee_token.as_deref() {
+                Some("") | None => asset,
+                Some(name) => ledger_token(tokens, name)?,
+            };
+            let fee = ledger_amount(fee, fee_asset.wei_decimals)?;
+            let (fee_id, fee) = fee_asset.asset_id(Chain::HyperCore).mirror_to_native(fee);
+            (user, destination, id, amount, asset.wei_decimals, fee, fee_id)
+        }
+        HistoryDelta::InternalTransfer { user, destination, usdc: amount } => (user, destination, usdc.id.clone(), amount, usdc.decimals, BigUint::default(), usdc.id.clone()),
+        HistoryDelta::Deposit { usdc: amount } => (String::new(), address.to_owned(), usdc.id.clone(), amount, usdc.decimals, BigUint::default(), usdc.id.clone()),
+        HistoryDelta::Withdraw { usdc: amount, fee } => {
+            let fee = ledger_amount(fee, usdc.decimals)?;
+            (address.to_owned(), String::new(), usdc.id.clone(), amount, usdc.decimals, fee, usdc.id.clone())
+        }
+        HistoryDelta::Other => return None,
+    };
+    if !from.eq_ignore_ascii_case(address) && !to.eq_ignore_ascii_case(address) {
+        return None;
+    }
+    let value = ledger_amount(amount, decimals)?;
+    let (asset_id, value) = asset_id.mirror_to_native(value);
+    let created_at = DateTime::checked_from_timestamp_millis(i64::try_from(entry.time).ok()?)?;
+    Some(Transaction::new(
+        entry.hash,
+        asset_id,
+        from,
+        to,
+        None,
+        TransactionType::Transfer,
+        TransactionState::Confirmed,
+        fee,
+        fee_id,
+        value,
+        None,
+        None,
+        created_at,
+    ))
 }
 
 pub fn map_user_fills(address: &str, fills: Vec<UserFill>, spot_meta: Option<&SpotMeta>) -> Vec<Transaction> {
@@ -180,6 +253,20 @@ mod tests {
         PerpetualDirection, TransactionType,
         asset_constants::{HYPERCORE_PERPETUAL_USDC_ASSET_ID, HYPERCORE_SPOT_USDC_ASSET_ID},
     };
+
+    #[test]
+    fn test_map_ledger_transfer() {
+        let data = include_str!("../../testdata/user_non_funding_ledger_updates_spot_transfer.json");
+        let meta = spot_meta();
+        let mut entries: Vec<LedgerUpdate<HistoryDelta>> = serde_json::from_str(data).unwrap();
+        let entry = entries.remove(0);
+        assert_eq!(map_ledger_transfer("0x0000000000000000000000000000000000000001", entry.clone(), &meta.tokens), None);
+        let tx = map_ledger_transfer("0x9edcf9ff72088db8130c2512e5b4d3b5f34ceaf4", entry, &meta.tokens).unwrap();
+        assert_eq!(tx.asset_id, *HYPERCORE_SPOT_USDC_ASSET_ID);
+        assert_eq!(tx.value, BigUint::from(100_000_000u64));
+        assert_eq!(ledger_amount("1e999999999".into(), 8), None);
+        assert_eq!(ledger_amount("0.0000001".into(), 6), None);
+    }
 
     fn spot_meta() -> SpotMeta {
         serde_json::from_str(include_str!("../../testdata/spot_meta_spot_swap.json")).unwrap()

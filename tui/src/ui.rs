@@ -3108,6 +3108,9 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
 
     let rows = &history.rows;
     let mut lines = vec![Line::from(history.address.as_str())];
+    if history.chain == Chain::HyperCore {
+        lines.push(Line::from("Fetch and Add check recent trades and transfers by address.").fg(MUTED));
+    }
     if app.network.history_uses_zelcore(history.chain) {
         lines.push(Line::from("Fetch sends the address to Zelcore. Add sends the hash.").fg(MUTED));
     }
@@ -3116,6 +3119,8 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
             lines.push(Line::from("[f] Fetch  [a] Add hash  [↑/↓] Select  [Esc] Close").fg(Color::Cyan));
             if history.chain == Chain::Ethereum {
                 lines.push(Line::from("Fetch shares this address with Routescan").fg(MUTED));
+            } else if history.chain == Chain::Hyperliquid {
+                lines.push(Line::from("Fetch shares this address and your IP with HypurrScan").fg(MUTED));
             } else if history.chain == Chain::Sui {
                 lines.push(Line::from("Fetch shares this address with graphql.mainnet.sui.io").fg(MUTED));
             }
@@ -3133,7 +3138,14 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
         lines.push(Line::from(history.status.as_str()).fg(WARN));
     }
     if let Some(row) = rows.get(history.selected) {
-        lines.push(Line::from(format!("{} of {}   {:?}   {:?}", history.selected + 1, rows.len(), row.direction, row.state)).fg(Color::Green));
+        let activity = |entry: &wallet_session::storage::HistoryEntry| {
+            if history.chain == Chain::HyperCore && entry.id.hash.contains(':') {
+                "Trade".to_owned()
+            } else {
+                format!("{:?}", entry.direction)
+            }
+        };
+        lines.push(Line::from(format!("{} of {}   {}   {:?}", history.selected + 1, rows.len(), activity(row), row.state)).fg(Color::Green));
         lines.push(Line::from(row.id.hash.as_str()));
         let amount = |row: &wallet_session::storage::HistoryEntry| {
             if let Some(asset) = app.portfolio.assets.iter().find(|asset| asset.id == row.asset_id)
@@ -3153,7 +3165,7 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
             let date = chrono::DateTime::from_timestamp(tx.created_at.timestamp(), 0).map(|date| date.format("%Y-%m-%d %H:%M UTC").to_string()).unwrap_or_default();
             let selected = index == history.selected;
             let marker = if selected { ">" } else { " " };
-            let line = Line::from(format!("{marker} {date}  {:?}  {}  {:.12}…", tx.direction, amount(tx), tx.id.hash));
+            let line = Line::from(format!("{marker} {date}  {}  {}  {:.12}…", activity(tx), amount(tx), tx.id.hash));
             lines.push(if selected { line.fg(Color::Cyan) } else { line });
         }
     } else if matches!(history.mode, HistoryMode::Browse) {
