@@ -138,6 +138,12 @@ fn valid_hash(chain: Chain, hash: &str) -> bool {
 
 fn checked_transaction(asset: &AssetId, address: &str, expected: Option<&str>, mut transaction: Transaction) -> Result<Transaction, LookupError> {
     let chain = asset.chain;
+    // Core returns BCH inputs and outputs without the CashAddr prefix.
+    let address = if chain == Chain::BitcoinCash {
+        address.strip_prefix(primitives::BITCOINCASH_PREFIX).unwrap_or(address)
+    } else {
+        address
+    };
     let evm = matches!(chain.chain_type(), ChainType::Ethereum | ChainType::HyperCore);
     let matches = |a: &str, b: &str| a == b || (evm && a.eq_ignore_ascii_case(b));
     if transaction.id.chain != chain || transaction.asset_id.chain != chain || !valid_hash(chain, transaction.hash()) || expected.is_some_and(|hash| !matches(hash, transaction.hash())) {
@@ -228,6 +234,8 @@ async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, asset: &As
 fn zelcore_history_url(chain: Chain, node: &str) -> Option<&'static str> {
     let url = match chain {
         Chain::Bitcoin => "https://blockbook.btc.zelcore.io",
+        Chain::BitcoinCash => "https://blockbook.bch.zelcore.io",
+        Chain::Litecoin => "https://blockbook.ltc.zelcore.io",
         Chain::Doge => "https://blockbook.doge.zelcore.io",
         Chain::Zcash => "https://blockbook.zec.zelcore.io",
         _ => return None,
@@ -442,8 +450,12 @@ mod tests {
             assert_eq!(zelcore_history_url(Chain::Doge, &region.url(Chain::Doge)), Some("https://blockbook.doge.zelcore.io"));
             assert_eq!(zelcore_history_url(Chain::Zcash, &region.url(Chain::Zcash)), Some("https://blockbook.zec.zelcore.io"));
             assert_eq!(zelcore_history_url(Chain::Zcash, &region.url(Chain::Bitcoin)), None);
-            assert_eq!(zelcore_history_url(Chain::Litecoin, &region.url(Chain::Litecoin)), None);
+            assert_eq!(zelcore_history_url(Chain::BitcoinCash, &region.url(Chain::BitcoinCash)), Some("https://blockbook.bch.zelcore.io"));
+            assert_eq!(zelcore_history_url(Chain::Litecoin, &region.url(Chain::Litecoin)), Some("https://blockbook.ltc.zelcore.io"));
+            assert_eq!(zelcore_history_url(Chain::Litecoin, &region.url(Chain::BitcoinCash)), None);
         }
+        assert_eq!(zelcore_history_url(Chain::BitcoinCash, "https://custom.example/bch"), None);
+        assert_eq!(zelcore_history_url(Chain::Litecoin, "https://custom.example/ltc"), None);
         assert_eq!(zelcore_history_url(Chain::Doge, "https://custom.example/doge"), None);
         assert_eq!(zelcore_history_url(Chain::Bitcoin, "https://custom.example/bitcoin"), None);
         assert_eq!(zelcore_history_url(Chain::Zcash, "https://custom.example/zcash"), None);
@@ -563,6 +575,26 @@ mod tests {
         assert_eq!(matched.rows[0].id, tx.id);
         drop(network);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bitcoin_cash_history_matches_both_cashaddr_forms() {
+        let short = "qqm3kh5j8ptj2y4ryglk0j83t6jkcjk7x52kgzvh4q";
+        let asset = Chain::BitcoinCash.as_asset_id();
+        let output = |address: &str, value: u32| primitives::TransactionUtxoInput {
+            address: address.into(),
+            value: value.into(),
+        };
+        let mut tx = Transaction::mock_utxo(vec![output("sender", 100)], vec![output(short, 90)]);
+        tx.id.chain = asset.chain;
+        tx.asset_id = asset.clone();
+        tx.id.hash = "ab".repeat(32);
+        for address in [short, "bitcoincash:qqm3kh5j8ptj2y4ryglk0j83t6jkcjk7x52kgzvh4q"] {
+            let row = checked_transaction(&asset, address, Some(tx.hash()), tx.clone()).unwrap();
+            assert_eq!(row.direction, primitives::TransactionDirection::Incoming);
+            assert_eq!(row.value, 90u32.into());
+        }
+        assert!(checked_transaction(&asset, "bitcoincash:other", None, tx).is_err());
     }
 
     #[test]

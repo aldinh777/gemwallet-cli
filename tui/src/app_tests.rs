@@ -411,6 +411,12 @@ async fn link_history_live() {
 }
 
 #[tokio::test]
+#[ignore = "queries public Bitcoin Cash and Litecoin history, run alone"]
+async fn bch_ltc_history_live() {
+    check_history_live(&[(Chain::BitcoinCash, "bitcoincash:qqm3kh5j8ptj2y4ryglk0j83t6jkcjk7x52kgzvh4q"), (Chain::Litecoin, "ltc1qhzjptwpym9afcdjhs7jcz6fd0jma0l0rc0e5yr")]).await;
+}
+
+#[tokio::test]
 #[ignore = "queries public Dogecoin and X Layer providers, run alone"]
 async fn doge_xlayer_history_live() {
     check_history_live(&[(Chain::Doge, "DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L"), (Chain::XLayer, "0xd382cf611164ecbede5d9abeb718699e3d48f960")]).await;

@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**31 of 58 networks tested** · 27 untested
+**33 of 58 networks tested** · 25 untested
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -44,6 +44,8 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] Dogecoin (DOGE) · `doge`
 - [x] X Layer (OKB) · `xlayer`
 - [x] TRON (TRX) · `tron`
+- [x] Bitcoin Cash (BCH) · `bitcoincash`
+- [x] Litecoin (LTC) · `litecoin`
 
 Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only. HyperEVM, X Layer and TRON passed both native and token history checks, including SPYx on X Layer and USDT on TRON.
 
@@ -51,9 +53,7 @@ Monero history comes from the local scan. Ethereum coverage applies to Ethereum 
 
 ### Bitcoin family
 
-- [ ] Bitcoin Cash (BCH) · `bitcoincash`
 - [ ] Dash (DASH) · `dash`
-- [ ] Litecoin (LTC) · `litecoin`
 
 ### EVM
 
