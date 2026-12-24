@@ -10,6 +10,7 @@ use primitives::{AssetId, Chain, ChainType, Transaction, TransactionIdRequest, T
 use serde::Deserialize;
 use std::sync::Arc;
 
+mod cosmos;
 mod erc20;
 mod indexed;
 mod tron;
@@ -120,7 +121,7 @@ fn valid_hash(chain: Chain, hash: &str) -> bool {
     let hex = |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
     match chain {
         Chain::Bittensor | Chain::Polkadot => return hash.strip_prefix("0x").is_some_and(hex),
-        Chain::Injective | Chain::Cardano | Chain::Tron => return hex(hash),
+        Chain::Cosmos | Chain::Celestia | Chain::Injective | Chain::Cardano | Chain::Tron => return hex(hash),
         _ => {}
     }
     match chain.chain_type() {
@@ -231,8 +232,14 @@ async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, asset: &As
     checked_transaction(asset, address, Some(&hash), transaction)
 }
 
+pub fn uses_routescan(chain: Chain) -> bool {
+    matches!(chain, Chain::Ethereum | Chain::AvalancheC | Chain::Mantle)
+}
+
 fn archive_history_url(chain: Chain, node: &str) -> Option<&'static str> {
     match (chain, node.trim_end_matches('/')) {
+        (Chain::Cosmos, "https://cosmos-rest.publicnode.com") => Some("https://api.cosmoshub-4-archive.citizenweb3.com"),
+        (Chain::Celestia, "https://celestia-rest.publicnode.com") => Some("https://public-celestia-lcd.numia.xyz"),
         (Chain::ZkSync, "https://zksync.drpc.org") => Some("https://mainnet.era.zksync.io"),
         (Chain::Ink, "https://rpc-qnd.inkonchain.com") => Some("https://rpc-gel.inkonchain.com"),
         _ => None,
@@ -343,13 +350,16 @@ impl WalletNetwork {
             self.provider(chain).map_err(|_| "RPC setup failed")?
         };
         if let HistoryRequest::Hash(hash) = request {
+            let hash = if matches!(chain, Chain::Cosmos | Chain::Celestia) { hash.to_ascii_uppercase() } else { hash };
             let transaction = resolve(self, provider.as_ref(), asset, address, TransactionIdRequest::new(chain, hash, None)).await.map_err(LookupError::message)?;
             return Ok(HistoryFetch {
                 rows: vec![transaction],
                 ..Default::default()
             });
         }
-        let result = if matches!(chain, Chain::Ethereum | Chain::AvalancheC) {
+        let result = if archive.is_some() && matches!(chain, Chain::Cosmos | Chain::Celestia) {
+            TransactionsResult::Transactions(cosmos::history(http_client(node), asset, address).await?)
+        } else if uses_routescan(chain) {
             let page = http_client("https://api.routescan.io".into())
                 .get::<RoutescanPage>(&format!("/v2/network/mainnet/evm/{}/address/{address}/transactions?limit={LIMIT}", chain.network_id()))
                 .await
@@ -385,7 +395,7 @@ impl WalletNetwork {
             TransactionsResult::TransactionRequests(requests) => {
                 stream::iter(requests.into_iter().take(LIMIT))
                     .map(|request| resolve(self, provider.as_ref(), asset, address, request))
-                    .buffer_unordered(if chain == Chain::SmartChain { 2 } else { 4 })
+                    .buffer_unordered(if matches!(chain, Chain::SmartChain | Chain::Mantle) { 2 } else { 4 })
                     .collect()
                     .await
             }
@@ -460,7 +470,12 @@ mod tests {
 
     #[test]
     fn history_replaces_only_the_affected_default_rpcs() {
-        for (chain, target) in [(Chain::ZkSync, "https://mainnet.era.zksync.io"), (Chain::Ink, "https://rpc-gel.inkonchain.com")] {
+        for (chain, target) in [
+            (Chain::Cosmos, "https://api.cosmoshub-4-archive.citizenweb3.com"),
+            (Chain::Celestia, "https://public-celestia-lcd.numia.xyz"),
+            (Chain::ZkSync, "https://mainnet.era.zksync.io"),
+            (Chain::Ink, "https://rpc-gel.inkonchain.com"),
+        ] {
             let nodes = primitives::node_config::get_nodes_for_chain(chain);
             assert_eq!(archive_history_url(chain, &nodes[0].url), Some(target));
             assert_eq!(archive_history_url(chain, "https://custom.example"), None);

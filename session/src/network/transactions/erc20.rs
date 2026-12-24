@@ -288,7 +288,7 @@ pub(super) async fn history(node: String, asset: &AssetId, contract: &str, addre
             let rows = resolve(&rpc, asset, &address, hash).await.map_err(LookupError::message)?;
             return Ok(HistoryFetch { rows, ..Default::default() });
         }
-        HistoryRequest::Address if matches!(chain, Chain::Ethereum | Chain::AvalancheC) => indexed_hashes(chain, &address, &contract).await?,
+        HistoryRequest::Address if super::uses_routescan(chain) => indexed_hashes(chain, &address, &contract).await?,
         HistoryRequest::Address if chain == Chain::SmartChain => binplorer_hashes(&address, &contract).await?,
         HistoryRequest::Address => recent_hashes(&rpc, chain, &address, &contract, archive).await?,
     };

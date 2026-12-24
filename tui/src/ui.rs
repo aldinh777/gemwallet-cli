@@ -3144,7 +3144,7 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
                     "Fetch sends the address to TronGrid for confirmed TRX transfers."
                 };
                 lines.push(Line::from(notice).fg(MUTED));
-            } else if matches!(chain, Chain::Ethereum | Chain::AvalancheC) {
+            } else if wallet_session::network::uses_routescan(chain) {
                 let notice = if history.asset.id.is_token() {
                     "Fetch shares this address and token contract with Routescan"
                 } else {

@@ -374,6 +374,9 @@ async fn history_discloses_lookup_before_fetch() {
         (Chain::Hyperliquid, "HYPE", "Fetch shares this address and your IP with HypurrScan"),
         (Chain::HyperCore, "HYPE", "Fetch and Add check recent trades and transfers by address."),
         (Chain::SmartChain, "BNB", "Fetch shares this address and your IP with Binplorer"),
+        (Chain::Cosmos, "ATOM", "Fetch and Add use https://api.cosmoshub-4-archive.citizenweb3.com"),
+        (Chain::Celestia, "TIA", "Fetch and Add use https://public-celestia-lcd.numia.xyz"),
+        (Chain::Mantle, "MNT", "Fetch shares this address with Routescan"),
         (Chain::AvalancheC, "AVAX", "Fetch shares this address with Routescan"),
         (Chain::XLayer, "OKB", "Checks up to 3 recent OKB balance changes"),
         (Chain::ZkSync, "ETH", "Fetch and Add use https://mainnet.era.zksync.io"),
@@ -392,6 +395,8 @@ async fn history_discloses_lookup_before_fetch() {
         let (mut app, dir) = test_app("history_notice");
         let address = match chain {
             Chain::Tron => TRON_ADDRESS,
+            Chain::Cosmos => COSMOS_ADDRESS,
+            Chain::Celestia => CELESTIA_ADDRESS,
             _ => INDEXED_ADDRESSES.iter().find(|(network, _)| *network == chain).map_or("0xBA4D1d35bCe0e8F28E5a3403e7a0b996c5d50AC4", |(_, address)| *address),
         };
         app.wallet_service.watch_address("History", chain, address).unwrap();
@@ -414,6 +419,25 @@ async fn history_discloses_lookup_before_fetch() {
 async fn link_history_live() {
     let mut logs = wallet_session::debug_log::request_logs();
     check_token_history_live(&mut logs, Chain::Ethereum, "0x28c6c06298d514db089934071355e5743bf21d60", "0x514910771af9ca656af840dff83e8264ecf986ca", "LINK", 18).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Mantle history, run alone"]
+async fn mantle_history_live() {
+    check_history_live(&[(Chain::Mantle, "0x56ab44739fc696994d16ef9715ef7a69d3eebebf")]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Mantle USDC history, run alone"]
+async fn mantle_usdc_history_live() {
+    let mut logs = wallet_session::debug_log::request_logs();
+    check_token_history_live(&mut logs, Chain::Mantle, "0xee12e312878b74b2c17d80516128d7868f80365b", "0x09Bc4E0D864854c6aFB6eB9A9cdF58aC190D0dF9", "USDC", 6).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Cosmos and Celestia history, run alone"]
+async fn cosmos_celestia_history_live() {
+    check_history_live(&[(Chain::Cosmos, COSMOS_ADDRESS), (Chain::Celestia, CELESTIA_ADDRESS)]).await;
 }
 
 #[tokio::test]
@@ -547,6 +571,8 @@ async fn tron_native_history_live() {
     check_history_live(&[(Chain::Tron, TRON_ADDRESS)]).await;
 }
 
+const COSMOS_ADDRESS: &str = "cosmos1cvh8mpz04az0x7vht6h6ekksg8wd650r39ltwj";
+const CELESTIA_ADDRESS: &str = "celestia1cvh8mpz04az0x7vht6h6ekksg8wd650rq0wm5l";
 const TRON_ADDRESS: &str = "TBKwjUtXVsX1r724C1V52nocBgtioDjx9u";
 const INDEXED_ADDRESSES: &[(Chain, &str)] = &[
     (Chain::Injective, "inj13u6g7vqgw074mgmf2ze2cadzvkz9snlwcrtq8a"),
@@ -580,7 +606,7 @@ async fn check_history_live(cases: &[(Chain, &str)]) {
             let mut count = 0;
             while let Ok(log) = logs.try_recv() {
                 let details = log.request.as_ref().unwrap();
-                assert_eq!(details.status, Some(200), "{chain} {} {:?}", log.message, details.note);
+                assert_eq!(details.status, Some(200), "{chain} request {count} {} {:?}", log.message, details.note);
                 assert!(log.level == wallet_session::debug_log::LogLevel::Info, "{chain} {} {:?}", log.message, details.note);
                 count += 1;
             }

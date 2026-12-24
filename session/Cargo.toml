@@ -29,6 +29,7 @@ chain_traits = { path = "../core/crates/chain_traits" }
 coingecko = { path = "../core/crates/coingecko" }
 gem_api = { path = "../core/crates/gem_api" }
 gem_client = { path = "../core/crates/gem_client" }
+gem_cosmos = { path = "../core/crates/gem_cosmos", features = ["rpc"] }
 gem_derivation = { path = "../core/crates/gem_derivation" }
 gem_evm = { path = "../core/crates/gem_evm" }
 gem_hash = { path = "../core/crates/gem_hash" }
