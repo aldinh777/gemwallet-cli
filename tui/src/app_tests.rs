@@ -363,6 +363,26 @@ async fn multi_recipient_send_review() {
 }
 
 #[tokio::test]
+async fn sui_history_discloses_indexer_before_lookup() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let (mut app, dir) = test_app("sui_history");
+    app.wallet_service.watch_address("Sui", Chain::Sui, "0x93f65b8c16c263343bbf66cf9f8eef69cb1dbc92d13f0c331b0dcaeb76b4aab6").unwrap();
+    app.reload_active_wallet_data();
+    app.onboarding = None;
+    app.tab = Tab::Portfolio;
+    app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: "SUI".into(), chain_index: 0 };
+    let mut terminal = Terminal::new(TestBackend::new(100, 28)).unwrap();
+    for (key, notice) in [('t', "Fetch shares this address with graphql.mainnet.sui.io"), ('a', "If RPC fails, graphql.mainnet.sui.io receives the hash")] {
+        app.handle_input(Command::Character(key).into());
+        terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+        let screen = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(screen.contains(notice));
+    }
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn test_receive_freeze_outputs() {
     use primitives::{TransactionFee, TransactionLoadData, TransactionLoadMetadata, UTXO};
     use ratatui::{Terminal, backend::TestBackend};
@@ -1712,6 +1732,51 @@ async fn test_monero_checkpoint_persists_and_lock_rejects_late_scan() {
     let rendered = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
     assert!(rendered.contains("Receive XMR on Monero (monero)"));
     assert!(rendered.contains("Monero  1 XMR ($297.00)"));
+    assert!(rendered.contains("[t] History"));
+    app.handle_input(Command::Character('t').into());
+    for key in ['a', 'f'] {
+        app.handle_input(Command::Character(key).into());
+        assert!(matches!(app.modal, Some(Modal::MoneroHistory { .. })));
+    }
+    terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+    let history = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+    assert!(history.contains("Block 100   Net change: +1 XMR"));
+    assert!(history.contains(&"03".repeat(32)) && !history.contains(&"04".repeat(32)));
+    assert!(!history.contains("[f] Fetch") && !history.contains("[a] Add hash"));
+
+    let mut updated = serde_json::to_value(&saved.scan).unwrap();
+    updated["outputs"][0]["spent"] = serde_json::json!({"height": 101, "transaction": ([5u8; 32])});
+    updated["outputs"].as_array_mut().unwrap().push(serde_json::json!({
+        "height": 101,
+        "transaction": ([5u8; 32]),
+        "key_image": ([6u8; 32]),
+        "amount": 250_000_000_000u64,
+        "unlock": "Standard",
+        "spent": null
+    }));
+    updated["blocks"].as_array_mut().unwrap().push(serde_json::json!({"height": 101, "hash": ([7u8; 32])}));
+    let mut progress = saved.clone();
+    progress.scan = serde_json::from_value(updated).unwrap();
+    app.handle_background(BackgroundEvent::MoneroProgress {
+        wallet_id: wallet.id.clone(),
+        request,
+        state: progress,
+        tip: 103,
+    });
+    assert!(matches!(app.modal, Some(Modal::MoneroHistory { selected: 1, .. })));
+    app.handle_input(Command::Up.into());
+    terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+    let outgoing = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+    assert!(outgoing.contains("Block 101   Net change: -0.75 XMR"));
+    assert!(outgoing.contains(&"05".repeat(32)) && outgoing.contains("Local scan · Syncing"));
+    app.handle_input(Command::Down.into());
+    app.handle_background(BackgroundEvent::MoneroScanned {
+        wallet_id: wallet.id.clone(),
+        request,
+        result: Ok((Some(saved.clone()), 101)),
+    });
+    assert!(matches!(&app.modal, Some(Modal::MoneroHistory { transfers: Ok(rows), selected: 0, .. }) if rows.len() == 1));
+    app.handle_input(Command::Back.into());
     assert!(!rendered.contains("[w] Swap") && !rendered.contains("Explorer:"));
     assert!(rendered.contains("[y] Copy Address  [c] Coin Control  [R] Rescan"));
     for line in crate::qr::render_qr_lines(&address).unwrap() {
@@ -1865,6 +1930,11 @@ async fn test_monero_checkpoint_persists_and_lock_rejects_late_scan() {
     assert_eq!(app.portfolio_screen, PortfolioScreen::AssetReceive { symbol: "XMR".into(), chain_index: 0 });
     assert!(app.modal.is_none());
     assert!(app.active_monero_wallet().unwrap().scan.history().unwrap().is_empty());
+    app.handle_input(Command::Character('t').into());
+    terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
+    let empty = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+    assert!(empty.contains("No transactions in scanned blocks"));
+    app.handle_input(Command::Back.into());
     assert!(app.monero_tip.is_none());
     let reset = LocalStore::open(Some(dir.clone())).unwrap().monero_wallet(&wallet.id).unwrap();
     assert_eq!(reset.scan.next_height().unwrap(), 50);
@@ -1872,7 +1942,10 @@ async fn test_monero_checkpoint_persists_and_lock_rejects_late_scan() {
     app.on_tick();
     assert!(testkit::scan_running(&app));
 
-    app.lock_wallet();
+    app.handle_input(Command::Character('t').into());
+    assert!(matches!(app.modal, Some(Modal::MoneroHistory { .. })));
+    app.handle_input(Command::Character('L').into());
+    assert!(matches!(app.modal, Some(Modal::Unlock { .. })));
     assert!(!testkit::scan_running(&app));
     scan.apply_block(gem_monero::ScannedBlock {
         height: 101,

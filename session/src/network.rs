@@ -221,9 +221,11 @@ fn sum_hypercore_balances(balances: impl IntoIterator<Item = (i64, String)>) -> 
 
 mod contract;
 mod history;
+mod transactions;
 pub use history::ReferenceMarkets;
 #[cfg(test)]
 pub use history::XbtReference;
+pub(crate) use transactions::HistoryRequest;
 mod swap;
 mod transport;
 pub(crate) use transport::http_client;

@@ -34,6 +34,16 @@ Contacts are shared across wallets in the same data directory and included in [e
 
 ## Receive
 
+[Transaction history test coverage by network](TRANSACTION_HISTORY_TESTS.md)
+
+Press `t` on Receive for transaction history across assets at the selected address and network. The view opens with saved history, or starts empty on first use. Opening it makes no network request. Except on Monero, press `f` to request up to 20 recent transactions or `a` to enter a transaction hash and press Enter. Use Up and Down to inspect results. Esc cancels input or closes the view.
+
+Monero history uses only the unlocked wallet’s local scan. The list updates as blocks arrive and covers scanned blocks from the restore point. Each entry shows the block height, transaction hash and net XMR change, including returned change and fees. A rescan rebuilds the list. Fetch and manual hash entry are unavailable on Monero.
+
+Fetching shares the public address with the network’s history provider. For Bitcoin and transparent Zcash addresses with a Gemnodes endpoint, Fetch sends the public address to Zelcore Blockbook and Add sends the hash there. A custom node for either network handles both lookups when selected. Sui sends the address to `graphql.mainnet.sui.io` for history. Hash lookup tries the selected Sui RPC first and sends the hash to GraphQL if the RPC request fails. Ethereum uses Routescan for recent direct transactions and the configured RPC for details. Other EVM networks support hash lookup only. Provider coverage varies. Missing results do not prove an address has no activity. Hash lookup checks the returned network, hash and transaction participants against the selected account. Unconfirmed or unsupported transactions may be unavailable.
+
+Fetched transactions and manually added hashes persist in `state.json` per wallet, network and address. Backups include this history. Refreshes update matching hashes and keep older entries. Deleting a wallet removes its history. History does not change saved payment status or pending transaction recovery.
+
 On Receive, the chain list and address details show the total of available, staked, frozen and locked funds for each address. When any funds are staked, frozen or locked, the details show the available amount and each nonzero component on separate rows, with the token amount and its value in the selected currency. Press `s` to open Send with the selected address and network. Send uses only the available amount. Enter and `l` stay on Receive.
 
 The address panel shows `y` Copy Address above the QR code. Depending on the network and wallet, it also shows `c` Coin Control, `A` Activate or `R` Rescan. The top bar shows `f` Fetch Addresses on supported networks.

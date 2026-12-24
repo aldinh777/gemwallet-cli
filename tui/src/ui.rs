@@ -1505,19 +1505,21 @@ fn render_receive(frame: &mut Frame, area: Rect, app: &mut App, symbol: &str, ch
             _ => false,
         });
 
-    let actions = if watching {
-        Line::default()
-    } else {
-        let mut actions = vec![("[s]", " Send", !unsupported_contract)];
+    let mut actions = Vec::new();
+    if !watching {
+        actions.push(("[s]", " Send", !unsupported_contract));
         if !local_scan {
             let can_swap = !unsupported_contract && selected_holding.is_some_and(|holding| app.can_swap_from(&holding.asset.id, &holding.address));
             actions.push(("[w]", " Swap", can_swap));
         }
-        if supports_fetch_addresses {
-            actions.push(("[f]", " Fetch Addresses", true));
-        }
-        action_shortcuts(&actions)
-    };
+    }
+    if selected_holding.is_some() {
+        actions.push(("[t]", " History", true));
+    }
+    if supports_fetch_addresses {
+        actions.push(("[f]", " Fetch Addresses", true));
+    }
+    let actions = action_shortcuts(&actions);
     let mut footer = shortcut_hints("[r] Refresh");
     if !local_scan || !app.monero_only() {
         footer.spans.extend(shortcut_hints("  [d] Remove").spans);
@@ -3060,6 +3062,107 @@ fn render_picker_options(frame: &mut Frame, area: Rect, title: &str, items: Vec<
     frame.render_widget(Paragraph::new(hints).style(Style::default().fg(MUTED)), help);
 }
 
+fn monero_net_change(transfer: &gem_monero::WalletTransfer) -> String {
+    let sign = match transfer.received.cmp(&transfer.spent) {
+        std::cmp::Ordering::Less => "-",
+        std::cmp::Ordering::Greater => "+",
+        std::cmp::Ordering::Equal => "",
+    };
+    match BigNumberFormatter::plain_value(transfer.received.abs_diff(transfer.spent), 12) {
+        Ok(value) => format!("{sign}{value} XMR"),
+        Err(_) => "— XMR".into(),
+    }
+}
+
+fn render_monero_history(frame: &mut Frame, area: Rect, app: &App, address: &str, transfers: Result<&[gem_monero::WalletTransfer], &String>, selected: usize) {
+    use ratatui::style::Stylize;
+
+    let mut lines = vec![Line::from(address), shortcut_hints("[↑/↓] Select  [Esc] Close")];
+    if let Some(holding) = app.receive_selected_holding() {
+        lines.push(Line::from(format!("Local scan · {}", presentation::scan_status(app, &holding))).fg(MUTED));
+    }
+    match transfers {
+        Err(error) => lines.push(Line::from(error.as_str()).fg(DANGER)),
+        Ok([]) => lines.push(Line::from("No transactions in scanned blocks").fg(MUTED)),
+        Ok(rows) => {
+            let row = &rows[selected];
+            lines.push(Line::from(format!("{} of {}   Block {}   Net change: {}", selected + 1, rows.len(), row.height, monero_net_change(row))).fg(ACCENT));
+            lines.push(Line::from(gem_encoding::encode_hex(row.transaction)));
+            lines.push(Line::from("Net change includes change outputs and fees.").fg(MUTED));
+            lines.push(Line::default());
+            let visible = usize::from(area.height).saturating_sub(lines.len() + 5).max(1);
+            let start = selected.saturating_sub(visible - 1);
+            for (index, tx) in rows.iter().enumerate().skip(start).take(visible) {
+                let marker = if index == selected { ">" } else { " " };
+                let line = Line::from(format!("{marker} Block {:<9}  {:<23}  {}…", tx.height, monero_net_change(tx), gem_encoding::encode_hex(&tx.transaction[..6])));
+                lines.push(if index == selected { line.fg(ACCENT) } else { line });
+            }
+        }
+    }
+    frame.render_widget(Paragraph::new(lines).block(Block::bordered().title("Transaction history — Monero")).wrap(Wrap { trim: false }), area);
+}
+
+fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_session::app::TransactionHistory) {
+    use ratatui::style::Stylize;
+    use wallet_session::app::HistoryMode;
+
+    let rows = &history.rows;
+    let mut lines = vec![Line::from(history.address.as_str())];
+    if app.network.history_uses_zelcore(history.chain) {
+        lines.push(Line::from("Fetch sends the address to Zelcore. Add sends the hash.").fg(MUTED));
+    }
+    match &history.mode {
+        HistoryMode::Browse => {
+            lines.push(Line::from("[f] Fetch  [a] Add hash  [↑/↓] Select  [Esc] Close").fg(Color::Cyan));
+            if history.chain == Chain::Ethereum {
+                lines.push(Line::from("Fetch shares this address with Routescan").fg(MUTED));
+            } else if history.chain == Chain::Sui {
+                lines.push(Line::from("Fetch shares this address with graphql.mainnet.sui.io").fg(MUTED));
+            }
+        }
+        HistoryMode::Hash(hash) => {
+            lines.push(Line::from("[Enter] Check hash  [Esc] Cancel").fg(Color::Cyan));
+            if history.chain == Chain::Sui {
+                lines.push(Line::from("If RPC fails, graphql.mainnet.sui.io receives the hash").fg(MUTED));
+            }
+            lines.push(Line::from(format!("Hash: {hash}▏")));
+        }
+        HistoryMode::Loading(_) => lines.push(Line::from("Loading transactions…  [Esc] Cancel").fg(Color::Cyan)),
+    }
+    if !history.status.is_empty() {
+        lines.push(Line::from(history.status.as_str()).fg(WARN));
+    }
+    if let Some(row) = rows.get(history.selected) {
+        lines.push(Line::from(format!("{} of {}   {:?}   {:?}", history.selected + 1, rows.len(), row.direction, row.state)).fg(Color::Green));
+        lines.push(Line::from(row.id.hash.as_str()));
+        let amount = |row: &wallet_session::storage::HistoryEntry| {
+            if let Some(asset) = app.portfolio.assets.iter().find(|asset| asset.id == row.asset_id)
+                && let Ok(value) = BigNumberFormatter::plain_value(&row.value, asset.decimals)
+            {
+                return format!("{value} {}", asset.symbol);
+            }
+            format!("{} base units", row.value)
+        };
+        lines.push(Line::from(format!("{}   {}", amount(row), row.asset_id)));
+        lines.push(Line::from(format!("From: {}", row.from)));
+        lines.push(Line::from(format!("To: {}", row.to)));
+        lines.push(Line::from(""));
+        let visible = usize::from(area.height).saturating_sub(lines.len() + 4).max(1);
+        let start = history.selected.saturating_sub(visible - 1);
+        for (index, tx) in rows.iter().enumerate().skip(start).take(visible) {
+            let date = chrono::DateTime::from_timestamp(tx.created_at.timestamp(), 0).map(|date| date.format("%Y-%m-%d %H:%M UTC").to_string()).unwrap_or_default();
+            let selected = index == history.selected;
+            let marker = if selected { ">" } else { " " };
+            let line = Line::from(format!("{marker} {date}  {:?}  {}  {:.12}…", tx.direction, amount(tx), tx.id.hash));
+            lines.push(if selected { line.fg(Color::Cyan) } else { line });
+        }
+    } else if matches!(history.mode, HistoryMode::Browse) {
+        lines.push(Line::from("No transactions loaded").fg(MUTED));
+    }
+    let block = Block::bordered().title(format!("Transaction history — {}", history.chain));
+    frame.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
+}
+
 fn render_output_picker(frame: &mut Frame, area: Rect, app: &App, picker: &wallet_session::app::OutputPicker) {
     use wallet_session::app::{OutputSource, PickerScan};
     let width = usize::from(area.width.saturating_sub(2)).max(1);
@@ -3441,7 +3544,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         centered_dialog(area, 84, 13)
     } else if area.width < 72 || area.height < 22 || matches!(modal, Modal::Search { .. }) {
         area
-    } else if matches!(modal, Modal::Outputs(_)) {
+    } else if matches!(modal, Modal::Outputs(_) | Modal::History(_) | Modal::MoneroHistory { .. }) {
         centered_rect(94, 84, area)
     } else if matches!(modal, Modal::UnlockSaveWarning { .. }) {
         centered_dialog(area, 42, 6)
@@ -3472,6 +3575,8 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
 
     match modal {
         Modal::Contract(form) => render_contract(frame, box_area, form),
+        Modal::History(history) => render_history(frame, box_area, app, history),
+        Modal::MoneroHistory { address, transfers, selected, .. } => render_monero_history(frame, box_area, app, address, transfers.as_deref(), *selected),
         Modal::Outputs(picker) => render_output_picker(frame, box_area, app, picker),
         Modal::Swap(form) => render_swap(frame, area, app, form),
         Modal::DisplayCurrency { choices, selected, search, searching } => {
@@ -5032,6 +5137,40 @@ mod tests {
         assert!(receive_text.contains("Arbitrum  0.5 ETH"));
         assert!(receive_text.contains("0.500000123456789012 ETH | $1,000.00"));
         assert!(!receive_text.contains("[H]"));
+        assert!(receive_text.contains("[t] History"));
+        app.handle_input(Command::Character('t').into());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert!(buffer_text(terminal.backend().buffer()).contains("No transactions loaded"));
+        app.handle_input(Command::Character('a').into());
+        app.handle_paste("0x1234");
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert!(buffer_text(terminal.backend().buffer()).contains("Hash: 0x1234"));
+        app.handle_input(Command::Submit.into());
+        let request_id = |app: &App| {
+            let Some(Modal::History(history)) = &app.modal else { panic!("history closed") };
+            let wallet_session::app::HistoryMode::Loading(task) = &history.mode else { panic!("no request") };
+            task.id()
+        };
+        let canceled = request_id(&app);
+        app.handle_input(Command::Back.into());
+        app.handle_input(Command::Character('t').into());
+        app.handle_input(Command::Character('f').into());
+        let current = request_id(&app);
+        let mut row = primitives::Transaction::mock();
+        row.id.chain = Chain::Arbitrum;
+        row.asset_id.chain = Chain::Arbitrum;
+        app.handle_background(wallet_session::app::BackgroundEvent::HistoryFound(canceled, Ok((vec![row.clone()], 0))));
+        assert_eq!(request_id(&app), current);
+        app.handle_background(wallet_session::app::BackgroundEvent::HistoryFound(current, Ok((vec![row.clone(), row], 1))));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let history = buffer_text(terminal.backend().buffer());
+        assert!(history.contains("1 of 1") && history.contains("1 unavailable") && history.contains("0x1234567890abcdef"));
+        app.handle_input(Command::Back.into());
+        app.handle_input(Command::Character('t').into());
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        let reopened = buffer_text(terminal.backend().buffer());
+        assert!(reopened.contains("0x1234567890abcdef") && !reopened.contains("Loading transactions"));
+        app.handle_input(Command::Back.into());
 
         let holding = app.receive_selected_holding().unwrap();
         let mut balance = app.portfolio.holding_balance(&holding.asset, &holding.address).unwrap().clone();
@@ -5741,9 +5880,15 @@ mod tests {
         narrow.draw(|frame| render(frame, &mut app)).unwrap();
         let narrow_receive = buffer_text(narrow.backend().buffer());
         assert!(narrow_receive.contains("[s] Send  [w] Swap"));
+        app.handle_input(Command::Character('t').into());
+        narrow.draw(|frame| render(frame, &mut app)).unwrap();
+        assert!(buffer_text(narrow.backend().buffer()).contains("Fetch sends the address to Zelcore"));
+        app.handle_input(Command::Back.into());
         for screen in [&btc_receive_text, &narrow_receive] {
             let (header, details) = screen.split_once("Address, Balance & QR").unwrap();
             let (before_qr, _) = details.split_once('▄').unwrap();
+            assert!(header.contains("[t] History"));
+            assert!(!details.contains("[t] History"));
             assert!(header.contains("[f] Fetch Addresses"));
             assert!(!details.contains("[f] Fetch Addresses"));
             for action in ["[y] Copy Address", "[c] Coin Control"] {

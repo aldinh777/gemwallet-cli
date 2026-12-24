@@ -31,7 +31,7 @@ use crate::contacts::{ContactEditor, ContactField, ContactRecipient, RecipientCh
 use crate::contract::{ContractField, ContractForm};
 use crate::debug_log::{DebugLog, LogLevel, error_reason};
 use crate::message::MessageFormat;
-use crate::network::{BalanceFetchUpdate, ChainScanStatus, HypercoreBalances, HypercoreTokenBalance, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, TransferRequest, WalletNetwork};
+use crate::network::{BalanceFetchUpdate, ChainScanStatus, HistoryRequest, HypercoreBalances, HypercoreTokenBalance, NodeCheckSummary, NodeOverview, PreparedTransfer, PriceFetchOutcome, TransferRequest, WalletNetwork};
 
 use crate::statistics::{Statistics, StatisticsUpdate};
 use crate::storage::{GroupChange, LocalStore};
@@ -1267,7 +1267,52 @@ pub enum PickerScan<T> {
     Finished(Result<T, String>),
 }
 
+pub struct TransactionHistory {
+    wallet_id: WalletId,
+    pub rows: Vec<crate::storage::HistoryEntry>,
+    pub chain: Chain,
+    pub address: String,
+    pub selected: usize,
+    pub mode: HistoryMode,
+    pub status: String,
+}
+
+pub enum HistoryMode {
+    Browse,
+    Hash(String),
+    Loading(tokio::task::JoinHandle<()>),
+}
+
+impl Drop for TransactionHistory {
+    fn drop(&mut self) {
+        if let HistoryMode::Loading(task) = &self.mode {
+            task.abort();
+        }
+    }
+}
+
+impl TransactionHistory {
+    fn append(&mut self, text: &str) {
+        if let HistoryMode::Hash(hash) = &mut self.mode {
+            if hash.len() + text.len() > 128 || !text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+                self.status = "Invalid hash input".into();
+                hash.clear();
+            } else {
+                hash.push_str(text);
+                self.status.clear();
+            }
+        }
+    }
+}
+
 pub enum Modal {
+    History(Box<TransactionHistory>),
+    MoneroHistory {
+        wallet_id: WalletId,
+        address: String,
+        transfers: Result<Vec<gem_monero::WalletTransfer>, String>,
+        selected: usize,
+    },
     Contract(Box<ContractForm>),
     Outputs(Box<OutputPicker>),
     DisplayCurrency {
@@ -1531,6 +1576,7 @@ pub enum BackgroundEvent {
         refresh_id: u64,
         outcome: PriceFetchOutcome,
     },
+    HistoryFound(tokio::task::Id, Result<(Vec<primitives::Transaction>, usize), String>),
     OutputsFound(tokio::task::Id, Result<(AssetBalance, Vec<AccountOutput>), String>),
     TokensFound(tokio::task::Id, Result<crate::network::TokenDiscovery, String>),
     TokenAdded {
@@ -2154,6 +2200,9 @@ impl App {
             self.starknet_account_types = starknet_account_types(active_wallet.as_ref());
         }
         if self.portfolio.select_wallet(active_wallet) {
+            if matches!(self.modal, Some(Modal::History(_) | Modal::MoneroHistory { .. })) {
+                self.modal = None;
+            }
             self.stop_monero();
             self.portfolio_screen = PortfolioScreen::Overview;
             self.opened_portfolio_group = None;
@@ -2344,6 +2393,16 @@ impl App {
     pub fn active_monero_wallet(&self) -> Option<crate::storage::MoneroWalletState> {
         let wallet = self.portfolio.active_wallet.as_ref()?;
         self.store.monero_wallet(&wallet.id).filter(|state| !state.disabled)
+    }
+
+    fn refresh_monero_history(&mut self, updated: &WalletId) {
+        if let Some(Modal::MoneroHistory { wallet_id, address, transfers, selected }) = &mut self.modal
+            && wallet_id == updated
+        {
+            let previous = transfers.as_ref().ok().and_then(|rows| rows.get(*selected)).map(|row| row.transaction);
+            *transfers = self.store.monero_history(wallet_id, address);
+            *selected = previous.and_then(|hash| transfers.as_ref().ok()?.iter().position(|row| row.transaction == hash)).unwrap_or_default();
+        }
     }
 
     pub fn monero_only(&self) -> bool {
@@ -2848,7 +2907,10 @@ impl App {
                 }
                 self.monero_tip = Some(tip);
                 match self.store.cache_monero_wallet(&wallet_id, state) {
-                    Ok(()) => self.monero_dirty_wallet = Some(wallet_id),
+                    Ok(()) => {
+                        self.refresh_monero_history(&wallet_id);
+                        self.monero_dirty_wallet = Some(wallet_id);
+                    }
                     Err(error) => {
                         self.stop_monero();
                         self.monero_error = Some(error);
@@ -2865,6 +2927,7 @@ impl App {
                         Some(state) => {
                             self.monero_dirty_wallet = None;
                             self.store.save_monero_wallet(&wallet_id, state)?;
+                            self.refresh_monero_history(&wallet_id);
                             if self.tab == Tab::Statistics {
                                 self.statistics.update_monero_balance(&wallet_id, &self.store);
                             }
@@ -3125,6 +3188,32 @@ impl App {
                     }
                 }
             }
+            BackgroundEvent::HistoryFound(request, result) => {
+                if let Some(Modal::History(history)) = &mut self.modal
+                    && let HistoryMode::Loading(task) = &history.mode
+                    && task.id() == request
+                {
+                    history.mode = HistoryMode::Browse;
+                    history.status = match result {
+                        Err(error) => error,
+                        Ok((rows, skipped)) => {
+                            let count = rows.len();
+                            let single = (count == 1).then(|| rows[0].id.clone());
+                            if let Err(error) = self.store.save_history(&history.wallet_id, history.chain, &history.address, rows) {
+                                history.status = format!("History not saved: {error}");
+                                return;
+                            }
+                            history.rows = self.store.transaction_history(&history.wallet_id, history.chain, &history.address);
+                            history.selected = single.and_then(|id| history.rows.iter().position(|row| row.id == id)).unwrap_or_default();
+                            if count == 0 && skipped == 0 {
+                                "No results. Provider coverage varies.".into()
+                            } else {
+                                format!("{count} matched, {skipped} unavailable or unrelated")
+                            }
+                        }
+                    };
+                }
+            }
             BackgroundEvent::OutputsFound(request, result) => {
                 if let Some(Modal::Outputs(picker)) = &mut self.modal
                     && let OutputSource::Network { scan, .. } = &mut picker.source
@@ -3352,6 +3441,10 @@ impl App {
         if let Some(Modal::Search { query, selected, .. }) = &mut self.modal {
             query.extend(text.chars().filter(|c| !c.is_control()));
             *selected = 0;
+            return;
+        }
+        if let Some(Modal::History(history)) = &mut self.modal {
+            history.append(text.trim());
             return;
         }
         if self.paste_swap_amount(text) {
@@ -4337,6 +4430,31 @@ impl App {
                     };
                     self.spawn_check_starknet_status(false);
                 }
+            }
+            Command::Character('t') if key.modifiers.is_empty() => {
+                let Some(wallet) = &self.portfolio.active_wallet else { return };
+                if monero {
+                    if !self.wallet_service.is_unlocked() {
+                        self.set_status("Unlock to view Monero history.", true);
+                        return;
+                    }
+                    self.modal = Some(Modal::MoneroHistory {
+                        wallet_id: wallet.id.clone(),
+                        address: selected.address.clone(),
+                        transfers: self.store.monero_history(&wallet.id, &selected.address),
+                        selected: 0,
+                    });
+                    return;
+                }
+                self.modal = Some(Modal::History(Box::new(TransactionHistory {
+                    wallet_id: wallet.id.clone(),
+                    rows: self.store.transaction_history(&wallet.id, selected.asset.chain(), &selected.address),
+                    chain: selected.asset.chain(),
+                    address: selected.address.clone(),
+                    selected: 0,
+                    mode: HistoryMode::Browse,
+                    status: String::new(),
+                })));
             }
             Command::Character('c') if key.modifiers.is_empty() && selected.supports_outputs() => self.open_outputs(&selected.asset, &selected.address),
             Command::Character('e') if key.modifiers.is_empty() => {
@@ -5842,6 +5960,7 @@ impl App {
             && matches!(
                 modal,
                 Modal::Outputs(_)
+                    | Modal::MoneroHistory { .. }
                     | Modal::ConfirmSend { .. }
                     | Modal::UnlockSaveWarning { .. }
                     | Modal::ExportSecretReveal { .. }
@@ -5931,6 +6050,64 @@ impl App {
                 Command::Character(ch) if key.modifiers.is_empty() || key.modifiers == Modifiers::SHIFT => form.append(&ch.to_string()),
                 _ => {}
             },
+            Modal::MoneroHistory { transfers, selected, .. } => match navigation {
+                Command::Back | Command::Character('h') => return,
+                Command::Down | Command::Character('j') => {
+                    let count = transfers.as_ref().map_or(0, Vec::len);
+                    *selected = (*selected + step).min(count.saturating_sub(1));
+                }
+                Command::Up | Command::Character('k') => *selected = selected.saturating_sub(step),
+                _ => {}
+            },
+            Modal::History(history) => {
+                let request = match (&mut history.mode, key.command) {
+                    (HistoryMode::Hash(_), Command::Back) => {
+                        history.mode = HistoryMode::Browse;
+                        history.status.clear();
+                        None
+                    }
+                    (_, Command::Back) => return,
+                    (HistoryMode::Hash(hash), Command::Erase) => {
+                        hash.pop();
+                        None
+                    }
+                    (HistoryMode::Hash(hash), Command::Submit) if !hash.is_empty() => Some(HistoryRequest::Hash(std::mem::take(hash))),
+                    (HistoryMode::Hash(_), Command::Character(c)) if key.modifiers.is_empty() || key.modifiers == Modifiers::SHIFT => {
+                        history.append(&c.to_string());
+                        None
+                    }
+                    (HistoryMode::Browse, Command::Character('a')) if key.modifiers.is_empty() => {
+                        history.status.clear();
+                        history.mode = HistoryMode::Hash(String::new());
+                        None
+                    }
+                    (HistoryMode::Browse, Command::Character('f')) if key.modifiers.is_empty() => Some(HistoryRequest::Address),
+                    (HistoryMode::Browse, Command::Down | Command::Character('j')) => {
+                        history.selected = (history.selected + 1).min(history.rows.len().saturating_sub(1));
+                        None
+                    }
+                    (HistoryMode::Browse, Command::Up | Command::Character('k')) => {
+                        history.selected = history.selected.saturating_sub(1);
+                        None
+                    }
+                    (HistoryMode::Browse | HistoryMode::Loading(_), _) if is_lock_shortcut(key) => {
+                        self.lock_wallet();
+                        return;
+                    }
+                    _ => None,
+                };
+                if let Some(request) = request {
+                    let network = self.network.clone();
+                    let tx = self.event_tx.clone();
+                    let chain = history.chain;
+                    let address = history.address.clone();
+                    history.status.clear();
+                    history.mode = HistoryMode::Loading(tokio::spawn(async move {
+                        let result = network.transaction_history(chain, &address, request).await;
+                        let _ = tx.send(BackgroundEvent::HistoryFound(tokio::task::id(), result));
+                    }));
+                }
+            }
             Modal::Outputs(picker) => {
                 if matches!(navigation, Command::Back | Command::Character('h' | 'r')) {
                     if let OutputSource::Network { scan: PickerScan::Loading(task), .. } = &picker.source {

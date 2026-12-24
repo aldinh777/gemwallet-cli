@@ -63,6 +63,8 @@ pub struct LocalState {
     #[serde(default)]
     pub transactions: HashMap<String, Vec<Transaction>>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    transaction_history: HashMap<String, Vec<HistoryEntry>>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     uncertain_sends: HashMap<String, String>,
     #[serde(default)]
     pub preferences: HashMap<String, String>,
@@ -74,6 +76,20 @@ pub struct LocalState {
     monero: HashMap<String, MoneroWalletState>,
     #[serde(default)]
     pending_monero: HashMap<String, gem_monero::rpc::transfer::SignedTransfer>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    address: String,
+    pub id: primitives::TransactionId,
+    pub asset_id: AssetId,
+    pub from: String,
+    pub to: String,
+    pub value: num_bigint::BigUint,
+    pub direction: TransactionDirection,
+    pub state: primitives::TransactionState,
+    pub created_at: DateTime,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -421,6 +437,16 @@ impl LocalStore {
         self.lock_state().monero.get(&wallet_id.id()).cloned()
     }
 
+    pub(crate) fn monero_history(&self, wallet_id: &WalletId, address: &str) -> Result<Vec<gem_monero::WalletTransfer>, String> {
+        let state = self.lock_state();
+        let saved = state
+            .monero
+            .get(&wallet_id.id())
+            .filter(|saved| !saved.disabled && saved.address == address)
+            .ok_or("Monero scan unavailable for this address")?;
+        saved.scan.history().map_err(|error| error.to_string())
+    }
+
     pub fn monero_enabled(&self, wallet_id: &WalletId) -> bool {
         self.lock_state().monero.get(&wallet_id.id()).is_some_and(|state| !state.disabled)
     }
@@ -759,6 +785,7 @@ impl LocalStore {
         state.balances.remove(&key);
         state.account_balances.remove(&key);
         state.transactions.remove(&key);
+        state.transaction_history.remove(&key);
         state.uncertain_sends.remove(&key);
         state.monero_derivations.remove(&key);
         state.monero.remove(&key);
@@ -785,6 +812,7 @@ impl LocalStore {
         state.account_balances.clear();
         state.frozen_utxos.clear();
         state.transactions.clear();
+        state.transaction_history.clear();
         state.uncertain_sends.clear();
         state.monero_derivations.clear();
         state.monero.clear();
@@ -1059,6 +1087,48 @@ impl LocalStore {
             .filter(|tx| matches!(tx.transaction_type, TransactionType::Swap | TransactionType::Transfer | TransactionType::AssetActivation) && !tx.state.is_completed())
     }
 
+    pub(crate) fn transaction_history(&self, wallet: &WalletId, chain: Chain, address: &str) -> Vec<HistoryEntry> {
+        self.lock_state()
+            .transaction_history
+            .get(&wallet.id())
+            .into_iter()
+            .flatten()
+            .filter(|row| row.id.chain == chain && row.address == address)
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn save_history(&self, wallet: &WalletId, chain: Chain, address: &str, rows: Vec<Transaction>) -> Result<(), String> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut current = self.lock_state();
+        if current.current_wallet().is_none_or(|active| &active.id != wallet) {
+            return Err("Wallet changed during lookup".into());
+        }
+        let mut state = current.clone();
+        let saved = state.transaction_history.entry(wallet.id()).or_default();
+        for row in rows {
+            if row.id.chain != chain || row.asset_id.chain != chain {
+                return Err("History network mismatch".into());
+            }
+            saved.retain(|old| old.address != address || old.id != row.id);
+            saved.push(HistoryEntry {
+                address: address.to_owned(),
+                id: row.id,
+                asset_id: row.asset_id,
+                from: row.from,
+                to: row.to,
+                value: row.value,
+                direction: row.direction,
+                state: row.state,
+                created_at: row.created_at,
+            });
+        }
+        saved.sort_by_key(|row| std::cmp::Reverse(row.created_at));
+        self.commit(&mut current, state)
+    }
+
     pub fn wallet_transactions(&self, wallet_id: &WalletId) -> Vec<Transaction> {
         let mut txs = self.lock_state().transactions.get(&wallet_id.id()).cloned().unwrap_or_default();
         txs.sort_by_key(|tx| std::cmp::Reverse(tx.created_at));
@@ -1295,7 +1365,7 @@ fn remove_retired_chain(state: &mut Value, chain: &str) -> bool {
         });
     }
 
-    for field in ["assets", "balances", "accountBalances", "transactions", "derivedWallets", "moneroDerivations", "monero", "pendingMonero"] {
+    for field in ["assets", "balances", "accountBalances", "transactions", "transactionHistory", "derivedWallets", "moneroDerivations", "monero", "pendingMonero"] {
         let Some(entries) = state.get_mut(field).and_then(Value::as_object_mut) else { continue };
         let count = entries.len();
         entries.retain(|key, entry| !retired_wallet(key) && (field != "derivedWallets" || !entry["sourceWalletId"].as_str().is_some_and(retired_wallet)));
@@ -1303,7 +1373,7 @@ fn remove_retired_chain(state: &mut Value, chain: &str) -> bool {
 
         for entry in entries.values_mut() {
             match field {
-                "assets" | "transactions" => {
+                "assets" | "transactions" | "transactionHistory" => {
                     if let Some(records) = entry.as_array_mut() {
                         let count = records.len();
                         records.retain(|record| !["id", "assetId", "feeAssetId"].iter().any(|key| retired_reference(&record[*key])));
@@ -1372,6 +1442,63 @@ mod tests {
     fn temp_dir(name: &str) -> PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("gemwallet_tui_test_{name}_{nanos}"))
+    }
+
+    #[test]
+    fn fetched_history_survives_restart_without_tracking_payments() {
+        let dir = temp_dir("history");
+        let store = LocalStore::open_exclusive(Some(dir.clone())).unwrap();
+        let wallet = Wallet::mock();
+        let other = Wallet::mock_with_id(WalletId::Multicoin("other".into()), &[Chain::Ethereum]);
+        store.upsert_wallet(wallet.clone(), vec![]).unwrap();
+        let chain = Chain::Ethereum;
+        let mut tx = Transaction::mock();
+        tx.state = primitives::TransactionState::Pending;
+        store.save_history(&wallet.id, chain, "address", vec![tx.clone(), tx.clone()]).unwrap();
+        store.save_history(&wallet.id, chain, "also-mine", vec![tx.clone()]).unwrap();
+        let mut second = tx.clone();
+        second.id.hash = "second".into();
+        store.save_history(&wallet.id, chain, "address", vec![second]).unwrap();
+        store.upsert_wallet(other.clone(), vec![]).unwrap();
+        store.set_current_wallet_id(other.id.clone()).unwrap();
+        assert!(store.save_history(&wallet.id, chain, "address", vec![tx.clone()]).is_err());
+        drop(store);
+
+        let store = LocalStore::open_exclusive(Some(dir.clone())).unwrap();
+        assert!(store.transaction_history(&other.id, chain, "address").is_empty());
+        store.set_current_wallet_id(wallet.id.clone()).unwrap();
+        assert!(store.transaction_history(&wallet.id, Chain::Base, "address").is_empty());
+        assert!(store.transaction_history(&wallet.id, chain, "other").is_empty());
+        assert!(store.pending_transactions(&wallet.id).next().is_none());
+        let rows = store.transaction_history(&wallet.id, chain, "address");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].value, tx.value);
+        tx.state = primitives::TransactionState::Confirmed;
+        store.save_history(&wallet.id, chain, "address", vec![tx.clone()]).unwrap();
+        let rows = store.transaction_history(&wallet.id, chain, "address");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.iter().find(|row| row.id == tx.id).unwrap().state, tx.state);
+        assert_eq!(store.transaction_history(&wallet.id, chain, "also-mine")[0].state, primitives::TransactionState::Pending);
+        store.delete_wallet(&wallet.id).unwrap();
+        assert!(store.transaction_history(&wallet.id, chain, "address").is_empty());
+        drop(store);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_history_save_preserves_previous_results() {
+        let dir = temp_dir("history_write");
+        let store = LocalStore::open(Some(dir.clone())).unwrap();
+        let wallet = Wallet::mock();
+        store.upsert_wallet(wallet.clone(), vec![]).unwrap();
+        let mut tx = Transaction::mock();
+        store.save_history(&wallet.id, Chain::Ethereum, "address", vec![tx.clone()]).unwrap();
+        fs::create_dir(dir.join("state.json.tmp")).unwrap();
+        tx.id.hash = "second".into();
+        assert!(store.save_history(&wallet.id, Chain::Ethereum, "address", vec![tx]).is_err());
+        assert_eq!(store.transaction_history(&wallet.id, Chain::Ethereum, "address").len(), 1);
+        drop(store);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
