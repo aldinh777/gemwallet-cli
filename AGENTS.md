@@ -6,17 +6,27 @@ Guidance for Coding Agents (Claude Code, Codex, etc.) collaborating in this TUI-
 
 The user's task defines scope and authorization. Shared rules apply to both agents; platform guides specialize them, not silently contradict them. Current subsystem contracts govern design; nearby code provides examples, not permission to copy a known violation. Agent memory and external skills are advisory and must be checked against these sources. When guidance disagrees, resolve it from the current contract and source, fix the stale rule, and ask only if a product or security decision remains unresolved.
 
+## Token Efficiency
+
+- Work solo unless the user explicitly requests delegation.
+- Use targeted searches and read relevant sections once. Reuse existing context while it remains current.
+- Script repetitive edits when the transformation is predictable. Inspect the result for exceptions.
+- Filter verbose output to failures and summaries. Use temporary logs only for non-sensitive output.
+- Run focused checks while editing and the full required checks once at completion. Repeat affected checks after fixes. Keep all wallet security and correctness checks.
+- Keep updates and handoffs concise. Include material risks and verification gaps.
+
 ## Skills
 
 `task-workflow.md`, `cross-platform-awareness.md`, and `engineering-principles.md` apply to every task. The rest are load-on-demand; the one-line description tells you when.
 
-- [Task Workflow](skills/task-workflow.md) — Scope, investigation, Core → TUI implementation order, verification, cleanup rounds, handoff, and guide maintenance
-- [Cross-Platform Awareness](skills/cross-platform-awareness.md) — Contracts between Core and the TUI
+- [Task Workflow](skills/task-workflow.md) — Scope, investigation, implementation order, verification, cleanup and handoff
+- [Cross-Platform Awareness](skills/cross-platform-awareness.md) — Contracts between Core, the wallet session and both interfaces
 - [Engineering Principles](skills/engineering-principles.md) — Ownership, reuse, minimal abstractions, and test intent
 - [Project Overview](skills/project-overview.md) — Repo layout, layer architecture, and ownership boundaries
 - [Development Commands](skills/development-commands.md) — Terminal builds, tests, local installation and documentation commands
 - [Quality Checks](skills/quality-checks.md) — Iteration and closing check matrices per change type
 - [Localization](skills/localization.md) — Shared Fluent catalogs and Core message formatting
+- [Translation Review](.agents/skills/translation-review/SKILL.md) — Translation accuracy, regional usage and UI fit
 - [Code Review](skills/code-review.md) — Review checklist for correctness, conventions, parity, and adversarial security hardening
 - [Security](skills/security.md) — Wallet-critical security rules for key material, signing, auth, and transaction handling
 - [Commits and Pull Requests](skills/commits-and-pull-requests.md) — Commit messages, PR titles and bodies, and which publish actions a request covers
@@ -36,7 +46,7 @@ Subsystem references live in [docs/](docs). Read the relevant one before changin
 
 - [CLI guide](docs/CLI.md) and [network directory](docs/CHAINS.md) — terminal usage, account formats and feature coverage
 - [Developer guide](docs/development/README.md) — CLI screens, actions and failure handling
-- [Architecture](docs/development/ARCHITECTURE.md) — Core and terminal ownership contracts
+- [Architecture](docs/development/ARCHITECTURE.md) — Core, wallet session, terminal and browser ownership
 - [Performance](docs/development/PERFORMANCE.md) — terminal responsiveness and measurement
 - [Deep links](docs/development/INTEGRATIONS.md#recipient-input-and-deep-links) — recipient input in Contacts and Core URL routing
 - [Dynode](docs/development/DYNODE.md) — optional RPC proxy usage and configuration
@@ -56,4 +66,4 @@ This is a crypto wallet. Treat security-sensitive changes as high risk by defaul
 
 ## Task Completion
 
-Follow [Task Workflow](skills/task-workflow.md#4-verify-the-actual-result) for verification, both cleanup rounds, and handoff; [Quality Checks](skills/quality-checks.md) defines the required commands. Review wallet-critical changes with [Security](skills/security.md#review-checklist).
+Follow [Task Workflow](skills/task-workflow.md#3-run-a-tight-implementation-loop) for cleanup, verification and handoff. [Quality Checks](skills/quality-checks.md) defines the required commands. Review wallet-critical changes with [Security](skills/security.md#review-checklist).

@@ -22,12 +22,11 @@ Do not hard-wrap prose in docs, skills, commit messages, or PR bodies. Keep one 
 
 ## 3. Run a Tight Implementation Loop
 
-- Change the owner, then consumers: Core and tests → TUI. Apply [Cross-Platform Awareness](cross-platform-awareness.md).
-- Use narrow checks from [Quality Checks](quality-checks.md) while iterating. Preserve working checkpoints at Core → TUI boundaries.
-- Delegate bounded independent searches or verbose verification when useful. The implementing agent still reads the affected owner and callers; delegation does not replace understanding them.
+- Change the owner and its tests before consumers. Follow [Cross-Platform Awareness](cross-platform-awareness.md) and preserve working checkpoints between layers.
+- Apply [Token Efficiency](../AGENTS.md#token-efficiency) throughout the task. When the user requests delegation, assign independent tasks with narrow scope and concise results.
 - When a design is rejected, re-examine ownership and remove that path before replacing it. Resolve failures from evidence, not stacked workarounds.
 - Keep output focused. After compaction, recover scope, changes, decisions, and checks from the checkpoint and diff; reread guidance only if missing, changed, or newly relevant.
-- **Cleanup round one**, before the closing verification batch: review the whole diff for unnecessary abstractions, duplicate paths, dead code, stale fixtures, imports, and inconsistent naming. Every new symbol needs a current consumer or contract. Keep cleanup within the task.
+- Before closing checks, review the task diff for unnecessary abstractions, duplicate paths, dead code, stale fixtures, unused imports, inconsistent naming and debugging leftovers. Every new symbol needs a current consumer or contract. Keep cleanup within the task.
 
 ## 4. Verify the Actual Result
 
@@ -37,8 +36,7 @@ Do not hard-wrap prose in docs, skills, commit messages, or PR bodies. Keep one 
 
 ## 5. Hand Off a Reproducible State
 
-- **Cleanup round two**, after verification: read each hunk as a reviewer. Remove remaining redundancy, unused API, comments prohibited by the style guide, and debugging leftovers. Rerun affected checks if source changes.
-- Inspect final diff and status. Report changes, exact commands/results, proof, missing proof and why, skipped or blocked checks, and risks. For wallet-critical flows, explicitly surface skipped records, swallowed errors, and untested branches.
+- Confirm final status and review any changes since the first review, including formatter edits. Report changes, commands, results, risks and reasons for missing proof. For wallet-critical flows, explicitly surface skipped records, swallowed errors, and untested branches.
 - Leave changes uncommitted and external systems unchanged unless the user authorized those actions.
 - Local checks are the gate, not CI. Push only after every applicable local check passes, then let CI run in the background and start the next task instead of waiting on it. Name the checks that only CI can run in the handoff, and treat a CI failure as a finding for the next commit.
 - A PR body fills in [the PR template](../.github/pull_request_template.md), whoever or whatever opens it: `gh pr create --body` does not read that file, so read it first. Title and body follow [Commits](commits-and-pull-requests.md#commits): everyday words, never the mechanism. Keep its What, Expected, Before and After table for every change someone can see, and its Before and After terminal captures for every screen change.
