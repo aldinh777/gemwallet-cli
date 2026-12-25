@@ -7,13 +7,14 @@ use primitives::{
 };
 use serde::Deserialize;
 
+mod axelar;
 mod cardano;
 mod injective;
 mod polkadot;
 
 fn normalize_hash(chain: Chain, raw: &str) -> String {
     match chain {
-        Chain::Injective => raw.strip_prefix("0x").unwrap_or(raw).to_ascii_uppercase(),
+        Chain::Axelar | Chain::Injective => raw.strip_prefix("0x").unwrap_or(raw).to_ascii_uppercase(),
         _ => raw.to_ascii_lowercase(),
     }
 }
@@ -35,7 +36,8 @@ pub(super) async fn history(network: &WalletNetwork, asset: &AssetId, address: &
         Chain::Cardano => cardano::lookup(address, expected).await?,
         Chain::Injective => injective::lookup(address, expected).await?,
         Chain::Bittensor => bittensor(address, expected).await?,
-        Chain::Polkadot => polkadot::lookup(network.active_url(chain), address, expected).await?,
+        Chain::Axelar => axelar::lookup(network.active_url(chain), address, expected).await?,
+        Chain::Kusama | Chain::Polkadot => polkadot::lookup(chain, network.active_url(chain), address, expected).await?,
         _ => unreachable!(),
     };
     let results: Vec<_> = rows.into_iter().map(|tx| checked_transaction(asset, address, expected, tx)).collect();

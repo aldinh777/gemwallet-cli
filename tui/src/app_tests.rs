@@ -368,6 +368,8 @@ async fn history_discloses_lookup_before_fetch() {
     for (chain, symbol, notice) in [
         (Chain::Tron, "TRX", "Fetch sends the address to TronGrid"),
         (Chain::Bittensor, "TAO", "Fetch and Add send the address to api.tao.com"),
+        (Chain::Kusama, "KSM", "Fetch and Add send the address to Statescan"),
+        (Chain::Axelar, "AXL", "Fetch sends the address to Axelarscan"),
         (Chain::Polkadot, "DOT", "Fetch and Add send the address to Statescan"),
         (Chain::Cardano, "ADA", "Fetch sends the address to Koios"),
         (Chain::Injective, "INJ", "Fetch sends the address to Injective Explorer"),
@@ -378,6 +380,7 @@ async fn history_discloses_lookup_before_fetch() {
         (Chain::Celestia, "TIA", "Fetch and Add use https://public-celestia-lcd.numia.xyz"),
         (Chain::Aptos, "APT", "Fetch sends the address to the Aptos Labs indexer"),
         (Chain::SeiEvm, "SEI", "Fetch shares this address with SeiScan"),
+        (Chain::Plasma, "XPL", "Checks 3 recent account changes"),
         (Chain::Sonic, "S", "Checks 3 recent account changes"),
         (Chain::Mantle, "MNT", "Fetch shares this address with Routescan"),
         (Chain::AvalancheC, "AVAX", "Fetch shares this address with Routescan"),
@@ -398,6 +401,8 @@ async fn history_discloses_lookup_before_fetch() {
         let (mut app, dir) = test_app("history_notice");
         let address = match chain {
             Chain::Tron => TRON_ADDRESS,
+            Chain::Kusama => KUSAMA_ADDRESS,
+            Chain::Axelar => AXELAR_ADDRESS,
             Chain::Aptos => APTOS_ADDRESS,
             Chain::Cosmos => COSMOS_ADDRESS,
             Chain::Celestia => CELESTIA_ADDRESS,
@@ -573,6 +578,34 @@ async fn indexed_history_live() {
 #[ignore = "queries public TRX history, run alone"]
 async fn tron_native_history_live() {
     check_history_live(&[(Chain::Tron, TRON_ADDRESS)]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Plasma history, run alone"]
+async fn plasma_history_live() {
+    check_history_live(&[(Chain::Plasma, "0x2ded5ce31a0c61ecaf6429a1ba1a00b2bfe67099")]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Plasma USDT history, run alone"]
+async fn plasma_usdt_history_live() {
+    let mut logs = wallet_session::debug_log::request_logs();
+    check_token_history_live(&mut logs, Chain::Plasma, "0x51e6f49ffb1c35922239de183d53539ab61bd18b", primitives::asset_constants::PLASMA_USDT_TOKEN_ID, "USDT", 6).await;
+}
+
+const KUSAMA_ADDRESS: &str = "Hcbo6hyfVgExCKrjmJic9bg4gLWgYy6HLrjcXUYy2VgLG7a";
+const AXELAR_ADDRESS: &str = "axelar1yzsury9fldydgk425gmphy2zyehh3emc43ds6x";
+
+#[tokio::test]
+#[ignore = "queries public Axelar history, run alone"]
+async fn axelar_history_live() {
+    check_history_live(&[(Chain::Axelar, AXELAR_ADDRESS)]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Kusama history, run alone"]
+async fn kusama_history_live() {
+    check_history_live(&[(Chain::Kusama, KUSAMA_ADDRESS), (Chain::Kusama, "H7itjF4ddFXMs8GT4pfE4qVsBpLW4VVoEuHPuvdfFXySEcv")]).await;
 }
 
 const APTOS_ADDRESS: &str = "0xcd8da4f1045d6186f4e6fffc0e3e771274d9b57e886a780153fcd0a1dc16f9fc";

@@ -3119,7 +3119,9 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
         lines.push(Line::from("Fetch and Add check recent trades and transfers by address.").fg(MUTED));
     }
     if let Some(name) = app.network.history_indexer(chain) {
-        let notice = if chain == Chain::Polkadot {
+        let notice = if chain == Chain::Axelar {
+            "Fetch sends the address to Axelarscan. Add sends the hash. RPC checks IBC receipts.".into()
+        } else if matches!(chain, Chain::Kusama | Chain::Polkadot) {
             "Fetch and Add send the address to Statescan. Add may also send the hash.".into()
         } else if chain == Chain::Bittensor {
             format!("Fetch and Add send the address to {name}. Add also sends the hash.")
@@ -3165,7 +3167,9 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
                     lines.push(Line::from("RPC fallback checks only the last 4096 blocks.").fg(MUTED));
                 }
             } else if history.asset.id.is_token() && chain.chain_type() == primitives::ChainType::Ethereum {
-                let notice = if wallet_session::network::uses_native_history(chain) || app.network.token_history_uses_publicnode(chain) {
+                let notice = if chain == Chain::Plasma {
+                    "Checks 3 balance changes, then 10,000 blocks of transfers if balances stay flat."
+                } else if wallet_session::network::uses_native_history(chain) || app.network.token_history_uses_publicnode(chain) {
                     "Checks up to 3 recent token balance changes."
                 } else {
                     "Checks token transfers in the last 1,000 blocks on the selected RPC."

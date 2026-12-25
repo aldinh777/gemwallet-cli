@@ -115,12 +115,26 @@ fn subdivisions(start: u64, end: u64, parts: u64) -> impl Iterator<Item = u64> {
 pub fn uses_native_history(chain: Chain) -> bool {
     matches!(
         chain,
-        Chain::Arbitrum | Chain::Base | Chain::Berachain | Chain::Ink | Chain::Linea | Chain::Manta | Chain::Monad | Chain::Optimism | Chain::Polygon | Chain::Robinhood | Chain::Sonic | Chain::Unichain | Chain::XLayer | Chain::ZkSync
+        Chain::Arbitrum
+            | Chain::Base
+            | Chain::Berachain
+            | Chain::Ink
+            | Chain::Linea
+            | Chain::Manta
+            | Chain::Monad
+            | Chain::Optimism
+            | Chain::Plasma
+            | Chain::Polygon
+            | Chain::Robinhood
+            | Chain::Sonic
+            | Chain::Unichain
+            | Chain::XLayer
+            | Chain::ZkSync
     )
 }
 
 fn paced_batches(chain: Chain) -> bool {
-    matches!(chain, Chain::Monad | Chain::Base | Chain::Berachain | Chain::Ink)
+    matches!(chain, Chain::Monad | Chain::Base | Chain::Berachain | Chain::Ink | Chain::Plasma)
 }
 
 pub(super) fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
@@ -259,12 +273,13 @@ mod tests {
             Chain::Unichain,
             Chain::Manta,
             Chain::Sonic,
+            Chain::Plasma,
         ] {
             assert!(uses_native_history(chain));
             let start = if chain == Chain::Arbitrum { 22_207_817 } else { 0 };
             let limit = match chain {
                 Chain::Robinhood => 3,
-                Chain::Monad | Chain::Base | Chain::Berachain | Chain::Ink => 5,
+                Chain::Monad | Chain::Base | Chain::Berachain | Chain::Ink | Chain::Plasma => 5,
                 _ => 9,
             };
             for blocks in [vec![start + 42], vec![head - 3, head - 200, head - 5000], vec![start + 23, start + 22, start + 21]] {

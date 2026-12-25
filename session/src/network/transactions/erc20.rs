@@ -168,6 +168,10 @@ async fn recent_hashes<C: Client + Clone>(rpc: &JsonRpcClient<C>, chain: Chain, 
         return log_hashes(rpc, address, contract, head.saturating_sub(999), head).await;
     }
     let blocks = token_blocks(rpc, chain, contract, address, head).await?;
+    // A deposit and withdrawal can cancel out between samples. Plasma permits 10,000 blocks per log query.
+    if chain == Chain::Plasma && blocks.is_empty() {
+        return log_hashes(rpc, address, contract, head.saturating_sub(9_999), head).await;
+    }
     let mut hashes = Vec::new();
     for number in blocks {
         if chain == Chain::Base {
@@ -319,6 +323,30 @@ mod tests {
         assert!(uses_publicnode(Chain::Hyperliquid, &node.url));
         assert!(!uses_publicnode(Chain::Hyperliquid, "https://custom.example/evm"));
         assert!(!uses_publicnode(Chain::XLayer, &node.url));
+    }
+
+    #[tokio::test]
+    async fn plasma_flat_balances_check_both_transfer_directions_within_log_limit() {
+        use gem_evm::testkit::TEST_ADDRESS;
+        use primitives::asset_constants::PLASMA_USDT_TOKEN_ID;
+        let rpc = gem_jsonrpc::testkit::mock_jsonrpc_client(|method, params| match method {
+            "eth_blockNumber" => Ok(json!("0x2712")),
+            "eth_call" => Ok(json!(format!("0x{}", "0".repeat(64)))),
+            "eth_getLogs" => {
+                let query = &params[0];
+                assert_eq!(query["address"], PLASMA_USDT_TOKEN_ID);
+                assert_eq!(query["fromBlock"], "0x1");
+                assert_eq!(query["toBlock"], "0x2710");
+                let incoming = query["topics"][1].is_null();
+                let topic = format!("0x{:0>64}", &TEST_ADDRESS[2..]);
+                assert_eq!(query["topics"][if incoming { 2 } else { 1 }], topic);
+                let (block, hash) = if incoming { ("0x2", "deposit") } else { ("0x3", "withdrawal") };
+                Ok(json!([{"transactionHash":hash,"blockNumber":block,"logIndex":"0x0"}]))
+            }
+            _ => panic!("unexpected RPC method"),
+        });
+        let hashes = recent_hashes(&rpc, Chain::Plasma, TEST_ADDRESS, PLASMA_USDT_TOKEN_ID, false).await.unwrap();
+        assert_eq!(hashes, ["withdrawal", "deposit"]);
     }
 
     #[tokio::test]

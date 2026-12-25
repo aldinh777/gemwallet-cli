@@ -121,8 +121,8 @@ impl RoutescanPage {
 fn valid_hash(chain: Chain, hash: &str) -> bool {
     let hex = |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
     match chain {
-        Chain::Aptos | Chain::Bittensor | Chain::Polkadot => return hash.strip_prefix("0x").is_some_and(hex),
-        Chain::Cosmos | Chain::Celestia | Chain::Injective | Chain::Cardano | Chain::Tron => return hex(hash),
+        Chain::Aptos | Chain::Bittensor | Chain::Kusama | Chain::Polkadot => return hash.strip_prefix("0x").is_some_and(hex),
+        Chain::Axelar | Chain::Cosmos | Chain::Celestia | Chain::Injective | Chain::Cardano | Chain::Tron => return hex(hash),
         _ => {}
     }
     match chain.chain_type() {
@@ -287,7 +287,8 @@ impl WalletNetwork {
     pub fn history_indexer(&self, chain: Chain) -> Option<&'static str> {
         match chain {
             Chain::Cardano if NodeRegion::all().into_iter().any(|region| region.url(chain) == self.active_url(chain).trim_end_matches('/')) => Some("Koios"),
-            Chain::Polkadot => Some("Statescan"),
+            Chain::Kusama | Chain::Polkadot => Some("Statescan"),
+            Chain::Axelar => Some("Axelarscan"),
             Chain::Bittensor => Some("api.tao.com"),
             Chain::Injective => Some("Injective Explorer"),
             _ => None,
