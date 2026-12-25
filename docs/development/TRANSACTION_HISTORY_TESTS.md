@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**41 of 58 networks tested** · 17 untested
+**45 of 58 networks tested** · 13 untested
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -54,6 +54,10 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] Manta (ETH) · `manta`
 - [x] Mantle (MNT) · `mantle`
 - [x] Celestia (TIA) · `celestia`
+- [x] Cosmos (ATOM) · `cosmos`
+- [x] Sonic (S) · `sonic`
+- [x] Sei EVM (SEI) · `seievm`
+- [x] Aptos (APT) · `aptos`
 
 Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only. HyperEVM, X Layer and TRON passed both native and token history checks, including SPYx on X Layer and USDT on TRON.
 
@@ -72,15 +76,12 @@ These networks support native coin history by hash only. Token Fetch can query r
 - [ ] Gnosis Chain (xDai) · `gnosis`
 - [ ] opBNB (BNB) · `opbnb`
 - [ ] Plasma (XPL) · `plasma`
-- [ ] Sei EVM (SEI) · `seievm`
-- [ ] Sonic (S) · `sonic`
 - [ ] Stable (USDT0) · `stable`
 - [ ] Tempo (USD) · `tempo`
 
 ### Cosmos family
 
 - [ ] Axelar (AXL) · `axelar`
-- [ ] Cosmos (ATOM) · `cosmos`
 - [ ] Osmosis (OSMO) · `osmosis`
 - [ ] THORChain (RUNE) · `thorchain`
 
@@ -91,4 +92,3 @@ These networks support native coin history by hash only. Token Fetch can query r
 ### Other networks
 
 - [ ] Algorand (ALGO) · `algorand`
-- [ ] Aptos (APT) · `aptos`

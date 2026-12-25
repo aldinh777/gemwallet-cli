@@ -51,7 +51,7 @@ pub(super) async fn history(network: &WalletNetwork, asset: &AssetId, address: &
     HistoryFetch::from_results(chain, results)
 }
 
-fn transfer(hash: String, time: DateTime, fee: &str, transfers: Vec<TransactionAssetTransfer>) -> Result<Transaction, String> {
+pub(super) fn transfer(hash: String, time: DateTime, fee: &str, transfers: Vec<TransactionAssetTransfer>) -> Result<Transaction, String> {
     let (item, metadata) = TransactionAssetTransfersMetadata::first_with_metadata(transfers).ok_or("Missing transfer")?;
     let native = item.asset_id.chain.as_asset_id();
     Ok(Transaction::new(

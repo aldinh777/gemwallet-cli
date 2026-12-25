@@ -10,6 +10,7 @@ use primitives::{AssetId, Chain, ChainType, Transaction, TransactionIdRequest, T
 use serde::Deserialize;
 use std::sync::Arc;
 
+mod aptos;
 mod cosmos;
 mod erc20;
 mod indexed;
@@ -120,7 +121,7 @@ impl RoutescanPage {
 fn valid_hash(chain: Chain, hash: &str) -> bool {
     let hex = |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
     match chain {
-        Chain::Bittensor | Chain::Polkadot => return hash.strip_prefix("0x").is_some_and(hex),
+        Chain::Aptos | Chain::Bittensor | Chain::Polkadot => return hash.strip_prefix("0x").is_some_and(hex),
         Chain::Cosmos | Chain::Celestia | Chain::Injective | Chain::Cardano | Chain::Tron => return hex(hash),
         _ => {}
     }
@@ -232,13 +233,37 @@ async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, asset: &As
     checked_transaction(asset, address, Some(&hash), transaction)
 }
 
+async fn sei_hashes(address: &str) -> Result<Vec<String>, String> {
+    let address = gem_evm::ethereum_address_checksum(address).map_err(|_| "Invalid Sei address")?;
+    let page = super::transport::get_text(format!("https://seiscan.io/txs?a={address}")).await.map_err(|_| "SeiScan unavailable")?;
+    parse_sei_hashes(&page)
+}
+
+fn parse_sei_hashes(page: &str) -> Result<Vec<String>, String> {
+    let mut hashes = Vec::new();
+    for link in page.split("/tx/").skip(1) {
+        let hash = link.split(['"', '\'', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+        if valid_hash(Chain::SeiEvm, &hash) && !hashes.contains(&hash) {
+            hashes.push(hash);
+            if hashes.len() == LIMIT {
+                break;
+            }
+        }
+    }
+    if hashes.is_empty() && !page.contains("There are no matching entries") {
+        return Err("SeiScan transaction list unavailable".into());
+    }
+    Ok(hashes)
+}
+
 pub fn uses_routescan(chain: Chain) -> bool {
     matches!(chain, Chain::Ethereum | Chain::AvalancheC | Chain::Mantle)
 }
 
 fn archive_history_url(chain: Chain, node: &str) -> Option<&'static str> {
     match (chain, node.trim_end_matches('/')) {
-        (Chain::Cosmos, "https://cosmos-rest.publicnode.com") => Some("https://api.cosmoshub-4-archive.citizenweb3.com"),
+        (Chain::Aptos, "https://fullnode.mainnet.aptoslabs.com") => Some("https://archive.mainnet.aptoslabs.com"),
+        (Chain::Cosmos, cosmos::HUB_NODE) => Some("https://api.cosmoshub-4-archive.citizenweb3.com"),
         (Chain::Celestia, "https://celestia-rest.publicnode.com") => Some("https://public-celestia-lcd.numia.xyz"),
         (Chain::ZkSync, "https://zksync.drpc.org") => Some("https://mainnet.era.zksync.io"),
         (Chain::Ink, "https://rpc-qnd.inkonchain.com") => Some("https://rpc-gel.inkonchain.com"),
@@ -351,13 +376,26 @@ impl WalletNetwork {
         };
         if let HistoryRequest::Hash(hash) = request {
             let hash = if matches!(chain, Chain::Cosmos | Chain::Celestia) { hash.to_ascii_uppercase() } else { hash };
-            let transaction = resolve(self, provider.as_ref(), asset, address, TransactionIdRequest::new(chain, hash, None)).await.map_err(LookupError::message)?;
+            let transaction = if chain == Chain::Cosmos && archive.is_some() {
+                if !valid_hash(chain, &hash) {
+                    return Err("Invalid Cosmos transaction hash".into());
+                }
+                let row = cosmos::hub_by_hash(http_client(node), asset, address, &hash).await?;
+                checked_transaction(asset, address, Some(&hash), row).map_err(LookupError::message)?
+            } else {
+                resolve(self, provider.as_ref(), asset, address, TransactionIdRequest::new(chain, hash, None)).await.map_err(LookupError::message)?
+            };
             return Ok(HistoryFetch {
                 rows: vec![transaction],
                 ..Default::default()
             });
         }
-        let result = if archive.is_some() && matches!(chain, Chain::Cosmos | Chain::Celestia) {
+        let result = if chain == Chain::Aptos && archive.is_some() {
+            TransactionsResult::Transactions(aptos::history(http_client(node), address).await?)
+        } else if chain == Chain::SeiEvm {
+            let hashes = sei_hashes(address).await?;
+            TransactionsResult::TransactionRequests(hashes.into_iter().map(|hash| TransactionIdRequest::new(chain, hash, None)).collect())
+        } else if archive.is_some() && matches!(chain, Chain::Cosmos | Chain::Celestia) {
             TransactionsResult::Transactions(cosmos::history(http_client(node), asset, address).await?)
         } else if uses_routescan(chain) {
             let page = http_client("https://api.routescan.io".into())
@@ -395,7 +433,7 @@ impl WalletNetwork {
             TransactionsResult::TransactionRequests(requests) => {
                 stream::iter(requests.into_iter().take(LIMIT))
                     .map(|request| resolve(self, provider.as_ref(), asset, address, request))
-                    .buffer_unordered(if matches!(chain, Chain::SmartChain | Chain::Mantle) { 2 } else { 4 })
+                    .buffer_unordered(if matches!(chain, Chain::SmartChain | Chain::Mantle | Chain::SeiEvm) { 2 } else { 4 })
                     .collect()
                     .await
             }
@@ -469,8 +507,18 @@ mod tests {
     }
 
     #[test]
+    fn sei_scan_uses_unique_valid_hashes_and_rejects_unexpected_pages() {
+        let hash = format!("0x{}", "ab".repeat(32));
+        let page = format!(r#"<a href="/tx/{hash}">Tx</a><a href='/tx/{hash}'>Tx</a><a href="/tx/0x123">Bad</a>"#);
+        assert_eq!(parse_sei_hashes(&page).unwrap(), vec![hash]);
+        assert!(parse_sei_hashes("There are no matching entries").unwrap().is_empty());
+        assert!(parse_sei_hashes("Service unavailable").is_err());
+    }
+
+    #[test]
     fn history_replaces_only_the_affected_default_rpcs() {
         for (chain, target) in [
+            (Chain::Aptos, "https://archive.mainnet.aptoslabs.com"),
             (Chain::Cosmos, "https://api.cosmoshub-4-archive.citizenweb3.com"),
             (Chain::Celestia, "https://public-celestia-lcd.numia.xyz"),
             (Chain::ZkSync, "https://mainnet.era.zksync.io"),

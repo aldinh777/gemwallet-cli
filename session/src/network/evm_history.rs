@@ -115,7 +115,7 @@ fn subdivisions(start: u64, end: u64, parts: u64) -> impl Iterator<Item = u64> {
 pub fn uses_native_history(chain: Chain) -> bool {
     matches!(
         chain,
-        Chain::Arbitrum | Chain::Base | Chain::Berachain | Chain::Ink | Chain::Linea | Chain::Manta | Chain::Monad | Chain::Optimism | Chain::Polygon | Chain::Robinhood | Chain::Unichain | Chain::XLayer | Chain::ZkSync
+        Chain::Arbitrum | Chain::Base | Chain::Berachain | Chain::Ink | Chain::Linea | Chain::Manta | Chain::Monad | Chain::Optimism | Chain::Polygon | Chain::Robinhood | Chain::Sonic | Chain::Unichain | Chain::XLayer | Chain::ZkSync
     )
 }
 
@@ -258,6 +258,7 @@ mod tests {
             Chain::Ink,
             Chain::Unichain,
             Chain::Manta,
+            Chain::Sonic,
         ] {
             assert!(uses_native_history(chain));
             let start = if chain == Chain::Arbitrum { 22_207_817 } else { 0 };

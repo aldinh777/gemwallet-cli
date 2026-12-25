@@ -376,6 +376,9 @@ async fn history_discloses_lookup_before_fetch() {
         (Chain::SmartChain, "BNB", "Fetch shares this address and your IP with Binplorer"),
         (Chain::Cosmos, "ATOM", "Fetch and Add use https://api.cosmoshub-4-archive.citizenweb3.com"),
         (Chain::Celestia, "TIA", "Fetch and Add use https://public-celestia-lcd.numia.xyz"),
+        (Chain::Aptos, "APT", "Fetch sends the address to the Aptos Labs indexer"),
+        (Chain::SeiEvm, "SEI", "Fetch shares this address with SeiScan"),
+        (Chain::Sonic, "S", "Checks 3 recent account changes"),
         (Chain::Mantle, "MNT", "Fetch shares this address with Routescan"),
         (Chain::AvalancheC, "AVAX", "Fetch shares this address with Routescan"),
         (Chain::XLayer, "OKB", "Checks up to 3 recent OKB balance changes"),
@@ -395,6 +398,7 @@ async fn history_discloses_lookup_before_fetch() {
         let (mut app, dir) = test_app("history_notice");
         let address = match chain {
             Chain::Tron => TRON_ADDRESS,
+            Chain::Aptos => APTOS_ADDRESS,
             Chain::Cosmos => COSMOS_ADDRESS,
             Chain::Celestia => CELESTIA_ADDRESS,
             _ => INDEXED_ADDRESSES.iter().find(|(network, _)| *network == chain).map_or("0xBA4D1d35bCe0e8F28E5a3403e7a0b996c5d50AC4", |(_, address)| *address),
@@ -437,7 +441,7 @@ async fn mantle_usdc_history_live() {
 #[tokio::test]
 #[ignore = "queries public Cosmos and Celestia history, run alone"]
 async fn cosmos_celestia_history_live() {
-    check_history_live(&[(Chain::Cosmos, COSMOS_ADDRESS), (Chain::Celestia, CELESTIA_ADDRESS)]).await;
+    check_history_live(&[(Chain::Cosmos, "cosmos134amdum68rsfv4wpkanx253vw6zkmmfa3ssrxa"), (Chain::Cosmos, COSMOS_ADDRESS), (Chain::Celestia, CELESTIA_ADDRESS)]).await;
 }
 
 #[tokio::test]
@@ -569,6 +573,20 @@ async fn indexed_history_live() {
 #[ignore = "queries public TRX history, run alone"]
 async fn tron_native_history_live() {
     check_history_live(&[(Chain::Tron, TRON_ADDRESS)]).await;
+}
+
+const APTOS_ADDRESS: &str = "0xcd8da4f1045d6186f4e6fffc0e3e771274d9b57e886a780153fcd0a1dc16f9fc";
+
+#[tokio::test]
+#[ignore = "queries public history, run alone"]
+async fn aptos_history_live() {
+    check_history_live(&[(Chain::Aptos, APTOS_ADDRESS)]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public history, run alone"]
+async fn sonic_sei_history_live() {
+    check_history_live(&[(Chain::Sonic, "0xb7582fdb2cdb6ec0d3ac2f9360ecb154e40797a7"), (Chain::SeiEvm, "0x9b12922088166ef9d2ffc8902887e329bdae0019")]).await;
 }
 
 const COSMOS_ADDRESS: &str = "cosmos1cvh8mpz04az0x7vht6h6ekksg8wd650r39ltwj";

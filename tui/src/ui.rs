@@ -3144,6 +3144,12 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
                     "Fetch sends the address to TronGrid for confirmed TRX transfers."
                 };
                 lines.push(Line::from(notice).fg(MUTED));
+            } else if chain == Chain::Cosmos && app.network.history_archive_rpc(chain).is_some() {
+                lines.push(Line::from("Fetch checks PublicNode first, then one archive block if needed.").fg(MUTED));
+            } else if chain == Chain::Aptos && app.network.history_archive_rpc(chain).is_some() {
+                lines.push(Line::from("Fetch sends the address to the Aptos Labs indexer.").fg(MUTED));
+            } else if chain == Chain::SeiEvm && !history.asset.id.is_token() {
+                lines.push(Line::from("Fetch shares this address with SeiScan.").fg(MUTED));
             } else if wallet_session::network::uses_routescan(chain) {
                 let notice = if history.asset.id.is_token() {
                     "Fetch shares this address and token contract with Routescan"
