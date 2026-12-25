@@ -3131,7 +3131,12 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
         lines.push(Line::from(notice).fg(MUTED));
     }
     if let Some(url) = app.network.history_archive_rpc(chain) {
-        lines.push(Line::from(format!("Fetch and Add use {url} for historical data.")).fg(MUTED));
+        let notice = if chain == Chain::Celo && !history.asset.id.is_token() {
+            format!("Fetch uses {url}. Fetch and Add send hashes to Ankr.")
+        } else {
+            format!("Fetch and Add use {url} for historical data.")
+        };
+        lines.push(Line::from(notice).fg(MUTED));
     }
     if app.network.history_uses_zelcore(chain) {
         lines.push(Line::from("Fetch sends the address to Zelcore. Add sends the hash.").fg(MUTED));
@@ -3213,7 +3218,8 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
                 .unwrap_or_else(|_| format!("{} base units", row.value))
         };
         lines.push(Line::from(format!("{}   {}", amount(row), row.asset_id)));
-        lines.push(Line::from(format!("From: {}", row.from)));
+        let sender = if chain == Chain::Dash && row.from.is_empty() { "Block reward" } else { &row.from };
+        lines.push(Line::from(format!("From: {sender}")));
         lines.push(Line::from(format!("To: {}", row.to)));
         lines.push(Line::from(""));
         let visible = usize::from(area.height).saturating_sub(lines.len() + 4).max(1);

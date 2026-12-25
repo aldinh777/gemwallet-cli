@@ -174,7 +174,7 @@ async fn recent_hashes<C: Client + Clone>(rpc: &JsonRpcClient<C>, chain: Chain, 
     }
     let mut hashes = Vec::new();
     for number in blocks {
-        if chain == Chain::Base {
+        if matches!(chain, Chain::Base | Chain::Arc) {
             let receipts: Vec<Receipt> = rpc.request(EthereumRpc::GetBlockReceipts { number }).await.map_err(rpc_error)?;
             hashes.extend(
                 receipts

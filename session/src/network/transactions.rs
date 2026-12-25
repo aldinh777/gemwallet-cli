@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 mod aptos;
 mod cosmos;
+mod dash;
 mod erc20;
 mod indexed;
 mod tron;
@@ -262,6 +263,7 @@ pub fn uses_routescan(chain: Chain) -> bool {
 
 fn archive_history_url(chain: Chain, node: &str) -> Option<&'static str> {
     match (chain, node.trim_end_matches('/')) {
+        (Chain::Celo, url) if NodeRegion::all().into_iter().any(|region| region.url(chain) == url) => Some("https://forno.celo.org"),
         (Chain::Aptos, "https://fullnode.mainnet.aptoslabs.com") => Some("https://archive.mainnet.aptoslabs.com"),
         (Chain::Cosmos, cosmos::HUB_NODE) => Some("https://api.cosmoshub-4-archive.citizenweb3.com"),
         (Chain::Celestia, "https://celestia-rest.publicnode.com") => Some("https://public-celestia-lcd.numia.xyz"),
@@ -276,6 +278,7 @@ fn zelcore_history_url(chain: Chain, node: &str) -> Option<&'static str> {
         Chain::Bitcoin => "https://blockbook.btc.zelcore.io",
         Chain::BitcoinCash => "https://blockbook.bch.zelcore.io",
         Chain::Litecoin => "https://blockbook.ltc.zelcore.io",
+        Chain::Dash => "https://blockbook.dash.zelcore.io",
         Chain::Doge => "https://blockbook.doge.zelcore.io",
         Chain::Zcash => "https://blockbook.zec.zelcore.io",
         _ => return None,
@@ -358,6 +361,11 @@ impl WalletNetwork {
             return self.hypercore_history(asset, address, request).await;
         }
         let node = self.active_url(chain);
+        if chain == Chain::Dash
+            && let Some(url) = zelcore_history_url(chain, &node)
+        {
+            return dash::history(http_client(url.into()), asset, address, request).await;
+        }
         let archive = archive_history_url(chain, &node);
         let node = archive.map(String::from).unwrap_or(node);
         if chain.chain_type() == ChainType::Ethereum
@@ -370,6 +378,8 @@ impl WalletNetwork {
             let client = SuiClient::new_with_transport(node.clone(), Arc::new(transport));
             let indexer = SuiIndexer::new(http_client("https://graphql.mainnet.sui.io/graphql".into()));
             Arc::new(SuiProvider::new(client, Box::new(indexer)))
+        } else if chain == Chain::Celo && archive.is_some() {
+            self.chain_factory.create_with_url(chain, "https://rpc.ankr.com/celo".into()).map_err(|_| "History provider setup failed")?
         } else if let Some(url) = archive.or_else(|| zelcore_history_url(chain, &node)) {
             self.chain_factory.create_with_url(chain, url.into()).map_err(|_| "History provider setup failed")?
         } else {
@@ -535,6 +545,8 @@ mod tests {
     #[test]
     fn zelcore_history_preserves_custom_nodes_and_networks() {
         for region in NodeRegion::all() {
+            assert_eq!(archive_history_url(Chain::Celo, &region.url(Chain::Celo)), Some("https://forno.celo.org"));
+            assert_eq!(zelcore_history_url(Chain::Dash, &region.url(Chain::Dash)), Some("https://blockbook.dash.zelcore.io"));
             assert_eq!(zelcore_history_url(Chain::Bitcoin, &region.url(Chain::Bitcoin)), Some("https://blockbook.btc.zelcore.io"));
             assert_eq!(zelcore_history_url(Chain::Doge, &region.url(Chain::Doge)), Some("https://blockbook.doge.zelcore.io"));
             assert_eq!(zelcore_history_url(Chain::Zcash, &region.url(Chain::Zcash)), Some("https://blockbook.zec.zelcore.io"));
@@ -543,6 +555,8 @@ mod tests {
             assert_eq!(zelcore_history_url(Chain::Litecoin, &region.url(Chain::Litecoin)), Some("https://blockbook.ltc.zelcore.io"));
             assert_eq!(zelcore_history_url(Chain::Litecoin, &region.url(Chain::BitcoinCash)), None);
         }
+        assert_eq!(archive_history_url(Chain::Celo, "https://custom.example"), None);
+        assert_eq!(zelcore_history_url(Chain::Dash, "https://custom.example"), None);
         assert_eq!(zelcore_history_url(Chain::BitcoinCash, "https://custom.example/bch"), None);
         assert_eq!(zelcore_history_url(Chain::Litecoin, "https://custom.example/ltc"), None);
         assert_eq!(zelcore_history_url(Chain::Doge, "https://custom.example/doge"), None);

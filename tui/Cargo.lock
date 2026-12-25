@@ -6048,6 +6048,7 @@ dependencies = [
  "futures",
  "gem_api",
  "gem_aptos",
+ "gem_bitcoin",
  "gem_client",
  "gem_cosmos",
  "gem_derivation",

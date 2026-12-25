@@ -380,6 +380,9 @@ async fn history_discloses_lookup_before_fetch() {
         (Chain::Celestia, "TIA", "Fetch and Add use https://public-celestia-lcd.numia.xyz"),
         (Chain::Aptos, "APT", "Fetch sends the address to the Aptos Labs indexer"),
         (Chain::SeiEvm, "SEI", "Fetch shares this address with SeiScan"),
+        (Chain::Dash, "DASH", "Fetch sends the address to Zelcore"),
+        (Chain::Arc, "USDC", "Checks 3 recent account changes"),
+        (Chain::Celo, "CELO", "Fetch uses https://forno.celo.org. Fetch and Add send hashes to Ankr."),
         (Chain::Plasma, "XPL", "Checks 3 recent account changes"),
         (Chain::Sonic, "S", "Checks 3 recent account changes"),
         (Chain::Mantle, "MNT", "Fetch shares this address with Routescan"),
@@ -400,6 +403,7 @@ async fn history_discloses_lookup_before_fetch() {
     ] {
         let (mut app, dir) = test_app("history_notice");
         let address = match chain {
+            Chain::Dash => DASH_ADDRESS,
             Chain::Tron => TRON_ADDRESS,
             Chain::Kusama => KUSAMA_ADDRESS,
             Chain::Axelar => AXELAR_ADDRESS,
@@ -593,6 +597,40 @@ async fn plasma_usdt_history_live() {
     check_token_history_live(&mut logs, Chain::Plasma, "0x51e6f49ffb1c35922239de183d53539ab61bd18b", primitives::asset_constants::PLASMA_USDT_TOKEN_ID, "USDT", 6).await;
 }
 
+const DASH_ADDRESS: &str = "Xni6WCNc117o7dg3fdpKE87SzA4iCtgTLH";
+
+#[tokio::test]
+#[ignore = "queries public Dash history, run alone"]
+async fn dash_history_live() {
+    check_history_live(&[(Chain::Dash, DASH_ADDRESS), (Chain::Dash, "XqMfUweVA6ABR2R87WeQs24XJWUndjm1JF")]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Arc history, run alone"]
+async fn arc_history_live() {
+    check_history_live(&[(Chain::Arc, "0x2b7da403010bfdb362ed9cf5dfbd0e0158dbcbb4")]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Celo history, run alone"]
+async fn celo_history_live() {
+    check_history_live(&[(Chain::Celo, "0xac342e719982635747504702234a6edd82bab826")]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Celo token history, run alone"]
+async fn celo_token_history_live() {
+    let mut logs = wallet_session::debug_log::request_logs();
+    check_token_history_live(&mut logs, Chain::Celo, "0xcf786dfbfb1ddbda8d6dfbee9608a95d3d92c1f7", primitives::asset_constants::CELO_USDT_TOKEN_ID, "USDT", 6).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Arc token history, run alone"]
+async fn arc_token_history_live() {
+    let mut logs = wallet_session::debug_log::request_logs();
+    check_token_history_live(&mut logs, Chain::Arc, "0xe7cc1483850f515e407bc3c5a4ac7f11b9618cf8", primitives::asset_constants::ARC_EURC_TOKEN_ID, "EURC", 6).await;
+}
+
 const KUSAMA_ADDRESS: &str = "Hcbo6hyfVgExCKrjmJic9bg4gLWgYy6HLrjcXUYy2VgLG7a";
 const AXELAR_ADDRESS: &str = "axelar1yzsury9fldydgk425gmphy2zyehh3emc43ds6x";
 
@@ -665,6 +703,9 @@ async fn check_history_live(cases: &[(Chain, &str)]) {
             let BackgroundEvent::HistoryFound(_, result) = &event else { panic!("expected history event") };
             let fetch = result.as_ref().unwrap();
             assert_eq!((fetch.skipped, fetch.archive_denied), (0, 0));
+            if lookup == "Fetch" && matches!(chain, Chain::Arc | Chain::Celo | Chain::Dash) {
+                assert!(fetch.rows.iter().any(|row| row.value > 0u32.into()));
+            }
             assert!(!fetch.rows.is_empty());
             app.handle_background(event);
             let Some(Modal::History(history)) = &app.modal else { panic!("history closed") };
@@ -677,6 +718,9 @@ async fn check_history_live(cases: &[(Chain, &str)]) {
             terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();
             let screen = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
             assert!(screen.contains(&hash));
+            if chain == Chain::Dash && address == DASH_ADDRESS {
+                assert!(screen.contains("From: Block reward"));
+            }
             if let Some(expected) = fetched_hash.take() {
                 assert_eq!(hash, expected);
             } else {

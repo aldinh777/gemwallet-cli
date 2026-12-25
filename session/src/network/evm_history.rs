@@ -116,6 +116,8 @@ pub fn uses_native_history(chain: Chain) -> bool {
     matches!(
         chain,
         Chain::Arbitrum
+            | Chain::Arc
+            | Chain::Celo
             | Chain::Base
             | Chain::Berachain
             | Chain::Ink
@@ -134,14 +136,16 @@ pub fn uses_native_history(chain: Chain) -> bool {
 }
 
 fn paced_batches(chain: Chain) -> bool {
-    matches!(chain, Chain::Monad | Chain::Base | Chain::Berachain | Chain::Ink | Chain::Plasma)
+    matches!(chain, Chain::Arc | Chain::Monad | Chain::Base | Chain::Berachain | Chain::Ink | Chain::Plasma)
 }
 
 pub(super) fn initial_heights(chain: Chain, head: u64) -> Vec<u64> {
     const ARBITRUM_NITRO_GENESIS: u64 = 22_207_817;
+    const CELO_L2_GENESIS: u64 = 31_056_500;
     let start = match chain {
         Chain::SmartChain => head.saturating_sub(4096),
         Chain::Arbitrum => ARBITRUM_NITRO_GENESIS.min(head),
+        Chain::Celo => CELO_L2_GENESIS.min(head),
         _ => 0,
     };
     let mut heights = vec![start, head];
@@ -272,14 +276,20 @@ mod tests {
             Chain::Ink,
             Chain::Unichain,
             Chain::Manta,
+            Chain::Arc,
+            Chain::Celo,
             Chain::Sonic,
             Chain::Plasma,
         ] {
             assert!(uses_native_history(chain));
-            let start = if chain == Chain::Arbitrum { 22_207_817 } else { 0 };
+            let start = match chain {
+                Chain::Arbitrum => 22_207_817,
+                Chain::Celo => 31_056_500,
+                _ => 0,
+            };
             let limit = match chain {
                 Chain::Robinhood => 3,
-                Chain::Monad | Chain::Base | Chain::Berachain | Chain::Ink | Chain::Plasma => 5,
+                Chain::Arc | Chain::Monad | Chain::Base | Chain::Berachain | Chain::Ink | Chain::Plasma => 5,
                 _ => 9,
             };
             for blocks in [vec![start + 42], vec![head - 3, head - 200, head - 5000], vec![start + 23, start + 22, start + 21]] {
