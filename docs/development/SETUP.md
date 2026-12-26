@@ -7,98 +7,81 @@
 **Setup** · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-Setup covers new wallets, recovery, watch-only accounts and derivation from an existing wallet.
-
-<details>
-<summary>On this page</summary>
-
-- [CLI setup navigation](#cli-setup-navigation)
-- [Import wallet](#import-wallet)
-- [Derive a wallet from an existing wallet](#derive-a-wallet-from-an-existing-wallet)
-- [TON address discovery](#ton-address-discovery)
-- [Recovery material](#recovery-material)
-
-</details>
-
 ## CLI setup navigation
 
-Press Enter or `l` to open a menu item. The menu lists **Create Wallet**, **Import Recovery Phrase**, **Import Singlechain Private Key** and **Watch Public Address** in that order. Derive from appears last when available.
+Enter or `l` opens Create Wallet, Import Recovery Phrase, Import Singlechain Private Key, Watch Public Address or Derive from (when available).
 
-Escape goes back one screen. From a chain picker it returns to the form without changing the selection. From the password screen it returns to the preceding backup, passphrase, address review or private-key screen. Leaving address review restores the same editing field. Leaving a creation or import form clears its draft and returns to the menu with the same option highlighted. From the menu, Escape returns to Wallets if a wallet exists. On first run the menu stays open. After saving, Escape dismisses the scan screen and keeps the saved wallet.
+Esc goes back. Pickers preserve selection, password returns to the preceding step and address review restores focus. Leaving a form clears its draft but keeps the menu selection. Esc leaves setup only with a saved wallet. Dismissing a scan keeps the wallet.
 
 ### CLI wallet creation
 
-Choose **Create Wallet** at first run or from the Wallets menu opened with `a`. The form opens on **Mode** with **Multichain** selected. Press ↑ to edit **Wallet Name**. Use ↑ and ↓ to move between fields and ← and → to change options. **Singlechain** adds a chain selector with search on `/` and offers the phrase types supported by that network. Single-chain wallets use the network’s default derivation and account settings. Existing wallets keep their own phrases and settings.
+Choose **Create Wallet** at first run or press `a` in Wallets. Mode defaults to Multichain. Use ↑ for Wallet Name, ↑/↓ for fields and ←/→ for options. Singlechain adds network search (`/`), network phrase types and default derivation and account settings.
 
-| Network | Phrase options |
-| --- | --- |
+| Network      | Phrase options                                                      |
+| ------------ | ------------------------------------------------------------------- |
 | All networks | BIP-39 with 12, 15, 18, 21 or 24 words, selected on **Phrase Size** |
-| Algorand | Also Algorand Native with 25 words |
-| TON | Also TON Native with 24 words |
-| Monero | Also Polyseed with 16 words or Monero Legacy with 25 words |
+| Algorand     | Also Algorand Native with 25 words                                  |
+| TON          | Also TON Native with 24 words                                       |
+| Monero       | Also Polyseed with 16 words or Monero Legacy with 25 words          |
 
-Back up the words in order, the network and the phrase type. BIP-39 offers a separate optional passphrase after the backup step. For Monero, record the restore height. The default of 0 scans from the beginning. Use a height at or before the first payment to avoid missing funds.
+Record words in order, network and phrase type. BIP-39 offers an optional passphrase after backup. Record Monero’s restore height at or before the first payment. Default 0 scans from the beginning.
 
-Press Enter on any field, including Chain, to generate a fresh phrase. Escape from the backup screen discards the generated phrase and returns to the form with the settings intact. The CLI asks for three distinct, randomly selected word positions before it can save. Esc during this check returns to the same phrase. Completing the check and any required password steps creates and selects the new wallet. The global wallet password protects the phrase.
+Enter on any field generates a fresh phrase. Esc from backup discards it and keeps settings. Confirm three random distinct words. Esc during confirmation returns to the same phrase. Complete password setup to save and select the wallet. The global password protects the phrase.
 
 ### Watch a public address
 
-Choose a network and enter a valid public address. The CLI stores a watch-only wallet with no key. Networks requiring local scanning keys are excluded. Watch-only wallets can display balances and addresses. Signing, activation, key export and address derivation are unavailable. Creating the first signing wallet still requires a new lock password.
+Enter a valid network address to watch balances without keys. Networks requiring scanning keys are excluded. No signing, activation, key export or derivation. The first signing wallet still needs a lock password.
 
 ## Import wallet
 
 For [Multichain import](../CLI.md#import-a-wallet), use the original BIP-39 phrase and any passphrase. For [Singlechain recovery](../CLI.md#single-chain-recovery), match the original network, scheme, path and address type. For individual keys, check the [network-specific formats](../CHAINS.md#import-formats).
 
-After single-chain phrase creation or recovery, the wallet checks additional address types in the background. Bitcoin and Bitcoin Blake2b check the four standard address types at their default paths. Polkadot and Kusama check their standard schemes. TON and Starknet check supported contract versions for the selected key, except when importing a custom contract. The wallet keeps the selected address, including a custom path, and adds funded alternatives. TON also keeps active contracts. A failed lookup leaves the selected account intact and shows an incomplete scan warning.
+After single-chain phrase setup, background discovery keeps the chosen address and custom path, adds funded alternatives and retains active TON contracts. Lookup failures warn of incomplete scans. Checks cover four default Bitcoin and Bitcoin Blake2b formats, standard Polkadot and Kusama schemes and supported TON and Starknet contracts for the key. Custom contracts skip discovery.
 
-In private-key import and Watch Public Address, use ← and → on Chain to cycle networks or press `/` to search by network name or ticker. Use the arrow keys to highlight a match and press Enter to select it. Esc returns to the form with the previous selection.
+For keys and watch addresses, cycle Chain with ←/→ or search by name or ticker with `/`. Arrows highlight, Enter selects and Esc cancels. Enter on Chain advances to input or submits a valid form. Include any required second key and restore height.
 
-In both forms, Enter on Chain moves to the address or private-key field. If the form is already valid, Enter starts the import. Private-key import requires a valid key and any required second key and restore height.
+Phrase previews run locally after checksum and derivation validation. Edits invalidate them. Multichain shows Ethereum first. Once the preview and required height are valid, leave Chain and press Enter to review Bitcoin Native SegWit and Solana too. Enter continues, Esc edits. Preview never saves or scans.
 
-The address box stays visible throughout phrase entry. The CLI previews the receiving address locally once the phrase passes its checksum and the derivation settings are valid. Editing the phrase, BIP-39 passphrase, network, path or contract clears the preview. Multichain import shows the Ethereum address used to identify the wallet during entry. The Import hint is gray until the address preview is ready, any required restore height is valid and focus leaves Chain. Press Enter to review it alongside the Bitcoin Native SegWit and Solana addresses. Press Enter again to continue or Esc to edit. Previewing never saves the wallet or starts a network scan.
-
-For single-chain phrase imports, use ← and → on Phrase Type or Contract where available. Verify the receiving address before saving. BIP-39 supports 12, 15, 18, 21 or 24 words, an optional passphrase and an editable path. Polyseed, Monero Legacy, Algorand Native and TON Native hide Phrase Size and the BIP-39 passphrase and show a disabled path. The wallet password protects all stored phrases.
+For Singlechain use ←/→ on Phrase Type or Contract. Verify the address before saving. BIP-39 supports the sizes above, optional passphrase and editable path. Native formats hide size and passphrase and disable path editing.
 
 ### Monero single-chain phrase import
 
-Choose Singlechain and search for Monero or XMR. Choose BIP-39 (default), Polyseed (16 English words), or Monero Legacy (25 English words including the checksum). For Polyseed, enter each full word or at least its first four letters. Export shows the full words. Changing the Monero phrase type clears the word grid. Encrypted Polyseeds, custom Polyseed features and legacy seed offsets are unsupported.
+Select Monero (XMR). Choose BIP-39 (default), Polyseed (16 English words, first four letters accepted, full words exported) or Monero Legacy (25 English words including checksum). Switching clears the grid. No encrypted Polyseeds, custom features or legacy offsets.
 
 The default BIP-39 path is `m/44'/128'/0'/0/0`, matching the first multichain Monero account. Polyseed and Monero Legacy derive directly.
 
-Enter a restore block height at or before the first payment. A later height can miss earlier payments. Verify the receiving address before continuing. Export Seed Phrase shows the original words and recovery settings after password verification. Export Private Key shows the spend and view keys.
+A late restore height can miss payments. Verify the address. After password verification, Export Seed Phrase shows words and settings. Export Private Key shows spend and view keys.
 
 ### Starknet single-chain phrase import
 
-Choose OpenZeppelin (default), Argent, Braavos, OKX, or Custom. Changing the contract preserves the derivation path. Verify the receiving address before continuing. Only the selected address is imported.
+Choose OpenZeppelin (default), Argent, Braavos, OKX or Custom. Switching preserves the path. Verify the selected address.
 
-For Custom, enter a nonzero class hash and a JSON array of constructor values, such as `[0, "$pubkey", "0x1"]`. Quote hexadecimal values and integers larger than 64 bits. Use `[]` for an empty constructor. The CLI uses the derived public key as the salt and substitutes it for each `"$pubkey"`. Keep the class hash, constructor and path for recovery. The CLI can display an unknown contract’s address and balance, but signing and activation are disabled unless the address matches a supported preset for the derived key.
+Custom requires a nonzero class hash and JSON constructor array such as `[0, "$pubkey", "0x1"]` or `[]`. Quote hex and integers over 64 bits. The derived public key supplies the salt and replaces each `"$pubkey"`. Save hash, constructor and path. Unknown contracts show addresses and balances. Signing and activation require a preset match for the derived key.
 
 ### Algorand single-chain phrase import
 
-Choose BIP-39 (default) or Algorand Native. Algorand Native restores one address from 25 English words. The wallet encrypts the phrase for later export.
+BIP-39 is default. Algorand Native restores one address from 25 English words encrypted for later export.
 
 ### TON single-chain phrase import
 
-Match the original format. Word count alone cannot distinguish BIP-39 from TON Native. Use ← and → on Phrase Size for BIP-39. TON Native requires 24 words without a separate mnemonic password. It checks the TON seed version and derives the key directly.
+Match the original type. Both can use 24 words. Adjust BIP-39 size with ←/→. TON Native checks seed version and derives directly from 24 words without a separate mnemonic password.
 
-Choose V4R2 (default), W5, or Custom. Changing the contract keeps the derivation path. Verify the receiving address before continuing. Only this address is imported. For V4R2 and W5, Fetch Addresses can add the other version later.
+Choose V4R2 (default), W5 or Custom. Switching preserves the path. Verify the address. Fetch Addresses can add the other standard version later.
 
-For V4R2 and W5, Wallet ID starts at the mainnet default for the selected version (`698983191` for V4R2 and `2147483409` for W5). Press Ctrl+U to clear it and enter the full unsigned 32-bit ID in decimal or with a `0x` prefix. W5 expects the complete wallet ID, including the network context. Changing the ID changes the address. Keep the version, wallet ID, phrase type and any BIP-39 derivation path for recovery.
+Mainnet Wallet ID defaults to `698983191` (V4R2) or `2147483409` (W5). Clear with `Ctrl+U`. Enter the full unsigned 32-bit ID in decimal or `0x` hex, including W5 network context. Changing ID changes the address. Save version, ID, phrase type and BIP-39 path.
 
-For Custom, paste the contract code and initial data as two separate single-root base64 BOCs. The CLI builds the workchain 0 address from those cells without inserting a public key. The phrase alone cannot recreate the address or prove control of the contract. Keep both BOCs, the phrase type and any BIP-39 derivation path for recovery. Signing is available only when the address matches V4R2 or W5 for the derived key.
+Custom uses separate single-root base64 BOCs for code and initial data. Workchain 0 derivation inserts no public key. The phrase alone cannot reconstruct the address or prove control. Keep both BOCs, phrase type and BIP-39 path. Signing requires a V4R2 or W5 match for the derived key.
 
 ## Derive a wallet from an existing wallet
 
-In the CLI, highlight a wallet backed by a Secret Phrase in Wallets and press `a`. Below **Watch Public Address**, the menu shows **Derive from** followed by the wallet’s name. Select it to review the suggested wallet name (for example, `Main-1`). Keep the suggestion or edit it. Press Escape to cancel or, with the wallet unlocked, press Enter to create and select the sibling wallet on supported networks. First-run onboarding offers create and import.
+Select a Secret Phrase wallet, press `a` and choose **Derive from**. Edit the suggested name if needed. Esc cancels. Enter creates and selects the sibling while unlocked.
 
-The initial balance scan checks every network that supports sibling derivation for a multicoin sibling. It adds funded accounts to the sibling’s existing networks. A single-chain sibling scans its own network.
+Multichain siblings scan all eligible networks and add funded accounts. Singlechain siblings scan only their network.
 
 ## TON address discovery
 
-When creating or importing a multichain wallet or importing a TON private key, the CLI checks the V4R2 and W5 addresses on TON mainnet independently and saves each address that holds TON or has an active wallet contract. A TON private-key wallet starts with both addresses and keeps both available on the Receive screen if the scan finds neither. Both are displayed in non-bounceable form so either can receive funds before deployment. The first outgoing transfer from an undeployed address deploys its wallet contract.
+Multichain setup and TON key import check V4R2 and W5 independently on mainnet. Keep funded or active addresses. Key imports retain both on Receive if neither qualifies. Non-bounceable addresses accept funds before deployment. First send deploys the contract.
 
 ## Recovery material
 
 Derivation happens locally. Never include recovery words or private keys in logs. When using SSH, the terminal session connects to the machine running `gw`. Use a trusted host and avoid recording the session. Review [export and clipboard limits](../CLI.md#export-keys-and-recovery-phrases) before revealing secrets.
-
-[Back to top](#wallet-setup)

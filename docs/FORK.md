@@ -5,31 +5,31 @@
 [Home](../README.md) · [CLI Guide](CLI.md) · [Chains](CHAINS.md) · [FAQ](FAQ.md) · **About** · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)
 <!-- nav:end -->
 
-**Gem Wallet CLI is an independent, modified fork of Gem Wallet.** It is maintained separately and is neither affiliated with nor endorsed by the Gem Wallet team. Upstream support and security assurances do not extend to this fork.
+**Gem Wallet CLI is an independent fork.** Gem Wallet has no affiliation with this fork and provides no endorsement, support or security assurances for it.
 
 ## What changed
 
-Credit for the original wallet and shared Rust Core belongs to the Gem Wallet team and contributors to `gemwalletcom/wallet`. The projects share commit `135cd10da6`. [Terminal development began on 2 December 2026](https://github.com/aldinh777/gemwallet-cli/commit/34240ee529). The comparison below covers changes through 18 December 2026.
+Credit for the original wallet and Rust Core goes to the Gem Wallet team and `gemwalletcom/wallet` contributors. Shared commit `135cd10da6` predates [terminal development](https://github.com/aldinh777/gemwallet-cli/commit/34240ee529) on 2 December 2026. Comparison through 18 December 2026.
 
-| Area | Upstream | This fork |
-| --- | --- | --- |
-| Interface | iOS and Android apps | [Rust terminal client](../tui/) with [keyboard navigation](CLI.md#navigation-and-shortcuts) |
-| Wallet management | Mobile device workflows | [Local data directories and encrypted archives](CLI.md#protect-and-restore-your-wallets), [optional remembered access on Linux and Windows](CLI.md#unlock-and-lock) |
-| Network code | Upstream registry at `6852456` | [Modified Core registry](../core/crates/primitives/src/chain.rs) and [CLI feature coverage](CHAINS.md#feature-coverage) |
+| Area              | Upstream                       | This fork                                                                                                                                                           |
+| ----------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Interface         | iOS and Android apps           | [Rust terminal client](../tui/) with [keyboard navigation](CLI.md#navigation-and-shortcuts)                                                                         |
+| Wallet management | Mobile device workflows        | [Local data directories and encrypted archives](CLI.md#protect-and-restore-your-wallets), [optional remembered access on Linux and Windows](CLI.md#unlock-and-lock) |
+| Network code      | Upstream registry at `6852456` | [Modified Core registry](../core/crates/primitives/src/chain.rs) and [CLI feature coverage](CHAINS.md#feature-coverage)                                             |
 
 ### Network differences
 
 - **Only in this fork’s registry** — Axelar, Bitcoin BLAKE2b, Bittensor, Internet Computer, Kaspa, Kusama, Monero and Starknet.
 - **Only in the upstream registry** — Abstract, Blast, Fantom, Mayachain, Noble, Sei and World. The CLI includes [Sei EVM](CHAINS.md#evm).
 
-This comparison covers source definitions. Mobile releases may enable a different set of networks.
+Mobile releases may differ from these registries.
 
 ## Licenses and branding
 
-The repository includes the [GNU GPL v3](../LICENSE). The [Core MIT license](../core/LICENSE) carries the notice “Copyright (c) 2023 Gem Wallet”. Preserve applicable notices and review the license terms for the components you distribute, including GPL requirements for modified versions and corresponding source. The software comes without warranty to the extent permitted by applicable law.
+Preserve applicable notices, including “Copyright (c) 2023 Gem Wallet” in [Core’s MIT license](../core/LICENSE). Check [GPL v3](../LICENSE) obligations for modified versions and corresponding source before distribution. No warranty to the extent permitted by law.
 
-Gem Wallet’s terms (`gemwallet.com/terms/`) address names, logos and trademarks separately from code licenses. They require prior written consent for branding or promoting a fork with those marks unless an applicable legal exception permits the use. This notice explains the project’s origin and grants no trademark permission.
+Under Gem Wallet’s terms (`gemwallet.com/terms/`), branding or promoting a fork with its names, logos or trademarks requires prior written consent unless a legal exception applies. This notice grants no trademark rights.
 
 ## Maintenance
 
-I work on this wallet for my own use. The [network list](CHAINS.md) describes what the current code supports. I make no commitment to maintain a specific integration, review submissions, fix bugs or publish releases on a schedule.
+I maintain this fork for personal use. [Network support](CHAINS.md) may change. No guarantees on reviews, fixes or releases.

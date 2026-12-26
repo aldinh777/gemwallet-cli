@@ -7,90 +7,86 @@
 [Setup](SETUP.md) · **Portfolio** · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-Wallet groups determine which accounts appear in Statistics. A portfolio shows the holdings of one wallet.
-
-<details>
-<summary>On this page</summary>
-
-- [Wallets](#wallets)
-- [Portfolio and assets](#portfolio-and-assets)
-- [Staking and locked balances](#staking-and-locked-balances)
-- [CLI statistics](#cli-statistics)
-- [CLI session and data protection](#cli-session-and-data-protection)
-- [Retired networks](#retired-networks)
-
-</details>
-
 ## Wallets
 
-| Key | Action |
-| --- | --- |
-| `a` | Open [setup](SETUP.md) to add, import, watch or derive a wallet |
-| `K` / `J` | Move the selected wallet up or down |
+| Key       | Action                                                                                                               |
+| --------- | -------------------------------------------------------------------------------------------------------------------- |
+| `a`       | Open [setup](SETUP.md) to add, import, watch or derive a wallet                                                      |
+| `K` / `J` | Move the selected wallet up or down                                                                                  |
 | `r` / `d` | Rename the selected wallet or open its deletion confirmation. Press Enter to confirm deletion. Use Escape to cancel. |
-| `g` / `m` | Switch groups or move the wallet to another group |
-| `p` | Change the shared password when signing keys exist |
-| `e` | Open [export](../CLI.md#export-keys-and-recovery-phrases) and [message actions](../CLI.md#sign-and-verify-messages) |
+| `g` / `m` | Switch groups or move the wallet to another group                                                                    |
+| `p`       | Change the shared password when signing keys exist                                                                   |
+| `e`       | Open [export](../CLI.md#export-keys-and-recovery-phrases) and [message actions](../CLI.md#sign-and-verify-messages)  |
 
-Each CLI wallet belongs to one named group. Existing wallets start in Main and previously inactive wallets start in Inactive. New wallets join the selected group. The selected group and wallet membership persist across restarts. The Wallets list, wallet recipient pickers and Statistics use the same selected group. The global password still covers all stored wallets.
+Each wallet belongs to one group. Existing wallets start in Main or Inactive. New wallets join the selected group. Selection and membership persist across Wallets, recipient pickers and Statistics. One password covers all groups.
 
-On Wallets or Statistics, press `g` to open the group list. Use the arrows or `j` and `k`, then Enter or `l` to switch. Press `a` to create and switch to a group or `r` to rename the highlighted group. Press Escape while creating or renaming a group to return to the list with the same group highlighted. Saving a rename also returns to the list. Both actions preserve a pending wallet move. Names must be nonempty and unique regardless of case. Escape or `h` closes the list.
+On Wallets or Statistics press `g`. Browse with arrows or `j`/`k`. Enter or `l` switches. Esc or `h` closes.
 
-Press `d` in the group list to delete the highlighted group immediately. Only empty groups can be deleted, and at least one group must remain. Deleting the current group selects the next group or the previous one if it was last.
-
-On Wallets, press `m` to move the highlighted wallet to another group. Choose a destination or press `a` to create one. The source group stays selected. Moving the current wallet selects the first remaining wallet. An empty group still lets you switch groups or add a wallet.
+- `a` creates and switches. `r` renames. Names must be nonempty and unique ignoring case. Esc cancels edits. Renaming preserves pending moves.
+- `d` immediately deletes an empty group if another remains. Deleting the selected group selects the next or previous group.
+- On Wallets, `m` moves a wallet to an existing or new (`a`) group. Stay in the source group. Moving the current wallet selects the first remaining wallet. Empty groups allow switching or adding wallets.
 
 ### CLI private-key import
 
-For Bitcoin and Bitcoin BLAKE2b, import a compressed mainnet WIF to restore the Legacy, Nested SegWit, Native SegWit and Taproot addresses for that one key. WIF does not record which address type was used. Other keys from the original wallet still require their own backups or the original Secret Phrase.
+Bitcoin and Bitcoin BLAKE2b restore Legacy, Nested SegWit, Native SegWit and Taproot from one compressed mainnet WIF. WIF omits address type. Other keys need separate backups or the original phrase.
 
 Bitcoin Cash, Litecoin, Dogecoin, Dash and transparent Zcash accounts also use compressed mainnet WIF. Select the original network and compare the restored address. Bitcoin, Bitcoin BLAKE2b, Bitcoin Cash and Zcash share a WIF prefix.
 
 Cardano base addresses require both [CIP-0005](https://cips.cardano.org/cip/CIP-0005) extended keys. Enter the payment key (`addr_xsk1…`) and stake key (`stake_xsk1…`) in separate fields.
 
-Monero appears in network searches under Monero and XMR. A multicoin wallet starts scanning only when you enable Monero and choose a restore point. The wallet scans blocks locally and keeps its Monero address and view key out of remote balance and history requests.
+Enable Monero (XMR) and choose a restore point to start multichain scans. Local scanning keeps addresses and view keys out of remote history and balance requests.
 
-Select Monero (monero) to import a standard deterministic mainnet wallet using its private spend key, private view key and restore block height. Both keys must be 64 hexadecimal characters. The CLI checks that the view key matches the spend key before saving the spend key in the encrypted keystore. Choose a block at or before the first payment. A later block can miss earlier payments. The restore height is checked against the node at scan time. Press `R` on Receive to rescan. Statistics counts each Monero address once using the latest scan, and a pending transfer blocks new sends from the same address across wallets.
+For deterministic mainnet import, enter matching private spend and view keys (64 hex characters each). Only the spend key is stored encrypted. Choose a restore block at or before first payment to avoid missing funds. Scanning checks height against the node. Press `R` on Receive to rescan. Statistics uses the latest scan once per address. Pending transfers block sends across wallets sharing the address.
 
 ### CLI wallet actions
 
-From Portfolio overview, press `h` or Escape to open Wallets. Press Enter or `l` on a wallet to open its Portfolio. The footer shows `N` for Nodes, `S` for Statistics and `P` for Contacts. Starting with `DEBUG=1 gw` adds `0` for Debug. At the top level of Nodes, Statistics and Contacts, press Escape to return to the main page you came from. Debug also accepts `h`. If the selected group is empty, Back opens Wallets.
+From Portfolio use `h` or Esc for Wallets. Enter or `l` opens Portfolio. `N` opens Nodes, `S` Statistics, `P` Contacts and `0` Debug (`DEBUG=1 gw`). Esc returns. Debug also accepts `h`. Empty groups return to Wallets.
 
-In the Wallets table, **Type** shows **Multichain** or **Singlechain**. **Derived From** shows **Seed Phrase**, **Address**, or the network followed by **Private Key**, such as **Bitcoin Private Key** or **TON Private Key**. A sibling wallet shows the source wallet name and account number there.
+**Type** shows Multichain or Singlechain. **Derived From** shows Seed Phrase, Address, network private key or sibling source and account number.
 
-See [unlock and lock](../CLI.md#unlock-and-lock) for remembered access, platform storage, expiry and failure behavior. Use remembered access only on a trusted account. Other programs running as your user may read the saved password.
+Use [remembered access](../CLI.md#unlock-and-lock) only on trusted accounts. Programs running as your user may read the saved password.
 
-Wallets highlights the active wallet in place. [Export](../CLI.md#export-keys-and-recovery-phrases) requires a fresh password check before each reveal. Account export uses the selected derivation path and identifies the network, address and other wallet networks sharing the key.
+[Export](../CLI.md#export-keys-and-recovery-phrases) rechecks the password for every reveal. Verify the selected path, address, network and other networks sharing the key.
 
-Click a private key to select it and the copy button to copy only that key. Seed phrases and passphrases start masked. Copying the phrase excludes the passphrase even when visible. The CLI disables secret copying outside supported local sessions. On Wayland, `wl-copy --sensitive --paste-once` serves one paste for up to 60 seconds. Clipboard managers can ignore the sensitive flag. Press `h` or Escape to clear keys and return to the selected account, or Enter to clear keys and close.
+Select one key to copy. Phrases and passphrases start masked. Phrase copies always exclude passphrases. Only supported local sessions allow copying. Wayland uses `wl-copy --sensitive --paste-once` for up to 60 seconds. Clipboard managers may ignore the flag. Clear keys with `h` or Esc to return, Enter to close.
 
-An enabled Monero account appears under Export Private Key. After password verification, the wallet verifies the keys against the selected Monero address and shows the private spend key and private view key separately in hexadecimal.
+Monero verifies the address before displaying separate hexadecimal private spend and view keys.
 
-[Message signing and verification](../CLI.md#sign-and-verify-messages) use the selected chain’s signature format. Press `l` to open a menu item or activate Review or Verify, and `h` to go back. Signing requires an unlocked wallet. Check the account, format and exact message. Only Enter approves the final review. Verification works while locked using the claimed signer, original message bytes and signature. NEAR signing checks the account’s full-access key against the configured node. Offline verification accepts an implicit address or supplied public key.
+[Message actions](../CLI.md#sign-and-verify-messages) use the selected chain format. `l` opens, `h` returns. Unlock, check account, format and exact message, then approve with Enter only. Locked verification needs signer, original bytes and signature. NEAR checks full-access keys against the node when signing. Offline verification accepts an implicit address or public key.
 
 ## Portfolio and assets
 
 Portfolio groups holdings under an asset. Open a row to see the addresses and networks behind it. The same ticker can appear on more than one network.
 
-Press `p` on a Portfolio row to pin or unpin it for the selected wallet. A star marks pinned rows. Pinned rows come first within each table — Native Assets, Contract Tokens and Hyperliquid DeFi. A pin follows the displayed group across its holdings. Native coins and contract tokens with the same symbol can be pinned independently.
+`p` pins or unpins a displayed group per wallet. Starred rows lead each table. Native and token pins are independent even for matching tickers.
 
 ### Networks and tokens
 
 Tempo uses USDT0 as its default holding. Opening an existing wallet replaces the USD placeholder with USDT0 and keeps other TIP-20 tokens. Chain discovery checks the USDT0 balance. Fee settings stay unchanged.
 
-In Portfolio, **Add Chain** is available for Multichain wallets. In Singlechain wallets, **Add Chain** is gray and `a` has no effect.
+`a` adds chains only to Multichain wallets.
 
-In Portfolio, **Add Token** is gray when the selected row has no network that supports custom tokens. When it is available, pressing `t` opens the token form on a supported network from that row. On Chain, use ← and → to cycle through enabled token networks or press `/` to search by name or ticker. Press Enter to select a match and return to Address. HyperCore holdings appear in DeFi and are excluded from custom token entry. Press `Ctrl+F` in Add Token to find tokens for the displayed wallet address on the selected network. The picker shows names and contract addresses or token IDs. Ethereum uses Blockscout, BNB Smart Chain uses Binplorer, and HyperEVM uses the holdings shown by HyperEVMScan. On X Layer, the selected RPC node supplies transfer events involving the address from its last ten outgoing transactions. This can include tokens already sent away and miss incoming transfers. Other supported networks use their account asset lists. Already enabled tokens are omitted. Use the arrow keys or `j` and `k` to move, Space to check tokens and Enter to add the selection. Esc returns to manual entry. The picker distinguishes unavailable discovery, incomplete results and an empty scan.
+Press `t` on a supported row for **Add Token**. On Chain cycle enabled networks with ←/→ or search names and tickers with `/`. Enter returns to Address. HyperCore uses DeFi instead.
+
+Press `Ctrl+F` to discover tokens by wallet address. Browse names and contracts or IDs with arrows or `j`/`k`. Space selects, Enter adds and Esc returns to manual entry. Enabled tokens are hidden. Unavailable, partial and empty results are distinct.
+
+| Network                  | Discovery                                                                                               |
+| ------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Ethereum                 | Blockscout                                                                                              |
+| BNB Smart Chain          | Binplorer                                                                                               |
+| HyperEVM                 | HyperEVMScan holdings                                                                                   |
+| X Layer                  | Selected RPC events from the last ten outgoing transactions. May miss receipts or include spent tokens. |
+| Other supported networks | Account asset lists                                                                                     |
 
 ### Prices and balances
 
-Portfolio and Statistics skip Gem API for Axelar, Bittensor, Internet Computer, Kaspa, Kusama, Monero and Starknet. CoinGecko supplies their native prices. Bitcoin Blake2b uses XBT Live. For other networks, the CLI tries Gem API first and checks CoinGecko for missing native prices where available.
+Native prices use Gem API then CoinGecko where available. Axelar, Bittensor, Internet Computer, Kaspa, Kusama, Monero and Starknet use CoinGecko directly. Bitcoin BLAKE2b uses XBT Live.
 
-When a token has no usable USD quote, the CLI requests its price and 24-hour change from DefiLlama where the network has a provider mapping. If a provider returns only a current price, the CLI still shows the balance value. A nonzero priced holding with missing history makes the combined change unavailable.
+DefiLlama fills missing USD token quotes and 24-hour changes on mapped networks. Current prices suffice for valuation. Missing history on any nonzero priced holding hides combined change.
 
-Portfolio and Statistics count spot HYPE only in Native Assets, using the native price and its change over the selected period. Hyperliquid DeFi shows only Earn for HYPE and combines Spot and Earn for other tokens. The table appears below Native Assets and Contract Tokens when any of those DeFi balances is nonzero. Each DeFi token shows its balance, the current Hyperliquid price, and the balance value. When a reference price is available for the period, the price shows the percentage change and the balance value shows the change in the selected display currency. The portfolio total counts each spot balance once and includes Earn supply.
+Portfolio and Statistics count spot HYPE once under Native Assets at the native price. Hyperliquid DeFi appears for nonzero balances. It includes HYPE Earn and other tokens’ Spot plus Earn at Hyperliquid prices. Show balance, price, value and available percentage and currency changes. Totals include Earn and deduplicate spot.
 
-For non-spendable balances, see [staking and locked funds](#staking-and-locked-balances). For conversions, see [display currency](SETTINGS.md#display-currency). [Statistics](#cli-statistics) explains the time ranges and when a change is unavailable.
+See [display currency](SETTINGS.md#display-currency) and [Statistics](#cli-statistics).
 
 ## Staking and locked balances
 
@@ -102,33 +98,50 @@ The CLI [requests staking balances on selected networks](../CHAINS.md#feature-co
 
 ## CLI statistics
 
-Press `S` to open Statistics. Balances and prices refresh on the first visit of the session and when returning after wallet addresses or enabled assets change. Press `r` to refresh manually. Press `g` to switch groups and refresh the totals. Statistics uses only wallets in the selected group, the addresses on their enabled networks and the contract tokens enabled in that wallet’s Portfolio. Shared addresses fetch the combined set of enabled contracts once per network. The summary shows the total value of priced balances in the selected currency and their market PnL over the selected period when market changes are available. Hyperliquid DeFi uses the same balances and current prices as Portfolio across wallets in that group. Spot HYPE counts only in Native Assets. The Native Assets and Contract Tokens tables show each asset’s combined balance, current price with its percentage change over the selected period, and value with its change in the selected currency. Combined balances include available, staked, frozen and locked amounts. Native ETH across networks shares one row and prefers the Ethereum price. Native HYPE across HyperCore and HyperEVM shares one row and prefers the HyperEVM price. The same address on the same network counts once in the combined balance.
+`S` opens group Statistics. Refresh on first visit, after address or asset changes, on group switch (`g`) or manually (`r`). This read-only view skips discovery and unrequested balances. Unsupported Gem API assets leave other prices usable.
 
-On the Statistics overview, press `/` to filter native assets, contract tokens and DeFi holdings as you type. Search by symbol, asset name, network or token ID. A matching network includes its combined native asset row. The summary and analytics keep their original scope. Press Enter to finish editing, then Enter on a matching asset to open its details. Escape returns from details to the filtered list. Press Escape again to clear the filter.
+- Count each address once per network. Fetch the union of enabled contracts. Combine available, staked, frozen and locked balances. Use Portfolio’s DeFi rules. Merge native ETH and HYPE across networks, preferring Ethereum and HyperEVM prices respectively.
+- **Accounts Tracked** counts unique network addresses returning native balances. The spinner becomes a check on success or a cross for incomplete updates.
+- Tables show combined balances, prices, values and percentage and currency changes. Totals include priced holdings only.
 
-At 120 columns and 20 rows or larger, Statistics shows portfolio analytics beside the group tables. Press `a` to open or close full-screen analytics at any size. Press `w` to cycle forward or `W` to cycle backward through All wallets and the individual wallets in the group. Only the analytics panel follows this selection. It includes priced native assets and contract tokens, excludes the separate Hyperliquid DeFi table and shows up to ten individual assets by value. Others combines all remaining assets, including any that do not fit in a short terminal. Balance masking hides the entire breakdown.
+| Key         | Action                                                                                                                                                     |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`         | Filter tables by symbol, name, network or token ID. Network matches include combined native rows. Summary and analytics stay unchanged.                    |
+| Enter / Esc | Finish search, then open details / return to matches, then clear filter                                                                                    |
+| `s` / `S`   | Cycle value, price, P&L percentage and P&L amount forward/backward                                                                                         |
+| `d`         | Reverse sort. Missing values stay last.                                                                                                                    |
+| `t` / `T`   | Cycle 24h, 7d, 30d, 90d, 1y and YTD in overview or details. Click to select. Starts at 24h and remembers the session selection. Portfolio always uses 24h. |
+| `a` / Tab   | Toggle full-screen analytics / switch Allocation and Performance                                                                                           |
+| `w` / `W`   | Cycle all or individual wallets in analytics only                                                                                                          |
 
-Allocation shows the share of the three largest positions, asset weights and the available, staked and locked or frozen portions of priced holdings. Monero uses locally scanned spendable funds for available value. In group view the largest wallets are shown as shares of the deduplicated group value. Wallets with shared addresses can overlap and total more than 100%.
+Click or Enter opens full-precision balance, price, value and changes. Enabled wallets appear by descending balance, unavailable last.
 
-Press `Tab` to switch to Performance. The selected range controls the best and worst percentage returns and two separate lists of market PnL contributions. Largest gains and Largest losses each show up to five positions, ranked by the size of the gain or loss in the display currency. Flat positions appear in neither list. The coverage count excludes unavailable returns from the ranking. Wallet PnL shows the market change and percentage for each wallet’s priced holdings, largest wallets first. A dash means the change is unavailable for at least one priced position or the currency conversion. Press `w` or `W` to isolate any wallet, including those below the visible rows. Shared addresses contribute to each wallet independently and only once to the group total. Neither view requires recorded portfolio snapshots or transaction history.
+### Analytics
 
-Press `t` or `T` in the summary or asset detail to cycle forward or backward through 24h, 7d, 30d, 90d, 1y and YTD. Click a range to select it. Yellow marks the active range. Statistics starts at 24h and keeps the selection for the session. Portfolio always uses 24h.
+At 120×20 or larger, analytics appear beside tables. Full screen works at any size. Masking hides the breakdown. Include priced native assets and tokens, excluding the separate DeFi table. Show up to ten assets by value. Combine overflow in Others.
 
-Market PnL compares the current quantity at today's prices with that same quantity at the start of the selected range. It does not track purchase costs or cash flows. Longer ranges use hourly UTC reference times, with 1y covering 365 days and YTD starting January 1 at 00:00 UTC. Statistics requests historical USD prices from DefiLlama in batches of asset identifiers and caches them in memory. Hyperliquid DeFi uses the opening prices of spot candles along the same path to USDC as the current price. Older dates use four-hour candles. XBT uses the Bitcoin BLAKE2b series from XBT Live. If no nearby point exists, Statistics uses the opening price for that UTC date and shows “XBT daily open”. Dates before the first listing have no market price. A manual refresh clears the cache. Crypto display currencies use their USD reference price at the same cutoff. Fiat conversions use the last available ECB reference rate at the cutoff. If a nonzero priced holding lacks history, its PnL and the combined PnL show `—`. Current balances and prices stay visible unless masked.
+**Allocation** shows top-three concentration, weights and available, staked and locked or frozen shares. Monero uses locally scanned spendable funds. Shared addresses count per wallet and once per group, so wallet shares can exceed 100% in total.
 
-The summary’s **Accounts Tracked** count shows how many unique network addresses returned a native balance in the current refresh. A spinner stays beside the count until the refresh finishes, then shows a check mark or a cross if any updates were unavailable. On the Statistics overview, press `s` to cycle forward or `S` to cycle backward through value, price, PnL percentage, and PnL amount for the selected range. The selected sort type is yellow. Press `d` to reverse the sort direction. Assets with a missing sort value appear last.
+**Performance** ranks best and worst percentage returns and up to five gains and five losses by currency contribution. Exclude unavailable returns from coverage and flat positions from gain/loss lists. Wallet P&L lists largest wallets first. Missing conversion or position history yields a dash.
 
-Clicking an asset or pressing Enter opens its detail. The detail shows the combined balance at full asset precision, the price with its change over the selected range, and the value in the selected currency with its PnL. A table lists balances and converted values only for wallets with that asset enabled, ordered from highest to lowest balance with unavailable balances last. Esc returns to the asset list. The tab is read-only. It skips token discovery and ignores unrequested balances. Missing prices and incomplete refreshes are visible in the tab. If Gem API identifies an unsupported asset in a price batch, the remaining assets still get a price update.
+### Market P&L
+
+Compare today’s quantities at current and opening prices. Ignore cost basis and cash flows. No snapshots or transaction history required. Longer ranges use hourly UTC cutoffs. 1y spans 365 days. YTD starts January 1 at 00:00 UTC.
+
+- Batch historical USD prices through DefiLlama. Manual refresh clears the in-memory cache.
+- Hyperliquid DeFi uses spot candle opens along the current USDC route, with four-hour candles for older dates.
+- XBT Live supplies Bitcoin BLAKE2b. Without a nearby price, use the UTC date’s opening price (“XBT daily open”). No prelisting prices.
+- Convert crypto at the same cutoff and fiat at the last available ECB rate. Missing history for a nonzero priced holding shows `—` for asset and total P&L. Current values remain visible unless masked.
 
 ## CLI session and data protection
 
-One running CLI holds the data directory until exit. Changes to saved wallet state are reflected in the terminal after the write succeeds. A password change prepares and verifies encrypted copies of the wallet keys and optional passphrases. A restart discards unfinished preparation or completes a committed replacement before opening the wallets. Reset checks both keystores first and reports unreadable entries or failed deletions.
+One instance locks the directory. Show changes only after successful writes. Password changes stage and verify encrypted keys and passphrases. Restart discards incomplete preparation or finishes committed replacement before opening wallets. Reset checks both stores and reports read or deletion failures.
 
 The [balance mask](../CLI.md#navigation-and-shortcuts) replaces quantities, converted values, totals and personal gains or losses with `****` across wallets and groups. Navigation and background updates continue. Asset names, prices, addresses, history, payment amounts and fees stay visible. Max can reveal the available amount. Narrow terminals show three columns and stack address details below networks.
 
 [Backup and restore](../CLI.md#protect-and-restore-your-wallets) covers local state and both keystores. The CLI authenticates the archive and checks keys before publishing the restored directory. Existing directories and backup files cannot be overwritten.
 
-A refresh can report an increase relative to an earlier available balance. The CLI warns about unrefreshed data, failed requests and balances or prices five minutes old. To refresh periodically while the portfolio overview is visible, set `GEMWALLET_REFRESH_SECONDS` to at least 30.
+Refresh can flag increased available balances, incomplete or failed updates and data five minutes old. Set `GEMWALLET_REFRESH_SECONDS` ≥ 30 for automatic refresh while Portfolio overview is visible.
 
 ## Retired networks
 
@@ -136,10 +149,8 @@ A refresh can report an increase relative to an earlier available balance. The C
 
 For Blast, World Chain and MAYAChain, upgrades archive old state in the wallet data directory and keep encrypted keystores intact. Retired accounts, dedicated wallets and cached activity disappear from active use.
 
-| Network | Archive | Additional removals |
-| --- | --- | --- |
-| Blast | `state.before-blast-removal.<digest>.json` | — |
-| World Chain | `state.before-world-removal.<digest>.json` | Node settings |
-| MAYAChain | `state.before-mayachain-removal.<digest>.json` | Node settings and contact addresses |
-
-[Back to top](#wallets-and-portfolio)
+| Network     | Archive                                        | Additional removals                 |
+| ----------- | ---------------------------------------------- | ----------------------------------- |
+| Blast       | `state.before-blast-removal.<digest>.json`     | —                                   |
+| World Chain | `state.before-world-removal.<digest>.json`     | Node settings                       |
+| MAYAChain   | `state.before-mayachain-removal.<digest>.json` | Node settings and contact addresses |

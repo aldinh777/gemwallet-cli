@@ -7,44 +7,32 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · **Integrations** · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-The terminal uses Core’s payment request decoder. The device and merchant protocols below document separate library integrations.
-
-<details>
-<summary>On this page</summary>
-
-- [Recipient input and deep links](#recipient-input-and-deep-links)
-- [Device services in Core](#device-services-in-core)
-- [WalletConnect Pay in Core](#walletconnect-pay-in-core)
-
-</details>
-
 ## Recipient input and deep links
 
 ### Pasting a payment request
 
-In [Contacts](TRANSACTIONS.md#contacts), focus Address and paste a plain address or a supported payment URI. The [contact editor](../../session/src/contacts.rs) passes the text to Core’s [payment decoder](../../core/crates/payment/src). For a decoded payment request it uses the recipient, network and supported memo. It discards the amount. Changing the address or network clears the old memo.
+Paste an address or payment URI into [Contacts](TRANSACTIONS.md#contacts) → Address. The [editor](../../session/src/contacts.rs) uses Core’s [decoder](../../core/crates/payment/src) for recipient, network and supported memo. It discards amounts. Changing address or network clears the memo.
 
-Review the saved address and memo before using the contact in [Send](TRANSACTIONS.md#send). Pasting a request never authorizes payment. The QR code on Receive shares an address. There is no camera scanner or operating-system URL handler in the CLI.
+Verify address and memo before [Send](TRANSACTIONS.md#send). Pasting never authorizes payment. Receive shares an address QR. The CLI has no camera scanner or OS URL handler.
 
 ### Core link routing
 
-[Gemstone](../../core/gemstone/src/deeplink.rs) can parse and build links for clients that use its navigation service. The `gem://` scheme and `https://gemwallet.com/` host are protocol inputs. Passing them to `gw` does not open a wallet screen. See [command-line options](../CLI.md#protect-and-restore-your-wallets).
+[Gemstone](../../core/gemstone/src/deeplink.rs) handles `gem://` and `https://gemwallet.com/` for navigation clients. [gw](../CLI.md#protect-and-restore-your-wallets) cannot open these links.
 
 - [Deep link parsing and building](../../core/crates/links/src/deeplink.rs)
 - [URL action routing](../../core/crates/links/src/url_action.rs) — WalletConnect and deep links are routed before payments
-- [Gemstone API](../../core/gemstone/src/deeplink.rs)
-- [Target preparation](../../core/gemstone/src/services/navigation/mod.rs) — one `GemNavigationTarget` for a deep link, with the asset opened and the perpetual decided, and one `GemCodeOutcome` for a scanned code or link (open, pair, prepare a payment, or the reason it cannot open)
+- [Target preparation](../../core/gemstone/src/services/navigation/mod.rs) returns `GemNavigationTarget` for deep links or `GemCodeOutcome` for scans (open, pair, prepare payment or explain failure).
 - [Support message links](../../core/crates/support/src/text.rs)
 
 ## Device services in Core
 
-The CLI manages [local wallet state](../../session/src/storage.rs), [password access](../CLI.md#unlock-and-lock) and [provider requests](../../session/src/network.rs) directly. Running `gw` does not register a device, subscribe wallet addresses to push notifications or start the device WebSocket. Refreshes can still send addresses to the selected providers.
+`gw` handles [storage](../../session/src/storage.rs), [unlock](../CLI.md#unlock-and-lock) and [provider requests](../../session/src/network.rs) locally without device registration, push subscriptions or device WebSocket. Refreshes can disclose addresses to providers.
 
-The following protocol applies to clients using the Gemstone device service. A device signature authenticates the client. A wallet signature separately proves control of an account.
+Device signatures authenticate clients. Wallet signatures prove account control.
 
 ### Authentication
 
-Requests are signed with [HTTP Message Signatures (RFC 9421)](https://www.rfc-editor.org/rfc/rfc9421) using the device's Ed25519 key, and carry the SHA-256 of the body as [`Content-Digest` (RFC 9530)](https://www.rfc-editor.org/rfc/rfc9530). A wallet-scoped request names its wallet in the `Gem-Wallet-Id` header, the way `Stripe-Account` scopes a Stripe request, so the wallet id stays out of the URL and no delimiter can split it:
+Use Ed25519 [HTTP Message Signatures (RFC 9421)](https://www.rfc-editor.org/rfc/rfc9421) with SHA-256 [Content-Digest (RFC 9530)](https://www.rfc-editor.org/rfc/rfc9530). Scope wallet requests with `Gem-Wallet-Id` outside the URL.
 
 ```
 GET /v1/devices/transactions?asset_id=near&limit=5
@@ -54,7 +42,7 @@ Signature-Input: device=("@method" "@path" "@query" "content-digest" "gem-wallet
 Signature: device=:<base64 Ed25519 signature>:
 ```
 
-The signature covers the method, the path, the raw query as sent (`?` alone when there is none), the `Content-Digest`, and `Gem-Wallet-Id` on wallet-scoped requests. `created` is the Unix time in seconds and `keyid` the 64-hex Ed25519 public key. The signed message is the RFC 9421 signature base, one named line per component:
+Sign method, path, raw query (`?` if absent), digest and wallet header when present. `created` uses Unix seconds. `keyid` is the 64-hex Ed25519 public key.
 
 ```
 "@method": GET
@@ -65,7 +53,7 @@ The signature covers the method, the path, the raw query as sent (`?` alone when
 "@signature-params": ("@method" "@path" "@query" "content-digest" "gem-wallet-id");created=1762870000;keyid="<device_id_hex>"
 ```
 
-The backend accepts these headers only in exactly this form: the `device` label, these components in this order, then `created` and `keyid`, and a single `sha-256` digest. Any other spelling, order or extra parameter is rejected, and so is a `Gem-Wallet-Id` the signature does not cover.
+Require exact spelling, `device` label, component order, `created` then `keyid` and one `sha-256` digest. Reject extra parameters and unsigned wallet IDs.
 
 The legacy protocol uses the `Gem` header for `/v3` and `/v2` requests.
 
@@ -85,18 +73,18 @@ The `gem_auth` crate implements both schemes. Core handles signing with the devi
 
 ### Device key storage
 
-Core owns the device key pair. `GemDeviceKeyService` reads the Ed25519 private key through `GemSecureStore` under `device_private_key`, with the public key beside it under `device_public_key`, generates the pair on the first read of an installation, and keeps it in memory for the process. The caller supplies the secure store.
+`GemDeviceKeyService` generates an Ed25519 pair on first read, persists `device_private_key` and `device_public_key` in caller-supplied `GemSecureStore` and caches them for the process.
 
 ### Device record and subscriptions
 
-One record per install, the shared `Device` primitive: push token, locale, currency, app version, push and price-alert flags, and `subscriptionsVersion`, bumped whenever the subscription set changes so either side can tell the two disagree.
+Each install’s `Device` holds push token, locale, currency, app version, push and alert flags and `subscriptionsVersion`. Subscription changes bump the version.
 
 ```
 GET/POST/PUT  /v1/devices          GET  /v1/devices/is-registered
 GET/POST/DELETE  /v1/devices/subscriptions
 ```
 
-Wallet-scoped endpoints such as `/v1/devices/assets` return `404` until that wallet is subscribed, so a wallet is subscribed before the first wallet-scoped fetch for it.
+Subscribe before wallet-scoped calls such as `/v1/devices/assets` to avoid `404`.
 
 ```mermaid
 flowchart LR
@@ -110,9 +98,11 @@ flowchart LR
     Device --> Record
 ```
 
-Subscriptions are reconciled by diffing local wallets against `GET /v1/devices/subscriptions`: missing addresses are added per wallet grouped by chain, and wallets the backend still knows but the device no longer has are removed in full. A sync reconciles when the remote `subscriptionsVersion` differs from the local one, or when this install has never published its device, because a record adopted after a reinstall carries a version counted by the previous install. The backend keeps the version honest from its side: dropping a dormant device's subscriptions (no update for 120 days) resets its version to `0`, so the next sync sees the difference and resubscribes. Registration comes first; if it fails nothing else assumes the device exists and the next sync retries. App start always checks the remote record so one lost by the backend is recreated; every other trigger runs only when local state diverges.
+[GemDeviceService](../../core/gemstone/src/services/device/mod.rs) registers first, serializes sync and checkpoints published state. Always check the remote record at startup and recreate it if missing. Stop on registration failure and retry next sync.
 
-[`GemDeviceService`](../../core/gemstone/src/services/device/mod.rs) owns registration, divergence detection, serialization of concurrent syncs and the published-state checkpoint; [`GemSubscriptionService`](../../core/gemstone/src/services/subscription/mod.rs) owns reconciliation. Divergence is derived from the current device and the local `subscriptionsVersion`, which Core bumps on wallet import, delete and chain setup, so a service that writes a record value (the currency) just writes it and the next occasion finds the difference; a new field needs the field and the comparison, no new call site. The values that decide whether the backend may push at all are written through `GemDeviceService` and synced at once: `set_push_enabled`, because the push token is read from the platform at that moment, and `set_price_alerts_enabled`, because the next occasion may be the next app open and price alerts are pushed while the app is closed.
+[GemSubscriptionService](../../core/gemstone/src/services/subscription/mod.rs) compares local wallets with `GET /v1/devices/subscriptions` on first publication (including reinstalls) or version mismatch. Add missing addresses by wallet and chain. Remove stale wallets entirely. After 120 inactive days the backend drops subscriptions and resets the version to `0`.
+
+Import, deletion and chain setup bump the local version. Compare new device fields during sync. Sync `set_push_enabled` immediately to read the platform token and `set_price_alerts_enabled` immediately for background delivery.
 
 #### Synchronization rules
 
@@ -124,31 +114,31 @@ Subscriptions are reconciled by diffing local wallets against `GET /v1/devices/s
 
 ### WebSocket stream
 
-`wss://api.gemwallet.com/v1/devices/stream`, authenticated once at upgrade with the signature headers above, carries price, balance, transaction, price-alert, NFT, perpetual, in-app-notification, fiat-transaction, wallet-configuration and support updates. It runs as its own service (`api websocket_stream`); reconnects replay at most `DeviceStreamHistoryLimit` (default 25) missed events, and price updates are batched every 5 seconds.
+Authenticate `wss://api.gemwallet.com/v1/devices/stream` once at upgrade. `api websocket_stream` replays up to `DeviceStreamHistoryLimit` missed events (default 25) and batches prices every 5 seconds.
 
 Client messages are `{"type": ..., "data": {"assets": [...]}}` with the type `subscribePrices` (the first request on every connection, answered with current USD prices and fiat rates), `addPrices` (prices for the expanded set, no rates), `unsubscribePrices` and `getPrices` (once). `subscribeRealtimePrices` and `unsubscribeRealtimePrices` are still accepted and ignored.
 
-Server events, defined by `StreamEvent`:
+`StreamEvent` defines server events.
 
-| `event` | Payload |
-| --- | --- |
-| `prices` | prices and optional fiat rates |
-| `balances` | wallet and affected asset ids |
-| `transactions` | wallet, transaction ids and affected asset ids (no separate balance event follows) |
-| `priceAlerts` | affected asset ids |
-| `nft`, `perpetual`, `fiatTransaction` | affected wallet id |
-| `walletConfiguration` | wallet id whose configuration must be refreshed |
-| `inAppNotification` | wallet id and notification |
-| `support` | support-stream event |
+| `event`                               | Payload                                                                            |
+| ------------------------------------- | ---------------------------------------------------------------------------------- |
+| `prices`                              | prices and optional fiat rates                                                     |
+| `balances`                            | wallet and affected asset ids                                                      |
+| `transactions`                        | wallet, transaction ids and affected asset ids (no separate balance event follows) |
+| `priceAlerts`                         | affected asset ids                                                                 |
+| `nft`, `perpetual`, `fiatTransaction` | affected wallet id                                                                 |
+| `walletConfiguration`                 | wallet id whose configuration must be refreshed                                    |
+| `inAppNotification`                   | wallet id and notification                                                         |
+| `support`                             | support-stream event                                                               |
 
 Balance and transaction events carry `assetIds` arrays. The server closes the connection when a client message cannot be processed, so the client reconnects and replays its subscriptions instead of keeping a silently failed one.
 
-Core stream lifecycle
+#### Core stream lifecycle
 
-- Core provides `GemStreamService` for connection preparation, session eligibility, device synchronization, reconnect resets and event application in the current currency; native observers own foreground and session observation, socket I/O, cancellation and ordered forwarding. Session changes while backgrounded cannot open a connection, and a wallet change finishes the previous observer before opening its replacement.
-- Wallet setup and asset enable or disable rebuild the price subscription from the stored enabled assets; nothing calls `POST /v1/prices`. Extra requests from asset details and swaps are retained across reconnects and cleared on a wallet switch.
-- Subscription changes are serialized; a failed send keeps the assets pending, and each new connection resets the sent state before resubscribing.
-- Events are applied in order, rates before later prices. `GemStreamService::decode_event` applies only local effects (prices, rates, notifications, support); the network follow-up for balance, transaction, NFT, perpetual, price-alert and fiat events runs through `GemStreamService::sync`, started outside the socket loop so a replayed backlog never delays the price snapshot.
+- `GemStreamService` handles eligibility, preparation, device sync, reconnect resets and currency. Native observers manage foreground state, session, socket I/O, cancellation and ordering. Never open in background. Finish the old observer before switching wallets.
+- Rebuild price subscriptions from enabled assets on setup or toggles. Avoid `POST /v1/prices`. Keep detail and swap requests across reconnects. Clear on wallet switch.
+- Serialize updates, retain failed sends and reset sent state on reconnect.
+- Apply events in order, rates before subsequent prices. `decode_event` handles local prices, rates, notifications and support. Run `sync` for balance, transaction, NFT, perpetual, alert and fiat follow-ups outside the socket loop to avoid delaying snapshots.
 
 The server pings every 30 seconds and closes a connection that leaves two pings unanswered; on shutdown it sends a close frame before draining. Core models: [message types](../../core/crates/primitives/src/stream.rs), [price payload](../../core/crates/primitives/src/websocket.rs).
 
@@ -173,61 +163,59 @@ The request is still device-authenticated: the signed `Content-Digest` binds the
 
 ## WalletConnect Pay in Core
 
-The [payment crate](../../core/crates/payment/src) and Gemstone implement a merchant payment protocol for integrations that call it. The terminal has no merchant checkout, verification web view or WalletConnect session. [Contacts](#recipient-input-and-deep-links) uses the payment decoder for recipient input.
+The [payment crate](../../core/crates/payment/src) and Gemstone handle merchant payments. The terminal supports [recipient decoding](#recipient-input-and-deep-links) only. No checkout, verification web view or WalletConnect session.
 
 ### Payment links
 
-The service accepts a WalletConnect Pay payment ID or Solana Pay transaction request URL. Given a link and wallet addresses, `GemPaymentService` can return a transfer to review, a verification requirement or a final status. A client must handle the result before proceeding.
+Pass a WalletConnect Pay ID or Solana Pay transaction URL and wallet addresses to `GemPaymentService`. Handle transfer review, verification or final status before proceeding.
 
 ### Gateway
 
 Base `https://api.pay.walletconnect.com/v1/gateway/payment/{payment_id}`, headers `WCP-Version: 2026-02-18`, `App-Id` (the WalletConnect project id) and `Client-Id` (a UUID minted per process).
 
-| Call | Request | Answer |
-| --- | --- | --- |
+| Call                                     | Request                                                 | Answer                                                                                                                                                                                           |
+| ---------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `POST …/options?includePaymentInfo=true` | `accounts`: CAIP-10 accounts of the wallet's EVM chains | `info` (status, merchant, price), `options` (one per payable asset: `id`, `account`, CAIP-19 `amount`, optional inline `actions`, optional `collectData`), optional response-level `collectData` |
-| `POST …/fetch` | `optionId`, `data` | `actions` the wallet must perform, or the error `IC data required` |
-| `POST …/confirm` | `optionId`, `results` (one per action, in order) | status |
-| `GET …/status?maxPollMs=0` |  | status, `info.txId` once the payment settled |
+| `POST …/fetch`                           | `optionId`, `data`                                      | `actions` the wallet must perform, or the error `IC data required`                                                                                                                               |
+| `POST …/confirm`                         | `optionId`, `results` (one per action, in order)        | status                                                                                                                                                                                           |
+| `GET …/status?maxPollMs=0`               |                                                         | status, `info.txId` once the payment settled                                                                                                                                                     |
 
-Facts the code relies on:
-
-- Only options whose account is one of the wallet's are kept; EVM token ids are checksummed on the way in because the gateway sends them lowercase. No usable option is `PaymentError::NoPaymentOptions`.
-- Option ids are ephemeral: every `/options` call issues new ids and rejects the previous ones, so a quote is re-selected by asset id and an option id is only valid for the `/confirm` that follows its own `/fetch`.
-- Token options usually carry their actions inline; coin options and `build` options need `/fetch`. The gateway refuses a `/fetch` for an option that already carries actions ("corrupted contents"), so inline actions are used as they are.
+- Keep wallet accounts only. Checksum incoming lowercase EVM token IDs. Empty selection returns `PaymentError::NoPaymentOptions`.
+- Each `/options` invalidates previous IDs. Reselect by asset ID. Bind `/confirm` to the current option and corresponding `/fetch` when required.
+- Use inline actions directly (usually tokens). Refetching them fails. Coin and `build` options require `/fetch`.
 - The transaction and typed data carry the quote deadline. Late signatures can fail on chain.
 - The provider accepts `succeeded` and `processing` from `/confirm`. Other states return `PaymentError::Status`.
-- An option may require identity verification for one account. A response-level `collectData` URL covers the submitted accounts and takes precedence. The service returns a verification requirement before signing. Loading again retrieves the updated options.
+- Response-level `collectData` covers submitted accounts and overrides per-account verification. Verify before signing and reload options.
 
 ### Actions
 
-`/fetch` (or the inline actions) is mapped to one `PaymentAction`; anything else is refused with `PaymentError::InvalidRequest` before the user sees a confirm.
+Map inline or fetched actions to one `PaymentAction`. Reject other shapes with `PaymentError::InvalidRequest` before confirmation.
 
-| Gateway actions | `PaymentAction` | The wallet | Checks before it is accepted |
-| --- | --- | --- | --- |
-| `eth_sendTransaction` | `Send { recipient, data }` | Signs and broadcasts the router call the gateway built, pays its gas | `from` is the quote's account, `chainId` is the quote's chain, `value` equals the quote |
-| `eth_signTypedData_v4` | `Sign(TypedDataTransfer)` | Signs a Permit2 `PermitTransferFrom` or an EIP-3009 `ReceiveWithAuthorization`; the gateway's relayer sends it, so the payment has no network fee | Signer and `from` are the quote's account, `chainId` matches, token and amount equal the quote, the typed data names its verifying contract |
-| `eth_sendTransaction` + `eth_signTypedData_v4` | `ApproveAndSign { approval, sign }` | Sends an ERC-20 approve first, then signs the permit; reports the approve hash and the signature in one `/confirm` | The approve is a token approval of the quote's token to the permit's verifying contract (Permit2) and carries no value |
-| Anything else (`personal_sign`, three actions, a foreign method) | refused |  |  |
+| Gateway actions                                                  | `PaymentAction`                     | The wallet                                                                                                                                        | Checks before it is accepted                                                                                                                |
+| ---------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `eth_sendTransaction`                                            | `Send { recipient, data }`          | Signs and broadcasts the router call the gateway built, pays its gas                                                                              | `from` is the quote's account, `chainId` is the quote's chain, `value` equals the quote                                                     |
+| `eth_signTypedData_v4`                                           | `Sign(TypedDataTransfer)`           | Signs a Permit2 `PermitTransferFrom` or an EIP-3009 `ReceiveWithAuthorization`; the gateway's relayer sends it, so the payment has no network fee | Signer and `from` are the quote's account, `chainId` matches, token and amount equal the quote, the typed data names its verifying contract |
+| `eth_sendTransaction` + `eth_signTypedData_v4`                   | `ApproveAndSign { approval, sign }` | Sends an ERC-20 approve first, then signs the permit; reports the approve hash and the signature in one `/confirm`                                | The approve is a token approval of the quote's token to the permit's verifying contract (Permit2) and carries no value                      |
+| Anything else (`personal_sign`, three actions, a foreign method) | refused                             |                                                                                                                                                   |                                                                                                                                             |
 
 Every action of a payment is signed as `TransactionInputType::Payment`; `is_broadcast` sends the router call and the approve leg and hands back the signature. A signature-only payment preloads a zero fee.
 
 ### On chain
 
-Neither address the wallet interacts with is the merchant's, and the gateway never exposes the merchant's payout address:
+The gateway hides the merchant payout address. Wallets interact with settlement addresses.
 
-| Payment | The record's `to` | What happens on chain |
-| --- | --- | --- |
-| Coin | The WalletConnect Pay router (`eth_sendTransaction.to`) | The router wraps the coin and forwards it through the settlement contract to the merchant's payout address |
-| Token | The permit `spender`, a WalletConnect settlement contract | The relayer calls the router, the spender pulls the token through Permit2 (or the token pulls it through `receiveWithAuthorization`) and forwards it to the merchant |
+| Payment | The record's `to`                                         | What happens on chain                                                                                                                                                |
+| ------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Coin    | The WalletConnect Pay router (`eth_sendTransaction.to`)   | The router wraps the coin and forwards it through the settlement contract to the merchant's payout address                                                           |
+| Token   | The permit `spender`, a WalletConnect settlement contract | The relayer calls the router, the spender pulls the token through Permit2 (or the token pulls it through `receiveWithAuthorization`) and forwards it to the merchant |
 
-The merchant name comes from the invoice. The address in the transaction belongs to the settlement flow.
+Read the merchant name from the invoice.
 
 ### Activity and tracking
 
-Every payment leg is recorded as a `Transfer` to the address the gateway named, with `TransactionPaymentMetadata { link, merchant }`, so activity reads it as a sent transfer and the tracker knows which payment it belongs to. Naming that address after the merchant in activity is deferred. The approve leg is a plain token approval without payment metadata.
+Store each payment as a `Transfer` to the gateway-specified address with `TransactionPaymentMetadata { link, merchant }`. Approvals use ordinary token approval records without payment metadata.
 
-A coin payment has its own hash and is tracked on chain like any transfer. A token payment has no hash until the relayer sends it, so it is recorded with the payment id as its hash after `/confirm` accepted it, and while a record still carries that id the transaction tracker asks `/status` instead of the chain: `succeeded` swaps the hash for `info.txId` and confirms the record, a final status fails it, anything else keeps polling. Once the hash is a chain hash the tracker is back on chain.
+Track coin hashes on chain. After accepted `/confirm`, use the payment ID as a temporary token hash and poll `/status`. On `succeeded` replace it with `info.txId`, confirm and resume on-chain tracking. Other final states fail. Keep polling intermediate states.
 
 ### Failure and lifetime
 
@@ -245,5 +233,3 @@ A coin payment has its own hash and is tracked on chain like any transfer. A tok
 - [Gemstone payment service](../../core/gemstone/src/payment.rs): `load`, `select_asset`, `confirm`, `record_hash`, `transaction_update`
 - [Confirm execute and report](../../core/gemstone/src/services/confirm/transfer.rs), [broadcast rule](../../core/gemstone/src/services/confirm/rules.rs), [signing](../../core/gemstone/src/signer/chain.rs)
 - [Record metadata](../../core/gemstone/src/services/transfer/rules.rs), [activity rules](../../core/gemstone/src/services/transactions/rules.rs), [tracker rule](../../core/gemstone/src/services/transaction_state/rules.rs)
-
-[Back to top](#core-integrations)

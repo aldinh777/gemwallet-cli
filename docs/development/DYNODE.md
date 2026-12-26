@@ -7,27 +7,15 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · **Dynode**
 <!-- nav:end -->
 
-[Dynode](../../core/apps/dynode) is an optional service. Running the CLI does not start it. For wallet endpoint selection see [Nodes and explorers](SETTINGS.md#nodes-and-explorers).
+[Dynode](../../core/apps/dynode) optionally proxies chain RPCs, provider services or both. The CLI runs independently. See [Nodes and explorers](SETTINGS.md#nodes-and-explorers).
 
-<details>
-<summary>On this page</summary>
-
-- [Routes](#routes)
-- [Caching](#caching)
-- [Transaction broadcast metrics](#transaction-broadcast-metrics)
-- [Node monitoring](#node-monitoring)
-
-</details>
-
-Dynode proxies blockchain RPC requests and provider services. It can serve either or both from one process.
-
-Run from `core/`:
+Run from `core/`.
 
 ```sh
 cargo run -p dynode
 ```
 
-Configuration lives in [core/apps/dynode](../../core/apps/dynode):
+Configure [Dynode](../../core/apps/dynode) with these files.
 
 - `config.yml`: listener address, port, and metrics prefix/source.
 - `chains.yml`: node inventory, monitoring, request settings, allowlists, and cache rules. Additional `chains*.yml` files load in filename order and override matching chains.
@@ -37,9 +25,9 @@ Supply the family files you need. Chains and provider routes share the cache imp
 
 ## Routes
 
-Chain requests use `/<chain>`. Provider requests use `/<source>/<service>/<path>`; `source` identifies the caller, and the route's configured `group` is used for metrics.
+Use `/<chain>` for RPC and `/<source>/<service>/<path>` for providers. `source` identifies the caller.
 
-A route used for more than one purpose lists its groups, `group: [indexer, nft]`. A caller names the one it is using, `/<source>/<group>/<service>/<path>`, and that request's metrics and logs carry it; without a group in the URL the first one applies. The cache, quota and cooldowns stay shared by the whole route, and a route cannot be named like a group.
+For `group: [indexer, nft]`, use `/<source>/<group>/<service>/<path>` to label metrics and logs. Omitting the group selects the first. Groups share cache, quota and cooldowns. Route names must differ from groups.
 
 ```mermaid
 flowchart TD
@@ -64,77 +52,70 @@ curl http://localhost:3000/api/fastnear_transfers/
 
 ## Caching
 
-Dynode keeps responses in memory, one namespace per chain and one per provider route, with the `cache.memory.max` budget split evenly between them. An entry lives until its rule's TTL ends; when a namespace is full, the oldest entries go first. Each Dynode host keeps its own cache, and only successful responses are kept.
+Each host caches successful responses in memory. Split each family’s budget evenly across chain or route namespaces. Expire by rule TTL and evict oldest first.
 
-A request is cached only when a rule in `chains.yml` matches it. Three kinds of rule exist:
+Only matching cache rules apply.
 
-| Rule | Matches | Example |
-| --- | --- | --- |
-| `rpc_method` | a JSON-RPC method | Solana `getEpochInfo` |
-| `path` with `params` | an HTTP path and method, and top-level JSON body fields equal to `params`; a path ending in `/**` matches everything under it | TON `/api/v3/runGetMethod` whose `method` is `get_pool_address`, Algorand `/v2/assets/**` |
-| `contracts.methods` | contract calls decoded from the request: an `eth_call` to one of `addresses` with one of the 4-byte `identifiers`, a Sui transaction whose Move calls are all in `identifiers` on one of `addresses`, or a Solana `getProgramAccounts` of one of `addresses`; the address `*` matches any contract | Uniswap v3 factory `getPool`, Cetus `factory::pool_simple_info`, Meteora DAMM v2 pools, ERC-20 `decimals()` of any token |
+| Rule                 | Matches                                                                                                                                                                                                                                                                                            | Example                                                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `rpc_method`         | a JSON-RPC method                                                                                                                                                                                                                                                                                  | Solana `getEpochInfo`                                                                                                    |
+| `path` with `params` | an HTTP path and method, and top-level JSON body fields equal to `params`; a path ending in `/**` matches everything under it                                                                                                                                                                      | TON `/api/v3/runGetMethod` whose `method` is `get_pool_address`, Algorand `/v2/assets/**`                                |
+| `contracts.methods`  | contract calls decoded from the request: an `eth_call` to one of `addresses` with one of the 4-byte `identifiers`, a Sui transaction whose Move calls are all in `identifiers` on one of `addresses`, or a Solana `getProgramAccounts` of one of `addresses`; the address `*` matches any contract | Uniswap v3 factory `getPool`, Cetus `factory::pool_simple_info`, Meteora DAMM v2 pools, ERC-20 `decimals()` of any token |
 
-The cache key is the request's own content, never its caller, so every wallet asking the same thing shares one entry:
+Keys depend on request content. Callers share entries.
 
-| Request | Key |
-| --- | --- |
-| JSON-RPC call | host, path with its query, method and params; the call `id` is left out |
-| Any other request | host, HTTP method, path with its query and the full body |
+| Request           | Key                                                                     |
+| ----------------- | ----------------------------------------------------------------------- |
+| JSON-RPC call     | host, path with its query, method and params; the call `id` is left out |
+| Any other request | host, HTTP method, path with its query and the full body                |
 
-A JSON-RPC answer of `null`, an empty or all-zero hex string such as `0x` or a zero word, or an empty list `[]` is never kept: it says nothing exists yet, and a pending transaction, a contract not deployed yet, a pool not created yet or a token at a precomputed address would otherwise stay missing for the whole TTL (`test_empty_answers_are_not_cached`).
+Skip JSON-RPC `null`, empty or zero hex (`0x` or a zero word) and `[]` to avoid hiding newly available data (`test_empty_answers_are_not_cached`).
 
-A JSON-RPC batch is checked call by call: cached calls are answered from memory, only the missing calls go upstream as one batch, and each answer is kept under its own key.
+Cache batch calls separately. Group misses by override, send groups concurrently and restore call order. Failed groups return per-call errors without losing other results (`test_batch_calls_follow_their_overrides`).
 
-A batch follows a chain's overrides call by call. When every call goes to the same override, or to none, the batch goes upstream whole. Otherwise it is split into one batch per override, sent at the same time, and the answers are put back in call order; a part that fails answers each of its calls with a JSON-RPC error, and the other parts still answer (`test_batch_calls_follow_their_overrides`).
+Use only override headers on overrides. Forwarding active-node headers risks leaking credentials.
 
-An override sends only the `headers` configured on it, never those of the active node, so one provider's key never reaches another host.
+[Swaps](TRANSACTIONS.md#rules) cache pool metadata and discovery. Price quotes live and compare pools locally by amount.
 
-Swaps rely on Dynode only for lookups that do not price a quote, what a pool is and which pools a pair has, so a quote is still priced on live state ([Swap](TRANSACTIONS.md#rules)). Which pools lost to a better one stays on the device: it depends on the amount, and Dynode keeps responses, not comparisons between them.
-
-| Chain | Request | TTL |
-| --- | --- | --- |
-| Ethereum and EVM networks | `eth_call` `getPool` to the Uniswap v3, Pancake, Aerodrome, Aero, Oku and Wagmi factories | `1d` |
-| Ethereum and EVM networks | `eth_call` `getSlot0` to the Uniswap v4 StateView; the wallet reads it only to learn whether a pool exists, never for its price | `1d` |
-| Sui | `SimulateTransaction` calling Cetus `factory::new_pool_key`, `factory::pool_simple_info` or `factory::pool_id` | `1d` |
-| Solana | `getProgramAccounts` of the Meteora DAMM v2 and DLMM, Raydium CPMM and Raydium AMM v4 programs, the pools that hold a pair | `1d` |
-| Aptos | `/v1/view` of Hyperion `pool_v3::liquidity_pool_address_safe` or `pool_v3::liquidity_pool_info` | `1d` |
-| TON | `runGetMethod` `get_wallet_address`, `get_pool_address` or `get_vault_address` | `30d` |
+| Chain                     | Request                                                                                                                         | TTL   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| Ethereum and EVM networks | `eth_call` `getPool` to the Uniswap v3, Pancake, Aerodrome, Aero, Oku and Wagmi factories                                       | `1d`  |
+| Ethereum and EVM networks | `eth_call` `getSlot0` to the Uniswap v4 StateView; the wallet reads it only to learn whether a pool exists, never for its price | `1d`  |
+| Sui                       | `SimulateTransaction` calling Cetus `factory::new_pool_key`, `factory::pool_simple_info` or `factory::pool_id`                  | `1d`  |
+| Solana                    | `getProgramAccounts` of the Meteora DAMM v2 and DLMM, Raydium CPMM and Raydium AMM v4 programs, the pools that hold a pair      | `1d`  |
+| Aptos                     | `/v1/view` of Hyperion `pool_v3::liquidity_pool_address_safe` or `pool_v3::liquidity_pool_info`                                 | `1d`  |
+| TON                       | `runGetMethod` `get_wallet_address`, `get_pool_address` or `get_vault_address`                                                  | `30d` |
 
 ## Transaction broadcast metrics
 
-`dynode_transaction_broadcasts_total` counts completed recognized broadcast requests once, after Dynode retries. Labels are `chain`, `source`, `group`, `service`, and `outcome` (`success` or `failure`). Success requires a 2xx response with a nonempty transaction identifier decoded by the chain's existing broadcast provider; it measures RPC acceptance, not on-chain confirmation. Failure includes HTTP or proxy errors and rejected, malformed, or unsupported responses without a usable identifier. A failure does not prove the transaction was never submitted.
+- `dynode_transaction_broadcasts_total` counts each recognized completed request once after retries. A 2xx with a decoded nonempty transaction ID means RPC acceptance only. Failure can still mean submission.
+- `dynode_transaction_broadcast_latency_milliseconds` measures completion including retries. Both metrics use `chain`, `source`, `group`, `service` and `outcome` (`success` or `failure`). Never label IDs, addresses, bodies or free-form errors.
+- Webhook classifiers cover single JSON-RPC calls and recognized HTTP/gRPC paths regardless of webhook delivery. Exclude batches, unknown requests, early rejections and cancellations. Count resubmissions separately.
+- With `relay: true` on a URL or override, the responding Dynode counts, logs and notifies. The forwarder does so only on timeout or connection failure (`test_relay_broadcast_counts_only_when_the_relay_does_not_answer`). HyperCore forwarding to EU uses `../infra` region files.
 
-`dynode_transaction_broadcast_latency_milliseconds` is a histogram with the same labels, measuring elapsed request time through completion, including retries. It records successes and failures. Metrics run independently of broadcast webhook configuration and delivery. Transaction identifiers, addresses, bodies, and free-form error messages are never metric labels.
+`Broadcast accepted` logs request and transaction IDs. `Broadcast failed` logs group and error. Both include chain and final hostname after retries and overrides (`unknown` if absent). Exclude credentials, paths, queries, bodies, transaction payloads, error data and upstream URLs.
 
-Coverage follows the existing webhook request classifiers: single JSON-RPC calls and recognized HTTP/gRPC broadcast paths for configured chains. JSON-RPC batches, unrecognized requests, requests rejected before reaching the node service, and cancelled requests are excluded. Repeated client submissions count separately; these are request counts, not unique transactions.
-
-A URL or override with `relay: true` is another Dynode, which counts, logs and notifies the broadcast itself; the relaying Dynode skips all three when the relay answers and records the broadcast as usual when it does not (a timeout or connection error), so each send is counted once (`test_relay_broadcast_counts_only_when_the_relay_does_not_answer`). Regions that forward HyperCore to the EU node set it in `../infra` region files.
-
-Each accepted broadcast emits a `Broadcast accepted` log with its chain, request ID, and returned transaction ID, plus the remote hostname. Each final failure emits a `Broadcast failed` log with chain, chain group, remote hostname, and error message. The hostname comes from the final selected URL after method/path overrides and retries; `unknown` means no upstream was selected. URL credentials, paths, and query strings are omitted. All configured chain families reuse the existing user-facing broadcast decoders, preserving their errors instead of discarding them. When the chain response cannot be deserialized, plain `error`, `error.message`, or top-level `message` responses retain their message; other responses use a generic failure summary and transport errors use a bounded reason. Messages are limited to 1024 characters and one line; response bodies, error data, transaction payloads, and upstream URLs are excluded. The existing server-side Alloy pipeline indexes broadcast logs with `log_type="broadcast"`, allowing the error table to scan only broadcast logs. Error-table counts begin with that indexing rollout and cover retained logs; older entries remain queryable in Loki without the label filter. They may differ from Prometheus estimates.
+Keep chain decoder errors. Fall back to `error`, `error.message` or `message`, then a generic summary or bounded transport reason. Limit messages to one line and 1,024 characters. Alloy indexes `log_type="broadcast"`. Counts cover retained indexed logs and can differ from Prometheus. Query older Loki logs without that filter.
 
 ## Node monitoring
 
-Dynode monitoring keeps one active RPC URL per chain and moves traffic between configured URLs when health changes. The mechanism is chain-agnostic: each chain provider defines how node status and profile checks are performed.
+Each chain provider defines status and profile checks.
 
 ### Core rules
 
-- URL order is priority order. The first configured URL is preferred.
-- A node is usable only when its status and configured profile checks succeed and it is in sync.
-- If `monitoring.trigger.latency` is set, a node observation must complete within that latency.
-- A healthy fallback remains active until a higher-priority URL becomes healthy again.
-- Selection uses configuration order among usable nodes.
-- Switching is atomic: the selected URL is installed only if the active URL has not changed since the monitoring cycle started.
-- Request retries and monitoring are separate. Retries select an upstream for one request; monitoring changes the active URL shared by later requests.
+- Choose the first configured node passing status, profile, sync and optional `monitoring.trigger.latency` checks.
+- Switch atomically only if the active URL stayed unchanged during observation.
+- Monitoring changes the shared URL. Retries affect one request.
 
 ### Failure-triggered checks
 
-Dynode also starts a monitoring cycle when the active URL reaches either configured threshold:
+Active URL thresholds control checks.
 
 - `trigger.failures`: consecutive retryable failures.
 - `trigger.rate`: retryable failure percentage within `trigger.window`, after at least `trigger.failures` failed requests.
 - `trigger.latency`: maximum acceptable latency for one node monitoring observation before alternatives are checked.
 
-Transport errors always count. Responses count when any `retry.errors` rule matches. Each rule has an optional HTTP `status` and an optional `message` substring matched case-insensitively against JSON `error` or `error.message`. When both are configured, both must match; a message-only rule applies at any HTTP status. After status-only rules, a response matching a `retry.ignore` rule never counts: a contract writes its own revert text, so a revert reading "rate limit" is the contract's answer, not the node's. Empty rules and blank message patterns never match. Cache hits and fallback attempts do not count. The window also acts as the cooldown between triggered checks for the active URL.
+Count transport errors and matching `retry.errors` responses. Check status-only rules first, then `retry.ignore` before message matches. Match case-insensitive substrings in JSON `error` or `error.message` at any status unless a specific status is also required. Ignore empty rules, blank patterns, cache hits and fallback attempts. The window doubles as cooldown.
 
 ```yaml
 retry:
@@ -179,11 +160,7 @@ flowchart TD
     Switch --> Record["Update metrics and log reason"]
 ```
 
-The first-URL fast path avoids unnecessary checks while the preferred node is healthy. Other checks stop at the first usable URL in configuration order. A healthy fallback checks only higher-priority URLs; an unhealthy active URL searches the full list.
-
 ### Observing one URL
-
-The monitoring layer does not name or require a protocol-specific RPC method.
 
 ```mermaid
 flowchart TD
@@ -199,9 +176,9 @@ flowchart TD
     Sync -- "No" --> Unusable["Not eligible for selection"]
 ```
 
-`get_node_status` is implemented by each chain provider. For example, an EVM provider may use `eth_blockNumber`, while another chain uses its native status method. If the initial status call fails, profile checks are skipped because the node is already known to be unusable.
+Providers implement `get_node_status` (e.g. EVM `eth_blockNumber`). Skip profiles after status failure.
 
-Every profile verifies the chain identity and latest block number. Additional checks depend on the configured profile:
+All profiles verify chain identity and latest block.
 
 - `basic` performs no additional checks.
 - `wallet` checks the configured address balance on every chain and adds richer chain-specific checks where available.
@@ -213,21 +190,19 @@ Failed required checks make the observation unhealthy. Optional checks may be re
 
 Assume URLs are configured as `A, B, C`, where `A` has the highest priority.
 
-| Active URL | State | Eligible search range | Result |
-| --- | --- | --- | --- |
-| `A` | Healthy | None | Keep `A`; lower-priority URLs are not checked |
-| `A` | Unhealthy | `A, B, C` | Select the first healthy URL |
-| `B` | Healthy | `A` | Return to `A` when it is healthy; otherwise keep `B` |
-| `B` | Unhealthy | `A, B, C` | Select the first healthy URL |
-| `C` | Healthy | `A, B` | Prefer `A`, then `B`; otherwise keep `C` |
+| Active URL | State     | Eligible search range | Result                                               |
+| ---------- | --------- | --------------------- | ---------------------------------------------------- |
+| `A`        | Healthy   | None                  | Keep `A`; lower-priority URLs are not checked        |
+| `A`        | Unhealthy | `A, B, C`             | Select the first healthy URL                         |
+| `B`        | Healthy   | `A`                   | Return to `A` when it is healthy; otherwise keep `B` |
+| `B`        | Unhealthy | `A, B, C`             | Select the first healthy URL                         |
+| `C`        | Healthy   | `A, B`                | Prefer `A`, then `B`; otherwise keep `C`             |
 
-An observation must be healthy, in sync, and within the latency threshold when configured. A faster or higher-block lower-priority node does not displace a higher-priority node that is still within threshold.
+Within threshold, priority outranks speed and block height.
 
 ### Endpoint construction
 
-An empty RPC path uses the configured base endpoint after removing trailing separators. Dynode does not append `/` when no path is requested. For a non-empty path, Dynode preserves an existing leading separator or inserts one when needed.
-
-This matters for authenticated endpoints where `/v1/key` and `/v1/key/` can have different authorization behavior.
+Trim trailing base separators. Insert a separator only for a nonempty path lacking one. Authenticated endpoints may distinguish `/v1/key` from `/v1/key/`.
 
 ### Metrics
 
@@ -235,9 +210,9 @@ Each observed URL publishes its last check success, sync state, latest and curre
 
 Node-switch metrics use the same stable reasons as request retries: `status=<code>`, `timeout`, `connect_error`, `transport`, `response_body`, `response_decode`, `invalid_rpc_batch`, and the uncategorized fallback `request_error`. Profile failures use `request_error`. Malformed non-2xx JSON-RPC responses retain their HTTP status in retry metrics; malformed 2xx responses use `response_decode` or `invalid_rpc_batch`. Parsing failures remain retryable, and retry limits and routing are unchanged.
 
-`Upstream error` logs include the request ID, chain, remote hostname, HTTP method, RPC methods or HTTP path, stable reason, latency, and a safe error detail. Decode details contain only HTTP status, parser category, line, and column; batch details contain only HTTP status and a bounded validation reason. Transport details identify the transport or response-body stage. Raw exceptions, keyed upstream URLs, and response bodies are excluded. Monitoring error logs retain their bounded type (`upstream`, `request`, or `node_check`) and provider message; raw provider errors are never Prometheus labels.
+`Upstream error` includes request ID, chain, hostname, HTTP method, RPC methods or HTTP path, reason and latency. Limit decode details to status, parser category, line and column, batch details to status and bounded reason, transport details to stage. Exclude raw exceptions, keyed URLs and response bodies. Monitoring logs use `upstream`, `request` or `node_check` and provider message. Never label raw provider errors.
 
-Each `Retry attempt` log records `original_host` (the first selected upstream), `failed_host` (the preceding failed upstream), `remote_host` (the selected fallback), the attempt number, and the preceding failure reason. Hosts come from the resolved endpoint after method/path overrides and exclude URL credentials, paths, and query strings; `unknown` means URL resolution did not yield a hostname. The fallback-host chart displays the original host and each failed-host → fallback-host transition, grouped by attempt and reason. It measures retry attempts per minute, not unique requests or successful recoveries. Older logs remain visible with missing host context marked `unknown`.
+`Retry attempt` logs attempt, preceding reason, `original_host`, `failed_host` and fallback `remote_host` after overrides. Strip credentials, paths and queries. Use `unknown` for missing or legacy hosts. The chart counts attempts per minute by original host, failed → fallback transition, attempt and reason. Retries can repeat and fail.
 
 ### Code map
 
@@ -249,5 +224,3 @@ Each `Retry attempt` log records `original_host` (the first selected upstream), 
 - [Telemetry](../../core/apps/dynode/src/monitoring/telemetry.rs): records observations and switch outcomes.
 - [Node service](../../core/apps/dynode/src/node_service.rs): routes requests through the active URL and handles per-request retries.
 - [URL construction](../../core/crates/gem_client/src/query.rs): joins base endpoints and request paths.
-
-[Back to top](#dynode)

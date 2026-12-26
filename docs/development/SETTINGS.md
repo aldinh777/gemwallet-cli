@@ -7,37 +7,43 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · **Settings** · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-Use `N` for endpoints and `c` for display currency.
-
 ## Nodes and explorers
 
-In the CLI, press `N` to open Nodes & Explorers. The page lists active wallet networks first, with the standard networks ordered by portfolio value. The remaining networks are grouped by ecosystem. When Monero is disabled, its Nodes row appears in the privacy group after Zcash.
+Press `N`. Active networks come first, standard networks by portfolio value, then ecosystems. Disabled Monero follows Zcash under privacy.
 
-Use `/` to filter. Open the network, then the RPC or explorer list with Enter or `l`. Press `h` or Esc to step back within Nodes. Esc clears an active filter first. At the unfiltered chain list, only Esc closes Nodes.
+Filter with `/`. Enter or `l` opens a network or list. Back with `h` or Esc. Esc clears filters first and alone closes the unfiltered chain list.
 
-| List | Controls |
-| --- | --- |
+| List                 | Controls                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------- |
 | Global RPC endpoints | Enter selects an endpoint, `t` tests the list, `a` adds an endpoint and `d` deletes one. |
-| Explorers | Enter selects an explorer. |
-| Monero RPC | Enter or `a` edits the daemon, `t` tests it and `d` restores the default. |
-| Monero explorer | Enter copies the URL. |
+| Explorers            | Enter selects an explorer.                                                               |
+| Monero RPC           | Enter or `a` edits the daemon, `t` tests it and `d` restores the default.                |
+| Monero explorer      | Enter copies the URL.                                                                    |
 
 RPC requests can reveal addresses to the selected provider. Review the [Monero scanning and sending notes](../CLI.md#scan-receive-and-send) when selecting a node.
 
 ## Display currency
 
-Press `c` on Wallets, Portfolio overview, or Statistics to choose the global display currency. Use `j`/`k` or the arrow keys to move through the Fiat and Tokens groups. Press `/` to search, then Enter or Esc to return to the filtered list. Press Enter in the list to select a currency. Tokens include active assets across local wallets. Native ETH has one display-currency entry across Ethereum and its supported networks. When native Bitcoin is active, `sat` appears directly below BTC and uses the same USD quote at 100,000,000 sat per BTC. Hyperliquid DeFi positions are excluded from the picker. USD is the default. EUR, IDR, and JPY use units per USD, and active cryptocurrencies use their individual USD prices. The choice persists across restarts. A missing exchange rate leaves converted values unavailable. Prices, balances, and market gains or losses use the selected unit. The CLI compares the value of today's holdings in that currency now and at the start of the selected period. Holding one BTC gives zero market PnL in BTC or sats. An asset that falls less than BTC gains value in BTC. Group totals compare the combined values at both times. Gains are green, losses are red, and a flat change is muted. A dash means the required price history is unavailable. For EUR, IDR, and JPY the CLI uses daily ECB reference rates from [Frankfurter](https://frankfurter.dev/). Portfolio labels the estimate and shows the FX dates. Statistics omits the FX date line in both the overview and asset detail. The CLI uses the latest published rate for current values and estimates which rate was available at the start of the period using a 15:00 UTC publication cutoff. On weekends and holidays the same rate can apply to both dates. If a refresh fails, the last loaded conversion stays visible and PnL shows a dash.
+Press `c` in Wallets, Portfolio overview or Statistics. Navigate Fiat and Tokens with `j`/`k` or arrows. Search with `/`, return to matches with Enter or Esc, then press Enter to select. The global choice persists. USD is the default.
 
-The CLI rounds IDR estimates of one rupiah or more to whole rupiah and uses a comma as the thousands separator, for example `Rp32,000`. Values below one rupiah show up to three decimal places, for example `Rp0.123`. Positive values below that precision display as `<Rp0.001`.
+- Active assets across wallets share one native ETH entry. Active BTC adds `sat` below it at 100,000,000 sat/BTC. Hyperliquid DeFi positions are excluded.
+- Convert prices and balances using each asset’s USD price or fiat units per USD. Missing rates leave conversions unavailable.
+- Compare today’s holdings in the selected unit at both dates. Group P&L compares combined totals. BTC held in sats has zero change. Gains appear green, losses red, flat muted and missing history as a dash.
+- EUR, IDR and JPY use daily ECB rates via [Frankfurter](https://frankfurter.dev/). Use the latest rate now and a 15:00 UTC cutoff to estimate historical availability. Holidays and weekends can repeat rates. Only Portfolio shows FX dates. Failed refresh keeps the last conversion and clears P&L.
+
+IDR rounds to whole rupiah (`Rp32,000`), up to three decimals below one (`Rp0.123`), then `<Rp0.001` for smaller positive values.
 
 ## Debug
 
-Start with `DEBUG=1 gw` and press `0` to open Debug. Otherwise the shortcut is hidden and inactive, and session logging is off. Debug keeps the latest 1,000 entries in memory. Press `a` for all entries, `i` for information or `e` for errors. Use the arrows to select a row or pan across long lines. Press Enter or click a row to open it. Use `Ctrl+U` and `Ctrl+D` to move half a page up or down in the log list and open details. You can also scroll with the wheel or arrows, or use Page Up and Page Down in details. Press Escape or `h` to return.
+Run `DEBUG=1 gw` and press `0` for the latest 1,000 in-memory entries. Otherwise logging and the shortcut stay disabled.
 
-Each row shows the log time in UTC with milliseconds. Request rows show the HTTP method, host, up to six RPC methods, status and elapsed time. HTTP status colors are green for 2xx, cyan for 3xx, yellow for 4xx and red for 5xx. Request time shifts from green through yellow at 500 ms to red at 1,500 ms.
+- Filter with `a` (all), `i` (info) or `e` (errors). Arrows select or pan. Enter or click opens details. Esc or `h` returns.
+- Scroll with arrows, wheel or `Ctrl+U`/`Ctrl+D` (half page). Details also support Page Up/Down.
 
-Open a row to see the endpoint, decoded query parameters in request order, app-supplied request headers, formatted JSON or URL-encoded form payload and response headers and data when available. Empty sections are skipped. Press `b` to hide or show response data across requests. This changes visibility only. **Request details show provider credentials in plain text**, including API keys, URL passwords, authorization headers, cookies and JSON credentials. Keep this screen out of recordings and shared screenshots.
+Rows show UTC milliseconds, HTTP method, host, up to six RPC methods, status and duration. Status colors run green (2xx), cyan (3xx), yellow (4xx), red (5xx). Duration turns yellow at 500 ms and red at 1,500 ms.
 
-Debug masks wallet signing fields and signed broadcast payloads. It displays formatted JSON and text responses. Binary responses and bodies over 64 KiB show their size. Formatted request details and response data are each capped at 64 KiB. Statistics and price errors identify the network or provider and include HTTP or JSON-RPC codes when available.
+**Debug exposes provider credentials in plain text**, including API keys, URL passwords, authorization headers, cookies and JSON credentials. Avoid recordings and shared screenshots. `b` only toggles response visibility across requests.
+
+Details include endpoint, ordered decoded query, app headers, JSON or form payload and available response headers and data. Debug masks signing fields and signed broadcasts. Formatted requests and responses each cap at 64 KiB. Binary or oversized responses show size. Price and Statistics errors include provider or network and available HTTP or JSON-RPC codes.
 
 See [directory and backup options](../CLI.md#protect-and-restore-your-wallets) and [refresh settings](../CLI.md#portfolio-and-statistics) for configuration outside the interface.
