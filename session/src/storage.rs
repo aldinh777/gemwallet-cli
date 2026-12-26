@@ -294,6 +294,9 @@ impl LocalStore {
             let mut value: Value = serde_json::from_slice(&bytes).map_err(parse_error)?;
             let archives: Vec<_> = RETIRED_CHAIN_ARCHIVES.iter().filter_map(|&(chain, prefix)| remove_retired_chain(&mut value, chain).then_some(prefix)).collect();
             let mut state: LocalState = if archives.is_empty() { serde_json::from_slice(&bytes) } else { serde_json::from_value(value) }.map_err(parse_error)?;
+            for assets in state.assets.values_mut() {
+                replace_tempo_placeholder(assets);
+            }
             if !state.inactive_wallets.is_empty() {
                 let group = state.wallet_groups.names.len();
                 state.wallet_groups.names.push("Inactive".into());
@@ -769,6 +772,7 @@ impl LocalStore {
                 assets.push(native);
             }
         }
+        replace_tempo_placeholder(assets);
         self.commit(&mut current, state)
     }
 
@@ -843,7 +847,7 @@ impl LocalStore {
             .wallets
             .iter()
             .find(|wallet| &wallet.id == wallet_id)
-            .map(|wallet| wallet.chains().into_iter().map(Asset::from_chain).collect())
+            .map(|wallet| wallet.chains().into_iter().map(portfolio_default_asset).collect())
             .unwrap_or_default()
     }
 
@@ -855,12 +859,13 @@ impl LocalStore {
         let mut state = self.lock_state();
         let mut updated = state.clone();
         let wallet = updated.wallets.iter().find(|wallet| &wallet.id == wallet_id).ok_or("Wallet unavailable")?;
-        let assets = updated.assets.entry(wallet_id.id()).or_insert_with(|| wallet.chains().into_iter().map(Asset::from_chain).collect());
+        let assets = updated.assets.entry(wallet_id.id()).or_insert_with(|| wallet.chains().into_iter().map(portfolio_default_asset).collect());
         for asset in additions {
             if !assets.iter().any(|existing| existing.id == asset.id) {
                 assets.push(asset);
             }
         }
+        replace_tempo_placeholder(assets);
         self.persist_locked(&updated)?;
         *state = updated;
         Ok(())
@@ -1307,6 +1312,22 @@ impl GemNodeStore for LocalStore {
     }
 }
 
+pub(crate) fn portfolio_default_asset(chain: Chain) -> Asset {
+    if chain == Chain::Tempo { primitives::known_assets::TEMPO_USDT0.clone() } else { Asset::from_chain(chain) }
+}
+
+// Tempo's USD entry identifies the network. Portfolio holdings use the real TIP-20 contract.
+fn replace_tempo_placeholder(assets: &mut Vec<Asset>) {
+    if !assets.iter().any(|a| a.chain() == Chain::Tempo && a.id.is_native()) {
+        return;
+    }
+    assets.retain(|a| a.chain() != Chain::Tempo || !a.id.is_native());
+    let usdt = &*primitives::known_assets::TEMPO_USDT0;
+    if !assets.iter().any(|a| crate::network::same_history_asset(&a.id, &usdt.id)) {
+        assets.push(usdt.clone());
+    }
+}
+
 fn upsert_wallet_locked(state: &mut LocalState, wallet: &Wallet, default_assets: Vec<Asset>) {
     let key = wallet.id.id();
     state.insert_or_replace_wallet(wallet);
@@ -1316,6 +1337,7 @@ fn upsert_wallet_locked(state: &mut LocalState, wallet: &Wallet, default_assets:
             assets.push(asset);
         }
     }
+    replace_tempo_placeholder(assets);
     if state.wallet_groups.contains(&wallet.id) {
         state.current_wallet_id = Some(wallet.id.clone());
     }
@@ -1450,6 +1472,16 @@ mod tests {
     fn temp_dir(name: &str) -> PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("gemwallet_tui_test_{name}_{nanos}"))
+    }
+
+    #[test]
+    fn tempo_defaults_to_usdt0_without_duplicate_or_losing_other_tokens() {
+        use primitives::known_assets::{TEMPO_PATHUSD, TEMPO_USDT0};
+        let mut assets = vec![Asset::from_chain(Chain::Tempo), TEMPO_PATHUSD.clone()];
+        replace_tempo_placeholder(&mut assets);
+        assets.push(Asset::from_chain(Chain::Tempo));
+        replace_tempo_placeholder(&mut assets);
+        assert_eq!(assets, vec![TEMPO_PATHUSD.clone(), TEMPO_USDT0.clone()]);
     }
 
     #[test]

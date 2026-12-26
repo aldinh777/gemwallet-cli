@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**55 of 58 networks tested** · 3 untested
+**58 of 58 networks tested**
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -68,21 +68,10 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] Gnosis Chain (xDai) · `gnosis`
 - [x] opBNB (BNB) · `opbnb`
 - [x] Stable (USDT0) · `stable`
+- [x] Tempo (USDT0) · `tempo`
+- [x] THORChain (RUNE) · `thorchain`
+- [x] Algorand (ALGO) · `algorand`
 
 Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only. HyperEVM, X Layer, TRON and Plasma passed both native and token history checks, including SPYx on X Layer and USDT on TRON and Plasma. Arc passed with native USDC and EURC tokens. Celo and Gnosis passed with their native coins and USDT tokens.
 
-## Untested
-
-### EVM
-
-Tempo supports native coin history by hash only. Token Fetch can query recent transfer logs when the selected RPC supports them. The checklist tracks native coverage.
-
-- [ ] Tempo (USD) · `tempo`
-
-### Cosmos family
-
-- [ ] THORChain (RUNE) · `thorchain`
-
-### Other networks
-
-- [ ] Algorand (ALGO) · `algorand`
+Tempo has no native coin. Fetch and Add hash passed with USDT0, including a transfer outside the latest 1,000 blocks.

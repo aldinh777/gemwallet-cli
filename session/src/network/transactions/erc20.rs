@@ -99,14 +99,28 @@ async fn token_blocks<C: Client + Clone>(rpc: &JsonRpcClient<C>, chain: Chain, c
     let data = format!("0x70a08231{:0>64}", &address[2..]);
     let mut heights = evm_history::initial_heights(chain, head);
     let mut balances = BTreeMap::new();
+    let mut first_code = u64::MAX;
     if matches!(chain, Chain::Monad | Chain::Hyperliquid) {
         // Monad genesis has no call gas. PublicNode has no HyperEVM genesis state.
         heights.retain(|height| *height != 0);
         balances.insert(0, "0".repeat(64));
     }
     loop {
+        if chain == Chain::Tempo {
+            first_code = evm_history::tempo_contract_start(rpc, contract, &heights, first_code).await?;
+            if first_code > head {
+                return Err("Tempo token unavailable at this block".into());
+            }
+            heights.retain(|&height| {
+                if height >= first_code {
+                    return true;
+                }
+                balances.insert(height, "0".repeat(64));
+                false
+            });
+        }
         let queries = heights.iter().map(|&height| BalanceOf { contract, data: &data, height }).collect();
-        let values = evm_history::sample_batch(rpc, chain, heights.len(), queries).await?;
+        let values = if heights.is_empty() { Vec::new() } else { evm_history::sample_batch(rpc, chain, heights.len(), queries).await? };
         for (height, value) in heights.into_iter().zip(values) {
             let balance = match value.strip_prefix("0x") {
                 Some("") if height != head => "0".repeat(64),
@@ -165,7 +179,10 @@ async fn recent_hashes<C: Client + Clone>(rpc: &JsonRpcClient<C>, chain: Chain, 
     let tip = quantity(&rpc.request::<String, _>(EthereumRpc::BlockNumber).await.map_err(rpc_error)?)?;
     let head = tip.saturating_sub(if chain == Chain::Monad { 32 } else { 2 });
     if !archive && !evm_history::uses_native_history(chain) {
-        return log_hashes(rpc, address, contract, head.saturating_sub(999), head).await;
+        let recent = log_hashes(rpc, address, contract, head.saturating_sub(999), head).await?;
+        if chain != Chain::Tempo || !recent.is_empty() {
+            return Ok(recent);
+        }
     }
     let blocks = token_blocks(rpc, chain, contract, address, head).await?;
     // A deposit and withdrawal can cancel out between samples. Plasma permits 10,000 blocks per log query.
@@ -323,6 +340,32 @@ mod tests {
         assert!(uses_publicnode(Chain::Hyperliquid, &node.url));
         assert!(!uses_publicnode(Chain::Hyperliquid, "https://custom.example/evm"));
         assert!(!uses_publicnode(Chain::XLayer, &node.url));
+    }
+
+    #[tokio::test]
+    async fn tempo_finds_old_transfers_without_calling_an_uninitialized_token() {
+        use gem_evm::testkit::TEST_ADDRESS;
+        use primitives::asset_constants::TEMPO_USDT0_TOKEN_ID;
+        let rpc = gem_jsonrpc::testkit::mock_jsonrpc_client(|method, params| match method {
+            "eth_blockNumber" => Ok(json!("0x1002")),
+            "eth_getCode" => Ok(json!(if quantity(params[1].as_str().unwrap()).unwrap() < 1500 { "0x" } else { "0xef" })),
+            "eth_call" => {
+                let height = quantity(params[1].as_str().unwrap()).unwrap();
+                assert!(height >= 1500);
+                Ok(json!(format!("0x{:064x}", u64::from(height >= 1600))))
+            }
+            "eth_getLogs" => {
+                let filter = &params[0];
+                if filter["fromBlock"] == filter["toBlock"] && filter["topics"][1].is_null() {
+                    assert_eq!(filter["fromBlock"], "0x640");
+                    Ok(json!([{"blockNumber":"0x640","logIndex":"0x0","transactionHash":"old"}]))
+                } else {
+                    Ok(json!([]))
+                }
+            }
+            _ => panic!("unexpected RPC method"),
+        });
+        assert_eq!(recent_hashes(&rpc, Chain::Tempo, TEST_ADDRESS, TEMPO_USDT0_TOKEN_ID, false).await.unwrap(), ["old"]);
     }
 
     #[tokio::test]

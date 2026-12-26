@@ -27,7 +27,7 @@ struct WalletSelection {
 
 impl WalletSelection {
     fn new(wallet: &Wallet, assets: &[Asset]) -> Self {
-        let enabled: HashSet<_> = assets.iter().filter(|asset| asset.id.is_native()).map(Asset::chain).collect();
+        let enabled: HashSet<_> = assets.iter().filter(|asset| asset.id.is_native() || asset.chain() == Chain::Tempo).map(Asset::chain).collect();
         let addresses: HashSet<_> = wallet.accounts.iter().filter(|account| !account.chain.requires_local_scan() && enabled.contains(&account.chain)).map(account_key).collect();
         let chains: HashSet<_> = addresses.iter().map(|(chain, _)| *chain).collect();
         let assets = assets
@@ -314,6 +314,15 @@ impl PnlRange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_tempo_selection_without_native_asset() {
+        let wallet = Wallet::mock_with_id(WalletId::Multicoin("tempo".into()), &[Chain::Tempo]);
+        let asset = &*primitives::known_assets::TEMPO_USDT0;
+        let selection = WalletSelection::new(&wallet, std::slice::from_ref(asset));
+        assert_eq!(selection.addresses.len(), 1);
+        assert_eq!(selection.assets, HashSet::from([normalized_id(&asset.id)]));
+    }
 
     #[test]
     fn test_partial_account_update_preserves_unavailable_balances() {

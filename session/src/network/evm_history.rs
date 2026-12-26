@@ -82,6 +82,27 @@ async fn state_batch<C: Client + Clone, Q: ToJsonRpcRequest + Clone + Send + Syn
     Err("History RPC rate limited. Try again later.".into())
 }
 
+// TIP-20 balanceOf reverts at heights before token initialization.
+pub(super) async fn tempo_contract_start<C: Client + Clone>(rpc: &JsonRpcClient<C>, contract: &str, heights: &[u64], known: u64) -> Result<u64, String> {
+    let earlier: Vec<_> = heights.iter().copied().filter(|h| *h < known).collect();
+    if earlier.is_empty() {
+        return Ok(known);
+    }
+    let queries = earlier.iter().map(|&height| StateAt(method::ETH_GET_CODE, contract, height)).collect();
+    let codes = state_batch(rpc, queries).await?;
+    let mut first = known;
+    for (height, code) in earlier.into_iter().zip(codes) {
+        if code == "0x" {
+            continue;
+        }
+        if !code.strip_prefix("0x").is_some_and(|hex| hex.len() % 2 == 0 && hex.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err("Invalid Tempo token code".into());
+        }
+        first = first.min(height);
+    }
+    Ok(first)
+}
+
 pub(super) async fn sample_batch<C: Client + Clone, Q: ToJsonRpcRequest + Clone + Send + Sync>(rpc: &JsonRpcClient<C>, chain: Chain, heights: usize, queries: Vec<Q>) -> Result<Vec<String>, String> {
     // Pace the combined batch by sampled heights, including time already spent on the RPC.
     let interval = match chain {

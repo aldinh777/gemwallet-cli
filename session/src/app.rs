@@ -7425,7 +7425,7 @@ impl App {
                 fallback_assets
             } else {
                 let mut seen = HashSet::new();
-                active_accounts.iter().filter(|acc| seen.insert(acc.chain)).map(|acc| Asset::from_chain(acc.chain)).collect()
+                active_accounts.iter().filter(|acc| seen.insert(acc.chain)).map(|acc| crate::storage::portfolio_default_asset(acc.chain)).collect()
             };
             price_assets.extend(local_asset);
             let price_outcome = network.fetch_prices(&price_assets).await;

@@ -380,6 +380,8 @@ async fn history_discloses_lookup_before_fetch() {
         (Chain::Celestia, "TIA", "Fetch and Add use https://public-celestia-lcd.numia.xyz"),
         (Chain::Aptos, "APT", "Fetch sends the address to the Aptos Labs indexer"),
         (Chain::SeiEvm, "SEI", "Fetch shares this address with SeiScan"),
+        (Chain::Algorand, "ALGO", "Fetch sends the address to AlgoNode Indexer"),
+        (Chain::Tempo, "USDT0", primitives::asset_constants::TEMPO_USDT0_TOKEN_ID),
         (Chain::Gnosis, "xDai", "Fetch and Add use https://rpc.gnosischain.com"),
         (Chain::OpBNB, "BNB", "Fetch shares this address with opBNBScan"),
         (Chain::Stable, "USDT0", "Fetch shares this address with StableScan"),
@@ -406,6 +408,7 @@ async fn history_discloses_lookup_before_fetch() {
     ] {
         let (mut app, dir) = test_app("history_notice");
         let address = match chain {
+            Chain::Algorand => ALGO_ADDRESS,
             Chain::Dash => DASH_ADDRESS,
             Chain::Tron => TRON_ADDRESS,
             Chain::Kusama => KUSAMA_ADDRESS,
@@ -698,6 +701,24 @@ const INDEXED_ADDRESSES: &[(Chain, &str)] = &[
     (Chain::Polkadot, "17EXpJ5YV6vVXMYARj2E5fNCcvjrkofRBMbqFbVbzqQSs5a"),
 ];
 
+const ALGO_ADDRESS: &str = "IVCEEIH2Q32DZNRTS5XFVEFFAQGERNZHHQT6S4UPY7ORJMHIQDSTX7YM4E";
+#[tokio::test]
+#[ignore = "queries AlgoNode Indexer, run alone"]
+async fn algorand_history_live() {
+    check_history_live(&[(Chain::Algorand, ALGO_ADDRESS)]).await;
+}
+#[tokio::test]
+#[ignore = "queries THORChain mainnet, run alone"]
+async fn thorchain_history_live() {
+    check_history_live(&[(Chain::Thorchain, "thor155svs6sgxe55rnvs6ghprtqu0mh69keh95kk4u")]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Tempo USDT0 history, run alone"]
+async fn tempo_history_live() {
+    check_history_live(&[(Chain::Tempo, "0x694fd90234d84d0748e7e7dc8ad02706490537a3"), (Chain::Tempo, "0x48dd31adfb00bf9f0bae9901f1383e082c888374")]).await;
+}
+
 async fn check_history_live(cases: &[(Chain, &str)]) {
     use ratatui::{Terminal, backend::TestBackend};
     let mut logs = wallet_session::debug_log::request_logs();
@@ -706,12 +727,19 @@ async fn check_history_live(cases: &[(Chain, &str)]) {
         let (mut app, dir) = test_app("live_history");
         let (tx, mut rx) = mpsc::unbounded_channel();
         app.event_tx = tx;
-        app.wallet_service.watch_address("History", chain, address).unwrap();
+        let wallet = app.wallet_service.watch_address("History", chain, address).unwrap();
+        if chain == Chain::Tempo {
+            let (active, balances, errors) = app.network.scan_chain_balances(wallet.accounts.clone(), None).await;
+            assert!(errors.is_empty());
+            assert_eq!(active.len(), 1);
+            assert!(balances.iter().any(|(_, balance)| balance.asset_id == primitives::known_assets::TEMPO_USDT0.id && balance.balance.available > 0u32.into()));
+        }
         app.reload_active_wallet_data();
         app.onboarding = None;
         app.tab = Tab::Portfolio;
+        let expected_asset = if chain == Chain::Tempo { primitives::known_assets::TEMPO_USDT0.clone() } else { Asset::from_chain(chain) };
         app.portfolio_screen = PortfolioScreen::AssetReceive {
-            symbol: primitives::Asset::from_chain(chain).symbol,
+            symbol: expected_asset.symbol.clone(),
             chain_index: 0,
         };
         app.handle_input(Command::Character('t').into());
@@ -731,7 +759,7 @@ async fn check_history_live(cases: &[(Chain, &str)]) {
             let BackgroundEvent::HistoryFound(_, result) = &event else { panic!("expected history event") };
             let fetch = result.as_ref().unwrap();
             assert_eq!((fetch.skipped, fetch.archive_denied), (0, 0));
-            if lookup == "Fetch" && matches!(chain, Chain::Arc | Chain::Celo | Chain::Dash | Chain::Gnosis | Chain::OpBNB | Chain::Stable) {
+            if lookup == "Fetch" && matches!(chain, Chain::Arc | Chain::Celo | Chain::Dash | Chain::Gnosis | Chain::OpBNB | Chain::Stable | Chain::Tempo | Chain::Algorand | Chain::Thorchain) {
                 assert!(fetch.rows.iter().any(|row| row.value > 0u32.into()));
             }
             assert!(!fetch.rows.is_empty());
@@ -740,7 +768,7 @@ async fn check_history_live(cases: &[(Chain, &str)]) {
             assert_eq!(history.asset.chain(), chain);
             let row = &history.rows[history.selected];
             assert_eq!(row.id.chain, chain);
-            assert!(history.rows.iter().all(|row| row.asset_id == chain.as_asset_id()));
+            assert!(history.rows.iter().all(|row| row.asset_id == expected_asset.id));
             eprintln!("{chain} {lookup} {count} HTTP 200 after {:?}", start.elapsed());
             let hash = row.id.hash.clone();
             terminal.draw(|frame| crate::ui::render(frame, &mut app)).unwrap();

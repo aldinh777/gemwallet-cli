@@ -6046,6 +6046,7 @@ dependencies = [
  "dirs",
  "ed25519-dalek 3.0.0",
  "futures",
+ "gem_algorand",
  "gem_api",
  "gem_aptos",
  "gem_bitcoin",

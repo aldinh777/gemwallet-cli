@@ -76,6 +76,8 @@ Press `p` on a Portfolio row to pin or unpin it for the selected wallet. A star 
 
 ### Networks and tokens
 
+Tempo uses USDT0 as its default holding. Opening an existing wallet replaces the USD placeholder with USDT0 and keeps other TIP-20 tokens. Chain discovery checks the USDT0 balance. Fee settings stay unchanged.
+
 In Portfolio, **Add Chain** is available for Multichain wallets. In Singlechain wallets, **Add Chain** is gray and `a` has no effect.
 
 In Portfolio, **Add Token** is gray when the selected row has no network that supports custom tokens. When it is available, pressing `t` opens the token form on a supported network from that row. On Chain, use ← and → to cycle through enabled token networks or press `/` to search by name or ticker. Press Enter to select a match and return to Address. HyperCore holdings appear in DeFi and are excluded from custom token entry. Press `Ctrl+F` in Add Token to find tokens for the displayed wallet address on the selected network. The picker shows names and contract addresses or token IDs. Ethereum uses Blockscout, BNB Smart Chain uses Binplorer, and HyperEVM uses the holdings shown by HyperEVMScan. On X Layer, the selected RPC node supplies transfer events involving the address from its last ten outgoing transactions. This can include tokens already sent away and miss incoming transfers. Other supported networks use their account asset lists. Already enabled tokens are omitted. Use the arrow keys or `j` and `k` to move, Space to check tokens and Enter to add the selection. Esc returns to manual entry. The picker distinguishes unavailable discovery, incomplete results and an empty scan.

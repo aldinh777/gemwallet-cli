@@ -608,7 +608,12 @@ impl WalletNetwork {
 
         let mut tasks = FuturesUnordered::new();
         for account in effective_accounts {
-            tasks.push(self.fetch_single_account_balance(account, Vec::new(), Some(CHAIN_SCAN_TIMEOUT)));
+            let tokens = if account.chain == Chain::Tempo {
+                vec![primitives::asset_constants::TEMPO_USDT0_TOKEN_ID.to_string()]
+            } else {
+                Vec::new()
+            };
+            tasks.push(self.fetch_single_account_balance(account, tokens, Some(CHAIN_SCAN_TIMEOUT)));
         }
 
         let mut active_accounts = Vec::new();
@@ -618,7 +623,7 @@ impl WalletNetwork {
         while let Some(res) = tasks.next().await {
             let chain = res.account.chain;
             match res.outcome {
-                Ok((coin, tokens, _token_err)) => {
+                Ok((coin, tokens, None)) => {
                     let mut chain_found_balance: Option<String> = None;
                     for balance in std::iter::once(coin).chain(tokens) {
                         if has_non_zero_balance(&balance.balance) || (chain == Chain::Ton && balance.asset_id.is_native() && balance.is_active) {
@@ -639,7 +644,7 @@ impl WalletNetwork {
                         let _ = tx.send((chain, status));
                     }
                 }
-                Err(error) => {
+                Err(error) | Ok((_, _, Some(error))) => {
                     if let Some(tx) = &progress_tx {
                         let _ = tx.send((chain, ChainScanStatus::Failed(error.clone())));
                     }
@@ -1246,7 +1251,7 @@ fn big_int_to_uint(value: &BigInt) -> BigUint {
 }
 
 fn format_scan_balance(chain: Chain, balance: &Balance) -> String {
-    let asset = Asset::from_chain(chain);
+    let asset = crate::storage::portfolio_default_asset(chain);
     let amount = if balance.available > BigUint::ZERO {
         &balance.available
     } else if balance.staked > BigUint::ZERO {

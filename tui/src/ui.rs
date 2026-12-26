@@ -3177,7 +3177,9 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
                     lines.push(Line::from("RPC fallback checks only the last 4096 blocks.").fg(MUTED));
                 }
             } else if history.asset.id.is_token() && chain.chain_type() == primitives::ChainType::Ethereum {
-                let notice = if chain == Chain::Plasma {
+                let notice = if chain == Chain::Tempo {
+                    "Checks 1,000 blocks, then up to 3 token balance changes if no transfers appear."
+                } else if chain == Chain::Plasma {
                     "Checks 3 balance changes, then 10,000 blocks of transfers if balances stay flat."
                 } else if wallet_session::network::uses_native_history(chain) || app.network.token_history_uses_publicnode(chain) {
                     "Checks up to 3 recent token balance changes."

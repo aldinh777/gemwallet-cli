@@ -136,6 +136,9 @@ async fn recent(client: &impl Client, chain: CosmosChain, asset: &AssetId, addre
 }
 
 pub(super) async fn history(client: impl Client, asset: &AssetId, address: &str) -> Result<Vec<Transaction>, String> {
+    if asset.chain == Chain::Thorchain {
+        return recent(&client, CosmosChain::Thorchain, asset, address).await;
+    }
     if asset.chain == Chain::Celestia {
         return recent(&client, CosmosChain::Celestia, asset, address).await;
     }
@@ -197,6 +200,29 @@ mod tests {
             let height = hub_height(&client, &Chain::Cosmos.as_asset_id(), "address").await.unwrap();
             assert_eq!(height, (change != 0).then_some(change));
         }
+    }
+
+    #[tokio::test]
+    async fn thorchain_combines_rune_payments_in_both_directions() {
+        let client = MockClient::new().with_get(|path| {
+            let query = url::Url::parse(&format!("https://example.org{path}")).unwrap();
+            let filter = query.query_pairs().find(|(key, _)| key == "query").unwrap().1;
+            let (from, to, hash) = match filter.as_ref() {
+                "message.sender='wallet'" => ("wallet", "other", "A"),
+                "transfer.recipient='wallet'" => ("other", "wallet", "B"),
+                _ => panic!("unexpected query"),
+            };
+            Ok(
+                json!({"txs":[{"body":{"memo":"","messages":[{"@type":"/types.MsgSend","from_address":from,"to_address":to,"amount":[{"denom":"rune","amount":"100000000"}]}]}}],
+            "tx_responses":[{"code":0,"txhash":hash.repeat(64),"timestamp":"2026-01-01T00:00:00Z","events":[]}]})
+                .to_string()
+                .into_bytes(),
+            )
+        });
+        let rows = history(client, &Chain::Thorchain.as_asset_id(), "wallet").await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].from, "wallet");
+        assert_eq!(rows[1].to, "wallet");
     }
 
     #[tokio::test]

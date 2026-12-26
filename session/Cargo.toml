@@ -27,6 +27,7 @@ zeroize = "1.9.0"
 block_explorers = { path = "../core/crates/block_explorers" }
 chain_traits = { path = "../core/crates/chain_traits" }
 coingecko = { path = "../core/crates/coingecko" }
+gem_algorand = { path = "../core/crates/gem_algorand", features = ["rpc"] }
 gem_api = { path = "../core/crates/gem_api" }
 gem_aptos = { path = "../core/crates/gem_aptos", features = ["rpc"] }
 gem_bitcoin = { path = "../core/crates/gem_bitcoin", features = ["rpc"] }

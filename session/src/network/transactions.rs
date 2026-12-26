@@ -123,7 +123,8 @@ fn valid_hash(chain: Chain, hash: &str) -> bool {
     let hex = |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
     match chain {
         Chain::Aptos | Chain::Bittensor | Chain::Kusama | Chain::Polkadot => return hash.strip_prefix("0x").is_some_and(hex),
-        Chain::Axelar | Chain::Cosmos | Chain::Celestia | Chain::Injective | Chain::Cardano | Chain::Tron => return hex(hash),
+        Chain::Algorand => return hash.len() == 52 && hash.bytes().all(|b| b.is_ascii_uppercase() || matches!(b, b'2'..=b'7')),
+        Chain::Axelar | Chain::Cosmos | Chain::Celestia | Chain::Thorchain | Chain::Injective | Chain::Cardano | Chain::Tron => return hex(hash),
         _ => {}
     }
     match chain.chain_type() {
@@ -372,6 +373,7 @@ impl WalletNetwork {
             Chain::Axelar => Some("Axelarscan"),
             Chain::Bittensor => Some("api.tao.com"),
             Chain::Injective => Some("Injective Explorer"),
+            Chain::Algorand => Some("AlgoNode Indexer"),
             _ => None,
         }
     }
@@ -464,7 +466,7 @@ impl WalletNetwork {
             self.provider(chain).map_err(|_| "RPC setup failed")?
         };
         if let HistoryRequest::Hash(hash) = request {
-            let hash = if matches!(chain, Chain::Cosmos | Chain::Celestia) { hash.to_ascii_uppercase() } else { hash };
+            let hash = if matches!(chain, Chain::Cosmos | Chain::Celestia | Chain::Thorchain) { hash.to_ascii_uppercase() } else { hash };
             let transaction = if chain == Chain::Cosmos && archive.is_some() {
                 if !valid_hash(chain, &hash) {
                     return Err("Invalid Cosmos transaction hash".into());
@@ -484,7 +486,7 @@ impl WalletNetwork {
         } else if matches!(chain, Chain::SeiEvm | Chain::OpBNB | Chain::Stable) {
             let hashes = explorer_hashes(chain, address).await?;
             TransactionsResult::TransactionRequests(hashes.into_iter().map(|hash| TransactionIdRequest::new(chain, hash, None)).collect())
-        } else if archive.is_some() && matches!(chain, Chain::Cosmos | Chain::Celestia) {
+        } else if chain == Chain::Thorchain || (archive.is_some() && matches!(chain, Chain::Cosmos | Chain::Celestia)) {
             TransactionsResult::Transactions(cosmos::history(http_client(node), asset, address).await?)
         } else if uses_routescan(chain) {
             let page = http_client("https://api.routescan.io".into())
