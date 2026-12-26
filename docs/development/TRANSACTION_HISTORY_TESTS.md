@@ -7,7 +7,7 @@
 [Setup](SETUP.md) · [Portfolio](PORTFOLIO.md) · [Transactions](TRANSACTIONS.md) · [Settings](SETTINGS.md) · [Networks](NETWORKS.md) · [Integrations](INTEGRATIONS.md) · [Dynode](DYNODE.md)
 <!-- nav:end -->
 
-**52 of 58 networks tested** · 6 untested
+**55 of 58 networks tested** · 3 untested
 
 Check a network after testing [transaction history](TRANSACTIONS.md#receive) directly in the wallet. A check records test coverage only. It does not certify every provider, address type, or manual hash lookup.
 
@@ -65,18 +65,18 @@ Check a network after testing [transaction history](TRANSACTIONS.md#receive) dir
 - [x] Arc (USDC) · `arc`
 - [x] Celo (CELO) · `celo`
 - [x] Osmosis (OSMO) · `osmosis`
+- [x] Gnosis Chain (xDai) · `gnosis`
+- [x] opBNB (BNB) · `opbnb`
+- [x] Stable (USDT0) · `stable`
 
-Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only. HyperEVM, X Layer, TRON and Plasma passed both native and token history checks, including SPYx on X Layer and USDT on TRON and Plasma. Arc passed with native USDC and EURC tokens. Celo passed with native CELO and USDT tokens.
+Monero history comes from the local scan. Ethereum coverage applies to Ethereum mainnet only. HyperEVM, X Layer, TRON and Plasma passed both native and token history checks, including SPYx on X Layer and USDT on TRON and Plasma. Arc passed with native USDC and EURC tokens. Celo and Gnosis passed with their native coins and USDT tokens.
 
 ## Untested
 
 ### EVM
 
-These networks support native coin history by hash only. Token Fetch can query recent transfer logs when the selected RPC supports them. The checklist tracks native coverage.
+Tempo supports native coin history by hash only. Token Fetch can query recent transfer logs when the selected RPC supports them. The checklist tracks native coverage.
 
-- [ ] Gnosis Chain (xDai) · `gnosis`
-- [ ] opBNB (BNB) · `opbnb`
-- [ ] Stable (USDT0) · `stable`
 - [ ] Tempo (USD) · `tempo`
 
 ### Cosmos family

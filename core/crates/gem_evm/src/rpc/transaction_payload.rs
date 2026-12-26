@@ -102,6 +102,8 @@ impl TransactionPayload {
                     Self::NativeTransferWithCallData
                 }
                 None if has_call_data => Self::SmartContractCall,
+                // A payable recipient can emit events and consume more than the base transfer gas.
+                None if has_recipient && transaction.input == INPUT_0X && transaction.value > BigUint::from(0u8) => Self::NativeTransfer,
                 None => Self::Unknown,
             },
         }

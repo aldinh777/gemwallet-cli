@@ -467,6 +467,26 @@ mod tests {
     }
 
     #[test]
+    fn test_native_transfer_to_contract_emitting_event() {
+        let mut transaction = load_json_rpc_result::<Transaction>(include_str!("../../testdata/transfer_high_gas_limit.json"));
+        let mut receipt = load_json_rpc_result::<TransactionReceipt>(include_str!("../../testdata/transfer_high_gas_limit_receipt.json"));
+        receipt.gas_used = BigUint::from(30_000u32);
+        receipt.logs = vec![Log {
+            address: transaction.to.clone().unwrap(),
+            topics: vec![],
+            data: "0x".into(),
+            transaction_hash: Some(transaction.hash.clone()),
+        }];
+        let timestamp = BigUint::from(1735671600u64);
+        let mapped = EthereumMapper::map_transaction(Chain::Gnosis, &transaction, &receipt, &timestamp).unwrap();
+        assert_eq!(mapped.transaction_type, TransactionType::Transfer);
+        assert_eq!(mapped.asset_id, Chain::Gnosis.as_asset_id());
+        assert_eq!(mapped.value, transaction.value);
+        transaction.value = BigUint::from(0u8);
+        assert!(EthereumMapper::map_transaction(Chain::Gnosis, &transaction, &receipt, &timestamp).is_none());
+    }
+
+    #[test]
     fn test_polygon_native_transfer_with_system_logs() {
         let transaction = Transaction {
             hash: "0xc56cc9636631087a3595310f2b6b5713e2633921a12a444ee744ac94f2e26343".to_string(),

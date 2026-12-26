@@ -234,17 +234,94 @@ async fn resolve(network: &WalletNetwork, provider: &dyn ChainTraits, asset: &As
     checked_transaction(asset, address, Some(&hash), transaction)
 }
 
-async fn sei_hashes(address: &str) -> Result<Vec<String>, String> {
-    let address = gem_evm::ethereum_address_checksum(address).map_err(|_| "Invalid Sei address")?;
-    let page = super::transport::get_text(format!("https://seiscan.io/txs?a={address}")).await.map_err(|_| "SeiScan unavailable")?;
-    parse_sei_hashes(&page)
+#[derive(Deserialize)]
+struct OpBnbResponse {
+    code: u32,
+    data: OpBnbPage,
 }
 
-fn parse_sei_hashes(page: &str) -> Result<Vec<String>, String> {
+#[derive(Deserialize)]
+struct OpBnbPage {
+    list: Vec<OpBnbTransfer>,
+}
+
+#[derive(Deserialize)]
+struct OpBnbTransfer {
+    hash: String,
+}
+
+impl OpBnbResponse {
+    fn hashes(self) -> Result<Vec<String>, String> {
+        if self.code != 0 {
+            return Err("opBNBScan history lookup failed".into());
+        }
+        let mut hashes = Vec::new();
+        for transfer in self.data.list.into_iter().take(LIMIT) {
+            let hash = transfer.hash.to_ascii_lowercase();
+            if !valid_hash(Chain::OpBNB, &hash) {
+                return Err("Invalid opBNBScan transaction hash".into());
+            }
+            if !hashes.contains(&hash) {
+                hashes.push(hash);
+            }
+        }
+        Ok(hashes)
+    }
+}
+
+async fn explorer_hashes(chain: Chain, address: &str) -> Result<Vec<String>, String> {
+    let address = gem_evm::ethereum_address_checksum(address).map_err(|_| "Invalid history address")?;
+    let (host, name) = match chain {
+        Chain::SeiEvm => ("seiscan.io", "SeiScan"),
+        Chain::Stable => ("stablescan.xyz", "StableScan"),
+        Chain::OpBNB => {
+            let path = format!("/api/tx/getAssetTransferByAddress?address={}&type=external&pageSize={LIMIT}&page=1&order=desc", address.to_ascii_lowercase());
+            return http_client("https://op-bnb-mainnet-explorer-api.nodereal.io".into())
+                .get::<OpBnbResponse>(&path)
+                .await
+                .map_err(|error| format!("opBNBScan history lookup failed · {}", crate::debug_log::client_error_reason(&error)))?
+                .hashes();
+        }
+        _ => return Err("Unsupported history explorer".into()),
+    };
+    let page = super::transport::get_text(format!("https://{host}/txs?a={address}")).await.map_err(|_| format!("{name} unavailable"))?;
+    let hashes = parse_explorer_hashes(chain, name, &page)?;
+    if chain != Chain::Stable || !hashes.is_empty() {
+        return Ok(hashes);
+    }
+    // Stable system transactions can move native USDT0 without listing the wallet as a direct party.
+    let transfers = super::transport::get_text(format!("https://{host}/address-tokenpage?m=normal&a={address}"))
+        .await
+        .map_err(|_| "StableScan transfers unavailable")?;
+    stable_transfer_hashes(&transfers)
+}
+
+fn stable_transfer_hashes(page: &str) -> Result<Vec<String>, String> {
+    let contract = format!("/token/{}?", primitives::asset_constants::USDT0_OFT_TOKEN_ID.to_ascii_lowercase());
+    let mut hashes = Vec::new();
+    for row in page.split("</tr>") {
+        if row.to_ascii_lowercase().contains(&contract) {
+            for hash in parse_explorer_hashes(Chain::Stable, "StableScan", row)? {
+                if !hashes.contains(&hash) {
+                    hashes.push(hash);
+                }
+                if hashes.len() == LIMIT {
+                    return Ok(hashes);
+                }
+            }
+        }
+    }
+    if hashes.is_empty() && !page.contains("/tx/") && !page.contains("There are no matching entries") {
+        return Err("StableScan transfer list unavailable".into());
+    }
+    Ok(hashes)
+}
+
+fn parse_explorer_hashes(chain: Chain, name: &str, page: &str) -> Result<Vec<String>, String> {
     let mut hashes = Vec::new();
     for link in page.split("/tx/").skip(1) {
         let hash = link.split(['"', '\'', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
-        if valid_hash(Chain::SeiEvm, &hash) && !hashes.contains(&hash) {
+        if valid_hash(chain, &hash) && !hashes.contains(&hash) {
             hashes.push(hash);
             if hashes.len() == LIMIT {
                 break;
@@ -252,7 +329,7 @@ fn parse_sei_hashes(page: &str) -> Result<Vec<String>, String> {
         }
     }
     if hashes.is_empty() && !page.contains("There are no matching entries") {
-        return Err("SeiScan transaction list unavailable".into());
+        return Err(format!("{name} transaction list unavailable"));
     }
     Ok(hashes)
 }
@@ -267,6 +344,7 @@ fn archive_history_url(chain: Chain, node: &str) -> Option<&'static str> {
         (Chain::Aptos, "https://fullnode.mainnet.aptoslabs.com") => Some("https://archive.mainnet.aptoslabs.com"),
         (Chain::Cosmos, cosmos::HUB_NODE) => Some("https://api.cosmoshub-4-archive.citizenweb3.com"),
         (Chain::Celestia, "https://celestia-rest.publicnode.com") => Some("https://public-celestia-lcd.numia.xyz"),
+        (Chain::Gnosis, "https://gnosis.drpc.org") => Some("https://rpc.gnosischain.com"),
         (Chain::ZkSync, "https://zksync.drpc.org") => Some("https://mainnet.era.zksync.io"),
         (Chain::Ink, "https://rpc-qnd.inkonchain.com") => Some("https://rpc-gel.inkonchain.com"),
         _ => None,
@@ -403,8 +481,8 @@ impl WalletNetwork {
         }
         let result = if chain == Chain::Aptos && archive.is_some() {
             TransactionsResult::Transactions(aptos::history(http_client(node), address).await?)
-        } else if chain == Chain::SeiEvm {
-            let hashes = sei_hashes(address).await?;
+        } else if matches!(chain, Chain::SeiEvm | Chain::OpBNB | Chain::Stable) {
+            let hashes = explorer_hashes(chain, address).await?;
             TransactionsResult::TransactionRequests(hashes.into_iter().map(|hash| TransactionIdRequest::new(chain, hash, None)).collect())
         } else if archive.is_some() && matches!(chain, Chain::Cosmos | Chain::Celestia) {
             TransactionsResult::Transactions(cosmos::history(http_client(node), asset, address).await?)
@@ -444,7 +522,7 @@ impl WalletNetwork {
             TransactionsResult::TransactionRequests(requests) => {
                 stream::iter(requests.into_iter().take(LIMIT))
                     .map(|request| resolve(self, provider.as_ref(), asset, address, request))
-                    .buffer_unordered(if matches!(chain, Chain::SmartChain | Chain::Mantle | Chain::SeiEvm) { 2 } else { 4 })
+                    .buffer_unordered(if matches!(chain, Chain::SmartChain | Chain::Mantle | Chain::SeiEvm | Chain::OpBNB | Chain::Stable) { 2 } else { 4 })
                     .collect()
                     .await
             }
@@ -518,12 +596,41 @@ mod tests {
     }
 
     #[test]
-    fn sei_scan_uses_unique_valid_hashes_and_rejects_unexpected_pages() {
+    fn explorers_use_unique_valid_hashes_and_reject_unexpected_pages() {
         let hash = format!("0x{}", "ab".repeat(32));
         let page = format!(r#"<a href="/tx/{hash}">Tx</a><a href='/tx/{hash}'>Tx</a><a href="/tx/0x123">Bad</a>"#);
-        assert_eq!(parse_sei_hashes(&page).unwrap(), vec![hash]);
-        assert!(parse_sei_hashes("There are no matching entries").unwrap().is_empty());
-        assert!(parse_sei_hashes("Service unavailable").is_err());
+        for (chain, name) in [(Chain::SeiEvm, "SeiScan"), (Chain::Stable, "StableScan")] {
+            assert_eq!(parse_explorer_hashes(chain, name, &page).unwrap(), vec![hash.clone()]);
+            assert!(parse_explorer_hashes(chain, name, "There are no matching entries").unwrap().is_empty());
+            assert!(parse_explorer_hashes(chain, name, "Service unavailable").is_err());
+        }
+    }
+
+    #[test]
+    fn stable_system_transfers_use_only_the_native_mirror() {
+        let hash = format!("0x{}", "ab".repeat(32));
+        let other = format!("0x{}", "cd".repeat(32));
+        let contract = primitives::asset_constants::USDT0_OFT_TOKEN_ID;
+        let row = format!("<tr><td><a href='/tx/{hash}'></a><a href='/token/{contract}?a=wallet'></a></td></tr>");
+        let page = format!("<tr><td><a href='/tx/{other}'></a><a href='/token/other?a=wallet'></a></td></tr>{row}{row}");
+        assert_eq!(stable_transfer_hashes(&page).unwrap(), vec![hash]);
+        assert!(stable_transfer_hashes("There are no matching entries").unwrap().is_empty());
+        assert!(stable_transfer_hashes("Service unavailable").is_err());
+    }
+
+    #[test]
+    fn opbnb_history_validates_response_and_deduplicates_hashes() {
+        let response = |code, hash: &str| {
+            serde_json::from_value::<OpBnbResponse>(serde_json::json!({
+                "code":code,"data":{"list":[{"hash":hash},{"hash":hash}]}
+            }))
+            .unwrap()
+            .hashes()
+        };
+        let hash = format!("0x{}", "ab".repeat(32));
+        assert!(response(1, &hash).is_err());
+        assert!(response(0, "0x123").is_err());
+        assert_eq!(response(0, &hash).unwrap(), vec![hash]);
     }
 
     #[test]
@@ -532,6 +639,7 @@ mod tests {
             (Chain::Aptos, "https://archive.mainnet.aptoslabs.com"),
             (Chain::Cosmos, "https://api.cosmoshub-4-archive.citizenweb3.com"),
             (Chain::Celestia, "https://public-celestia-lcd.numia.xyz"),
+            (Chain::Gnosis, "https://rpc.gnosischain.com"),
             (Chain::ZkSync, "https://mainnet.era.zksync.io"),
             (Chain::Ink, "https://rpc-gel.inkonchain.com"),
         ] {

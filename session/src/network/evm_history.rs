@@ -118,6 +118,7 @@ pub fn uses_native_history(chain: Chain) -> bool {
         Chain::Arbitrum
             | Chain::Arc
             | Chain::Celo
+            | Chain::Gnosis
             | Chain::Base
             | Chain::Berachain
             | Chain::Ink
@@ -278,6 +279,7 @@ mod tests {
             Chain::Manta,
             Chain::Arc,
             Chain::Celo,
+            Chain::Gnosis,
             Chain::Sonic,
             Chain::Plasma,
         ] {

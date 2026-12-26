@@ -380,6 +380,9 @@ async fn history_discloses_lookup_before_fetch() {
         (Chain::Celestia, "TIA", "Fetch and Add use https://public-celestia-lcd.numia.xyz"),
         (Chain::Aptos, "APT", "Fetch sends the address to the Aptos Labs indexer"),
         (Chain::SeiEvm, "SEI", "Fetch shares this address with SeiScan"),
+        (Chain::Gnosis, "xDai", "Fetch and Add use https://rpc.gnosischain.com"),
+        (Chain::OpBNB, "BNB", "Fetch shares this address with opBNBScan"),
+        (Chain::Stable, "USDT0", "Fetch shares this address with StableScan"),
         (Chain::Dash, "DASH", "Fetch sends the address to Zelcore"),
         (Chain::Arc, "USDC", "Checks 3 recent account changes"),
         (Chain::Celo, "CELO", "Fetch uses https://forno.celo.org. Fetch and Add send hashes to Ankr."),
@@ -597,6 +600,31 @@ async fn plasma_usdt_history_live() {
     check_token_history_live(&mut logs, Chain::Plasma, "0x51e6f49ffb1c35922239de183d53539ab61bd18b", primitives::asset_constants::PLASMA_USDT_TOKEN_ID, "USDT", 6).await;
 }
 
+#[tokio::test]
+#[ignore = "queries public Stable history, run alone"]
+async fn stable_history_live() {
+    check_history_live(&[(Chain::Stable, "0xf1829676DB577682E944fc3493d451B67Ff3E29F"), (Chain::Stable, "0xE9EBEC6ACB189fC7fB849b4e8d9D4cD30df39FEA")]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public OpBNB history, run alone"]
+async fn opbnb_history_live() {
+    check_history_live(&[(Chain::OpBNB, "0x00ef90d2b5422a8e9a4b2f8ccc02747501720b82")]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Gnosis history, run alone"]
+async fn gnosis_history_live() {
+    check_history_live(&[(Chain::Gnosis, "0x2435C28CBBF8E5063c0BB416d1Edf3E9fc442df9"), (Chain::Gnosis, "0xb6e0033826b17087f5aa849d08ea32e634782df9")]).await;
+}
+
+#[tokio::test]
+#[ignore = "queries public Gnosis token history, run alone"]
+async fn gnosis_token_history_live() {
+    let mut logs = wallet_session::debug_log::request_logs();
+    check_token_history_live(&mut logs, Chain::Gnosis, "0x04c7328132bc7ffd6e4e33e61533405fbef2c12e", primitives::asset_constants::GNOSIS_USDT_TOKEN_ID, "USDT", 6).await;
+}
+
 const DASH_ADDRESS: &str = "Xni6WCNc117o7dg3fdpKE87SzA4iCtgTLH";
 
 #[tokio::test]
@@ -703,7 +731,7 @@ async fn check_history_live(cases: &[(Chain, &str)]) {
             let BackgroundEvent::HistoryFound(_, result) = &event else { panic!("expected history event") };
             let fetch = result.as_ref().unwrap();
             assert_eq!((fetch.skipped, fetch.archive_denied), (0, 0));
-            if lookup == "Fetch" && matches!(chain, Chain::Arc | Chain::Celo | Chain::Dash) {
+            if lookup == "Fetch" && matches!(chain, Chain::Arc | Chain::Celo | Chain::Dash | Chain::Gnosis | Chain::OpBNB | Chain::Stable) {
                 assert!(fetch.rows.iter().any(|row| row.value > 0u32.into()));
             }
             assert!(!fetch.rows.is_empty());
