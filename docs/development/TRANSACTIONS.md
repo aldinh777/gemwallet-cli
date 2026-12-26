@@ -34,8 +34,6 @@ Contacts are shared across wallets in the same data directory and included in [e
 
 ## Receive
 
-[Transaction history test coverage by network](TRANSACTION_HISTORY_TESTS.md)
-
 Press `t` on Receive for the selected asset’s transaction history. The wallet separates native coins and tokens by wallet, network, address and asset ID. Tokens with the same symbol and different contracts have separate histories. Paying the network fee alone does not add a token transfer to the native coin history. The view opens with saved history, or starts empty on first use. Opening it makes no network request. Except on Monero, press `f` to request up to 20 recent transactions or `a` to enter a transaction hash and press Enter. Use Up and Down to inspect results. Esc cancels input or closes the view.
 
 Monero history uses only the unlocked wallet’s local scan. The list updates as blocks arrive and covers scanned blocks from the restore point. Each entry shows the block height, transaction hash and net XMR change, including returned change and fees. A rescan rebuilds the list. Fetch and manual hash entry are unavailable on Monero.
