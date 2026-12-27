@@ -80,20 +80,24 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         height: footer.y.saturating_sub(area.y),
         ..area
     };
-    if app.is_in_send_view() || reviewing {
-        frame.buffer_mut().set_style(popup_area, Style::default().fg(MUTED).bg(Color::Reset).add_modifier(Modifier::DIM));
-        if !reviewing {
-            render_send(frame, popup_area, app);
+    let dim = Style::default().fg(MUTED).bg(Color::Reset).add_modifier(Modifier::DIM);
+    if app.is_in_send_view() && !reviewing {
+        if app.modal.is_none() {
+            frame.buffer_mut().set_style(popup_area, dim);
         }
+        render_send(frame, popup_area, app);
     }
 
-    if let Some(Modal::ManageChains { filter, filtering, selected }) = &app.modal {
+    let Some(modal) = &app.modal else { return };
+    let area = if reviewing { popup_area } else { area };
+    frame.buffer_mut().set_style(area, dim);
+    if let Modal::ManageChains { filter, filtering, selected } = modal {
         let chains = app.manage_chains_list(filter);
         let enabled = app.active_wallet_chains();
         let rows = render_manage_chains_modal(frame, area, filter, *filtering, *selected, &chains, &enabled, &mut app.scroll.manage_chains);
         app.scroll.visible_rows.set(rows);
-    } else if let Some(modal) = &app.modal {
-        render_modal(frame, if reviewing { popup_area } else { area }, app, modal);
+    } else {
+        render_modal(frame, area, app, modal);
     }
 }
 
@@ -3617,7 +3621,6 @@ fn render_swap_picker(frame: &mut Frame, area: Rect, app: &App, picker: &wallet_
 
 fn render_swap(frame: &mut Frame, area: Rect, app: &App, form: &wallet_session::swap::SwapForm) {
     use wallet_session::swap::SwapField;
-    frame.buffer_mut().set_style(area, Style::default().fg(MUTED).add_modifier(Modifier::DIM));
     if let Some(picker) = &form.picker {
         render_swap_picker(frame, area, app, picker);
         return;
@@ -3705,7 +3708,9 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
         centered_dialog(area, 84, 13)
     } else if area.width < 72 || area.height < 22 || matches!(modal, Modal::Search { .. }) {
         area
-    } else if matches!(modal, Modal::Outputs(_) | Modal::History(_) | Modal::MoneroHistory { .. }) {
+    } else if matches!(modal, Modal::History(_) | Modal::MoneroHistory { .. }) {
+        centered_rect(80, 72, area)
+    } else if matches!(modal, Modal::Outputs(_)) {
         centered_rect(94, 84, area)
     } else if matches!(modal, Modal::UnlockSaveWarning { .. }) {
         centered_dialog(area, 42, 6)
@@ -5301,7 +5306,11 @@ mod tests {
         assert!(receive_text.contains("[t] History"));
         app.handle_input(Command::Character('t').into());
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
-        assert!(buffer_text(terminal.backend().buffer()).contains("No transactions loaded"));
+        let buffer = terminal.backend().buffer();
+        assert!(buffer_text(buffer).contains("No transactions loaded"));
+        assert_eq!(buffer[(14, 4)].symbol(), "╭");
+        assert!(buffer[(0, 3)].modifier.contains(Modifier::DIM));
+        assert!(!buffer[(70, 16)].modifier.contains(Modifier::DIM));
         app.handle_input(Command::Character('a').into());
         app.handle_paste("0x1234");
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
