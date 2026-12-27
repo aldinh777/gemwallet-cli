@@ -14,6 +14,8 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 mod tests;
 
+const HISTORY_PAGE_SIZE: usize = 20;
+
 fn verification_options(wallet: &Wallet) -> impl Iterator<Item = (usize, Chain, &str)> {
     MessageFormat::verification_chains()
         .enumerate()

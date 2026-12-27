@@ -32,6 +32,7 @@ const paths = {
   Contacts:"M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2",
   Networks:"M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M2 12h20M12 2q-9 10 0 20q9-10 0-20",
   Send:"M5 19 19 5 M6 5h13v13",Receive:"M19 5 5 19M5 6v13h13",Swap:"M3 8h17l-4-4M21 16H4l4 4",
+  History:"M3 4v6h6M3.5 10a9 9 0 1 1 1 7M12 7v5l3 2",
   Refresh:"M20 11a8 8 0 1 0-2 7M20 4v7h-7",Hide:"M2 12Q12-3 22 12Q12 27 2 12M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
   Lock:"M5 10h14v11H5z M8 10V7a4 4 0 1 1 8 0v3",Add:"M12 4v16M4 12h16",Close:"M5 5l14 14M19 5 5 19"
 };
@@ -456,6 +457,7 @@ function receive(v){
   };
   const actions=(v.send?holdingButton("Send",v.index,h):"")+(v.swap?holdingButton("Swap",v.index,h):"");
   return '<div class="receive-title">'+backButton+coin(v.symbol,v.icon)+'<h2>Receive '+esc(v.symbol)+'</h2>'+
+    '<button type="button" class="flat" data-action="history" title="Transaction history" aria-label="Transaction history">'+icon("History")+'</button>'+
     btn("pin",v.pinned?'★<span class="sr">Unpin</span>':'☆<span class="sr">Pin</span>',v.index,"flat")+'</div>'+
     cards+'<div class="receive-network">Only send '+esc(h.token?v.name:v.symbol)+' on <strong>'+label(h)+'</strong></div>'+
     (h.token?'<small class="token-id">Token ID · '+esc(h.token)+'</small>':"")+qr(v.qr)+
@@ -465,6 +467,44 @@ function receive(v){
     '<dl>'+balancePart("Balance",h.amount,h.value,h.status)+v.breakdown.map(part=>balancePart(...part)).join("")+'</dl></div>'+
     explorerLink(v.explorer)+
     (v.account.length?'<details class="account-info"><summary>Account details</summary>'+details(v.account)+'</details>':"");
+}
+
+function transactionHistory(v){
+  const account='<div class="history-account"><strong>'+esc(v.symbol)+' · '+esc(v.network)+'</strong>'+
+    '<small>Address</small><code>'+esc(v.address)+'</code>'+
+    (v.token?'<small>Token ID</small><code>'+esc(v.token)+'</code>':"")+'</div>';
+  let controls="";
+  if(v.local){
+    controls='<small>Local scan · '+esc(v.scan)+'</small><small>Net change includes change outputs and fees.</small>';
+  }else if(v.loading){
+    controls='<p class="fetch" role="status">Loading transactions…</p>';
+  }else{
+    const notices=v.notices.map(text=>'<small>'+esc(text)+'</small>').join("")||"<small>Fetch shares this address with the history provider.</small>";
+    const hashNotice='<small>'+esc(v.hashNotice||"The provider receives the transaction hash.")+'</small>';
+    controls=notices+'<div class="actions">'+btn("fetchHistory",icon("Refresh")+"Fetch",0,"primary")+
+      '<details><summary>Add by hash</summary>'+form("addHistory",hashNotice+field("hash","Transaction hash"),"Check hash")+'</details></div>';
+  }
+  const result=v.result;
+  if(result){
+    const summary=[result.matched?result.matched+" matched":"No matching transactions found"];
+    if(result.skipped)summary.push(result.skipped+" unavailable or unrelated");
+    if(result.archiveDenied)summary.push(result.archiveDenied+" denied archive access");
+    controls+='<p role="status" class="'+(result.skipped||result.archiveDenied?"notice":"muted")+'">'+esc(summary.join(" · "))+'</p>';
+  }
+  const pageButton=(label,index)=>'<button type="button" data-action="historyPage" data-index="'+index+'"'+
+    (index<0||index>=v.pageCount?" disabled":"")+'>'+label+'</button>';
+  const pager=v.pageCount>1?'<div class="history-pages" role="group" aria-label="Transaction pages">'+
+    pageButton("Previous",v.pageIndex-1)+'<span>Page '+(v.pageIndex+1)+' of '+v.pageCount+'</span>'+pageButton("Next",v.pageIndex+1)+'</div>':"";
+  const states={pending:"Pending",confirmed:"Confirmed",inTransit:"In transit",failed:"Failed",reverted:"Reverted",refunded:"Refunded"};
+  const rows=v.rows.map(row=>{
+    const date=v.local?"Block "+row.height:new Date(row.timestamp*1000).toLocaleString();
+    const status=v.local?"":states[row.state];
+    const parties=v.local?"":'<small>From</small><code>'+esc(row.from)+'</code><small>To</small><code>'+esc(row.to)+'</code>';
+    return '<details class="transaction"><summary><span>'+esc(v.local?"Net change":row.activity)+'<small>'+esc(date)+'</small></span>'+
+      '<strong>'+esc(row.amount)+'<small>'+esc(status)+'</small></strong></summary>'+
+      '<small>Transaction hash</small><code>'+esc(row.hash)+'</code>'+parties+'</details>';
+  }).join("");
+  return '<div class="history">'+account+controls+pager+(rows||(!v.error&&!result&&!v.loading?empty(v.local?"No transactions in scanned blocks":"No saved transactions"):""))+pager+'</div>';
 }
 
 function groupRow(name,index,active){
@@ -625,6 +665,7 @@ function screen(v,values){
     case "unlock":return [v.signing?"Unlock to sign":"Unlock wallet",form("unlock",secret("Wallet password"),v.signing?"Unlock and submit":"Unlock")+btn("back",v.signing?"Cancel":"Browse locked",0,"full")];
     case "scanning":return ["Discovering accounts",'<p>'+esc(v.counts?.[0])+' of '+esc(v.counts?.[1])+' networks checked · '+esc(v.counts?.[2])+' found · '+esc(v.counts?.[3])+' failed</p>'+btn("continue","Open portfolio",0,"primary full")];
     case "receive":return ["",receive(v)];
+    case "history":return ["Transaction history",transactionHistory(v)];
     case "send":return ["Send "+v.symbol,'<p>'+esc(v.network)+' · '+esc(v.balance)+'</p><small>From</small>'+detail(v.from)+form("prepare",
       (v.recipients.length?'<label>Saved recipients<select id="recipients"><option value="">Enter manually</option>'+v.recipients.map(([n,a],i)=>'<option value="'+i+'">'+esc(n)+" · "+esc(a)+'</option>').join("")+'</select></label>':"")+
       field("recipient","Recipient address",v.recipient)+field("amount","Amount in "+v.symbol,v.amount)+'<label class="check"><input type="checkbox" name="maximum" value="yes">Send maximum available</label>'+field("memo","Memo or tag",v.memo,"text",false)+
@@ -741,6 +782,9 @@ function render(previous,submitted,values){
     if(focused)next.focus();
   }
   if(previous?.page!==v.page) window.scrollTo(0,0);
+  else if(v.page==="history" && previous.pageIndex!==v.pageIndex){
+    content.querySelector(".history-pages")?.scrollIntoView({block:"start"});
+  }
 }
 function filterRows(input){
   const query=input.value.trim().toLowerCase();

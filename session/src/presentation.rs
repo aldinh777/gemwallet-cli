@@ -16,6 +16,136 @@ use crate::wallet_service::is_bitcoin_address_chain;
 
 pub const MASK: &str = "****";
 
+impl crate::storage::HistoryEntry {
+    pub fn activity(&self) -> &'static str {
+        use primitives::TransactionDirection;
+        if self.id.chain == Chain::HyperCore && self.id.hash.contains(':') {
+            return "Trade";
+        }
+        match self.direction {
+            TransactionDirection::Incoming => "Incoming",
+            TransactionDirection::Outgoing => "Outgoing",
+            TransactionDirection::SelfTransfer => "Self transfer",
+        }
+    }
+
+    pub fn amount(&self, asset: &Asset) -> String {
+        BigNumberFormatter::plain_value(&self.value, asset.decimals)
+            .map(|value| format!("{value} {}", asset.symbol))
+            .unwrap_or_else(|_| format!("{} base units", self.value))
+    }
+
+    pub fn sender(&self) -> &str {
+        if self.id.chain == Chain::Dash && self.from.is_empty() { "Block reward" } else { &self.from }
+    }
+}
+
+pub fn monero_net_change(transfer: &gem_monero::WalletTransfer) -> String {
+    let sign = match transfer.received.cmp(&transfer.spent) {
+        std::cmp::Ordering::Less => "-",
+        std::cmp::Ordering::Greater => "+",
+        std::cmp::Ordering::Equal => "",
+    };
+    match BigNumberFormatter::plain_value(transfer.received.abs_diff(transfer.spent), 12) {
+        Ok(value) => format!("{sign}{value} XMR"),
+        Err(_) => "— XMR".into(),
+    }
+}
+
+pub fn history_hash_notice(chain: Chain) -> Option<&'static str> {
+    (chain == Chain::Sui).then_some("If RPC fails, graphql.mainnet.sui.io receives the hash")
+}
+
+pub fn history_notices(app: &App, history: &crate::app::TransactionHistory) -> Vec<String> {
+    use crate::app::HistoryMode;
+    let chain = history.asset.chain();
+    let mut lines = Vec::new();
+    if history.asset.token_id().is_some() && app.network.token_history_uses_publicnode(chain) {
+        lines.push("Fetch sends the address and contract to PublicNode. Add sends the hash.".to_string());
+    }
+    if chain == Chain::HyperCore {
+        lines.push("Fetch and Add check recent trades and transfers by address.".to_string());
+    }
+    if let Some(name) = app.network.history_indexer(chain) {
+        let notice: String = if chain == Chain::Axelar {
+            "Fetch sends the address to Axelarscan. Add sends the hash. RPC checks IBC receipts.".into()
+        } else if matches!(chain, Chain::Kusama | Chain::Polkadot) {
+            "Fetch and Add send the address to Statescan. Add may also send the hash.".into()
+        } else if chain == Chain::Bittensor {
+            format!("Fetch and Add send the address to {name}. Add also sends the hash.")
+        } else {
+            format!("Fetch sends the address to {name}. Add sends the hash.")
+        };
+        lines.push(notice);
+    }
+    if let Some(url) = app.network.history_archive_rpc(chain) {
+        let notice = if chain == Chain::Celo && !history.asset.id.is_token() {
+            format!("Fetch uses {url}. Fetch and Add send hashes to Ankr.")
+        } else {
+            format!("Fetch and Add use {url} for historical data.")
+        };
+        lines.push(notice);
+    }
+    if app.network.history_uses_zelcore(chain) {
+        lines.push("Fetch sends the address to Zelcore. Add sends the hash.".to_string());
+    }
+    if matches!(history.mode, HistoryMode::Browse) {
+        if chain == Chain::Tron {
+            let notice = if history.asset.id.is_token() {
+                "Fetch sends the address and token contract to TronGrid."
+            } else {
+                "Fetch sends the address to TronGrid for confirmed TRX transfers."
+            };
+            lines.push(notice.into());
+        } else if chain == Chain::Cosmos && app.network.history_archive_rpc(chain).is_some() {
+            lines.push("Fetch checks PublicNode first, then one archive block if needed.".to_string());
+        } else if chain == Chain::Aptos && app.network.history_archive_rpc(chain).is_some() {
+            lines.push("Fetch sends the address to the Aptos Labs indexer.".to_string());
+        } else if matches!(chain, Chain::SeiEvm | Chain::Stable | Chain::OpBNB) && !history.asset.id.is_token() {
+            let name = match chain {
+                Chain::Stable => "StableScan",
+                Chain::OpBNB => "opBNBScan",
+                _ => "SeiScan",
+            };
+            lines.push(format!("Fetch shares this address with {name}."));
+        } else if crate::network::uses_routescan(chain) {
+            let notice = if history.asset.id.is_token() {
+                "Fetch shares this address and token contract with Routescan"
+            } else {
+                "Fetch shares this address with Routescan"
+            };
+            lines.push(notice.into());
+        } else if chain == Chain::SmartChain {
+            if history.asset.id.is_token() {
+                lines.push("Fetch shares this address, token contract and your IP with Binplorer".to_string());
+            } else {
+                lines.push("Fetch shares this address and your IP with Binplorer".to_string());
+                lines.push("RPC fallback checks only the last 4096 blocks.".to_string());
+            }
+        } else if history.asset.id.is_token() && chain.chain_type() == primitives::ChainType::Ethereum {
+            let notice = if chain == Chain::Tempo {
+                "Checks 1,000 blocks, then up to 3 token balance changes if no transfers appear."
+            } else if chain == Chain::Plasma {
+                "Checks 3 balance changes, then 10,000 blocks of transfers if balances stay flat."
+            } else if crate::network::uses_native_history(chain) || app.network.token_history_uses_publicnode(chain) {
+                "Checks up to 3 recent token balance changes."
+            } else {
+                "Checks token transfers in the last 1,000 blocks on the selected RPC."
+            };
+            lines.push(notice.into());
+        } else if chain == Chain::XLayer {
+            lines.push("Checks up to 3 recent OKB balance changes.".to_string());
+        } else if crate::network::uses_native_history(chain) {
+            lines.push("Checks 3 recent account changes. Token transfers may be missing.".to_string());
+        } else if chain == Chain::Hyperliquid {
+            lines.push("Fetch shares this address and your IP with HypurrScan".to_string());
+        } else if chain == Chain::Sui {
+            lines.push("Fetch shares this address with graphql.mainnet.sui.io".to_string());
+        }
+    }
+    lines
+}
+
 pub fn balance_text(hidden: bool, format: impl FnOnce() -> String) -> String {
     if hidden { MASK.into() } else { format() }
 }

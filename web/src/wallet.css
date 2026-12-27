@@ -202,7 +202,22 @@ dialog h2{flex:1}
 .receive-title,.receive-address{display:flex;align-items:center;gap:10px}
 .flow .receive-title h2{margin:0;font-size:20px}
 .back,.receive-title button{font-size:23px;line-height:1;flex:none;color:var(--accent)}
-.receive-title button:last-child{margin-left:auto}
+.receive-title [data-action="history"]{margin-left:auto}
+.history{overflow-wrap:anywhere}
+.history-account{padding:14px;background:var(--subtle);border-radius:12px;margin-bottom:14px}
+.history small{display:block;margin-top:5px}
+.history .actions,.history .fetch{margin:16px 0}
+.history summary{cursor:pointer;color:var(--accent);font-weight:600;padding:10px 0}
+.history .actions details[open]{width:100%}
+.transaction{border-top:1px solid var(--line);padding:6px 0}
+.transaction summary{display:flex;align-items:center;gap:12px;color:var(--ink)}
+.transaction summary::after{content:"›";font-size:20px;color:var(--accent)}
+.transaction[open] summary::after{transform:rotate(90deg)}
+.transaction strong{margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
+.transaction small{font-weight:400}
+.history code{user-select:all}
+.history-pages{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:14px 0;scroll-margin-top:80px;font-size:14px}
+.history-pages button{padding:9px 10px}
 .receive-options{position:relative;display:flex;gap:8px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;margin-top:10px}
 .receive-options button{flex:none;white-space:nowrap;font-size:14px;padding:9px 14px}
 .receive-options button[aria-pressed=true]{border-color:var(--accent);background:var(--highlight);color:var(--accent)}

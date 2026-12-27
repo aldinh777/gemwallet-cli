@@ -23,7 +23,7 @@ Press `s` to send available funds from the selected network and address. Enter a
 
 ### Transaction history
 
-Press `t` for saved history. Opening it makes no request. Browse with ↑/↓. Esc cancels input or closes history.
+On Receive, select the history icon beside the pin in the browser or press `t` in the terminal. Opening history shows saved transactions for the selected account and asset without contacting a provider. The browser shows 20 saved transactions per page. Expand a browser row for details or browse with ↑/↓ in the terminal. Back returns to Receive. Esc cancels input or closes history in the terminal.
 
 - `f` **Fetch** shares the public address with the history provider for up to 20 recent transactions.
 - `a` **Add** accepts a hash. Press Enter to check network, hash and participants. Unconfirmed or unsupported transactions may be unavailable.

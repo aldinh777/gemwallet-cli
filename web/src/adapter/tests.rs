@@ -587,6 +587,12 @@ async fn browser_receive_keeps_the_selected_account_across_repricing() {
             },
         },
     );
+    let navigate = |app: &mut App, name: &str| {
+        app.act(&serde_json::from_value(json!({"name":name,"revision":1})).unwrap());
+    };
+    navigate(&mut app, "history");
+    assert_eq!(app.view()["network"], "Ethereum");
+    navigate(&mut app, "back");
     let updated = app.view();
     assert_eq!(updated["selected"], 0);
     assert_eq!(updated["cards"][0]["id"], eth.to_string());
@@ -658,6 +664,8 @@ async fn browser_phrase_import_rechecks_edits_before_confirmation() {
 
 #[tokio::test]
 async fn browser_watch_wallet_routes_receive_and_rejects_sending() {
+    use serde_json::json;
+    use wallet_session::app::{HistoryMode, Modal};
     let (mut app, dir) = test_app("web_watch");
     let address = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
     let action = |name: &str, index: usize, fields: serde_json::Value| {
@@ -711,6 +719,77 @@ async fn browser_watch_wallet_routes_receive_and_rejects_sending() {
     assert_eq!(receive["swap"], false);
     assert_eq!(receive["address"], holding["address"]);
     assert!(!receive["qr"].as_array().unwrap().is_empty());
+    app.act(&action("history", 0, json!({})));
+    let history = app.view();
+    assert_eq!(history["page"], "history");
+    assert_eq!(history["address"], holding["address"]);
+    assert_eq!(history["loading"], false);
+    assert_eq!(history["rows"], json!([]));
+    assert!(
+        history["notices"][0]
+            .as_str()
+            .unwrap()
+            .contains("Routescan")
+    );
+    app.act(&action("addHistory", 0, json!({"hash":"invalid hash"})));
+    assert_eq!(app.view()["error"], "Invalid hash input");
+    app.act(&action("fetchHistory", 0, json!({})));
+    assert_eq!(app.view()["loading"], true);
+    let Some(Modal::History(history)) = &app.modal else {
+        panic!()
+    };
+    let HistoryMode::Loading(task) = &history.mode else {
+        panic!()
+    };
+    task.abort();
+    let mut row = primitives::Transaction::mock();
+    row.value = 1_000_000_000_000_000_000u64.into();
+    row.to = address.into();
+    row.direction = primitives::TransactionDirection::Incoming;
+    let hash = row.id.hash.clone();
+    let rows = (0..21)
+        .map(|i| {
+            let mut entry = row.clone();
+            if i > 0 {
+                entry.id.hash = format!("0x{i:064x}");
+            }
+            entry.created_at =
+                primitives::DateTime::checked_from_timestamp(1_750_000_000 - i).unwrap();
+            entry
+        })
+        .collect();
+    app.handle_background(BackgroundEvent::HistoryFound(
+        task.id(),
+        Ok(wallet_session::network::HistoryFetch {
+            rows,
+            skipped: 1,
+            archive_denied: 0,
+        }),
+    ));
+    let saved = app.view();
+    assert_eq!(saved["rows"][0]["amount"], "1 ETH");
+    assert_eq!(saved["rows"][0]["activity"], "Incoming");
+    assert_eq!(saved["rows"][0]["hash"], hash);
+    assert_eq!(saved["result"]["skipped"], 1);
+    assert_eq!(saved["pageCount"], 2);
+    assert_eq!(saved["rows"].as_array().unwrap().len(), 20);
+    app.act(&action("historyPage", 1, json!({})));
+    let last = app.view();
+    assert_eq!(last["pageIndex"], 1);
+    assert_eq!(last["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(last["rows"][0]["hash"], format!("0x{:064x}", 20));
+    app.act(&action("historyPage", usize::MAX, json!({})));
+    assert_eq!(app.view()["pageIndex"], 1);
+    app.act(&action("historyPage", 0, json!({})));
+    assert_eq!(app.view()["rows"], saved["rows"]);
+    app.act(&action("back", 0, json!({})));
+    assert_eq!(app.view()["page"], "receive");
+    app.act(&action("history", 0, json!({})));
+    assert_eq!(app.view()["rows"], saved["rows"]);
+    app.act(&action("addHistory", 0, json!({"hash":hash})));
+    assert_eq!(app.view()["loading"], true);
+    app.act(&action("back", 0, json!({})));
+    assert_eq!(app.view()["address"], holding["address"]);
     app.act(&action("back", 0, serde_json::json!({})));
     app.act(&action("send", 0, fields));
     assert!(!app.is_in_send_view());

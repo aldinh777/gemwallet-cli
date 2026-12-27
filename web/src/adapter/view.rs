@@ -303,6 +303,24 @@ impl BrowserView for App {
 
     fn dialog_view(&self, modal: &Modal) -> Value {
         match modal {
+            Modal::History(history) => history_view(self, history),
+            Modal::MoneroHistory {
+                address,
+                transfers,
+                selected,
+                ..
+            } => {
+                let scan = self
+                    .receive_selected_holding()
+                    .map(|holding| presentation::scan_status(self, &holding).to_string());
+                let (page, pages, entries) =
+                    history_page(transfers.as_deref().unwrap_or_default(), *selected);
+                let rows = entries.iter().map(|tx| {
+                    json!({"height":tx.height,"amount":presentation::monero_net_change(tx),"hash":gem_encoding::encode_hex(tx.transaction)})
+                }).collect::<Vec<_>>();
+                json!({"page":"history","symbol":"XMR","network":"Monero","address":address,"local":true,
+                    "scan":scan,"pageIndex":page,"pageCount":pages,"rows":rows,"error":transfers.as_ref().err()})
+            }
             Modal::RenameWallet {
                 wallet,
                 name,
@@ -503,4 +521,35 @@ fn plan_review(app: &App, asset: &Asset, plan: &primitives::UtxoPlan, memo: Opti
         rows.extend(lines.iter().map(ToString::to_string));
     }
     json!({"page":"review","title":"Review transfer","details":rows})
+}
+
+fn history_page<T>(rows: &[T], selected: usize) -> (usize, usize, &[T]) {
+    let page = selected / HISTORY_PAGE_SIZE;
+    let pages = rows.len().div_ceil(HISTORY_PAGE_SIZE);
+    let entries = rows.chunks(HISTORY_PAGE_SIZE).nth(page).unwrap_or_default();
+    (page, pages, entries)
+}
+
+fn history_view(app: &App, history: &TransactionHistory) -> Value {
+    let asset = &history.asset;
+    let (page, pages, entries) = history_page(&history.rows, history.selected);
+    let rows = entries.iter().map(|row| {
+        json!({"hash":row.id.hash,"activity":row.activity(),"amount":row.amount(asset),
+            "from":row.sender(),"to":row.to,"state":row.state,"timestamp":row.created_at.timestamp()})
+    }).collect::<Vec<_>>();
+    let (error, result) = match &history.status {
+        HistoryStatus::Idle => (None, None),
+        HistoryStatus::Failed(message) => (Some(message), None),
+        HistoryStatus::Complete {
+            matched,
+            skipped,
+            archive_denied,
+        } => (
+            None,
+            Some(json!({"matched":matched,"skipped":skipped,"archiveDenied":archive_denied})),
+        ),
+    };
+    json!({"page":"history","symbol":asset.symbol,"network":ChainAsset::from_chain(asset.chain()).network_name,
+        "address":history.address,"token":asset.token_id(),"pageIndex":page,"pageCount":pages,"rows":rows,"notices":presentation::history_notices(app,history),
+        "hashNotice":presentation::history_hash_notice(asset.chain()),"loading":matches!(history.mode,HistoryMode::Loading(_)),"result":result,"error":error})
 }

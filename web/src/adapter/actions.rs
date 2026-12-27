@@ -8,6 +8,12 @@ pub(super) trait BrowserActions {
 
 impl BrowserActions for App {
     fn dashboard_action(&mut self, action: &Action) {
+        if action.name == "history" {
+            if let Some(holding) = self.receive_selected_holding() {
+                self.open_history(&holding);
+            }
+            return;
+        }
         if action.name == "statistics" {
             self.open_secondary_page(Tab::Statistics);
             return;
@@ -209,7 +215,26 @@ impl BrowserActions for App {
         let Some(modal) = self.modal.as_mut() else {
             return;
         };
+        if name == "historyPage" {
+            let (selected, count) = match modal {
+                Modal::History(history) => (&mut history.selected, history.rows.len()),
+                Modal::MoneroHistory {
+                    selected,
+                    transfers: Ok(rows),
+                    ..
+                } => (selected, rows.len()),
+                _ => return,
+            };
+            if action.index < count.div_ceil(HISTORY_PAGE_SIZE) {
+                *selected = action.index * HISTORY_PAGE_SIZE;
+            }
+            return;
+        }
         match (modal, name) {
+            (Modal::History(_), "fetchHistory") => return self.fetch_history(None),
+            (Modal::History(_), "addHistory") => {
+                return self.fetch_history(Some(action.field("hash")));
+            }
             (Modal::PickPrivateKey { wallet, selected }, "pick")
                 if action.index < private_key_options(wallet, &self.store).count() =>
             {

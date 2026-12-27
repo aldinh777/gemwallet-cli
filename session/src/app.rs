@@ -1298,10 +1298,26 @@ impl Drop for TransactionHistory {
     }
 }
 
+fn valid_history_input(chain: Chain, current_len: usize, text: &str) -> bool {
+    current_len + text.len() <= 128 && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') || (chain == Chain::HyperCore && b == b':'))
+}
+
 impl TransactionHistory {
+    fn lookup(&mut self, network: &Arc<WalletNetwork>, tx: &mpsc::UnboundedSender<BackgroundEvent>, request: HistoryRequest) {
+        let network = network.clone();
+        let tx = tx.clone();
+        let asset = self.asset.id.clone();
+        let address = self.address.clone();
+        self.status = HistoryStatus::Idle;
+        self.mode = HistoryMode::Loading(tokio::spawn(async move {
+            let result = network.transaction_history(&asset, &address, request).await;
+            let _ = tx.send(BackgroundEvent::HistoryFound(tokio::task::id(), result));
+        }));
+    }
+
     fn append(&mut self, text: &str) {
         if let HistoryMode::Hash(hash) = &mut self.mode {
-            if hash.len() + text.len() > 128 || !text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') || (self.asset.chain() == Chain::HyperCore && b == b':')) {
+            if !valid_history_input(self.asset.chain(), hash.len(), text) {
                 self.status = HistoryStatus::Failed("Invalid hash input".into());
                 hash.clear();
             } else {
@@ -4434,31 +4450,7 @@ impl App {
                     self.spawn_check_starknet_status(false);
                 }
             }
-            Command::Character('t') if key.modifiers.is_empty() => {
-                let Some(wallet) = &self.portfolio.active_wallet else { return };
-                if monero {
-                    if !self.wallet_service.is_unlocked() {
-                        self.set_status("Unlock to view Monero history.", true);
-                        return;
-                    }
-                    self.modal = Some(Modal::MoneroHistory {
-                        wallet_id: wallet.id.clone(),
-                        address: selected.address.clone(),
-                        transfers: self.store.monero_history(&wallet.id, &selected.address),
-                        selected: 0,
-                    });
-                    return;
-                }
-                self.modal = Some(Modal::History(Box::new(TransactionHistory {
-                    wallet_id: wallet.id.clone(),
-                    rows: self.store.transaction_history(&wallet.id, &selected.asset.id, &selected.address),
-                    asset: selected.asset.clone(),
-                    address: selected.address.clone(),
-                    selected: 0,
-                    mode: HistoryMode::Browse,
-                    status: HistoryStatus::Idle,
-                })));
-            }
+            Command::Character('t') if key.modifiers.is_empty() => self.open_history(selected),
             Command::Character('c') if key.modifiers.is_empty() && selected.supports_outputs() => self.open_outputs(&selected.asset, &selected.address),
             Command::Character('e') if key.modifiers.is_empty() => {
                 let network = selected.asset.chain();
@@ -4489,6 +4481,48 @@ impl App {
             Command::Character('d') if !monero || key.modifiers.is_empty() => self.remove_receive_holding(selected),
             _ => {}
         }
+    }
+
+    pub fn open_history(&mut self, selected: &ChainHolding) {
+        let Some(wallet) = &self.portfolio.active_wallet else { return };
+        if selected.asset.chain() == Chain::Monero {
+            if !self.wallet_service.is_unlocked() {
+                self.set_status("Unlock to view Monero history.", true);
+                return;
+            }
+            self.modal = Some(Modal::MoneroHistory {
+                wallet_id: wallet.id.clone(),
+                address: selected.address.clone(),
+                transfers: self.store.monero_history(&wallet.id, &selected.address),
+                selected: 0,
+            });
+            return;
+        }
+        self.modal = Some(Modal::History(Box::new(TransactionHistory {
+            wallet_id: wallet.id.clone(),
+            rows: self.store.transaction_history(&wallet.id, &selected.asset.id, &selected.address),
+            asset: selected.asset.clone(),
+            address: selected.address.clone(),
+            selected: 0,
+            mode: HistoryMode::Browse,
+            status: HistoryStatus::Idle,
+        })));
+    }
+
+    pub fn fetch_history(&mut self, hash: Option<&str>) {
+        let Some(Modal::History(history)) = &mut self.modal else { return };
+        if !matches!(history.mode, HistoryMode::Browse) {
+            return;
+        }
+        let request = match hash.map(str::trim) {
+            Some(hash) if hash.is_empty() || !valid_history_input(history.asset.chain(), 0, hash) => {
+                history.status = HistoryStatus::Failed("Invalid hash input".into());
+                return;
+            }
+            Some(hash) => HistoryRequest::Hash(hash.to_owned()),
+            None => HistoryRequest::Address,
+        };
+        history.lookup(&self.network, &self.event_tx, request);
     }
 
     pub fn open_receive_send(&mut self, selected: &ChainHolding, current_index: usize) {
@@ -6100,15 +6134,7 @@ impl App {
                     _ => None,
                 };
                 if let Some(request) = request {
-                    let network = self.network.clone();
-                    let tx = self.event_tx.clone();
-                    let asset = history.asset.id.clone();
-                    let address = history.address.clone();
-                    history.status = HistoryStatus::Idle;
-                    history.mode = HistoryMode::Loading(tokio::spawn(async move {
-                        let result = network.transaction_history(&asset, &address, request).await;
-                        let _ = tx.send(BackgroundEvent::HistoryFound(tokio::task::id(), result));
-                    }));
+                    history.lookup(&self.network, &self.event_tx, request);
                 }
             }
             Modal::Outputs(picker) => {

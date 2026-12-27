@@ -3066,18 +3066,6 @@ fn render_picker_options(frame: &mut Frame, area: Rect, title: &str, items: Vec<
     frame.render_widget(Paragraph::new(hints).style(Style::default().fg(MUTED)), help);
 }
 
-fn monero_net_change(transfer: &gem_monero::WalletTransfer) -> String {
-    let sign = match transfer.received.cmp(&transfer.spent) {
-        std::cmp::Ordering::Less => "-",
-        std::cmp::Ordering::Greater => "+",
-        std::cmp::Ordering::Equal => "",
-    };
-    match BigNumberFormatter::plain_value(transfer.received.abs_diff(transfer.spent), 12) {
-        Ok(value) => format!("{sign}{value} XMR"),
-        Err(_) => "— XMR".into(),
-    }
-}
-
 fn history_body(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line<'_>>, shortcuts: &str) -> Rect {
     let inner = transfer_popup(frame, area, title, ACCENT).inner(ratatui::layout::Margin::new(1, 0));
     let header = Paragraph::new(lines).wrap(Wrap { trim: false });
@@ -3128,14 +3116,14 @@ fn render_monero_history(frame: &mut Frame, area: Rect, app: &App, address: &str
         Ok(rows) => {
             let row = &rows[selected];
             let details = vec![
-                Line::from(format!("Block {}   Net change: {}", row.height, monero_net_change(row))).bold(),
+                Line::from(format!("Block {}   Net change: {}", row.height, presentation::monero_net_change(row))).bold(),
                 history_field("Hash: ", gem_encoding::encode_hex(row.transaction)),
                 Line::from("Net change includes change outputs and fees.").fg(MUTED),
             ];
             render_history_table(frame, body, selected, rows.len(), details, |range| {
                 let entries = rows[range]
                     .iter()
-                    .map(|tx| Row::new([tx.height.to_string(), monero_net_change(tx), shorten_mid(&gem_encoding::encode_hex(tx.transaction), 8, 6)]));
+                    .map(|tx| Row::new([tx.height.to_string(), presentation::monero_net_change(tx), shorten_mid(&gem_encoding::encode_hex(tx.transaction), 8, 6)]));
                 let hash_width = if body.width >= 53 { 17 } else { 0 };
                 Table::new(entries, [Constraint::Length(10), Constraint::Fill(1), Constraint::Length(hash_width)]).header(Row::new(["Block", "Net change", "Hash"]).fg(ACCENT))
             });
@@ -3152,95 +3140,13 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
     let mut lines = vec![history_field("Address: ", history.address.as_str())];
     if let Some(token) = history.asset.token_id() {
         lines.push(history_field("Token: ", token.to_string()));
-        if app.network.token_history_uses_publicnode(chain) {
-            lines.push(Line::from("Fetch sends the address and contract to PublicNode. Add sends the hash.").fg(MUTED));
-        }
     }
-    if chain == Chain::HyperCore {
-        lines.push(Line::from("Fetch and Add check recent trades and transfers by address.").fg(MUTED));
-    }
-    if let Some(name) = app.network.history_indexer(chain) {
-        let notice = if chain == Chain::Axelar {
-            "Fetch sends the address to Axelarscan. Add sends the hash. RPC checks IBC receipts.".into()
-        } else if matches!(chain, Chain::Kusama | Chain::Polkadot) {
-            "Fetch and Add send the address to Statescan. Add may also send the hash.".into()
-        } else if chain == Chain::Bittensor {
-            format!("Fetch and Add send the address to {name}. Add also sends the hash.")
-        } else {
-            format!("Fetch sends the address to {name}. Add sends the hash.")
-        };
-        lines.push(Line::from(notice).fg(MUTED));
-    }
-    if let Some(url) = app.network.history_archive_rpc(chain) {
-        let notice = if chain == Chain::Celo && !history.asset.id.is_token() {
-            format!("Fetch uses {url}. Fetch and Add send hashes to Ankr.")
-        } else {
-            format!("Fetch and Add use {url} for historical data.")
-        };
-        lines.push(Line::from(notice).fg(MUTED));
-    }
-    if app.network.history_uses_zelcore(chain) {
-        lines.push(Line::from("Fetch sends the address to Zelcore. Add sends the hash.").fg(MUTED));
-    }
+    lines.extend(presentation::history_notices(app, history).into_iter().map(|notice| Line::from(notice).fg(MUTED)));
     let shortcuts = match &history.mode {
-        HistoryMode::Browse => {
-            if chain == Chain::Tron {
-                let notice = if history.asset.id.is_token() {
-                    "Fetch sends the address and token contract to TronGrid."
-                } else {
-                    "Fetch sends the address to TronGrid for confirmed TRX transfers."
-                };
-                lines.push(Line::from(notice).fg(MUTED));
-            } else if chain == Chain::Cosmos && app.network.history_archive_rpc(chain).is_some() {
-                lines.push(Line::from("Fetch checks PublicNode first, then one archive block if needed.").fg(MUTED));
-            } else if chain == Chain::Aptos && app.network.history_archive_rpc(chain).is_some() {
-                lines.push(Line::from("Fetch sends the address to the Aptos Labs indexer.").fg(MUTED));
-            } else if matches!(chain, Chain::SeiEvm | Chain::Stable | Chain::OpBNB) && !history.asset.id.is_token() {
-                let name = match chain {
-                    Chain::Stable => "StableScan",
-                    Chain::OpBNB => "opBNBScan",
-                    _ => "SeiScan",
-                };
-                lines.push(Line::from(format!("Fetch shares this address with {name}.")).fg(MUTED));
-            } else if wallet_session::network::uses_routescan(chain) {
-                let notice = if history.asset.id.is_token() {
-                    "Fetch shares this address and token contract with Routescan"
-                } else {
-                    "Fetch shares this address with Routescan"
-                };
-                lines.push(Line::from(notice).fg(MUTED));
-            } else if chain == Chain::SmartChain {
-                if history.asset.id.is_token() {
-                    lines.push(Line::from("Fetch shares this address, token contract and your IP with Binplorer").fg(MUTED));
-                } else {
-                    lines.push(Line::from("Fetch shares this address and your IP with Binplorer").fg(MUTED));
-                    lines.push(Line::from("RPC fallback checks only the last 4096 blocks.").fg(MUTED));
-                }
-            } else if history.asset.id.is_token() && chain.chain_type() == primitives::ChainType::Ethereum {
-                let notice = if chain == Chain::Tempo {
-                    "Checks 1,000 blocks, then up to 3 token balance changes if no transfers appear."
-                } else if chain == Chain::Plasma {
-                    "Checks 3 balance changes, then 10,000 blocks of transfers if balances stay flat."
-                } else if wallet_session::network::uses_native_history(chain) || app.network.token_history_uses_publicnode(chain) {
-                    "Checks up to 3 recent token balance changes."
-                } else {
-                    "Checks token transfers in the last 1,000 blocks on the selected RPC."
-                };
-                lines.push(Line::from(notice).fg(MUTED));
-            } else if chain == Chain::XLayer {
-                lines.push(Line::from("Checks up to 3 recent OKB balance changes.").fg(MUTED));
-            } else if wallet_session::network::uses_native_history(chain) {
-                lines.push(Line::from("Checks 3 recent account changes. Token transfers may be missing.").fg(MUTED));
-            } else if chain == Chain::Hyperliquid {
-                lines.push(Line::from("Fetch shares this address and your IP with HypurrScan").fg(MUTED));
-            } else if chain == Chain::Sui {
-                lines.push(Line::from("Fetch shares this address with graphql.mainnet.sui.io").fg(MUTED));
-            }
-            "[f] Fetch  [a] Add hash  [↑/↓] Select  [Esc] Close"
-        }
+        HistoryMode::Browse => "[f] Fetch  [a] Add hash  [↑/↓] Select  [Esc] Close",
         HistoryMode::Hash(hash) => {
-            if chain == Chain::Sui {
-                lines.push(Line::from("If RPC fails, graphql.mainnet.sui.io receives the hash").fg(MUTED));
+            if let Some(notice) = presentation::history_hash_notice(chain) {
+                lines.push(Line::from(notice).fg(MUTED));
             }
             lines.push(history_field("Hash: ", format!("{hash}▏").fg(ACCENT)));
             "[Enter] Check hash  [Esc] Cancel"
@@ -3276,24 +3182,7 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
     let title = format!("Transaction history · {} · {}", history.asset.symbol, ChainAsset::from_chain(chain).network_name);
     let body = history_body(frame, area, &title, lines, shortcuts);
     if let Some(row) = rows.get(history.selected) {
-        use primitives::{TransactionDirection, TransactionState};
-        let activity = |entry: &wallet_session::storage::HistoryEntry| {
-            if chain == Chain::HyperCore && entry.id.hash.contains(':') {
-                "Trade"
-            } else {
-                match entry.direction {
-                    TransactionDirection::Incoming => "Incoming",
-                    TransactionDirection::Outgoing => "Outgoing",
-                    TransactionDirection::SelfTransfer => "Self transfer",
-                }
-            }
-        };
-        let amount = |row: &wallet_session::storage::HistoryEntry| {
-            BigNumberFormatter::plain_value(&row.value, history.asset.decimals)
-                .map(|value| format!("{value} {}", history.asset.symbol))
-                .unwrap_or_else(|_| format!("{} base units", row.value))
-        };
-        let sender = if chain == Chain::Dash && row.from.is_empty() { "Block reward" } else { &row.from };
+        use primitives::TransactionState;
         let status = |state: &TransactionState| match state {
             TransactionState::Confirmed => ("Confirmed", SUCCESS),
             TransactionState::Pending => ("Pending", WARN),
@@ -3304,10 +3193,10 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
         };
         let (state, color) = status(&row.state);
         let details = vec![
-            Line::from(vec![format!("{}   {}   ", activity(row), amount(row)).bold(), state.fg(color)]),
+            Line::from(vec![format!("{}   {}   ", row.activity(), row.amount(&history.asset)).bold(), state.fg(color)]),
             history_field("Asset: ", row.asset_id.to_string()),
             history_field("Hash: ", row.id.hash.as_str()),
-            history_field("From: ", sender),
+            history_field("From: ", row.sender()),
             history_field("To: ", row.to.as_str()),
         ];
         render_history_table(frame, body, history.selected, rows.len(), details, |range| {
@@ -3316,9 +3205,9 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
             let amount_width = usize::from(body.width.saturating_sub(16 + 13 + status_width + hash + 4));
             let entries = rows[range].iter().map(|tx| {
                 let date = chrono::DateTime::from_timestamp(tx.created_at.timestamp(), 0).map(|date| date.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
-                let value = amount(tx);
+                let value = tx.amount(&history.asset);
                 let value = if amount_width < 10 { "…".to_string() } else { shorten_mid(&value, amount_width - 10, 7) };
-                Row::new([Cell::from(date), Cell::from(activity(tx)), Cell::from(value), Cell::from(status(&tx.state).0), Cell::from(shorten_mid(&tx.id.hash, 8, 6))])
+                Row::new([Cell::from(date), Cell::from(tx.activity()), Cell::from(value), Cell::from(status(&tx.state).0), Cell::from(shorten_mid(&tx.id.hash, 8, 6))])
             });
             Table::new(entries, [Constraint::Length(16), Constraint::Length(13), Constraint::Fill(1), Constraint::Length(status_width), Constraint::Length(hash)])
                 .header(Row::new(["Date (UTC)", "Activity", "Amount", "Status", "Hash"]).fg(ACCENT))
