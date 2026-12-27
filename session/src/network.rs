@@ -229,7 +229,7 @@ pub use history::ReferenceMarkets;
 #[cfg(test)]
 pub use history::XbtReference;
 pub use transactions::{HistoryFetch, uses_routescan};
-pub(crate) use transactions::{HistoryRequest, same_history_asset};
+pub(crate) use transactions::{HistoryRequest, matches_history_hash, same_history_asset};
 mod swap;
 mod transport;
 pub(crate) use transport::http_client;

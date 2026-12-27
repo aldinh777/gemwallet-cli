@@ -35,9 +35,30 @@ impl crate::storage::HistoryEntry {
             .unwrap_or_else(|_| format!("{} base units", self.value))
     }
 
+    pub fn transaction_fee(&self, app: &App) -> String {
+        let Some((fee, id)) = self.fee.as_ref().zip(self.fee_asset_id.as_ref()) else {
+            return "Unavailable".into();
+        };
+        let native = Asset::from_chain(id.chain);
+        let asset = std::iter::once(&native)
+            .chain(&app.portfolio.assets)
+            .chain(WALLET_DEFAULT_ASSETS.iter().map(|entry| entry.asset))
+            .find(|asset| crate::network::same_history_asset(&asset.id, id));
+        if let Some(asset) = asset
+            && let Ok(amount) = BigNumberFormatter::plain_value(fee, asset.decimals)
+        {
+            return format!("{amount} {}", asset.symbol);
+        }
+        format!("{fee} atomic units ({id})")
+    }
+
     pub fn sender(&self) -> &str {
         if self.id.chain == Chain::Dash && self.from.is_empty() { "Block reward" } else { &self.from }
     }
+}
+
+pub fn monero_fee(transfer: &gem_monero::WalletTransfer) -> String {
+    transfer.fee.and_then(|fee| BigNumberFormatter::plain_value(fee, 12).ok()).map_or_else(|| "Unavailable".into(), |value| format!("{value} XMR"))
 }
 
 pub fn monero_net_change(transfer: &gem_monero::WalletTransfer) -> String {
@@ -97,6 +118,7 @@ pub fn history_notices(app: &App, history: &crate::app::TransactionHistory) -> V
                 "Fetch sends the address to TronGrid for confirmed TRX transfers."
             };
             lines.push(notice.into());
+            lines.push("The selected RPC receives transaction hashes for fee lookups.".into());
         } else if chain == Chain::Cosmos && app.network.history_archive_rpc(chain).is_some() {
             lines.push("Fetch checks PublicNode first, then one archive block if needed.".to_string());
         } else if chain == Chain::Aptos && app.network.history_archive_rpc(chain).is_some() {

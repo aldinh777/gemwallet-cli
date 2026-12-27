@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     num::NonZeroUsize,
     sync::{
         Mutex, PoisonError,
@@ -35,7 +36,14 @@ pub enum BlockScanError {
     Scan(#[from] ScanError),
 }
 
+pub struct ScannedSpend {
+    pub key_image: [u8; 32],
+    pub transaction: [u8; 32],
+    pub fee: Option<u64>,
+}
+
 pub struct ScannedOutput {
+    pub fee: Option<u64>,
     pub output: WalletOutput,
     pub key_image: [u8; 32],
 }
@@ -45,7 +53,7 @@ pub struct ScannedBlock {
     pub hash: [u8; 32],
     pub previous_hash: [u8; 32],
     pub received: Vec<ScannedOutput>,
-    pub spent: Vec<([u8; 32], [u8; 32])>,
+    pub spent: Vec<ScannedSpend>,
 }
 
 #[derive(Clone)]
@@ -99,13 +107,28 @@ impl BlockScanner {
         let height = block.number();
         let hash = block.hash();
         let previous_hash = block.header.previous;
+        let fees = block
+            .transactions
+            .iter()
+            .copied()
+            .zip(&transactions)
+            .filter_map(|(hash, transaction)| match transaction {
+                Transaction::V2 { proofs: Some(proofs), .. } => Some((hash, proofs.base.fee)),
+                Transaction::V2 { proofs: None, .. } | Transaction::V1 { .. } => None,
+            })
+            .collect::<HashMap<_, _>>();
+        let miner = block.miner_transaction().hash();
         let spent = block
             .transactions
             .iter()
             .zip(&transactions)
             .flat_map(|(hash, transaction)| {
                 transaction.prefix().inputs.iter().filter_map(|input| match input {
-                    Input::ToKey { key_image, .. } => Some((key_image.to_bytes(), *hash)),
+                    Input::ToKey { key_image, .. } => Some(ScannedSpend {
+                        key_image: key_image.to_bytes(),
+                        transaction: *hash,
+                        fee: fees.get(hash).copied(),
+                    }),
                     Input::Gen(_) => None,
                 })
             })
@@ -123,7 +146,8 @@ impl BlockScanner {
                 let output_secret = Zeroizing::new((*self.spend_key).into() + output.key_offset().into());
                 let hashed_key = Point::biased_hash(output.key().compress().to_bytes());
                 let key_image = Point::from(std::ops::Mul::mul(&*output_secret, hashed_key.into())).compress().to_bytes();
-                ScannedOutput { output, key_image }
+                let fee = if output.transaction() == miner { Some(0) } else { fees.get(&output.transaction()).copied() };
+                ScannedOutput { output, key_image, fee }
             })
             .collect();
 
@@ -292,7 +316,11 @@ mod tests {
                 hash: [6; 32],
                 previous_hash,
                 received: vec![],
-                spent: vec![(key_image, spend_transaction)],
+                spent: vec![ScannedSpend {
+                    key_image,
+                    transaction: spend_transaction,
+                    fee: Some(7),
+                }],
             })
             .unwrap();
         assert_eq!(resumed.balance(0).unwrap(), MoneroBalance { total: 0, spendable: 0, frozen: 0 });
@@ -303,13 +331,15 @@ mod tests {
                     height: 160,
                     transaction: spend_transaction,
                     received: 0,
-                    spent: 123
+                    spent: 123,
+                    fee: Some(7),
                 },
                 WalletTransfer {
                     height: 100,
                     transaction,
                     received: 123,
-                    spent: 0
+                    spent: 0,
+                    fee: Some(0),
                 },
             ]
         );
@@ -323,7 +353,8 @@ mod tests {
                 height: 100,
                 transaction,
                 received: 123,
-                spent: 0
+                spent: 0,
+                fee: Some(0),
             }]
         );
     }

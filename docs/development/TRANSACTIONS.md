@@ -26,8 +26,11 @@ Press `s` to send available funds from the selected network and address. Enter a
 On Receive, select the history icon beside the pin in the browser or press `t` in the terminal. Opening history shows saved transactions for the selected account and asset without contacting a provider. The browser shows 20 saved transactions per page. Expand a browser row for details or browse with ↑/↓ in the terminal. Back returns to Receive. Esc cancels input or closes history in the terminal.
 
 - `f` **Fetch** shares the public address with the history provider for up to 20 recent transactions.
-- `a` **Add** accepts a hash. Press Enter to check network, hash and participants. Unconfirmed or unsupported transactions may be unavailable.
+- In the browser, **Add by hash** opens a dialog. Enter one hash per field. **Fetch hashes** checks each distinct hash in turn. Hashes already saved for this wallet, network, address and asset skip the provider lookup. New imports appear green and previously saved hashes appear blue. **Clear completed hashes** removes both from the dialog and keeps the saved transactions. Correct failed entries and fetch again. Closing the dialog stops queued lookups.
+- In the terminal, `a` **Add** accepts a hash. Press Enter to check network, hash and participants. Unconfirmed or unsupported transactions may be unavailable.
 - **Monero** uses only unlocked local scans from the restore point. No Fetch or Add. Rows show height, hash and net XMR including change and fees. Rescanning rebuilds history.
+
+Transaction details show the provider’s transaction fee and fee asset. The fee belongs to the transaction and may be paid by another account. Count it once when the same hash appears on multiple transfers. Unknown token units show the raw amount and asset ID. Older records without fee data show **Unavailable** until Fetch returns them again. Monero requires a rescan to recover older fees.
 
 History separates wallets, networks, addresses and asset IDs. Matching symbols can have different contracts. Paying gas alone never adds a token transfer to native history. Mixed pages show only matching assets. Empty results can reflect incomplete coverage. Try Add for older transfers.
 
@@ -48,7 +51,7 @@ History separates wallets, networks, addresses and asset IDs. Matching symbols c
 | Injective                                                          | Injective Explorer indexes bank sends and single-input multisends by denomination and handles Add.                                                                                                                      |
 | Axelar                                                             | Axelarscan indexes bank transfers, staking and native AXL over IBC and handles Add. Selected node confirms incoming packets by channel and sequence. Ignore acknowledgements.                                           |
 | Bittensor                                                          | `api.tao.com` receives the address for both actions and hash for Add. Confirmed TAO transfers only.                                                                                                                     |
-| TRON                                                               | TronGrid receives address and optional TRC-20 contract for confirmed activity. TRX includes direct and contract payments. Token history excludes approvals. Add checks selected RPC and token receipt logs.             |
+| TRON                                                               | TronGrid receives address and optional TRC-20 contract for confirmed activity. TRX includes direct and contract payments. Token history excludes approvals. Fetch uses listed fees when available and checks missing fees by hash on the selected RPC. Add checks the selected RPC and token receipt logs.             |
 | Solana                                                             | Token history checks accounts for the selected mint. Closed accounts may be missing.                                                                                                                                    |
 | HyperCore                                                          | Both actions query recent trades, spot and internal transfers, deposits and withdrawals by address on the selected node. Add accepts a hash or trade hash with `:orderID`. Older activity and staking may be absent.    |
 
@@ -69,7 +72,7 @@ Native Fetch checks direct transactions. Add uses the history RPC. Arbitrum and 
 **Historical state search** requires batch queries and archive state on Arbitrum, Arc, Base, Berachain, Celo, Gnosis, Ink, Linea, Manta Pacific, Monad, Optimism, Plasma, Polygon, Robinhood, Sonic, Unichain and zkSync Era.
 
 - Check up to three recent native balance or nonce changes, or three token balance changes. X Layer checks OKB balance changes only for native payments to skip gas-free calls. Sampling can miss offsetting transfers and the newest blocks.
-- Arbitrum starts after Nitro genesis (22,207,817). Celo native and token searches start after L2 migration (31,056,500).
+- Arbitrum starts after Nitro genesis (22,207,817). Celo native and token searches start after L2 migration (31,056,500). History checks the transaction fee currency by hash. An unrecognized fee adapter appears as its contract ID.
 - For incoming MON without a direct transaction, Fetch checks block call traces. Both actions require transaction tracing to verify contract payments. Exclude reverts and multiple senders.
 - Plasma falls back to 10,000 blocks of token logs after unchanged samples. Other EVM token lookups, including alternate HyperEVM nodes, scan 1,000 blocks subject to RPC log limits.
 - Retry rate-limited balance or nonce requests after 1, 2 and 4 seconds. Keep successful batch results.

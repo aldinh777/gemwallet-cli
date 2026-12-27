@@ -745,6 +745,7 @@ async fn browser_watch_wallet_routes_receive_and_rejects_sending() {
     let mut row = primitives::Transaction::mock();
     row.value = 1_000_000_000_000_000_000u64.into();
     row.to = address.into();
+    row.fee = 21_000_000_000_000u64.into();
     row.direction = primitives::TransactionDirection::Incoming;
     let hash = row.id.hash.clone();
     let rows = (0..21)
@@ -764,10 +765,12 @@ async fn browser_watch_wallet_routes_receive_and_rejects_sending() {
             rows,
             skipped: 1,
             archive_denied: 0,
+            ..Default::default()
         }),
     ));
     let saved = app.view();
     assert_eq!(saved["rows"][0]["amount"], "1 ETH");
+    assert_eq!(saved["rows"][0]["fee"], "0.000021 ETH");
     assert_eq!(saved["rows"][0]["activity"], "Incoming");
     assert_eq!(saved["rows"][0]["hash"], hash);
     assert_eq!(saved["result"]["skipped"], 1);
@@ -786,7 +789,18 @@ async fn browser_watch_wallet_routes_receive_and_rejects_sending() {
     assert_eq!(app.view()["page"], "receive");
     app.act(&action("history", 0, json!({})));
     assert_eq!(app.view()["rows"], saved["rows"]);
-    app.act(&action("addHistory", 0, json!({"hash":hash})));
+    for existing in [hash.to_uppercase(), format!(" 0x{:064x} ", 20)] {
+        app.act(&action("addHistory", 0, json!({"hash":existing})));
+        let duplicate = app.view();
+        assert_eq!(duplicate["loading"], false);
+        assert_eq!(duplicate["result"]["alreadySaved"], true);
+        assert_eq!(duplicate["pageIndex"], 0);
+    }
+    app.act(&action(
+        "addHistory",
+        0,
+        json!({"hash":format!("0x{:064x}", 21)}),
+    ));
     assert_eq!(app.view()["loading"], true);
     app.act(&action("back", 0, json!({})));
     assert_eq!(app.view()["address"], holding["address"]);

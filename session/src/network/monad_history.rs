@@ -97,14 +97,14 @@ pub(super) async fn received_mon(node: String, address: &str, parent: &Transacti
     let mon = Chain::Monad.as_asset_id();
     Ok(Transaction::new(
         parent.hash().into(),
-        mon.clone(),
+        mon,
         from,
         address.into(),
         None,
         TransactionType::Transfer,
         parent.state,
-        BigUint::default(),
-        mon,
+        parent.fee.clone(),
+        parent.fee_asset_id.clone(),
         value,
         None,
         None,

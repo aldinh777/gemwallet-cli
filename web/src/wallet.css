@@ -208,7 +208,20 @@ dialog h2{flex:1}
 .history small{display:block;margin-top:5px}
 .history .actions,.history .fetch{margin:16px 0}
 .history summary{cursor:pointer;color:var(--accent);font-weight:600;padding:10px 0}
-.history .actions details[open]{width:100%}
+#hashImport{overflow-wrap:anywhere}
+#hashImport p{font-size:14px;margin:12px 0}
+.hash-list{max-height:42dvh;overflow:auto;overscroll-behavior:contain;padding:6px;display:grid;gap:12px}
+.hash-row{display:grid;grid-template-columns:minmax(0,1fr) 20px;align-items:center;column-gap:10px}
+.hash-row input{margin:0;font-family:monospace}
+.hash-row:has(input:disabled){color:var(--saved-color,var(--green))}
+.hash-row.already-saved{--saved-color:light-dark(#185bbb,#85bcff)}
+.hash-row.already-saved small{color:inherit}
+.hash-row input:disabled{background:var(--subtle);opacity:1}
+.hash-row input[aria-invalid]{border-color:var(--danger)}
+.hash-mark,.hash-mark>span{display:flex;justify-content:center}
+.hash-row small{grid-column:1/-1;grid-row:2;margin-top:4px}
+.hash-row small:empty{display:none}
+#hashImport [role="status"]:not(:empty){margin-top:12px;text-align:center}
 .transaction{border-top:1px solid var(--line);padding:6px 0}
 .transaction summary{display:flex;align-items:center;gap:12px;color:var(--ink)}
 .transaction summary::after{content:"›";font-size:20px;color:var(--accent)}

@@ -6,7 +6,7 @@ use primitives::{AssetId, Chain, Transaction};
 
 use crate::fee::scale_fee_to_token_units;
 
-pub(crate) fn map_transaction(transaction: Transaction, receipt: &TransactionReceipt) -> Result<Transaction, Box<dyn Error + Send + Sync>> {
+pub fn map_transaction(transaction: Transaction, receipt: &TransactionReceipt) -> Result<Transaction, Box<dyn Error + Send + Sync>> {
     let fee_token = receipt.fee_token.as_deref().ok_or("Missing Tempo fee token")?;
     let fee_asset_id = AssetId::from_token(Chain::Tempo, &ethereum_address_checksum(fee_token)?);
 

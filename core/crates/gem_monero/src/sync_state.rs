@@ -36,6 +36,7 @@ pub struct WalletTransfer {
     pub transaction: [u8; 32],
     pub received: u64,
     pub spent: u64,
+    pub fee: Option<u64>,
 }
 
 #[derive(Debug, Error, Eq, PartialEq)]
@@ -54,6 +55,8 @@ pub enum ScanStateError {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct WalletOutput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fee: Option<u64>,
     height: usize,
     transaction: [u8; 32],
     index: Option<u64>,
@@ -83,6 +86,8 @@ enum OutputUnlock {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct OutputSpend {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fee: Option<u64>,
     height: usize,
     transaction: [u8; 32],
 }
@@ -169,6 +174,7 @@ impl ScanState {
             self.outputs.push(WalletOutput {
                 height: block.height,
                 transaction: received.output.transaction(),
+                fee: received.fee,
                 index: Some(received.output.index_in_transaction()),
                 key_image: received.key_image,
                 amount: received.output.commitment().amount,
@@ -178,12 +184,13 @@ impl ScanState {
         }
 
         if !block.spent.is_empty() && self.outputs.iter().any(|output| output.spent.is_none()) {
-            let spent = block.spent.into_iter().collect::<HashMap<_, _>>();
+            let spent = block.spent.into_iter().map(|spend| (spend.key_image, spend)).collect::<HashMap<_, _>>();
             for output in self.outputs.iter_mut().filter(|output| output.spent.is_none()) {
-                if let Some(transaction) = spent.get(&output.key_image) {
+                if let Some(spend) = spent.get(&output.key_image) {
                     output.spent = Some(OutputSpend {
                         height: block.height,
-                        transaction: *transaction,
+                        transaction: spend.transaction,
+                        fee: spend.fee,
                     });
                 }
             }
@@ -255,6 +262,7 @@ impl ScanState {
             let received = history.entry((output.height, output.transaction)).or_insert_with(|| WalletTransfer {
                 height: output.height,
                 transaction: output.transaction,
+                fee: output.fee,
                 received: 0,
                 spent: 0,
             });
@@ -263,6 +271,7 @@ impl ScanState {
                 let transfer = history.entry((spend.height, spend.transaction)).or_insert_with(|| WalletTransfer {
                     height: spend.height,
                     transaction: spend.transaction,
+                    fee: spend.fee,
                     received: 0,
                     spent: 0,
                 });

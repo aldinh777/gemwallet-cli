@@ -284,6 +284,11 @@ async fn resolve<C: Client + Clone>(rpc: &JsonRpcClient<C>, asset: &AssetId, add
                 None,
                 time,
             );
+            let tx = if asset.chain == Chain::Tempo {
+                gem_tempo::map_transaction(tx, &receipt).map_err(|_| LookupError::Other("Invalid Tempo fee token or amount".into()))?
+            } else {
+                tx
+            };
             checked_transaction(asset, address, Some(&hash), tx)
         })
         .collect()
@@ -404,7 +409,9 @@ mod tests {
             receipt.logs.push(Log::mock_erc20_transfer(TOKEN_USDC_ADDRESS, TEST_ADDRESS, TOKEN_DAI_ADDRESS, 3));
             receipt.logs.push(Log::mock_erc20_transfer(TOKEN_DAI_ADDRESS, TEST_ADDRESS, TOKEN_USDC_ADDRESS, 7));
             match method {
-                "eth_getTransactionReceipt" => Ok(json!({"transactionHash":TEST_TRANSACTION_ID,"status":"0x1","gasUsed":"0x5208","effectiveGasPrice":"0x1","blockNumber":"0x3e8","blockHash":receipt.block_hash,"logs":receipt.logs})),
+                "eth_getTransactionReceipt" => {
+                    Ok(json!({"transactionHash":TEST_TRANSACTION_ID,"status":"0x1","gasUsed":"0x5208","effectiveGasPrice":"0x1","l1Fee":"0xa","blockNumber":"0x3e8","blockHash":receipt.block_hash,"logs":receipt.logs}))
+                }
                 "eth_getBlockByNumber" => Ok(json!({"hash":receipt.block_hash,"timestamp":"0x65a1f600"})),
                 _ => panic!("unexpected RPC method"),
             }
@@ -412,6 +419,7 @@ mod tests {
         let rows = resolve(&rpc, &asset, TEST_ADDRESS, TEST_TRANSACTION_ID.into()).await.unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].id, rows[1].id);
+        assert!(rows.iter().all(|row| row.fee == 21_010u32.into() && row.fee_asset_id == Chain::Ethereum.as_asset_id()));
         assert_eq!(rows[1].value, 5u32.into());
         assert_eq!(rows[1].direction, primitives::TransactionDirection::Outgoing);
         let row = &rows[0];

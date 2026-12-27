@@ -1,8 +1,10 @@
 use super::{WalletNetwork, http_client};
 use chain_traits::{ChainTraits, TransactionsRequest, TransactionsResult};
 use futures::{StreamExt, stream};
-use gem_client::ClientExt;
+use gem_client::{Client, ClientExt};
+use gem_evm::{ethereum_address_checksum, jsonrpc::EthereumRpc};
 use gem_hypercore::rpc::client::HyperCoreClient;
+use gem_jsonrpc::JsonRpcClient;
 use gem_jsonrpc::grpc::AlienGrpcTransport;
 use gem_sui::rpc::{SuiClient, SuiIndexer, SuiProvider};
 use primitives::node_config::NodeRegion;
@@ -18,6 +20,7 @@ mod indexed;
 mod tron;
 
 const LIMIT: usize = 20;
+const CELO_HISTORY_RPC: &str = "https://rpc.ankr.com/celo";
 
 pub(crate) fn same_history_asset(left: &AssetId, right: &AssetId) -> bool {
     left == right || (left.chain == right.chain && left.chain.chain_type() == ChainType::Ethereum && left.token_id.as_deref().zip(right.token_id.as_deref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)))
@@ -26,6 +29,7 @@ pub(crate) fn same_history_asset(left: &AssetId, right: &AssetId) -> bool {
 #[derive(Debug, Default)]
 pub struct HistoryFetch {
     pub rows: Vec<Transaction>,
+    pub unavailable_fees: Vec<String>,
     pub skipped: usize,
     pub archive_denied: usize,
 }
@@ -116,6 +120,15 @@ impl RoutescanPage {
             return Err("Routescan returned transactions for a different network".into());
         }
         Ok(self.items.into_iter().take(LIMIT).map(|item| TransactionIdRequest::new(chain, item.id, None)).collect())
+    }
+}
+
+pub(crate) fn matches_history_hash(chain: Chain, stored: &str, requested: &str) -> bool {
+    match chain.chain_type() {
+        ChainType::Solana | ChainType::Sui | ChainType::Ton | ChainType::Near => stored == requested,
+        ChainType::HyperCore => stored.eq_ignore_ascii_case(requested) || stored.split_once(':').is_some_and(|(digest, _)| digest.eq_ignore_ascii_case(requested)),
+        ChainType::Cosmos if matches!(chain, Chain::Axelar | Chain::Injective) => stored.eq_ignore_ascii_case(requested.strip_prefix("0x").unwrap_or(requested)),
+        _ => stored.eq_ignore_ascii_case(requested),
     }
 }
 
@@ -406,8 +419,7 @@ impl WalletNetwork {
         let mut matched = Vec::new();
         for row in rows {
             if let HistoryRequest::Hash(hash) = &request
-                && !row.hash().eq_ignore_ascii_case(hash)
-                && !row.hash().split_once(':').is_some_and(|(digest, _)| digest.eq_ignore_ascii_case(hash))
+                && !matches_history_hash(chain, row.hash(), hash)
             {
                 continue;
             }
@@ -423,10 +435,27 @@ impl WalletNetwork {
         if matches!(request, HistoryRequest::Hash(_)) && matched.is_empty() {
             return Err("Hash not found in recent HyperCore activity for this address and asset".into());
         }
-        Ok(HistoryFetch { rows: matched, skipped, archive_denied: 0 })
+        Ok(HistoryFetch {
+            rows: matched,
+            skipped,
+            ..Default::default()
+        })
     }
 
     pub(crate) async fn transaction_history(&self, asset: &AssetId, address: &str, request: HistoryRequest) -> Result<HistoryFetch, String> {
+        let mut history = self.history_rows(asset, address, request).await?;
+        if asset.chain == Chain::Celo && !history.rows.is_empty() {
+            let node = match self.history_archive_rpc(asset.chain) {
+                Some(url) if asset.is_token() => url.to_owned(),
+                Some(_) => CELO_HISTORY_RPC.to_owned(),
+                None => self.active_url(asset.chain),
+            };
+            history.resolve_celo_fees(&JsonRpcClient::new(http_client(node))).await;
+        }
+        Ok(history)
+    }
+
+    async fn history_rows(&self, asset: &AssetId, address: &str, request: HistoryRequest) -> Result<HistoryFetch, String> {
         let chain = asset.chain;
         if address.is_empty() || !address.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':')) {
             return Err("Invalid address for history lookup".into());
@@ -459,7 +488,7 @@ impl WalletNetwork {
             let indexer = SuiIndexer::new(http_client("https://graphql.mainnet.sui.io/graphql".into()));
             Arc::new(SuiProvider::new(client, Box::new(indexer)))
         } else if chain == Chain::Celo && archive.is_some() {
-            self.chain_factory.create_with_url(chain, "https://rpc.ankr.com/celo".into()).map_err(|_| "History provider setup failed")?
+            self.chain_factory.create_with_url(chain, CELO_HISTORY_RPC.into()).map_err(|_| "History provider setup failed")?
         } else if let Some(url) = archive.or_else(|| zelcore_history_url(chain, &node)) {
             self.chain_factory.create_with_url(chain, url.into()).map_err(|_| "History provider setup failed")?
         } else {
@@ -533,7 +562,40 @@ impl WalletNetwork {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CeloTransaction {
+    hash: String,
+    fee_currency: Option<String>,
+}
+
 impl HistoryFetch {
+    async fn resolve_celo_fees(&mut self, rpc: &JsonRpcClient<impl Client + Clone>) {
+        let hashes = self.rows.iter().map(|row| row.id.hash.clone()).collect::<std::collections::BTreeSet<_>>();
+        let mut lookups = stream::iter(hashes)
+            .map(|hash| async move {
+                let tx = rpc.request::<CeloTransaction, _>(EthereumRpc::GetTransactionByHash { hash: hash.clone() }).await;
+                let currency = match tx {
+                    Ok(tx) if tx.hash.eq_ignore_ascii_case(&hash) => match tx.fee_currency {
+                        Some(token) => ethereum_address_checksum(&token).ok().map(|id| AssetId::token(Chain::Celo, id)),
+                        None => Some(Chain::Celo.as_asset_id()),
+                    },
+                    _ => None,
+                };
+                (hash, currency)
+            })
+            .buffer_unordered(3);
+        while let Some((hash, currency)) = lookups.next().await {
+            if let Some(currency) = currency {
+                for row in self.rows.iter_mut().filter(|row| row.id.hash == hash) {
+                    row.fee_asset_id.clone_from(&currency);
+                }
+            } else {
+                self.unavailable_fees.push(hash);
+            }
+        }
+    }
+
     fn from_results(chain: Chain, results: Vec<Result<Transaction, LookupError>>) -> Result<Self, String> {
         let mut fetch = Self::default();
         let mut first_error = None;
@@ -595,6 +657,43 @@ mod tests {
         assert_eq!((fetch.rows.len(), fetch.skipped, fetch.archive_denied), (1, 0, 1));
         let error = HistoryFetch::from_results(Chain::SmartChain, vec![Err(LookupError::Other("Unavailable".into())), Err(LookupError::ArchiveDenied)]).unwrap_err();
         assert_eq!(error, "RPC denied archive access. Select an archive node.");
+    }
+
+    #[tokio::test]
+    async fn celo_history_checks_fee_currency_and_hash() {
+        let token = gem_evm::testkit::TOKEN_USDC_ADDRESS;
+        let rpc = gem_jsonrpc::testkit::mock_jsonrpc_client(move |method, params| {
+            assert_eq!(method, "eth_getTransactionByHash");
+            Ok(match params[0].as_str().unwrap() {
+                "token" => serde_json::json!({"hash":"token","feeCurrency":token}),
+                "native" => serde_json::json!({"hash":"native"}),
+                _ => serde_json::json!({"hash":"other"}),
+            })
+        });
+        let rows = ["token", "native", "mismatch"]
+            .into_iter()
+            .map(|hash| {
+                let mut tx = Transaction::mock();
+                tx.id.hash = hash.into();
+                tx
+            })
+            .collect();
+        let mut history = HistoryFetch { rows, ..Default::default() };
+        history.resolve_celo_fees(&rpc).await;
+        assert_eq!(history.rows[0].fee_asset_id, AssetId::token(Chain::Celo, ethereum_address_checksum(token).unwrap()));
+        assert_eq!(history.rows[1].fee_asset_id, Chain::Celo.as_asset_id());
+        assert_eq!(history.unavailable_fees, ["mismatch"]);
+    }
+
+    #[test]
+    fn history_hash_matches_network_encoding_and_trade_order() {
+        assert!(matches_history_hash(Chain::Ethereum, "0xab", "0xAB"));
+        assert!(matches_history_hash(Chain::Axelar, "AB", "0xab"));
+        assert!(matches_history_hash(Chain::HyperCore, "0xab:1", "0xAB"));
+        assert!(!matches_history_hash(Chain::HyperCore, "0xab:1", "0xab:2"));
+        for chain in [Chain::Solana, Chain::Sui, Chain::Ton, Chain::Near] {
+            assert!(!matches_history_hash(chain, "Abc", "abc"));
+        }
     }
 
     #[test]

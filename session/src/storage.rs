@@ -87,6 +87,10 @@ pub struct HistoryEntry {
     pub from: String,
     pub to: String,
     pub value: num_bigint::BigUint,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fee: Option<num_bigint::BigUint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fee_asset_id: Option<AssetId>,
     pub direction: TransactionDirection,
     pub state: primitives::TransactionState,
     pub created_at: DateTime,
@@ -1103,7 +1107,7 @@ impl LocalStore {
             .collect()
     }
 
-    pub(crate) fn save_history(&self, wallet: &WalletId, asset: &AssetId, address: &str, rows: Vec<Transaction>) -> Result<(), String> {
+    pub(crate) fn save_history(&self, wallet: &WalletId, asset: &AssetId, address: &str, rows: Vec<Transaction>, unavailable_fees: &[String]) -> Result<(), String> {
         if rows.is_empty() {
             return Ok(());
         }
@@ -1118,6 +1122,15 @@ impl LocalStore {
             if row.id.chain != asset.chain || !crate::network::same_history_asset(&row.asset_id, asset) {
                 return Err("History asset mismatch".into());
             }
+            let fee = if unavailable_fees.contains(&row.id.hash) {
+                saved
+                    .iter()
+                    .find(|old| old.id == row.id && old.address == address && crate::network::same_history_asset(&old.asset_id, asset))
+                    .and_then(|old| old.fee.clone().zip(old.fee_asset_id.clone()))
+            } else {
+                Some((row.fee, row.fee_asset_id))
+            };
+            let (fee, fee_asset_id) = fee.unzip();
             saved.retain(|old| {
                 let same_parties = if asset.chain == Chain::Tron {
                     old.from == row.from && old.to == row.to
@@ -1133,6 +1146,8 @@ impl LocalStore {
                 from: row.from,
                 to: row.to,
                 value: row.value,
+                fee,
+                fee_asset_id,
                 direction: row.direction,
                 state: row.state,
                 created_at: row.created_at,
@@ -1494,22 +1509,22 @@ mod tests {
         let chain = Chain::Ethereum;
         let mut tx = Transaction::mock();
         tx.state = primitives::TransactionState::Pending;
-        store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![tx.clone(), tx.clone()]).unwrap();
-        store.save_history(&wallet.id, &chain.as_asset_id(), "also-mine", vec![tx.clone()]).unwrap();
+        store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![tx.clone(), tx.clone()], &[]).unwrap();
+        store.save_history(&wallet.id, &chain.as_asset_id(), "also-mine", vec![tx.clone()], &[]).unwrap();
         let mut token = tx.clone();
         token.asset_id = Asset::mock_ethereum_usdc().id;
-        assert!(store.save_history(&wallet.id, &token.asset_id, "address", vec![tx.clone()]).is_err());
+        assert!(store.save_history(&wallet.id, &token.asset_id, "address", vec![tx.clone()], &[]).is_err());
         let mut split = token.clone();
         split.to = "second receiver".into();
         for _ in 0..2 {
-            store.save_history(&wallet.id, &token.asset_id, "address", vec![token.clone(), split.clone()]).unwrap();
+            store.save_history(&wallet.id, &token.asset_id, "address", vec![token.clone(), split.clone()], &[]).unwrap();
         }
         let mut second = tx.clone();
         second.id.hash = "second".into();
-        store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![second]).unwrap();
+        store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![second], &[]).unwrap();
         store.upsert_wallet(other.clone(), vec![]).unwrap();
         store.set_current_wallet_id(other.id.clone()).unwrap();
-        assert!(store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![tx.clone()]).is_err());
+        assert!(store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![tx.clone()], &[]).is_err());
         drop(store);
 
         let store = LocalStore::open_exclusive(Some(dir.clone())).unwrap();
@@ -1526,8 +1541,18 @@ mod tests {
         assert_eq!(tokens[1].to, split.to);
         assert_eq!(tokens[0].asset_id, token.asset_id);
         assert_eq!(tokens[0].id, tx.id);
+        for entry in &tokens {
+            assert_eq!(entry.fee.as_ref(), Some(&tx.fee));
+            assert_eq!(entry.fee_asset_id.as_ref(), Some(&chain.as_asset_id()));
+        }
+        let mut legacy = serde_json::to_value(&tokens[0]).unwrap();
+        assert_eq!(legacy["feeAssetId"], "ethereum");
+        legacy.as_object_mut().unwrap().remove("fee");
+        legacy.as_object_mut().unwrap().remove("feeAssetId");
+        let legacy: HistoryEntry = serde_json::from_value(legacy).unwrap();
+        assert!(legacy.fee.is_none() && legacy.fee_asset_id.is_none());
         tx.state = primitives::TransactionState::Confirmed;
-        store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![tx.clone()]).unwrap();
+        store.save_history(&wallet.id, &chain.as_asset_id(), "address", vec![tx.clone()], &[]).unwrap();
         let rows = store.transaction_history(&wallet.id, &chain.as_asset_id(), "address");
         assert_eq!(rows.len(), 2);
         assert_eq!(rows.iter().find(|row| row.id == tx.id).unwrap().state, tx.state);
@@ -1539,16 +1564,42 @@ mod tests {
     }
 
     #[test]
+    fn history_distinguishes_unavailable_fees_from_zero_and_preserves_known_fees() {
+        let dir = temp_dir("history_fees");
+        let store = LocalStore::open_exclusive(Some(dir.clone())).unwrap();
+        let wallet = Wallet::mock();
+        store.upsert_wallet(wallet.clone(), vec![]).unwrap();
+        let mut tx = Transaction::mock();
+        let asset = tx.asset_id.clone();
+        let missing = [tx.id.hash.clone()];
+        let saved = || store.transaction_history(&wallet.id, &asset, "address").remove(0);
+        store.save_history(&wallet.id, &asset, "address", vec![tx.clone()], &missing).unwrap();
+        assert!(saved().fee.is_none() && saved().fee_asset_id.is_none());
+        tx.fee = 0u32.into();
+        store.save_history(&wallet.id, &asset, "address", vec![tx.clone()], &[]).unwrap();
+        assert_eq!(saved().fee, Some(0u32.into()));
+        tx.fee_asset_id = Asset::mock_ethereum_usdc().id;
+        tx.fee = (num_bigint::BigUint::from(1u32) << 128usize) + 7u32;
+        store.save_history(&wallet.id, &asset, "address", vec![tx.clone()], &[]).unwrap();
+        store.save_history(&wallet.id, &asset, "address", vec![Transaction::mock()], &missing).unwrap();
+        let entry = saved();
+        assert_eq!(entry.fee, Some(tx.fee));
+        assert_eq!(entry.fee_asset_id, Some(tx.fee_asset_id));
+        drop(store);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn failed_history_save_preserves_previous_results() {
         let dir = temp_dir("history_write");
         let store = LocalStore::open(Some(dir.clone())).unwrap();
         let wallet = Wallet::mock();
         store.upsert_wallet(wallet.clone(), vec![]).unwrap();
         let mut tx = Transaction::mock();
-        store.save_history(&wallet.id, &Chain::Ethereum.as_asset_id(), "address", vec![tx.clone()]).unwrap();
+        store.save_history(&wallet.id, &Chain::Ethereum.as_asset_id(), "address", vec![tx.clone()], &[]).unwrap();
         fs::create_dir(dir.join("state.json.tmp")).unwrap();
         tx.id.hash = "second".into();
-        assert!(store.save_history(&wallet.id, &Chain::Ethereum.as_asset_id(), "address", vec![tx]).is_err());
+        assert!(store.save_history(&wallet.id, &Chain::Ethereum.as_asset_id(), "address", vec![tx], &[]).is_err());
         assert_eq!(store.transaction_history(&wallet.id, &Chain::Ethereum.as_asset_id(), "address").len(), 1);
         drop(store);
         fs::remove_dir_all(dir).unwrap();

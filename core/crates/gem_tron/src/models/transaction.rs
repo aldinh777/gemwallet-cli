@@ -18,6 +18,8 @@ pub struct Transaction {
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct ContractRet {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee: Option<u64>,
     #[serde(rename = "contractRet")]
     pub contract_ret: String,
 }

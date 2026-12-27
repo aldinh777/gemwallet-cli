@@ -3118,6 +3118,7 @@ fn render_monero_history(frame: &mut Frame, area: Rect, app: &App, address: &str
             let details = vec![
                 Line::from(format!("Block {}   Net change: {}", row.height, presentation::monero_net_change(row))).bold(),
                 history_field("Hash: ", gem_encoding::encode_hex(row.transaction)),
+                history_field("Transaction fee: ", presentation::monero_fee(row)),
                 Line::from("Net change includes change outputs and fees.").fg(MUTED),
             ];
             render_history_table(frame, body, selected, rows.len(), details, |range| {
@@ -3158,6 +3159,7 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
     };
     match &history.status {
         HistoryStatus::Idle => {}
+        HistoryStatus::AlreadySaved => lines.push(Line::from("Already saved").fg(SUCCESS)),
         HistoryStatus::Failed(error) => lines.push(Line::from(error.as_str()).fg(DANGER)),
         HistoryStatus::Complete { matched: 0, skipped: 0, archive_denied: 0 } => {
             let hint = if history.asset.id == Chain::Monad.as_asset_id() {
@@ -3194,6 +3196,7 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
         let (state, color) = status(&row.state);
         let details = vec![
             Line::from(vec![format!("{}   {}   ", row.activity(), row.amount(&history.asset)).bold(), state.fg(color)]),
+            history_field("Transaction fee: ", row.transaction_fee(app)),
             history_field("Asset: ", row.asset_id.to_string()),
             history_field("Hash: ", row.id.hash.as_str()),
             history_field("From: ", row.sender()),
@@ -5218,6 +5221,8 @@ mod tests {
         let mut row = primitives::Transaction::mock();
         row.id.chain = Chain::Arbitrum;
         row.asset_id.chain = Chain::Arbitrum;
+        row.fee_asset_id.chain = Chain::Arbitrum;
+        row.fee = 21_000_000_000_000u64.into();
         app.handle_background(wallet_session::app::BackgroundEvent::HistoryFound(
             canceled,
             Ok(wallet_session::network::HistoryFetch {
@@ -5232,10 +5237,12 @@ mod tests {
                 rows: vec![row.clone(), row.clone()],
                 skipped: 1,
                 archive_denied: 1,
+                ..Default::default()
             }),
         ));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let history = buffer_text(terminal.backend().buffer());
+        assert!(history.contains("Transaction fee: 0.000021 ETH"));
         assert!(history.contains("Date (UTC)") && history.contains("Status") && history.contains("Hash: 0x1234567890abcdef"));
         let mut compact = Terminal::new(TestBackend::new(60, 18)).unwrap();
         compact.draw(|frame| render(frame, &mut app)).unwrap();

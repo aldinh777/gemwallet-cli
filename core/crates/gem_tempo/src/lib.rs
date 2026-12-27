@@ -16,6 +16,8 @@ mod signer;
 mod testkit;
 
 #[cfg(feature = "rpc")]
+pub use mapper::map_transaction;
+#[cfg(feature = "rpc")]
 pub use provider::TempoProvider;
 #[cfg(feature = "signer")]
 pub use signer::TempoSigner;

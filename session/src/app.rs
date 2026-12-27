@@ -1280,6 +1280,7 @@ pub struct TransactionHistory {
 #[derive(Debug)]
 pub enum HistoryStatus {
     Idle,
+    AlreadySaved,
     Complete { matched: usize, skipped: usize, archive_denied: usize },
     Failed(String),
 }
@@ -3219,10 +3220,15 @@ impl App {
                     history.mode = HistoryMode::Browse;
                     history.status = match result {
                         Err(error) => HistoryStatus::Failed(error),
-                        Ok(HistoryFetch { rows, skipped, archive_denied }) => {
+                        Ok(HistoryFetch {
+                            rows,
+                            skipped,
+                            archive_denied,
+                            unavailable_fees,
+                        }) => {
                             let count = rows.len();
                             let single = rows.first().filter(|first| rows.iter().all(|row| row.id == first.id)).map(|first| first.id.clone());
-                            if let Err(error) = self.store.save_history(&history.wallet_id, &history.asset.id, &history.address, rows) {
+                            if let Err(error) = self.store.save_history(&history.wallet_id, &history.asset.id, &history.address, rows, &unavailable_fees) {
                                 history.status = HistoryStatus::Failed(format!("History not saved: {error}"));
                                 return;
                             }
@@ -4517,6 +4523,10 @@ impl App {
         let request = match hash.map(str::trim) {
             Some(hash) if hash.is_empty() || !valid_history_input(history.asset.chain(), 0, hash) => {
                 history.status = HistoryStatus::Failed("Invalid hash input".into());
+                return;
+            }
+            Some(hash) if history.rows.iter().any(|row| crate::network::matches_history_hash(history.asset.chain(), &row.id.hash, hash)) => {
+                history.status = HistoryStatus::AlreadySaved;
                 return;
             }
             Some(hash) => HistoryRequest::Hash(hash.to_owned()),

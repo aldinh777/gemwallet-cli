@@ -316,7 +316,7 @@ impl BrowserView for App {
                 let (page, pages, entries) =
                     history_page(transfers.as_deref().unwrap_or_default(), *selected);
                 let rows = entries.iter().map(|tx| {
-                    json!({"height":tx.height,"amount":presentation::monero_net_change(tx),"hash":gem_encoding::encode_hex(tx.transaction)})
+                    json!({"height":tx.height,"fee":presentation::monero_fee(tx),"amount":presentation::monero_net_change(tx),"hash":gem_encoding::encode_hex(tx.transaction)})
                 }).collect::<Vec<_>>();
                 json!({"page":"history","symbol":"XMR","network":"Monero","address":address,"local":true,
                     "scan":scan,"pageIndex":page,"pageCount":pages,"rows":rows,"error":transfers.as_ref().err()})
@@ -534,11 +534,12 @@ fn history_view(app: &App, history: &TransactionHistory) -> Value {
     let asset = &history.asset;
     let (page, pages, entries) = history_page(&history.rows, history.selected);
     let rows = entries.iter().map(|row| {
-        json!({"hash":row.id.hash,"activity":row.activity(),"amount":row.amount(asset),
+        json!({"hash":row.id.hash,"activity":row.activity(),"amount":row.amount(asset),"fee":row.transaction_fee(app),
             "from":row.sender(),"to":row.to,"state":row.state,"timestamp":row.created_at.timestamp()})
     }).collect::<Vec<_>>();
     let (error, result) = match &history.status {
         HistoryStatus::Idle => (None, None),
+        HistoryStatus::AlreadySaved => (None, Some(json!({"alreadySaved":true}))),
         HistoryStatus::Failed(message) => (Some(message), None),
         HistoryStatus::Complete {
             matched,

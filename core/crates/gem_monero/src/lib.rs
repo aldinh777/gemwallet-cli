@@ -6,7 +6,7 @@ mod sync_state;
 pub use sync_state::{MoneroBalance, ScanCheckpoint, ScanState, ScanStateError, UnspentOutput, WalletTransfer};
 
 pub use monero_wallet::address::SubaddressIndex;
-pub use scan::{BlockScanError, BlockScanner, ScannedBlock, ScannedOutput};
+pub use scan::{BlockScanError, BlockScanner, ScannedBlock, ScannedOutput, ScannedSpend};
 
 use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, scalar::Scalar};
 use gem_encoding::encode_base58;

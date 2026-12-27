@@ -159,8 +159,11 @@ function connect(code){
     }
     $("#disconnected").hidden=true;
     $("#app").hidden=false;
-    if(!submitted && previous?.page===view.page && document.activeElement?.closest("form") && !["review","reviewMessage"].includes(view.page) && (view.page!=="swap" || (view.input && previous.input))) return;
+    if(!submitted && previous?.page===view.page && document.activeElement?.closest("form") && !["review","reviewMessage","history"].includes(view.page) && (view.page!=="swap" || (view.input && previous.input))) return;
     render(previous,submitted,frame.values);
+    if(dialog.open && !pending && !view.loading){
+      $("#hashImport")?.dispatchEvent(new CustomEvent("lookup",{detail:frame.accepted}));
+    }
     if(view.page==="home" && view.status?.[1] && (submitted || !previous?.status?.[1] || view.status[0]!==previous.status[0])){
       toast(view.status[0]);
     }
@@ -469,6 +472,131 @@ function receive(v){
     (v.account.length?'<details class="account-info"><summary>Account details</summary>'+details(v.account)+'</details>':"");
 }
 
+function openHashImport(v){
+  const notice=v.hashNotice||"The provider receives each transaction hash.";
+  popup("Import transactions",'<form id="hashImport" autocomplete="off">'+
+    '<strong>'+esc(v.symbol)+' · '+esc(v.network)+'</strong><small>'+esc(v.address)+'</small>'+
+    (v.token?'<small>Token ID · '+esc(v.token)+'</small>':"")+
+    '<p>Enter one hash per field. '+esc(notice)+'</p><div class="hash-list"></div>'+
+    '<small role="status"></small><button type="button" class="flat full" hidden>Clear completed hashes</button>'+
+    '<button class="primary full" disabled>Fetch hashes</button></form>');
+  const form=$("#hashImport");
+  const list=form.querySelector(".hash-list");
+  const button=form.querySelector(".primary");
+  const clear=form.querySelector('[type="button"]');
+  const status=form.querySelector('[role="status"]');
+  function labelHashField(row,index){
+    const number=index+1;
+    const input=row.querySelector("input");
+    const note=row.querySelector("small");
+    note.id="hashError"+number;
+    input.setAttribute("aria-label","Transaction hash "+number);
+    input.setAttribute("aria-describedby",note.id);
+  }
+  function addField(){
+    list.insertAdjacentHTML("beforeend",'<div class="hash-row">'+
+      '<input placeholder="Transaction hash" spellcheck="false" autocapitalize="off">'+
+      '<span class="hash-mark"></span><small class="error"></small></div>');
+    labelHashField(list.lastElementChild,list.children.length-1);
+  }
+  function updateButtons(){
+    button.disabled=![...list.querySelectorAll("input:enabled")].some(input=>input.value.trim());
+    clear.hidden=!list.querySelector("input:disabled");
+  }
+  clear.onclick=()=>{
+    for(const input of list.querySelectorAll("input:disabled"))input.parentElement.remove();
+    [...list.children].forEach(labelHashField);
+    status.textContent="";
+    updateButtons();
+    list.querySelector("input").focus();
+  };
+  addField();
+  list.querySelector("input").focus();
+  form.oninput=e=>{
+    const input=e.target;
+    const row=input.parentElement;
+    input.removeAttribute("aria-invalid");
+    row.querySelector(".hash-mark").replaceChildren();
+    row.querySelector("small").textContent="";
+    if(form.matches('[aria-busy="true"]'))return;
+    status.textContent="";
+    if(input.value.trim() && row===list.lastElementChild)addField();
+    if(!input.value.trim() && row.nextElementSibling===list.lastElementChild && !list.lastElementChild.querySelector("input").value.trim()){
+      list.lastElementChild.remove();
+    }
+    updateButtons();
+  };
+  form.onsubmit=e=>{
+    e.preventDefault();
+    if(button.disabled || pending)return;
+    const groups=new Map();
+    for(const input of list.querySelectorAll("input:enabled")){
+      const hash=input.value.trim();
+      if(!hash)continue;
+      if(!groups.has(hash))groups.set(hash,[]);
+      groups.get(hash).push(input);
+    }
+    const queue=groups.entries();
+    let done=0, saved=0, existing=0;
+    button.disabled=true;
+    clear.hidden=true;
+    form.setAttribute("aria-busy","true");
+    button.textContent="Fetching…";
+    for(const input of list.querySelectorAll("input"))input.readOnly=true;
+    function next(){
+      const item=queue.next();
+      if(item.done){
+        form.removeAttribute("aria-busy");
+        for(const input of list.querySelectorAll("input"))input.readOnly=false;
+        status.textContent=saved+" imported · "+existing+" already saved · "+(done-saved-existing)+" failed";
+        button.textContent="Fetch hashes";
+        updateButtons();
+        return;
+      }
+      const [hash,inputs]=item.value;
+      status.textContent="Checking "+(done+1)+" of "+groups.size+" · "+saved+" imported";
+      for(const input of inputs){
+        input.removeAttribute("aria-invalid");
+        input.parentElement.querySelector("small").textContent="";
+        input.parentElement.querySelector(".hash-mark").innerHTML='<span class="fetch"></span>';
+      }
+      form.addEventListener("lookup",event=>{
+        const accepted=event.detail;
+        const duplicate=accepted!==false && view.result?.alreadySaved;
+        const success=accepted!==false && (duplicate || view.result?.matched>0);
+        const message=accepted===false?"Wallet data changed. Try again.":view.error||"No matching transaction for this account and asset.";
+        for(const input of inputs){
+          const row=input.parentElement;
+          const mark=row.querySelector(".hash-mark");
+          if(success){
+            input.disabled=true;
+            mark.innerHTML=icon("Check");
+            if(duplicate){
+              row.classList.add("already-saved");
+              const note=row.querySelector("small");
+              note.className="";
+              note.textContent="Already saved";
+            }else{
+              mark.insertAdjacentHTML("beforeend",'<span class="sr">Imported</span>');
+            }
+          }else{
+            mark.innerHTML='<span class="error">'+icon("Close")+'</span>';
+            input.readOnly=false;
+            input.setAttribute("aria-invalid","true");
+            row.querySelector("small").textContent=message;
+          }
+        }
+        done++;
+        if(duplicate)existing++;
+        else if(success)saved++;
+        next();
+      },{once:true});
+      act("addHistory",0,{hash});
+    }
+    next();
+  };
+}
+
 function transactionHistory(v){
   const account='<div class="history-account"><strong>'+esc(v.symbol)+' · '+esc(v.network)+'</strong>'+
     '<small>Address</small><code>'+esc(v.address)+'</code>'+
@@ -480,13 +608,12 @@ function transactionHistory(v){
     controls='<p class="fetch" role="status">Loading transactions…</p>';
   }else{
     const notices=v.notices.map(text=>'<small>'+esc(text)+'</small>').join("")||"<small>Fetch shares this address with the history provider.</small>";
-    const hashNotice='<small>'+esc(v.hashNotice||"The provider receives the transaction hash.")+'</small>';
     controls=notices+'<div class="actions">'+btn("fetchHistory",icon("Refresh")+"Fetch",0,"primary")+
-      '<details><summary>Add by hash</summary>'+form("addHistory",hashNotice+field("hash","Transaction hash"),"Check hash")+'</details></div>';
+      local("importHashes",icon("Add")+"Add by hash")+'</div>';
   }
   const result=v.result;
   if(result){
-    const summary=[result.matched?result.matched+" matched":"No matching transactions found"];
+    const summary=[result.alreadySaved?"Already saved":result.matched?result.matched+" matched":"No matching transactions found"];
     if(result.skipped)summary.push(result.skipped+" unavailable or unrelated");
     if(result.archiveDenied)summary.push(result.archiveDenied+" denied archive access");
     controls+='<p role="status" class="'+(result.skipped||result.archiveDenied?"notice":"muted")+'">'+esc(summary.join(" · "))+'</p>';
@@ -502,7 +629,7 @@ function transactionHistory(v){
     const parties=v.local?"":'<small>From</small><code>'+esc(row.from)+'</code><small>To</small><code>'+esc(row.to)+'</code>';
     return '<details class="transaction"><summary><span>'+esc(v.local?"Net change":row.activity)+'<small>'+esc(date)+'</small></span>'+
       '<strong>'+esc(row.amount)+'<small>'+esc(status)+'</small></strong></summary>'+
-      '<small>Transaction hash</small><code>'+esc(row.hash)+'</code>'+parties+'</details>';
+      '<small>Transaction fee</small><span>'+esc(row.fee)+'</span><small>Transaction hash</small><code>'+esc(row.hash)+'</code>'+parties+'</details>';
   }).join("");
   return '<div class="history">'+account+controls+pager+(rows||(!v.error&&!result&&!v.loading?empty(v.local?"No transactions in scanned blocks":"No saved transactions"):""))+pager+'</div>';
 }
@@ -733,7 +860,9 @@ function render(previous,submitted,values){
   else if(home && section==="Statistics")section="Portfolio";
   const sameWallets=home && previous?.page==="home" && JSON.stringify(previous.wallets)===JSON.stringify(v.wallets);
   const keepCards=sameWallets && section==="Wallets" && !submitted;
-  if(!keepCards && (submitted || !home || section==="Wallets"))dialog.close();
+  const importing=dialog.open && $("#hashImport") && v.page==="history" && previous?.page==="history" &&
+    ["wallet","address","network","token","symbol"].every(key=>previous[key]===v[key]);
+  if(!importing && !keepCards && (submitted || !home || section==="Wallets"))dialog.close();
   if(!dialog.open)dialog.replaceChildren();
   $("#nav").innerHTML=["Wallets","Portfolio","Statistics","Contacts","Networks"].map(name=>'<button data-nav="'+name+'" class="'+(name===section?"selected":"")+'" '+(home?"":"disabled")+'>'+icon(name)+name+'</button>').join("");
   const wallet=$("#wallet");
@@ -872,6 +1001,8 @@ document.addEventListener("click",async e=>{
       return toast("Account is no longer available.");
     }
     act(d.holding,current,{address:d.address,asset:d.asset});
+  }else if(d.local==="importHashes"){
+    if(!pending && view.page==="history" && !view.local && !view.loading)openHashImport(view);
   }else if(d.local==="order"){
     const positions=view.wallets.map((w,i)=>(i+1)+" · "+w.name);
     popup("Move "+view.wallets[index].name,form("reorder",select("target","Position",positions,index),"Move wallet",index));

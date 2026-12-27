@@ -500,6 +500,7 @@ async fn check_token_history_live(logs: &mut mpsc::Receiver<wallet_session::debu
     app.portfolio_screen = PortfolioScreen::AssetReceive { symbol: symbol.into(), chain_index: 0 };
     app.handle_input(Command::Character('t').into());
     app.handle_input(Command::Character('f').into());
+    let mut fetched = None;
     for lookup in ["Fetch", "Add"] {
         let event = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv()).await.unwrap().unwrap();
         let mut count = 0;
@@ -517,11 +518,22 @@ async fn check_token_history_live(logs: &mut mpsc::Receiver<wallet_session::debu
         eprintln!("{symbol} {lookup} {count} HTTP 200 · {:?}", history.status);
         if lookup == "Fetch" {
             let hash = history.rows[0].id.hash.clone();
+            let count = history.rows.iter().filter(|row| row.id.hash == hash).count();
+            fetched = Some((hash.clone(), count));
             app.handle_input(Command::Character('a').into());
             app.handle_paste(&hash);
             app.handle_input(Command::Submit.into());
         } else {
-            assert!(matches!(history.status, wallet_session::app::HistoryStatus::Complete { matched: 1, .. }));
+            let (hash, count) = fetched.take().unwrap();
+            assert_eq!(history.rows[history.selected].id.hash, hash);
+            assert!(matches!(history.status, wallet_session::app::HistoryStatus::Complete { matched, .. } if matched == count));
+            assert!(
+                history
+                    .rows
+                    .iter()
+                    .filter(|row| row.id.hash == hash)
+                    .all(|row| row.fee.is_some() && row.fee_asset_id.as_ref().is_some_and(|id| id.chain == chain))
+            );
         }
     }
     app.handle_input(Command::Back.into());
