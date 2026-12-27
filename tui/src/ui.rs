@@ -3074,43 +3074,80 @@ fn monero_net_change(transfer: &gem_monero::WalletTransfer) -> String {
     }
 }
 
+fn history_body(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line<'_>>, shortcuts: &str) -> Rect {
+    let inner = transfer_popup(frame, area, title, ACCENT).inner(ratatui::layout::Margin::new(1, 0));
+    let header = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let footer = Paragraph::new(shortcut_hints(shortcuts)).centered().wrap(Wrap { trim: true });
+    let [top, body, bottom] = Layout::vertical([Constraint::Length(header.line_count(inner.width) as u16), Constraint::Fill(1), Constraint::Length(footer.line_count(inner.width) as u16)]).areas(inner);
+    frame.render_widget(header, top);
+    frame.render_widget(footer, bottom);
+    body
+}
+
+fn history_field<'a>(label: &'static str, value: impl Into<Span<'a>>) -> Line<'a> {
+    Line::from(vec![Span::styled(label, Style::default().fg(Color::LightBlue)), value.into()])
+}
+
+fn render_history_table(frame: &mut Frame, area: Rect, selected: usize, len: usize, details: Vec<Line<'_>>, table: impl FnOnce(std::ops::Range<usize>) -> Table<'static>) {
+    let details = Paragraph::new(details).wrap(Wrap { trim: false }).block(
+        Block::default()
+            .borders(Borders::TOP)
+            .border_style(Style::default().fg(MUTED))
+            .title(Span::styled(format!(" {} of {} ", selected + 1, len), Style::default().fg(ACCENT))),
+    );
+    let height = (details.line_count(area.width) as u16).min(area.height.saturating_sub(2));
+    let [list, info] = Layout::vertical([Constraint::Fill(1), Constraint::Length(height)]).areas(area);
+    let visible = usize::from(list.height.saturating_sub(1));
+    let start = selected.saturating_sub(visible.saturating_sub(1));
+    let table = table(start..len.min(start + visible)).row_highlight_style(Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD));
+    render_stateful_table(frame, list, table, Some(selected - start), visible, &mut 0);
+    frame.render_widget(details, info);
+}
+
+fn history_message(frame: &mut Frame, area: Rect, message: &str, color: Color) {
+    let text = Paragraph::new(message).style(Style::default().fg(color)).centered().wrap(Wrap { trim: true });
+    let height = text.line_count(area.width) as u16;
+    frame.render_widget(text, centered_dialog(area, area.width, height));
+}
+
 fn render_monero_history(frame: &mut Frame, area: Rect, app: &App, address: &str, transfers: Result<&[gem_monero::WalletTransfer], &String>, selected: usize) {
     use ratatui::style::Stylize;
 
-    let mut lines = vec![Line::from(address), shortcut_hints("[↑/↓] Select  [Esc] Close")];
+    let mut lines = vec![history_field("Address: ", address)];
     if let Some(holding) = app.receive_selected_holding() {
         lines.push(Line::from(format!("Local scan · {}", presentation::scan_status(app, &holding))).fg(MUTED));
     }
+    let body = history_body(frame, area, "Transaction history · XMR · Monero", lines, "[↑/↓] Select  [Esc] Close");
     match transfers {
-        Err(error) => lines.push(Line::from(error.as_str()).fg(DANGER)),
-        Ok([]) => lines.push(Line::from("No transactions in scanned blocks").fg(MUTED)),
+        Err(error) => history_message(frame, body, error, DANGER),
+        Ok([]) => history_message(frame, body, "No transactions in scanned blocks", MUTED),
         Ok(rows) => {
             let row = &rows[selected];
-            lines.push(Line::from(format!("{} of {}   Block {}   Net change: {}", selected + 1, rows.len(), row.height, monero_net_change(row))).fg(ACCENT));
-            lines.push(Line::from(gem_encoding::encode_hex(row.transaction)));
-            lines.push(Line::from("Net change includes change outputs and fees.").fg(MUTED));
-            lines.push(Line::default());
-            let visible = usize::from(area.height).saturating_sub(lines.len() + 5).max(1);
-            let start = selected.saturating_sub(visible - 1);
-            for (index, tx) in rows.iter().enumerate().skip(start).take(visible) {
-                let marker = if index == selected { ">" } else { " " };
-                let line = Line::from(format!("{marker} Block {:<9}  {:<23}  {}…", tx.height, monero_net_change(tx), gem_encoding::encode_hex(&tx.transaction[..6])));
-                lines.push(if index == selected { line.fg(ACCENT) } else { line });
-            }
+            let details = vec![
+                Line::from(format!("Block {}   Net change: {}", row.height, monero_net_change(row))).bold(),
+                history_field("Hash: ", gem_encoding::encode_hex(row.transaction)),
+                Line::from("Net change includes change outputs and fees.").fg(MUTED),
+            ];
+            render_history_table(frame, body, selected, rows.len(), details, |range| {
+                let entries = rows[range]
+                    .iter()
+                    .map(|tx| Row::new([tx.height.to_string(), monero_net_change(tx), shorten_mid(&gem_encoding::encode_hex(tx.transaction), 8, 6)]));
+                let hash_width = if body.width >= 53 { 17 } else { 0 };
+                Table::new(entries, [Constraint::Length(10), Constraint::Fill(1), Constraint::Length(hash_width)]).header(Row::new(["Block", "Net change", "Hash"]).fg(ACCENT))
+            });
         }
     }
-    frame.render_widget(Paragraph::new(lines).block(Block::bordered().title("Transaction history — Monero")).wrap(Wrap { trim: false }), area);
 }
 
 fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_session::app::TransactionHistory) {
     use ratatui::style::Stylize;
-    use wallet_session::app::HistoryMode;
+    use wallet_session::app::{HistoryMode, HistoryStatus};
 
     let chain = history.asset.chain();
     let rows = &history.rows;
-    let mut lines = vec![Line::from(history.address.as_str())];
+    let mut lines = vec![history_field("Address: ", history.address.as_str())];
     if let Some(token) = history.asset.token_id() {
-        lines.push(Line::from(format!("Token: {token}")).fg(MUTED));
+        lines.push(history_field("Token: ", token.to_string()));
         if app.network.token_history_uses_publicnode(chain) {
             lines.push(Line::from("Fetch sends the address and contract to PublicNode. Add sends the hash.").fg(MUTED));
         }
@@ -3141,9 +3178,8 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
     if app.network.history_uses_zelcore(chain) {
         lines.push(Line::from("Fetch sends the address to Zelcore. Add sends the hash.").fg(MUTED));
     }
-    match &history.mode {
+    let shortcuts = match &history.mode {
         HistoryMode::Browse => {
-            lines.push(Line::from("[f] Fetch  [a] Add hash  [↑/↓] Select  [Esc] Close").fg(Color::Cyan));
             if chain == Chain::Tron {
                 let notice = if history.asset.id.is_token() {
                     "Fetch sends the address and token contract to TronGrid."
@@ -3196,53 +3232,96 @@ fn render_history(frame: &mut Frame, area: Rect, app: &App, history: &wallet_ses
             } else if chain == Chain::Sui {
                 lines.push(Line::from("Fetch shares this address with graphql.mainnet.sui.io").fg(MUTED));
             }
+            "[f] Fetch  [a] Add hash  [↑/↓] Select  [Esc] Close"
         }
         HistoryMode::Hash(hash) => {
-            lines.push(Line::from("[Enter] Check hash  [Esc] Cancel").fg(Color::Cyan));
             if chain == Chain::Sui {
                 lines.push(Line::from("If RPC fails, graphql.mainnet.sui.io receives the hash").fg(MUTED));
             }
-            lines.push(Line::from(format!("Hash: {hash}▏")));
+            lines.push(history_field("Hash: ", format!("{hash}▏").fg(ACCENT)));
+            "[Enter] Check hash  [Esc] Cancel"
         }
-        HistoryMode::Loading(_) => lines.push(Line::from("Loading transactions…  [Esc] Cancel").fg(Color::Cyan)),
+        HistoryMode::Loading(_) => {
+            lines.push(Line::from("Loading transactions…").fg(ACCENT));
+            "[Esc] Cancel"
+        }
+    };
+    match &history.status {
+        HistoryStatus::Idle => {}
+        HistoryStatus::Failed(error) => lines.push(Line::from(error.as_str()).fg(DANGER)),
+        HistoryStatus::Complete { matched: 0, skipped: 0, archive_denied: 0 } => {
+            let hint = if history.asset.id == Chain::Monad.as_asset_id() {
+                "No matching MON payments found. Try Add hash for older activity."
+            } else {
+                "No results. Provider coverage varies."
+            };
+            lines.push(Line::from(hint).fg(MUTED));
+        }
+        HistoryStatus::Complete { matched, skipped, archive_denied } => {
+            let mut parts = vec![format!("{matched} Matched")];
+            if *archive_denied > 0 {
+                parts.push(format!("{archive_denied} denied archive access"));
+            }
+            if *skipped > 0 {
+                parts.push(format!("{skipped} unavailable or unrelated"));
+            }
+            let color = if *archive_denied > 0 || *skipped > 0 { WARN } else { SUCCESS };
+            lines.push(Line::from(parts.join(", ")).fg(color));
+        }
     }
-    if !history.status.is_empty() {
-        lines.push(Line::from(history.status.as_str()).fg(WARN));
-    }
+    let title = format!("Transaction history · {} · {}", history.asset.symbol, ChainAsset::from_chain(chain).network_name);
+    let body = history_body(frame, area, &title, lines, shortcuts);
     if let Some(row) = rows.get(history.selected) {
+        use primitives::{TransactionDirection, TransactionState};
         let activity = |entry: &wallet_session::storage::HistoryEntry| {
             if chain == Chain::HyperCore && entry.id.hash.contains(':') {
-                "Trade".to_owned()
+                "Trade"
             } else {
-                format!("{:?}", entry.direction)
+                match entry.direction {
+                    TransactionDirection::Incoming => "Incoming",
+                    TransactionDirection::Outgoing => "Outgoing",
+                    TransactionDirection::SelfTransfer => "Self transfer",
+                }
             }
         };
-        lines.push(Line::from(format!("{} of {}   {}   {:?}", history.selected + 1, rows.len(), activity(row), row.state)).fg(Color::Green));
-        lines.push(Line::from(row.id.hash.as_str()));
         let amount = |row: &wallet_session::storage::HistoryEntry| {
             BigNumberFormatter::plain_value(&row.value, history.asset.decimals)
                 .map(|value| format!("{value} {}", history.asset.symbol))
                 .unwrap_or_else(|_| format!("{} base units", row.value))
         };
-        lines.push(Line::from(format!("{}   {}", amount(row), row.asset_id)));
         let sender = if chain == Chain::Dash && row.from.is_empty() { "Block reward" } else { &row.from };
-        lines.push(Line::from(format!("From: {sender}")));
-        lines.push(Line::from(format!("To: {}", row.to)));
-        lines.push(Line::from(""));
-        let visible = usize::from(area.height).saturating_sub(lines.len() + 4).max(1);
-        let start = history.selected.saturating_sub(visible - 1);
-        for (index, tx) in rows.iter().enumerate().skip(start).take(visible) {
-            let date = chrono::DateTime::from_timestamp(tx.created_at.timestamp(), 0).map(|date| date.format("%Y-%m-%d %H:%M UTC").to_string()).unwrap_or_default();
-            let selected = index == history.selected;
-            let marker = if selected { ">" } else { " " };
-            let line = Line::from(format!("{marker} {date}  {}  {}  {:.12}…", activity(tx), amount(tx), tx.id.hash));
-            lines.push(if selected { line.fg(Color::Cyan) } else { line });
-        }
+        let status = |state: &TransactionState| match state {
+            TransactionState::Confirmed => ("Confirmed", SUCCESS),
+            TransactionState::Pending => ("Pending", WARN),
+            TransactionState::InTransit => ("In transit", WARN),
+            TransactionState::Refunded => ("Refunded", WARN),
+            TransactionState::Failed => ("Failed", DANGER),
+            TransactionState::Reverted => ("Reverted", DANGER),
+        };
+        let (state, color) = status(&row.state);
+        let details = vec![
+            Line::from(vec![format!("{}   {}   ", activity(row), amount(row)).bold(), state.fg(color)]),
+            history_field("Asset: ", row.asset_id.to_string()),
+            history_field("Hash: ", row.id.hash.as_str()),
+            history_field("From: ", sender),
+            history_field("To: ", row.to.as_str()),
+        ];
+        render_history_table(frame, body, history.selected, rows.len(), details, |range| {
+            let status_width = if body.width >= 66 { 10 } else { 0 };
+            let hash = if body.width >= 86 { 17 } else { 0 };
+            let amount_width = usize::from(body.width.saturating_sub(16 + 13 + status_width + hash + 4));
+            let entries = rows[range].iter().map(|tx| {
+                let date = chrono::DateTime::from_timestamp(tx.created_at.timestamp(), 0).map(|date| date.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+                let value = amount(tx);
+                let value = if amount_width < 10 { "…".to_string() } else { shorten_mid(&value, amount_width - 10, 7) };
+                Row::new([Cell::from(date), Cell::from(activity(tx)), Cell::from(value), Cell::from(status(&tx.state).0), Cell::from(shorten_mid(&tx.id.hash, 8, 6))])
+            });
+            Table::new(entries, [Constraint::Length(16), Constraint::Length(13), Constraint::Fill(1), Constraint::Length(status_width), Constraint::Length(hash)])
+                .header(Row::new(["Date (UTC)", "Activity", "Amount", "Status", "Hash"]).fg(ACCENT))
+        });
     } else if matches!(history.mode, HistoryMode::Browse) {
-        lines.push(Line::from("No transactions loaded").fg(MUTED));
+        history_message(frame, body, "No transactions loaded", MUTED);
     }
-    let block = Block::bordered().title(format!("Transaction history — {} · {}", history.asset.symbol, chain));
-    frame.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }
 
 fn render_output_picker(frame: &mut Frame, area: Rect, app: &App, picker: &wallet_session::app::OutputPicker) {
@@ -5252,14 +5331,38 @@ mod tests {
         app.handle_background(wallet_session::app::BackgroundEvent::HistoryFound(
             current,
             Ok(wallet_session::network::HistoryFetch {
-                rows: vec![row.clone(), row],
+                rows: vec![row.clone(), row.clone()],
                 skipped: 1,
                 archive_denied: 1,
             }),
         ));
         terminal.draw(|frame| render(frame, &mut app)).unwrap();
         let history = buffer_text(terminal.backend().buffer());
+        assert!(history.contains("Date (UTC)") && history.contains("Status") && history.contains("Hash: 0x1234567890abcdef"));
+        let mut compact = Terminal::new(TestBackend::new(60, 18)).unwrap();
+        compact.draw(|frame| render(frame, &mut app)).unwrap();
+        let screen = buffer_text(compact.backend().buffer());
+        assert!(screen.contains("Hash: 0x1234567890abcdef") && screen.contains("[Esc] Close"));
         assert!(history.contains("1 of 1") && history.contains("1 unavailable") && history.contains("archive access") && history.contains("0x1234567890abcdef"));
+        let status_color = |buffer: &ratatui::buffer::Buffer, message: &str| {
+            let text = buffer_text(buffer);
+            let (y, line) = text.lines().enumerate().find(|(_, line)| line.contains(message)).unwrap();
+            let x = line.split_once(message).unwrap().0.chars().count();
+            buffer[(x as u16, y as u16)].fg
+        };
+        assert_eq!(status_color(terminal.backend().buffer(), "2 Matched"), WARN);
+        app.handle_input(Command::Character('f').into());
+        app.handle_background(wallet_session::app::BackgroundEvent::HistoryFound(
+            request_id(&app),
+            Ok(wallet_session::network::HistoryFetch { rows: vec![row], ..Default::default() }),
+        ));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert_eq!(status_color(terminal.backend().buffer(), "1 Matched"), SUCCESS);
+        assert!(!buffer_text(terminal.backend().buffer()).contains("unavailable"));
+        app.handle_input(Command::Character('f').into());
+        app.handle_background(wallet_session::app::BackgroundEvent::HistoryFound(request_id(&app), Err("Lookup failed".into())));
+        terminal.draw(|frame| render(frame, &mut app)).unwrap();
+        assert_eq!(status_color(terminal.backend().buffer(), "Lookup failed"), DANGER);
         app.handle_input(Command::Back.into());
         app.handle_input(Command::Character('t').into());
         terminal.draw(|frame| render(frame, &mut app)).unwrap();

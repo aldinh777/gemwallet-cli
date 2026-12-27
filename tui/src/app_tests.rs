@@ -512,16 +512,16 @@ async fn check_token_history_live(logs: &mut mpsc::Receiver<wallet_session::debu
         assert!(count > 0, "{symbol} {lookup} missing request logs");
         app.handle_background(event);
         let Some(Modal::History(history)) = &app.modal else { panic!("history closed") };
-        assert!(!history.rows.is_empty(), "{}", history.status);
+        assert!(!history.rows.is_empty(), "{:?}", history.status);
         assert!(history.rows.iter().all(|row| row.asset_id == token.id));
-        eprintln!("{symbol} {lookup} {count} HTTP 200 · {}", history.status);
+        eprintln!("{symbol} {lookup} {count} HTTP 200 · {:?}", history.status);
         if lookup == "Fetch" {
             let hash = history.rows[0].id.hash.clone();
             app.handle_input(Command::Character('a').into());
             app.handle_paste(&hash);
             app.handle_input(Command::Submit.into());
         } else {
-            assert!(history.status.starts_with("1 matched"));
+            assert!(matches!(history.status, wallet_session::app::HistoryStatus::Complete { matched: 1, .. }));
         }
     }
     app.handle_input(Command::Back.into());

@@ -1274,7 +1274,14 @@ pub struct TransactionHistory {
     pub address: String,
     pub selected: usize,
     pub mode: HistoryMode,
-    pub status: String,
+    pub status: HistoryStatus,
+}
+
+#[derive(Debug)]
+pub enum HistoryStatus {
+    Idle,
+    Complete { matched: usize, skipped: usize, archive_denied: usize },
+    Failed(String),
 }
 
 pub enum HistoryMode {
@@ -1295,11 +1302,11 @@ impl TransactionHistory {
     fn append(&mut self, text: &str) {
         if let HistoryMode::Hash(hash) = &mut self.mode {
             if hash.len() + text.len() > 128 || !text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') || (self.asset.chain() == Chain::HyperCore && b == b':')) {
-                self.status = "Invalid hash input".into();
+                self.status = HistoryStatus::Failed("Invalid hash input".into());
                 hash.clear();
             } else {
                 hash.push_str(text);
-                self.status.clear();
+                self.status = HistoryStatus::Idle;
             }
         }
     }
@@ -3195,25 +3202,17 @@ impl App {
                 {
                     history.mode = HistoryMode::Browse;
                     history.status = match result {
-                        Err(error) => error,
+                        Err(error) => HistoryStatus::Failed(error),
                         Ok(HistoryFetch { rows, skipped, archive_denied }) => {
                             let count = rows.len();
                             let single = rows.first().filter(|first| rows.iter().all(|row| row.id == first.id)).map(|first| first.id.clone());
                             if let Err(error) = self.store.save_history(&history.wallet_id, &history.asset.id, &history.address, rows) {
-                                history.status = format!("History not saved: {error}");
+                                history.status = HistoryStatus::Failed(format!("History not saved: {error}"));
                                 return;
                             }
                             history.rows = self.store.transaction_history(&history.wallet_id, &history.asset.id, &history.address);
                             history.selected = single.and_then(|id| history.rows.iter().position(|row| row.id == id)).unwrap_or_default();
-                            if archive_denied > 0 {
-                                format!("{count} matched, {archive_denied} denied archive access, {skipped} unavailable")
-                            } else if count == 0 && skipped == 0 && history.asset.id == Chain::Monad.as_asset_id() {
-                                "No matching MON payments found. Try Add hash for older activity.".into()
-                            } else if count == 0 && skipped == 0 {
-                                "No results. Provider coverage varies.".into()
-                            } else {
-                                format!("{count} matched, {skipped} unavailable or unrelated")
-                            }
+                            HistoryStatus::Complete { matched: count, skipped, archive_denied }
                         }
                     };
                 }
@@ -4457,7 +4456,7 @@ impl App {
                     address: selected.address.clone(),
                     selected: 0,
                     mode: HistoryMode::Browse,
-                    status: String::new(),
+                    status: HistoryStatus::Idle,
                 })));
             }
             Command::Character('c') if key.modifiers.is_empty() && selected.supports_outputs() => self.open_outputs(&selected.asset, &selected.address),
@@ -6067,7 +6066,7 @@ impl App {
                 let request = match (&mut history.mode, key.command) {
                     (HistoryMode::Hash(_), Command::Back) => {
                         history.mode = HistoryMode::Browse;
-                        history.status.clear();
+                        history.status = HistoryStatus::Idle;
                         None
                     }
                     (_, Command::Back) => return,
@@ -6081,7 +6080,7 @@ impl App {
                         None
                     }
                     (HistoryMode::Browse, Command::Character('a')) if key.modifiers.is_empty() => {
-                        history.status.clear();
+                        history.status = HistoryStatus::Idle;
                         history.mode = HistoryMode::Hash(String::new());
                         None
                     }
@@ -6105,7 +6104,7 @@ impl App {
                     let tx = self.event_tx.clone();
                     let asset = history.asset.id.clone();
                     let address = history.address.clone();
-                    history.status.clear();
+                    history.status = HistoryStatus::Idle;
                     history.mode = HistoryMode::Loading(tokio::spawn(async move {
                         let result = network.transaction_history(&asset, &address, request).await;
                         let _ = tx.send(BackgroundEvent::HistoryFound(tokio::task::id(), result));
