@@ -6,7 +6,7 @@ pub fn new() -> Box<dyn BlockExplorer> {
 }
 
 pub fn new_bitcoin_blake2b() -> Box<dyn BlockExplorer> {
-    Explorer::boxed(Metadata::new("Mempool", "https://mempool.guide"))
+    Explorer::boxed(Metadata::new("Mempool", "https://mempool.lazarus-xbt.xyz"))
 }
 
 #[cfg(test)]

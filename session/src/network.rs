@@ -286,6 +286,7 @@ impl WalletNetwork {
             let is_retired_default = matches!(
                 (chain, current.as_deref()),
                 (Chain::Near, Some("https://rpc.mainnet.near.org"))
+                    | (Chain::BitcoinBlake2b, Some("https://mempool.guide"))
                     | (Chain::Arbitrum, Some("https://arb1.arbitrum.io/rpc"))
                     | (Chain::SmartChain, Some("https://bsc.publicnode.com"))
                     | (Chain::Robinhood, Some("https://rpc.mainnet.chain.robinhood.com"))
@@ -1736,12 +1737,12 @@ mod tests {
         let pct = compute_xbt_24h_change_pct(165.11, None, &series.points).unwrap();
         assert!((pct - (-9.31509858845499)).abs() < 1e-6);
 
-        assert_eq!(get_nodes_for_chain(Chain::BitcoinBlake2b).first().map(|n| n.url.as_str()), Some("https://mempool.guide"));
+        assert_eq!(get_nodes_for_chain(Chain::BitcoinBlake2b).first().map(|n| n.url.as_str()), Some("https://mempool.lazarus-xbt.xyz"));
         assert_eq!(get_nodes_for_chain(Chain::Robinhood).first().map(|n| n.url.as_str()), Some("https://robinhood.drpc.org"));
         assert_eq!(get_nodes_for_chain(Chain::OpBNB).first().map(|n| n.url.as_str()), Some("https://opbnb-mainnet-rpc.bnbchain.org"));
         assert_eq!(
             get_block_explorers(Chain::BitcoinBlake2b).first().map(|e| e.get_address_url("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa")),
-            Some("https://mempool.guide/address/1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa".to_string())
+            Some("https://mempool.lazarus-xbt.xyz/address/1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa".to_string())
         );
 
         for (chain, cg_id, node_prefix) in [
@@ -1762,6 +1763,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gemwallet_tui_nodes_{nanos}"));
         let store = Arc::new(LocalStore::open(Some(dir.clone())).unwrap());
 
+        gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_bitcoinblake2b".into(), "https://mempool.guide".into()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_arbitrum".into(), "https://arb1.arbitrum.io/rpc".into()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_smartchain".into(), "https://bsc.publicnode.com".into()).unwrap();
         gemstone::services::preferences::GemPreferencesStore::set(store.as_ref(), "node_near".into(), "https://rpc.mainnet.near.org".into()).unwrap();
@@ -1775,6 +1777,7 @@ mod tests {
         network.seed_default_public_nodes().await;
 
         assert_eq!(gemstone::services::preferences::GemPreferencesStore::get(store.as_ref(), "node_world".to_string()), None);
+        assert_eq!(network.active_url(Chain::BitcoinBlake2b), "https://mempool.lazarus-xbt.xyz");
         assert_eq!(network.active_url(Chain::Arbitrum), "https://arbitrum-one.public.blastapi.io");
         assert_eq!(network.active_url(Chain::SmartChain), "https://bsc-mainnet.public.blastapi.io");
         assert_eq!(network.active_url(Chain::Near), "https://free.rpc.fastnear.com");

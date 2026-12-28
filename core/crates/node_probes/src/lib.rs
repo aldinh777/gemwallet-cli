@@ -13,7 +13,7 @@ pub fn node_check_request(chain: Chain, profile: NodeCheckProfile) -> NodeCheckR
 fn wallet_probe(chain: Chain) -> WalletProbe {
     let (address, transaction_id) = match chain {
         Chain::Bitcoin => ("bc1qk9cu0nj5czvalnvmlsyc8tmqh8d6f0v9plrrdr", Some("654c6a28f7ff1915d2b9abc2e18e32a37e0196203d64aced6221651f003f5e94")),
-        Chain::BitcoinBlake2b => ("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", Some("6776d6e71b20fdbef47085285490625e9d89dfe94e30059803fdd08ff230ce45")),
+        Chain::BitcoinBlake2b => ("bc1p7lr85fjlagf9fjce4tzmvsv79jeydt3krcw0lac64070smh2lpuspzxsgt", Some("6776d6e71b20fdbef47085285490625e9d89dfe94e30059803fdd08ff230ce45")),
         Chain::BitcoinCash => ("qpcns7lget89x9km0t8ry5fk52e8lhl53q0a64gd65", Some("8d8da67e2a629e30520f105d9f8bb49568e691b1da862d9c01e6c4037a934210")),
         Chain::Litecoin => ("ltc1qanrz523v9cxw5ng6unlkwfn3yzqllmxzyrd4zs", Some("a4098d7e973f72b611577717cd1a9e270bbcee1bcbf2f991205236811caa0b01")),
         Chain::Ethereum => (DEFAULT_EVM_ADDRESS, Some("0x98dd4d9a586620f84e8066f1b015d663f9c0c94c4e0e02377840c3e6d43e2ad3")),

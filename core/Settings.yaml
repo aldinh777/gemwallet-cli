@@ -284,7 +284,7 @@ chains:
   bitcoin:
     url: https://blockbook.btc.zelcore.io
   bitcoinblake2b:
-    url: https://mempool.guide
+    url: https://mempool.lazarus-xbt.xyz
   bitcoincash:
     url: https://blockbook.bch.zelcore.io
   litecoin:

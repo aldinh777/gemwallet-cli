@@ -75,7 +75,7 @@ pub const DEFAULT_MONERO_NODE_URL: &str = "https://xmr-node.cakewallet.com:18081
 pub fn get_nodes_for_chain(chain: Chain) -> Vec<Node> {
     match chain {
         Chain::Bitcoin | Chain::Litecoin | Chain::BitcoinCash => vec![],
-        Chain::BitcoinBlake2b => vec![Node::new("https://mempool.guide", NodePriority::High)],
+        Chain::BitcoinBlake2b => vec![Node::new("https://mempool.lazarus-xbt.xyz", NodePriority::High)],
         Chain::Ethereum => vec![
             Node::new("https://ethereum.publicnode.com", NodePriority::High),
             Node::new("https://ethereum-rpc.polkachu.com", NodePriority::High),

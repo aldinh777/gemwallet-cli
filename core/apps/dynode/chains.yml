@@ -147,6 +147,10 @@ chains:
     urls:
       - url: https://blockbook.btc.zelcore.io
 
+  - chain: bitcoinblake2b
+    urls:
+      - url: https://mempool.lazarus-xbt.xyz
+
   # Litecoin
   - chain: litecoin
     poll_interval_seconds: 15
